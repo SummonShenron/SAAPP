@@ -4,13 +4,14 @@ WHY (2026-11-27). A view said once and forgotten is not a view anyone holds: ask
 reply can stand by it, or say "I said X before; I'd put it differently now, because...".
 
 WHAT IS KEPT. One document per view, in `sonic_said_views`: the person, the ONE sentence of Sonic's own reply that stated the view (backend/utils/view_check.view_sentence, at most 220
-characters), the distinctive words of that sentence and of the message it answered (so a later message can find it), and when. No message of the person's is stored, only words from it as a
-bag. At most MAX_PER_PERSON a person (the oldest go first); the same sentence is never kept twice; a document expires TTL_DAYS after it was written.
+characters), and when. NOTHING FROM THE MESSAGE IT ANSWERED is stored, not even single words (2026-11-28: the first version kept a bag of words from the message, names included, while the Privacy
+page said only the sentence was kept). A later message finds a view through the words of that sentence, worked out when it is read; an older document that still carries a `words` field is read the
+same way, and that field is ignored. At most MAX_PER_PERSON a person (the oldest go first); the same sentence is never kept twice; a document expires TTL_DAYS after it was written.
 
 PRIVACY. Per person, read only for that person's own turns, never shared, never logged, and erased with everything else of theirs (backend/utils/memory_erase.py). Never for a guest; the
 caller keeps it away from safety turns.
 
-WHEN IT IS READ. Only on a turn that asks for a view. `recall` returns the kept view that shares the most distinctive words with the message (at least MIN_SHARED), said at least
+WHEN IT IS READ. Only on a turn that asks for a view. `recall` returns the kept view whose sentence shares the most distinctive words with the message (at least MIN_SHARED), said at least
 MIN_AGE_HOURS ago, so a reply is never told to stay consistent with what it said a minute ago in the same sitting.
 
 No model call anywhere.
@@ -27,9 +28,8 @@ logger = logging.getLogger("SASS Logger")
 COLLECTION = "sonic_said_views"
 MAX_PER_PERSON = 40
 TTL_DAYS = 120
-MIN_SHARED = 3
+MIN_SHARED = 2          # it was 3 while the message's own words were matched too; a sentence alone shares fewer with a later message
 MIN_AGE_HOURS = 6
-MAX_WORDS_KEPT = 40
 _indexed = {"done": False}
 
 
@@ -50,23 +50,21 @@ def _ensure_indexes(db: Any) -> None:
         logger.warning("[own views] could not create the indexes.", exc_info=True)
 
 
-def entry_for(message: str, reply: str, now: datetime) -> Optional[Dict[str, Any]]:
-    """The document to keep for a reply that stated a view, or None when it stated none. Pure."""
+def entry_for(reply: str, now: datetime) -> Optional[Dict[str, Any]]:
+    """The document to keep for a reply that stated a view, or None when it stated none, or one with too few distinctive words ever to be found again. It takes only Sonic's reply: the
+    person's message is not an input, so none of it can be stored. Pure."""
     sentence = view_check.view_sentence(reply)
-    if not sentence:
+    if not sentence or len(material_use._words(sentence)) < MIN_SHARED:
         return None
-    words = sorted(material_use._words(sentence) | material_use._words(message))[:MAX_WORDS_KEPT]
-    if len(words) < MIN_SHARED:
-        return None
-    return {"id": uuid.uuid4().hex, "text": sentence, "words": words, "at": now, "expires_at": now + timedelta(days=TTL_DAYS)}
+    return {"id": uuid.uuid4().hex, "text": sentence, "at": now, "expires_at": now + timedelta(days=TTL_DAYS)}
 
 
-def note(db: Any, username: str, message: str, reply: str, now: Optional[datetime] = None) -> bool:
+def note(db: Any, username: str, reply: str, now: Optional[datetime] = None) -> bool:
     """Keeps the view this reply stated, for this person. True when one was kept. Blocking; never raises."""
     if db is None or not username:
         return False
     moment = now or datetime.now(timezone.utc)
-    entry = entry_for(message, reply, moment)
+    entry = entry_for(reply, moment)
     if entry is None:
         return False
     try:
@@ -85,14 +83,14 @@ def note(db: Any, username: str, message: str, reply: str, now: Optional[datetim
 
 
 def pick(kept: List[Dict[str, Any]], message: str, now: datetime) -> Optional[Dict[str, Any]]:
-    """The kept view that shares the most distinctive words with the message (MIN_SHARED or more), said at least MIN_AGE_HOURS ago; the newer one wins a tie. Pure."""
+    """The kept view whose sentence shares the most distinctive words with the message (MIN_SHARED or more), said at least MIN_AGE_HOURS ago; the newer one wins a tie. Pure."""
     said = material_use._words(message)
     best, best_key = None, None
     for doc in kept or []:
         at = _aware(doc.get("at"))
         if at is None or now - at < timedelta(hours=MIN_AGE_HOURS) or not doc.get("text"):
             continue
-        shared = len(said & set(doc.get("words") or []))
+        shared = len(said & material_use._words(doc["text"]))
         if shared >= MIN_SHARED and (best_key is None or (shared, at) > best_key):
             best, best_key = doc, (shared, at)
     return best

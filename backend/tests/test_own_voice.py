@@ -124,36 +124,59 @@ def test_a_stance_is_offered_as_its_own_view_and_counted_as_used_only_when_the_r
 def test_a_stated_view_is_kept_for_the_person_once_and_only_the_sentence():
     db = FakeDB()
     reply = "Thank you for telling me. I think waiting until Friday before answering the landlord is reasonable. He has been slow before."
-    assert own_views.note(db, "sam", "should I answer the landlord about the deposit now", reply, NOW) is True
+    assert own_views.note(db, "sam", reply, NOW) is True
     kept = db[own_views.COLLECTION].find({"username": "sam"})
     assert len(kept) == 1 and kept[0]["text"] == "I think waiting until Friday before answering the landlord is reasonable."
-    assert "deposit" in kept[0]["words"] and "landlord" in kept[0]["words"] and "should I answer" not in str(kept[0])       # words as a bag, never their message
-    assert own_views.note(db, "sam", "should I answer the landlord about the deposit now", reply, NOW) is False and len(db[own_views.COLLECTION].find({})) == 1
-    assert own_views.note(db, "sam", "today was long", "That sounds like a long day.", NOW) is False                           # no view, nothing kept
-    assert own_views.note(None, "sam", "x", reply, NOW) is False and own_views.note(db, "", "x", reply, NOW) is False
+    assert set(kept[0]) == {"_id", "id", "username", "text", "at", "expires_at"}                                          # the sentence and when: nothing else about the turn
+    assert "Thank you" not in str(kept[0]) and "slow before" not in str(kept[0])                                          # not the rest of the reply either
+    assert own_views.note(db, "sam", reply, NOW) is False and len(db[own_views.COLLECTION].find({})) == 1
+    assert own_views.note(db, "sam", "That sounds like a long day.", NOW) is False                                        # no view, nothing kept
+    assert own_views.note(db, "sam", "I think so.", NOW) is False                                                         # a view no later message could ever find is not kept
+    assert own_views.note(None, "sam", reply, NOW) is False and own_views.note(db, "", reply, NOW) is False
 
 
 def test_only_the_newest_views_are_kept_past_the_limit(monkeypatch):
     monkeypatch.setattr(own_views, "MAX_PER_PERSON", 3)
     db = FakeDB()
     for n in range(5):
-        own_views.note(db, "sam", f"should I move the meeting number {n} for the committee", f"I think moving meeting number {n} for the committee is fine.", NOW - timedelta(hours=10 - n))
+        own_views.note(db, "sam", f"I think moving meeting number {n} for the committee is fine.", NOW - timedelta(hours=10 - n))
     texts = sorted(doc["text"] for doc in db[own_views.COLLECTION].find({"username": "sam"}))
     assert texts == [f"I think moving meeting number {n} for the committee is fine." for n in (2, 3, 4)]
 
 
 def test_a_kept_view_comes_back_when_the_message_shares_enough_words_and_it_is_not_from_this_sitting():
     db = FakeDB()
-    own_views.note(db, "sam", "should I answer the landlord about the deposit now", "I think waiting until Friday before answering the landlord is reasonable.", NOW - timedelta(days=3))
+    own_views.note(db, "sam", "I think waiting until Friday before answering the landlord is reasonable.", NOW - timedelta(days=3))
     found = own_views.recall(db, "sam", "the landlord wrote again about the deposit, should I answer before Friday", NOW)
     assert found and found["text"].startswith("I think waiting until Friday")
     assert own_views.recall(db, "sam", "what should I cook tonight", NOW) is None
     assert own_views.recall(db, "someone_else", "the landlord wrote again about the deposit, should I answer before Friday", NOW) is None       # one person's, never another's
-    own_views.note(db, "kim", "should I answer the landlord about the deposit now", "I think waiting until Friday before answering the landlord is reasonable.", NOW - timedelta(hours=1))
+    own_views.note(db, "kim", "I think waiting until Friday before answering the landlord is reasonable.", NOW - timedelta(hours=1))
     assert own_views.recall(db, "kim", "the landlord wrote again about the deposit, should I answer before Friday", NOW) is None                # said an hour ago: this sitting
     block = own_views.build_block(found)
     assert found["text"] in block and "stand by it" in block and "I'd put it differently now" in block and (NOW - timedelta(days=3)).strftime("%B") in block
     assert own_views.build_block(None) == ""
+
+
+def test_a_view_is_found_by_the_words_of_its_own_sentence_two_of_them_or_more():
+    kept = [{"text": "I think waiting until Friday before answering the landlord is reasonable.", "at": NOW - timedelta(days=2)}]
+    assert own_views.pick(kept, "the landlord is on my mind", NOW) is None                                                 # one shared word is not enough
+    assert own_views.pick(kept, "the landlord again, and it is nearly friday", NOW) is kept[0] and own_views.MIN_SHARED == 2
+
+
+def test_words_an_older_document_took_from_their_message_are_ignored():
+    """The first version stored words from the person's message. Those documents may still be there: the extra field must play no part."""
+    old = {"text": "I think waiting until Friday is reasonable here.", "words": ["devin", "drinking", "friday", "layoff", "waiting"], "at": NOW - timedelta(days=2)}
+    assert own_views.pick([old], "devin and the drinking and the layoff", NOW) is None
+    assert own_views.pick([old], "still waiting, is friday too long", NOW) is old
+
+
+def test_nothing_of_their_message_can_reach_the_store():
+    assert "own_views.note, get_db(), username, plain_quotes(full_response)" in APP                                        # only Sonic's reply is handed over
+    db = FakeDB()
+    own_views.note(db, "sam", "I think your sister has a point about the timing, and you can still ask her why.", NOW)
+    (doc,) = db[own_views.COLLECTION].find({})
+    assert "words" not in doc and set(doc) == {"_id", "id", "username", "text", "at", "expires_at"}
 
 
 def test_the_kept_views_and_the_numbers_are_erased_with_everything_else_of_theirs():
@@ -246,6 +269,51 @@ def test_the_first_reading_that_applies_wins_and_each_gets_one_line():
     assert "Meet the joke first" in message_doing.build_block("joking") and "Respond to the news itself first" in message_doing.build_block("news")
     assert message_doing.build_block(None) == "" and message_doing.build_block("nonsense") == ""
     assert self_counters._GROUPS["doing"] == message_doing.KINDS and "doing_news" in self_counters.KEYS
+
+
+
+@pytest.mark.parametrize("message", [
+    "i have to go to my grandpa's funeral tomorrow and i dont know how ill get through it",
+    "i should go apologize to her but im terrified",
+    "i have to go back to that job on monday and i cant stand it",
+    "lol i hate myself",                                   # harsh about themselves
+    "haha im so worthless",
+    "my grandma died today",                               # grief is not "news" to answer without checking on them
+    "i just got dumped lol",
+    "haha is it bad that i dont want to be here anymore",
+    "ok going to bed, i cant do this",
+    "lol i got the diagnosis today",
+    "the funeral is today lol",                            # one word each, so each rule is shown on its own
+    "i cant stand mondays lol",
+    "ugh i hate this lol",
+    "haha i dont even bother anymore",
+])
+def test_nothing_is_said_about_what_a_heavy_message_is_doing(message):
+    assert message_doing.heavy(message) is True and message_doing.kind(message) is None
+
+
+@pytest.mark.parametrize("message", [
+    "i should go talk to her", "i have to go to work tomorrow", "i have to go see my dad", "gotta run a test first", "i should head out to the shop later",
+    "i cant go to sleep", "ive been going to sleep late", "im not going to bed until she answers", "every night before i go to bed i check", "i keep trying to sleep",
+    "going to sleep like this every night", "i need to sleep on it", "gonna sleep over at her place", "gonna crash out on the couch with him", "going to bed with the window open",
+])
+def test_leaving_for_the_night_has_to_mean_leaving_now(message):
+    assert message_doing.kind(message) != "winding_down", message
+
+
+@pytest.mark.parametrize("message", [
+    "ok I'm going to bed, long day", "im gonna crash, night", "gotta go", "i should go, talk later", "i have to go now", "heading to sleep", "i should sleep.", "i should get to bed",
+    "i need to get some sleep", "calling it a night", "trying to get some sleep", "gotta sleep", "alright i should run for tonight",
+])
+def test_a_real_goodnight_is_still_read(message):
+    assert message_doing.kind(message) == "winding_down", message
+
+
+def test_a_strong_feeling_silences_it_and_the_line_points_at_the_rest_of_the_guidance():
+    strong = message_doing.HEAVY_INTENSITY
+    assert message_doing.kind("ok going to bed", strong) is None and message_doing.kind("ok going to bed", strong - 0.01) == "winding_down"
+    assert message_doing.kind("ok going to bed", None) == "winding_down" and message_doing.kind("lol of course she cancelled again", 0.9) is None
+    assert "and the rest of your guidance still holds" in message_doing.build_block("asking")
 
 
 # ---- the capped stronger voice ---------------------------------------------------------------------------------------------------------------
@@ -345,7 +413,8 @@ def test_every_new_counter_is_registered_and_counted_in_the_app():
 
 def test_the_app_keeps_the_new_things_out_of_safety_turns_and_counts_them_as_bringing_something_up():
     assert "view_wanted = source_type == \"conversational\" and risk_level == RISK_NONE and not is_closing_message(question)" in APP
-    assert "message_doing.kind(_their_words) if (view_wanted and emotional_context and not safety_plan.active) else None" in APP
+    assert ("message_doing.kind(_their_words, effective_intensity(final_state.get(\"emotional_state\"), datetime.now(timezone.utc))) "
+            "if (view_wanted and emotional_context and not safety_plan.active) else None") in APP
     assert "if (not placed_own and not safety_plan.active and not is_guest_username(username) and get_db() is not None and volunteer.may(" in APP
     assert "or low_move or step_back_entry or stance_entry or volunteer_take or view_asked or llm_turn.experience_item or llm_turn.shape_offered" in APP
     assert 'energy_tier="open" if own_tier == "open" else energy_tier(' in APP

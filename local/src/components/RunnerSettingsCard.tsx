@@ -335,7 +335,7 @@ export default function RunnerSettingsCard() {
                   <input type="checkbox" checked={runner.settings.after_edit_auto === true} disabled={saving === runner.id} onChange={event => void changeAfterEditAuto(runner, event.target.checked)} />
                   <span className="runner-check-text">
                     <span className="account-label">Check my changes right after I apply them</span>
-                    <span className="account-hint">When you apply a change Sonic proposed, the one check of yours that fits it runs without the Run button: the tests that belong to the changed Python files (never the whole suite), or the type check for TypeScript. Sonic reads the result and fixes what it broke in the same turn. Off by default.</span>
+                    <span className="account-hint">When you apply a change Sonic proposed, the one check of yours that fits it runs without the Run button: the tests that belong to the changed Python files (never the whole suite), or the type check for TypeScript. Sonic reads the result and fixes what it broke in the same turn. This runs your code as just changed, including any test Sonic wrote in that change. It waits for Run instead when Sonic read a web page, an email, a shared document or a log in that message, or when the change edits package.json and the check is an npm one. Off by default.</span>
                   </span>
                 </label>
                 <label className="runner-check" data-help="runner.autoUpdate">

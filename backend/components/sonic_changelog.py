@@ -1692,7 +1692,7 @@ CHANGELOG = [
         "month": "2026-11",
         "title": "I check a change right after you apply it",
         "line": (
-            "Right after you apply a change I made, I run the one check of yours that fits it (its own tests, or the type check) and fix what it finds in the same turn. Turn on \"Check my changes right after I apply them\" for your runner and it runs without a click."
+            "After you apply a change I made, I run your own check that fits it and fix what it finds. Turn on \"Check my changes right after I apply them\" and it runs without a click, unless I read outside text like a web page that turn."
         ),
         "keywords": ["check after apply", "run the tests after", "type check after", "verify my change", "check my changes", "after edit check"],
         "volunteer": [],
@@ -2121,7 +2121,7 @@ CHANGELOG = [
         "month": "2026-11",
         "title": "Reading what a message is doing",
         "line": (
-            "When you're having a hard time I now notice whether a message is joking through it, heading to bed, asking me something or telling me news, and I answer that first."
+            "When you're having a rough time, short of something heavy, I now notice whether a message is joking through it, heading to bed, asking me something or telling me news, and I answer that first."
         ),
         "keywords": ["joking", "going to bed", "news", "asked a question", "answer first", "attune"],
         "volunteer": [],
