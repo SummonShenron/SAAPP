@@ -1890,7 +1890,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     tally(turn_counts, "stance_offered")
             # What the message is doing beside its mood (backend/utils/message_doing.py): joking through it, winding down, asking, telling news. Only where the emotional guidance is in force
             # (a plain turn already answers the question first), and never under a safety plan.
-            _doing = message_doing.kind(_their_words) if (view_wanted and emotional_context and not safety_plan.active) else None
+            _doing = message_doing.kind(_their_words, effective_intensity(final_state.get("emotional_state"), datetime.now(timezone.utc))) if (view_wanted and emotional_context and not safety_plan.active) else None
             if _doing:
                 prompt = prompt + message_doing.build_block(_doing)
                 tally(turn_counts, "doing", _doing)
@@ -2283,7 +2283,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 ai_message.additional_kwargs[view_check.VIEW_MARK] = True
                 tally(turn_counts, "view_stated")
                 if not is_guest_username(username) and get_db() is not None:
-                    spawn_background_task(asyncio.to_thread(own_views.note, get_db(), username, _their_words, plain_quotes(full_response)))
+                    spawn_background_task(asyncio.to_thread(own_views.note, get_db(), username, plain_quotes(full_response)))
                     tally(turn_counts, "own_view_kept")
             if view_asked and view_check.hands_back(plain_quotes(full_response)):
                 tally(turn_counts, "view_handed_back")

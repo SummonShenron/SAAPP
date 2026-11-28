@@ -38,7 +38,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
-from backend.utils import act_not_suggest, advisor as advisor_module, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
+from backend.utils import act_not_suggest, advisor as advisor_module, after_edit_check, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
 from backend.utils.log_hygiene import describe_tool_result
 from backend.utils.prompt_meter import PromptMeter
 from backend.utils.agent_utils import _UnsafeActionRequested, build_tool_facts, build_trace_subject, new_trace_step_id
@@ -666,7 +666,7 @@ async def run(
             outcome = await run_checkpoint(step - 1)
             if outcome == "answered" and handback_in_scope() and (handed_back := handback_check.kind(
                     final_text or "", coding_turn=claim_checking, edited=edited_this_turn(), offered=offered, steps_left=budget - step + 1,
-                    checked=any(str(a.get("action_desc", "")).startswith(("run_local_check(", "run_local_command(", "run_sandbox_tests(")) for a in attempts), check_failed=handback_check.last_check_failed(attempts)))                     and handback_check.may_send_back(answer_sent_back, handed_back):
+                    checked=handback_check.check_ran(attempts), check_failed=handback_check.last_check_failed(attempts)))                     and handback_check.may_send_back(answer_sent_back, handed_back):
                 # An answer at the checkpoint used to end the turn with no check at all (2026-11-27: after an applied edit, "The morph still isn't wired ... it needs a new request", 13 steps left). It is held to the
                 # same hand-back rule as any answer.
                 messages.append(HumanMessage(content=send_back_handback(handed_back, budget - step + 1)))
@@ -749,7 +749,7 @@ async def run(
                     notice = answer_checks.NO_READ_NOTICE
                 elif handback_in_scope() and (handed_back := handback_check.kind(
                         answer, coding_turn=claim_checking, edited=edited_this_turn(), offered=offered, steps_left=budget - step,
-                        checked=any(str(a.get("action_desc", "")).startswith(("run_local_check(", "run_local_command(", "run_sandbox_tests(")) for a in attempts), check_failed=handback_check.last_check_failed(attempts)))                         and handback_check.may_send_back(answer_sent_back, handed_back):
+                        checked=handback_check.check_ran(attempts), check_failed=handback_check.last_check_failed(attempts)))                         and handback_check.may_send_back(answer_sent_back, handed_back):
                     # The answer ends by offering to carry on, saying the work is not finished, or telling the person to run it themselves, with steps left and the tools to do it (backend/utils/handback_check.py):
                     # sent back, and an "unfinished" or "offer" one again while it keeps saying so (up to handback_check.MAX_REPEATS: 2026-11-27, one send-back was not enough).
                     notice = send_back_handback(handed_back, budget - step)
@@ -826,7 +826,7 @@ async def run(
                 fed = HumanMessage(content=block)
                 messages.append(fed)
                 held.append({"message": fed, "step": step, "text": block, "done": False, "key": f"plan_feed|{step}"})
-        if after_apply_hint and applied_now and not more_plan_steps:
+        if after_apply_hint and applied_now and not more_plan_steps and not any(after_edit_check.finished_in(result) for result in results):
             # An edit was just applied: say what to do next (check it, or write the test it needs first), from the server, so it is not left to the model to remember. Not while an approved plan still has
             # steps to go: its tests are usually a later step, and a check run before they exist can only fail or run nothing (Jack, 2026-10-28). It joins the held results and is shortened like any old one.
             hint = HumanMessage(content=after_apply_hint)

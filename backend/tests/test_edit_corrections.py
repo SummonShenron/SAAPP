@@ -207,3 +207,75 @@ def test_app_takes_it_out_only_when_an_edit_was_applied_this_turn():
     assert 'int((getattr(llm_turn, "rhythm", None) or {}).get("applies", 0) or 0) > 0' in source[at - 400:at]
     assert 'tally(turn_counts, "claim_denial_dropped")' in source[at:at + 300]
     assert source.find("'event': 'final_generation'", at) > at                                 # before the final text is sent, so the screen shows it too
+
+
+# ---- a message that asks Sonic to hold off is not an edit request (2026-11-27 review) -----------------------------------------------------------
+
+# One message for each way of saying it, so a rule that stops working shows up on its own line. Every one came out as an edit turn (or would have, as an explicit request) before.
+HOLDS = (
+    "wait, dont change anything yet",                              # don't + change, opening a clause
+    "no stop, the loader",                                         # a bare "stop"
+    "dont change the loader",                                      # ... even when it names code, which read as an explicit request
+    "no stop, leave the loader alone",                             # stop + leave it alone
+    "no. leave the logo as is.",                                   # leave as is
+    "just leave it how it is",
+    "i think we should leave the loader as is",                    # should leave, said inside a sentence
+    "stop changing the logo",
+    "hold off on the loader for now",
+    "hold on, the loader",
+    "never mind the loader",
+    "no need to change it, the loader looks right",
+    "hmm just explain the loader to me instead",
+    "can you just walk me through the loader",
+    "no that makes sense, the loader works like that",
+    "i dont want you to change the animation",
+    "wait i need to think about the loader",
+    "let me think about the animation",
+    "ugh i should have saved the logo file myself",
+    "just explain the loader and dont change anything",            # two holds, nothing else
+    "dont change the header and footer",
+)
+
+
+def test_a_message_that_asks_to_hold_off_is_never_an_edit_turn():
+    for text in HOLDS:
+        assert au.holds_off(text) is True, text
+        assert edit_turn(text, REQUEST, coding_reply()) is False, text
+
+
+def test_a_hold_off_wins_over_a_yes_to_an_offer():
+    asked = AIMessage(content="I can change the loader in thinkingLogoMotion.ts if you like. Should I?")
+    assert edit_turn("no, dont do it", REQUEST, asked) is False
+
+
+def test_another_clause_that_still_asks_for_a_change_wins_over_the_hold():
+    for text in (
+        "no dont change the color, change the size instead",                 # an edit verb elsewhere
+        "dont touch the header but make the loader bigger",                  # split on "but"
+        "can you explain why the loader fails and fix it",                   # split on "and"
+        "tell me why the loader fails then update the test",                 # split on "then"
+        "never mind the logo, fix the loader header",
+        "i should have mentioned, the loader needs to be blue",              # a "needs to" elsewhere
+    ):
+        assert au.holds_off(text) is False, text
+        assert edit_turn(text, REQUEST, coding_reply()) is True, text
+    for text in ("yes go ahead, never mind the tests", "go ahead, no need to change the tests", "do it, dont touch the header", "yeah that makes sense, go for it"):
+        assert au.holds_off(text) is False, text                             # a go-ahead elsewhere
+
+
+def test_words_that_describe_the_code_are_not_a_hold():
+    """The same words in the middle of a request: a bug report, or what the change should do."""
+    for text in (
+        "change the loader so it does not leave the dots alone at the end",
+        "the tooltip should just explain the setting in the loader",
+        "it should stop changing the loader color",
+        "the loader should have no need to restart, fix it",
+        "add a hold off delay to the loader button",
+        "make the loader never mind the hover state",
+        "the buttons dont change color on hover, fix that",
+        "wait no, the loader should not stop between stages",
+        "the helix should leave a trail and it needs to loop",
+        "no need to rush, the loader still pops in",                          # "no need to" holds only before a change verb
+    ):
+        assert au.holds_off(text) is False, text
+        assert edit_turn(text, REQUEST, coding_reply()) is True, text

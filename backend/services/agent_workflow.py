@@ -4051,6 +4051,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if not runner_jobs.settings_of(runner_for_checks)["after_edit_auto"]:
                 await asyncio.to_thread(record_turn_counts, {"code_after_edit_check_suggested": 1})
                 return after_edit_check.suggestion(choice)
+            held = after_edit_check.held_back(choice, changed, runner_jobs.runnable_checks(runner_for_checks),
+                                              read_others_text=bool(untrusted_used & _THIRD_PARTY_TEXT_TOOLS))
+            if held:
+                await asyncio.to_thread(record_turn_counts, {"code_after_edit_check_held": 1})
+                return after_edit_check.suggestion(choice) + f" It did not run by itself because {held}. Say so in one sentence."
             db = get_db()
             try:
                 job = await asyncio.to_thread(runner_jobs.create_job, db, username, runner_for_checks["id"], choice["check"], choice["files"], None, runner_for_checks.get("project_id"), True)

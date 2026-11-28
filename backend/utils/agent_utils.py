@@ -1262,6 +1262,9 @@ _CORRECTION_RE = re.compile(
     r"|\b(?:still|just) (?:pops?|jumps?|flickers?|fades?|shows?|breaks?|fails?|bounces?)\b",
     re.IGNORECASE,
 )
+# The part of _CORRECTION_RE that asks for something (without the "no / ugh / wait" openers, which open a hold-off as often as a correction): what another clause needs to keep a held message a request.
+_CORRECTION_ASK_RE = re.compile(r"\b(?:should(?:n'?t| not)?(?! have)|needs? to|has to|have to|must(?:n'?t)?|supposed to)\b", re.IGNORECASE)
+_GO_AHEAD_RE = re.compile(r"\b(?:go ahead|go for it|do it|please do|send it|let'?s do (?:it|this|that))\b", re.IGNORECASE)      # a yes in another clause wins: "go ahead, never mind the tests"
 _WORK_FILE_RE = re.compile(r"\b[\w./-]+\.(?:py|tsx?|jsx?|mjs|css|json|md|html|ya?ml|toml)\b", re.IGNORECASE)
 _WORK_REPLY_RE = re.compile(r"\b(?:applied|the edit|edits|proposed|propose|changed|diff|tests? (?:pass|fail)|passed|tsc|npm test|exits? 0|line \d+|lines \d+)\b", re.IGNORECASE)
 _PERSONAL_RE = re.compile(
@@ -1297,6 +1300,36 @@ def _coding_reply(message, requests: list) -> bool:
         return True
     text = _message_text(message)
     return bool(requests) and bool(_WORK_FILE_RE.search(text)) and bool(_WORK_REPLY_RE.search(text))
+
+
+# A message that asks Sonic to HOLD OFF (2026-11-27): "wait, dont change anything yet", "no stop, leave the loader alone", "hmm just explain it to me instead", "no need to change it" each came
+# out as an edit turn, which sends a plain answer back with "call propose_local_edits... do not ask permission". Read clause by clause: it holds off when a clause says so and no OTHER clause
+# still asks for a change ("don't change the colour, change the size instead" is a request). "Don't" and "explain" count only where they open a clause, so a bug report ("the buttons dont change
+# colour on hover") and a correction ("the tooltip should just explain the setting") are not holds.
+_CLAUSE_SPLIT_RE = re.compile(r"(?:[.!?;\n]+(?=\s|$))|,|\b(?:but|and|then)\b", re.IGNORECASE)      # "explain why it fails and fix it" is a request: its second half is its own clause
+_HOLD_LEAD = r"^\W*(?:(?:no|nah|nope|yes|yeah|yep|wait|ok|okay|please|pls|just|also|and|so|oh|um+|hmm+|ugh+|actually|hey|can you|could you|lets|let'?s)\W+)*"
+_HOLD_RE = re.compile(
+    # said at the start of a clause, after nothing but openers: an instruction about what to do now
+    _HOLD_LEAD + r"(?:(?:don'?t|dont|do not)\s+(?:you\s+)?(?:change|edit|touch|modify|update|apply|propose|write|do (?:it|that|this|anything))\b"
+    r"|stop\W*$|stop (?:changing|editing|touching|proposing)\b|hold on\W*$|hold off\b|never ?mind\b|(?:there'?s |theres )?no need to (?:change|edit|touch|modify|update|propose|do (?:it|that|this|anything))\b"
+    r"|leave\b[^.!?,;]{0,40}\b(?:alone|as(?: it)? is|how it is|the way it is)\b"
+    r"|(?:just\s+)?(?:explain|walk me through|describe|tell me (?:about|how|why|what))\b|(?:that |it )?makes sense\b)"
+    # said anywhere: about the person's own next step, so never a description of the code
+    r"|\b(?:should|can) (?:just )?leave\b[^.!?,;]{0,40}\b(?:alone|as(?: it)? is|how it is|the way it is)\b"
+    r"|\bi (?:don'?t|dont|do not) want (?:you )?to (?:change|edit|touch|modify)\b"
+    r"|\b(?:i (?:need|want|have) (?:a (?:sec|second|minute) )?to think|let me think)\b"
+    r"|\bi (?:should'?ve|should have|shoulda)\b",
+    re.IGNORECASE,
+)
+
+
+def holds_off(text: str) -> bool:
+    """Whether the message asks for nothing to be changed now: a clause of it says to hold off, explain or leave it, and no other clause asks for a change. Pure."""
+    clauses = [clause.strip() for clause in _CLAUSE_SPLIT_RE.split(str(text or "")) if clause and clause.strip()]
+    held = [clause for clause in clauses if _HOLD_RE.search(clause)]
+    if not held:
+        return False
+    return not any(_EDIT_VERB_RE.search(clause) or _CORRECTION_ASK_RE.search(clause) or _GO_AHEAD_RE.search(clause) for clause in clauses if clause not in held)
 
 
 def corrects_recent_change(last: str, replies: list, humans: list) -> bool:
@@ -1339,7 +1372,7 @@ def looks_like_edit_request(messages) -> bool:
     if not humans:
         return False
     last = _message_text(humans[-1]).strip()
-    if not last:
+    if not last or holds_off(last):
         return False
 
     def explicit(text: str) -> bool:

@@ -246,3 +246,212 @@ async def test_an_unfinished_automatic_run_does_not_count_as_checking(monkeypatc
     seen = await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), state_extra={"runner_cards": True})
     assert asked["jobs"] and "NOT FINISHED" in seen["observation"]          # it did run the check, so the assertion below is not vacuous
     assert "run_local_check" not in turn.tools
+
+
+# ---- a check is chosen by what it runs, never by a word in its command (2026-11-27 review) ------------------------------------------------------
+
+def _named(name, command, ready=True):
+    return {"name": name, "command": command, "ready": ready}
+
+
+def test_a_deploy_script_is_never_picked_because_its_command_says_npm():
+    deploy, e2e = _named("deploy", "npm run deploy"), _named("e2e", "npm run e2e")
+    assert aec.pick(["src/a.test.js"], [deploy, e2e], []) is None
+    assert aec.pick(["src/a.test.js"], [deploy, JS], []) == {"check": "js-tests", "files": []}          # listed after it, and still the one picked
+    assert aec.pick(["src/a.test.js"], [_named("unit", "npm run test -- --watch=false")], []) == {"check": "unit", "files": []}
+    assert aec.pick(["src/a.test.js"], [_named("unit", "C:/nodejs/npm.cmd test")], []) == {"check": "unit", "files": []}
+    for command in ("npm run testing-deploy", "npm install test", "echo npm test", "cargo test", "make run test"):
+        assert aec.pick(["src/a.test.js"], [_named("x", command)], []) is None, command
+    assert aec.pick(["src/a.test.js"], [_named("js-tests", "npx vitest run")], []) == {"check": "js-tests", "files": []}      # their own check under the preset's name
+
+
+def test_the_type_check_is_a_command_that_runs_tsc_whatever_it_is_called():
+    assert aec.pick(["a.ts"], [_named("release", "python scripts/tscribe_release.py")], []) is None
+    assert aec.pick(["a.ts"], [_named("release", "echo tsc")], []) is None
+    assert aec.pick(["a.ts"], [_named("types", "npm run deploy")], []) is None                           # the name alone is not enough
+    for command in ("npx tsc -b", "tsc --noEmit", "node_modules/.bin/tsc -b", '"C:\\a b\\node_modules\\.bin\\tsc.cmd" -b'):
+        assert aec.pick(["a.ts"], [_named("ts", command)], []) == {"check": "ts", "files": []}, command
+    both = [_named("other-tsc", "tsc -p other"), TYPES]
+    assert aec.pick(["a.ts"], both, [])["check"] == "types"                                               # the preset first
+
+
+def test_the_python_check_runs_pytest_by_program_or_module_and_prefers_the_preset():
+    for command in ("pytest -q {files}", '"C:\\my app\\.venv\\Scripts\\python.exe" -m pytest -q {files}', ".venv/bin/pytest {files}"):
+        assert aec.pick(["backend/utils/thing.py"], [_named("t", command)], FOLDER)["check"] == "t", command
+    for command in ("python scripts/pytest_report_upload.py {files}", "echo pytest {files}"):
+        assert aec.pick(["backend/utils/thing.py"], [_named("t", command)], FOLDER) is None, command
+    assert aec.pick(["backend/utils/thing.py"], [_named("slow", "pytest --runslow {files}"), PYTEST], FOLDER)["check"] == "tests"
+
+
+# ---- when an automatic run waits for the press ---------------------------------------------------------------------------------------------------
+
+def test_a_run_waits_for_the_press_after_someone_elses_text_was_read():
+    choice = {"check": "tests", "files": ["tests/test_app.py"]}
+    assert "written by someone else" in aec.held_back(choice, ["src/app.py"], [PYTEST], read_others_text=True)
+    assert aec.held_back(choice, ["src/app.py"], [PYTEST], read_others_text=False) == ""
+
+
+def test_a_run_waits_when_the_change_edits_the_file_that_defines_an_npm_check():
+    js = {"check": "js-tests", "files": []}
+    assert "package.json" in aec.held_back(js, ["local/package.json", "src/a.test.js"], [JS], read_others_text=False)
+    assert aec.held_back(js, ["src/a.test.js", "package.json.md"], [JS], read_others_text=False) == ""
+    assert aec.held_back({"check": "types", "files": []}, ["package.json", "a.ts"], [TYPES], read_others_text=False) == ""      # npx tsc is not an npm script
+
+
+def test_every_tool_that_reads_server_logs_or_incidents_counts_as_someone_elses_text():
+    assert set(aw.ops_incidents.OPS_ACTIONS) <= aw._THIRD_PARTY_TEXT_TOOLS
+    assert {"read_url", "web_search", "read_gmail_message", "read_drive_file", "search_library"} <= aw._THIRD_PARTY_TEXT_TOOLS
+    assert not {"run_local_check", "run_local_command", "read_repo_file"} & aw._THIRD_PARTY_TEXT_TOOLS      # their own machine and project do not
+
+
+@run_async
+async def test_with_the_setting_on_nothing_runs_by_itself_after_someone_elses_text_was_read(monkeypatch):
+    _connect_folder()
+    asked = _runner(monkeypatch, True, PASSED_RUN)
+
+    async def read_others(act, kwargs=None):
+        return await act({"tool_action": "list_app_incidents", "args": {}})          # refused for a non-admin, but it counts the moment it is asked for
+
+    seen = await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), before=read_others, state_extra={"runner_cards": True})
+    assert asked["jobs"] == [] and 'run_local_check with check "tests"' in seen["observation"] and "did not run by itself" in seen["observation"]
+    assert "RAN BY ITSELF" not in seen["observation"] and {"code_after_edit_check_held": 1} in asked["counts"]
+
+
+@run_async
+async def test_reading_their_own_project_does_not_hold_the_run(monkeypatch):
+    _connect_folder()
+    asked = _runner(monkeypatch, True, PASSED_RUN)
+
+    async def read_own(act, kwargs=None):
+        return await act({"tool_action": "read_repo_file", "args": {"path": "src/app.py"}})
+
+    await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), before=read_own, state_extra={"runner_cards": True})
+    assert [job["after_edit"] for job in asked["jobs"]] == [True] and not any("code_after_edit_check_held" in c for c in asked["counts"])
+
+
+@run_async
+async def test_output_from_their_own_machine_does_not_hold_the_run(monkeypatch):
+    _connect_folder()
+    asked = _runner(monkeypatch, True, PASSED_RUN)
+
+    async def look(act, kwargs=None):
+        return await act({"tool_action": "look_at_local_page", "args": {}})          # their own app's page: untrusted for a commit, but not someone else's text
+
+    await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), before=look, state_extra={"runner_cards": True})
+    assert [job["after_edit"] for job in asked["jobs"]] == [True] and not any("code_after_edit_check_held" in c for c in asked["counts"])
+
+
+@run_async
+async def test_a_held_check_is_not_held_when_the_setting_is_off_it_is_just_named(monkeypatch):
+    _connect_folder()
+    asked = _runner(monkeypatch, False, PASSED_RUN)
+
+    async def read_others(act, kwargs=None):
+        return await act({"tool_action": "list_app_incidents", "args": {}})
+
+    seen = await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), before=read_others, state_extra={"runner_cards": True})
+    assert "did not run by itself" not in seen["observation"] and {"code_after_edit_check_suggested": 1} in asked["counts"] and asked["jobs"] == []
+
+
+# ---- the rest of the loop sees an automatic run -------------------------------------------------------------------------------------------------
+
+def _applied(exit_code=0, status=None, name="tests"):
+    """The propose_local_edits result as the loop gets it when the check ran by itself, built with the real formatter."""
+    job = {"id": "j1", "check": name, "status": status or rj.DONE, "exit_code": exit_code, "duration": 2, "output_tail": "1 passed"}
+    return "Proposed 1 edit. APPLIED: the person applied the edits." + aec.result_note({"check": name, "files": []}, rj.format_result(job), exit_code == 0 and status is None)
+
+
+def _receipt(tool, observation):
+    return {"purpose": f"Run {tool}", "action_desc": f"{tool}(...)", "observation": observation}
+
+
+def test_an_automatic_run_is_read_only_from_an_applied_result_after_its_mark():
+    assert aec.ran_in(_applied(0)).startswith("LOCAL CHECK tests PASSED") and aec.finished_in(_applied(1))
+    assert aec.ran_in("DECLINED: no " + aec.AUTO_RAN_MARK + "\nLOCAL CHECK tests PASSED (exit code 0)") == ""          # not applied
+    assert aec.ran_in("Proposed. APPLIED: done. LOCAL CHECK tests PASSED (exit code 0)") == ""                              # no mark: nothing ran by itself
+    assert aec.ran_in(aec.AUTO_RAN_MARK + " LOCAL CHECK tests PASSED ... APPLIED: later") == ""                             # a mark before the APPLIED is not one
+    assert aec.finished_in(_applied(0, status=rj.RUNNING)) is False and aec.ran_in(_applied(0, status=rj.RUNNING)) != ""
+    assert aec.finished_in("Proposed. APPLIED: done.") is False and aec.ran_in(None) == ""
+
+
+def test_a_receipt_for_the_run_is_added_after_its_apply_and_nowhere_else():
+    plain, applied = _receipt("read_repo_file", _applied(0)), _receipt("propose_local_edits", _applied(0))
+    assert aec.with_runs([plain]) == [plain]                                                                              # only an Apply can hold one
+    seen = aec.with_runs([plain, applied, _receipt("find_file", "x")])
+    assert [r["purpose"] for r in seen] == ["Run read_repo_file", "Run propose_local_edits", "Run run_local_check", "Run find_file"]
+    assert seen[2]["observation"].startswith("LOCAL CHECK tests PASSED") and aec.with_runs(None) == []
+
+
+def test_a_pass_that_ran_by_itself_backs_the_claim_and_a_failure_reads_as_failed():
+    from backend.utils import claim_check, handback_check
+
+    passed, failed = [_receipt("propose_local_edits", _applied(0))], [_receipt("propose_local_edits", _applied(1))]
+    assert claim_check.evidence(passed) == {"tests": "passed"} and claim_check.unproven("The tests pass.", claim_check.evidence(passed)) == []
+    assert claim_check.evidence(failed) == {"tests": "failed"} and "failed in this turn" in claim_check.note_for(["tests"], claim_check.evidence(failed))
+    assert handback_check.check_ran(passed) and handback_check.check_ran(failed) and not handback_check.check_ran([_receipt("propose_local_edits", "APPLIED: x")])
+    assert handback_check.last_check_failed(failed) is True and handback_check.last_check_failed(passed) is False
+    assert handback_check.last_check_failed(failed + [_receipt("read_repo_file", "text")]) is False                        # it did something about it since
+
+
+def test_a_run_of_the_check_called_types_is_a_type_check():
+    from backend.utils import claim_check
+
+    by_hand = rj.format_result({"check": "types", "status": rj.DONE, "exit_code": 0, "duration": 1})
+    assert claim_check.evidence([_receipt("run_local_check", by_hand)]) == {"typecheck": "passed"}                          # it read as no run at all, even by hand
+    assert claim_check.evidence([_receipt("propose_local_edits", _applied(0, name="types"))]) == {"typecheck": "passed"}
+    assert claim_check.evidence([_receipt("run_local_check", by_hand.replace("types", "prototypes"))]) == {}
+
+
+def test_the_rhythm_and_the_combo_count_an_automatic_run():
+    from backend.utils.combo import Combo
+    from backend.utils.loop_rhythm import LoopRhythm
+
+    ran, not_ran = LoopRhythm(), LoopRhythm()
+    ran.after_step([("propose_local_edits", _applied(1))], 1)
+    ran.after_step([("read_repo_file", "x")], 2)
+    not_ran.after_step([("propose_local_edits", "Proposed. APPLIED: done.")], 1)
+    assert (ran.applies, ran.applies_checked) == (1, 1) and (not_ran.applies, not_ran.applies_checked) == (1, 0)
+    unfinished = LoopRhythm()
+    unfinished.after_step([("propose_local_edits", _applied(0, status=rj.RUNNING))], 1)
+    assert unfinished.applies_checked == 0
+    tools = {"propose_local_edits", "run_local_check"}
+    for result, failed_new in ((_applied(1), True), (_applied(0), False), ("Proposed. APPLIED: done.", False)):
+        combo = Combo(tools)
+        earned = combo.after_step([{"name": "propose_local_edits"}], [result])
+        assert earned["failed_new"] is failed_new and combo.failed_new == int(failed_new) and earned["grant"] == 4, result[:60]
+
+
+# ---- through the native loop ---------------------------------------------------------------------------------------------------------------------
+
+def _loop(applied_result, answer_texts, **kwargs):
+    import asyncio
+
+    from backend.services import native_loop
+    from backend.tests.test_loop_rhythm import Reply, ScriptedLLM, call
+
+    llm = ScriptedLLM([Reply([call("propose_local_edits", 1, summary="s", edits=[])])] + [Reply([], text) for text in answer_texts])
+
+    async def act(decision):
+        return applied_result
+
+    out = asyncio.run(native_loop.run(llm=llm, tools=[{"name": n} for n in ("read_repo_file", "propose_local_edits", "run_local_check")], act=act, question="make the greeting friendlier", max_steps=12,
+                                      after_apply_hint="NEXT: run the check now.", **kwargs))
+    return llm, out
+
+
+def test_after_a_pass_the_loop_neither_asks_for_the_check_again_nor_sends_a_true_claim_back():
+    llm, out = _loop(_applied(0), ["I changed the greeting and the tests pass."])
+    assert out["final_answer"] == "I changed the greeting and the tests pass." and len(llm.seen) == 2
+    assert not any("NEXT:" in text or "CHECK YOUR CLAIM" in text for text in llm.seen[1])
+
+
+def test_an_unfinished_automatic_run_still_gets_the_hint():
+    llm, _ = _loop(_applied(0, status=rj.RUNNING), ["I changed the greeting."])
+    assert any(text == "NEXT: run the check now." for text in llm.seen[1])
+
+
+def test_after_a_failure_a_claim_of_a_pass_is_sent_back_and_so_is_an_answer_that_ignores_it():
+    llm, out = _loop(_applied(1), ["Done, the tests pass.", "I changed the greeting.", "The test fails because of an old assertion."])
+    assert not any("NEXT:" in text for text in llm.seen[1])
+    assert any("CHECK YOUR CLAIM" in text for text in llm.seen[2])
+    assert any("Your last check FAILED" in text for text in llm.seen[3]) and out["final_answer"] == "The test fails because of an old assertion."

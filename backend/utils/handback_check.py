@@ -17,6 +17,8 @@ THE TRACE NOTE. Whether a coding turn could run tests at all was invisible, so a
 import re
 from typing import Iterable, Optional, Tuple
 
+from backend.utils import after_edit_check
+
 TAIL_CHARS = 700
 _FOLLOW_UP_TAG_RE = re.compile(r"<<<.*?>>>", re.DOTALL)
 _CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
@@ -83,10 +85,15 @@ _CHECK_CALL_PREFIXES = ("run_local_check(", "run_local_command(", "run_sandbox_t
 _FAILED_RE = re.compile(r"^LOCAL (?:CHECK|COMMAND)\b[^\n]*\bFAILED \(exit code", re.IGNORECASE)
 
 
+def check_ran(attempts) -> bool:
+    """Whether the turn ran a check at all, by the model's own call or by itself after an Apply (backend/utils/after_edit_check.py with_runs). Pure."""
+    return any(str(attempt.get("action_desc", "")).startswith(_CHECK_CALL_PREFIXES) for attempt in after_edit_check.with_runs(attempts))
+
+
 def last_check_failed(attempts) -> bool:
     """Whether the most recent thing the turn did was a check that FAILED (a check, a command or sandbox tests whose result says "FAILED (exit code ..."). If it did anything else after the check (read, edited) the
     check has been dealt with. Pure."""
-    for attempt in reversed(list(attempts or [])):
+    for attempt in reversed(after_edit_check.with_runs(attempts)):
         if not str(attempt.get("action_desc", "")).startswith(_CHECK_CALL_PREFIXES):
             return False
         return bool(_FAILED_RE.match(str(attempt.get("observation", "")).strip()))

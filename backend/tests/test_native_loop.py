@@ -593,11 +593,14 @@ def test_the_untrusted_data_rule_still_protects_a_native_turn(world):
 
 def test_mid_run_steering_reaches_the_native_engine_through_the_real_steering_module(world):
     key = "u::steer1"
-    steering.open_run(key, [])
+    run = steering.open_run(key, [])
     llm = ToolLLM(asks(call("check_deploy_status")), asks(call("list_app_incidents")), answers("Checked both."),
                   on_call=lambda n: steering.submit(key, "also list the incidents") if n == 1 else None)
     sdk = world.configure(["Global_Admins"], llm)
-    result = turn("check the deploy", session="steer1")
+    try:
+        result = turn("check the deploy", session="steer1")
+    finally:
+        steering.close_run(key, run)          # an open turn left behind is seen by every later wait in this process (steering.wait_event), which broke another file's waits
     assert "Checked both." in result["content_to_format"]
     assert sdk.calls == ["list"]                                    # the first plan (deploy) was discarded when the steer arrived
     assert any(m.content.startswith("USER STEERING") and "also list the incidents" in m.content for m in llm.calls[1][0] if isinstance(m, HumanMessage))

@@ -12,6 +12,8 @@ Pure: nothing here calls a model, a tool or the network, and nothing keeps text,
 import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from backend.utils import after_edit_check
+
 READS_IN_A_ROW = max(int(os.getenv("LOOP_READS_IN_A_ROW", "3")), 2)
 
 # What counts as reading: looking at the repository or the folder. Everything else a loop can do (an edit, a check, a command) is acting.
@@ -74,7 +76,11 @@ class LoopRhythm:
             self._noticed_at.clear()
             if any(name in EDIT_TOOLS and " APPLIED:" in str(result) for name, result in calls):
                 self.applies += 1
-                self._awaiting_check = True
+                if any(name in EDIT_TOOLS and after_edit_check.finished_in(result) for name, result in calls):
+                    self.applies_checked += 1                      # their own check ran by itself in the Apply: there is nothing left to be told to run
+                    self._awaiting_check = False
+                else:
+                    self._awaiting_check = True
         elif any(name in READ_TOOLS for name in names):
             self._reads += 1
             self.streak += 1

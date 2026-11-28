@@ -15,6 +15,8 @@ says it passed, is the worst case, and reads the same here: the claim is not bac
 import re
 from typing import Any, Dict, Iterable, List, Set
 
+from backend.utils import after_edit_check
+
 KINDS = ("typecheck", "tests", "lint", "build")
 LABEL = {"typecheck": "the type-check", "tests": "the tests", "lint": "the lint check", "build": "the build"}
 _PLURAL = {"tests"}
@@ -46,6 +48,7 @@ _RUN_WORDS = {
     "build": re.compile(r"\b(?:vite\s+build|npm\s+run\s+build|cargo\s+build|go\s+build|make\s+build|webpack)\b", re.I),
 }
 _TESTS_BY_NAME = re.compile(r"(?:^|[-_ ])tests?(?:$|[-_ ])", re.I)          # a check NAMED "tests" or "backend-tests" (a command line that only mentions a tests folder is not a test run)
+_TYPES_BY_NAME = re.compile(r"(?:^|[-_ ])types?(?:$|[-_ ])", re.I)          # the runner's own preset is called "types" (npx tsc -b): a run of it was read as no type check at all
 _COMMAND_HEAD = re.compile(r"LOCAL COMMAND `([^`]*)` FINISHED with exit code (-?\d+)")
 _CHECK_HEAD = re.compile(r"LOCAL CHECK (\S+) (PASSED|FAILED)\b")
 _SANDBOX_TOOLS = ("run_sandbox_tests", "run_repo_tests")
@@ -71,7 +74,7 @@ def _kinds_run(line: str) -> Set[str]:
 def evidence(attempts: Iterable[Dict[str, Any]]) -> Dict[str, str]:
     """{kind: "passed" | "failed"} for the checks this turn ran, the last run of each kind winning. `attempts` are the loop's receipts: {"purpose": "Run <tool>", "observation": <result text>}. Pure."""
     status: Dict[str, str] = {}
-    for attempt in attempts or []:
+    for attempt in after_edit_check.with_runs(attempts):
         tool = str(attempt.get("purpose") or "").removeprefix("Run ").strip()
         result = str(attempt.get("observation") or "")
         if result.startswith("ERROR"):
@@ -84,7 +87,8 @@ def evidence(attempts: Iterable[Dict[str, Any]]) -> Dict[str, str]:
         elif tool == "run_local_check":
             head = _CHECK_HEAD.search(result)
             if head:
-                for kind in _kinds_run(head.group(1)) | ({"tests"} if _TESTS_BY_NAME.search(head.group(1)) else set()):
+                by_name = ({"tests"} if _TESTS_BY_NAME.search(head.group(1)) else set()) | ({"typecheck"} if _TYPES_BY_NAME.search(head.group(1)) else set())
+                for kind in _kinds_run(head.group(1)) | by_name:
                     status[kind] = PASSED if head.group(2) == "PASSED" else FAILED
         elif tool in _SANDBOX_TOOLS:
             status["tests"] = FAILED if re.search(r"\b(?:fail(?:ed|ures?)?|errors?)\b", result[:3000], re.I) else PASSED

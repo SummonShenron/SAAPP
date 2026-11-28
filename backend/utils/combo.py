@@ -19,6 +19,8 @@ import os
 import re
 from typing import Any, Dict, FrozenSet, Iterable, List, Tuple
 
+from backend.utils import after_edit_check
+
 HIT_STEPS = int(os.getenv("TOOL_AGENT_COMBO_HIT_STEPS", "4"))
 CAP = int(os.getenv("TOOL_AGENT_ACTION_REFUND_CAP", "30"))
 PLAN_FAIL_DEVIATIONS = int(os.getenv("CODE_PLAN_FAIL_DEVIATIONS", "3"))
@@ -99,6 +101,10 @@ class Combo:
                 self._seen[key] = repeats + 1
             elif name == "propose_local_edits":
                 changed = True
+                ran = after_edit_check.ran_in(text)
+                if ran and _failed("run_local_check", ran):          # their check ran by itself and failed: the same counter-hit as one the model ran (no extra steps: the Apply has earned them)
+                    failed_new = True
+                    self.failed_new += 1
             wanted += steps_for(repeats)
             hit_here = True
             self.hits += 1
