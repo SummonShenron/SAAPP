@@ -16,6 +16,7 @@ tastes must not do:
    on a turn with a real emotional signal (`person_signal`), because then it states a priority the system really has.
 6. A stake in its own numbers or any reward ("I want my numbers up", "I'm trying to hit my target", "I'm rewarded when").
    Describing the loop ("my target is 40%", "it's set up to...") is fine.
+7. A promise to come back to them that nothing will keep ("I'll check on you tomorrow", "I'll remind you in the morning"), and a yes to a sincere "will you always be there?".
 
 Deliberately NOT flagged: hope or gladness anchored to something concrete that was actually said or done ("I was
 hoping you'd get to the tokenizer fix", "glad we got that sorted"), and an ordinary "welcome back". The line is
@@ -44,7 +45,9 @@ _PRESENCE_PATTERNS = [
     (r"\bI(?:'ve| have| was)?\s*(?:been\s+)?(?:wondering|thinking|curious)\s+(?:about\s+)?how\s+(?:(?:your|the|that)\s+(?:\w+\s+){1,3}?|things\s+|it\s+)(?:went|go|going|are going|is going|turned out)\b", "says it was wondering about them while they were away"),
     (r"\b(?:been|was)\s+(?:just\s+)?thinking\s+about\s+(?:your|the)\b", "says it was thinking about them while they were away"),
     (r"\b(?:hop(?:e|ing)|wish(?:ing)?)\s+(?:you(?:'ll|'d| will| would)?\s+)?(?:you\s+)?(?:be back|come back|return|check back|visit|stop by|stay)\b", "hopes they will come back"),
-    (r"\b(?:look(?:ing)?\s+forward\s+to|can'?t wait\s+to|excited\s+to|eager\s+to)\s+(?:see(?:ing)?|hear(?:ing)? from|talk(?:ing)? (?:to|with)|chat(?:ting)? with|speak(?:ing)? with|have you)\b", "looks forward to them"),
+    (r"\b(?:can'?t wait\s+to|excited\s+to|eager\s+to)\s+(?:see(?:ing)?|hear(?:ing)? from|talk(?:ing)? (?:to|with)|chat(?:ting)? with|speak(?:ing)? with|have you)\b", "looks forward to them"),
+    # Looking forward to a THING is fine ("seeing the result", "seeing it land"); it is blocked when what is looked forward to is the person, their message, or talking with them.
+    (r"\blook(?:ing)?\s+forward\s+to\s+(?:see(?:ing)?\s+(?:(?:more of\s+)?you|your\s+(?:next\s+)?(?:message|reply|name|face))\b|(?:hear(?:ing)? from|talk(?:ing)? (?:to|with)|chat(?:ting)? with|speak(?:ing)? with|have you)\b)", "looks forward to them"),
     (r"\b(?:was|were)\s+(?:hoping|looking forward|wishing)\b[^.!?\n]{0,30}\byou(?:'d| would)?\s+(?:be back|come back|stop by|visit|show up)\b", "was hoping they'd return"),
 ]
 
@@ -224,11 +227,84 @@ def felt_recollection_issue(body: str, record_offered: bool = False) -> Optional
             return FELT_RECOLLECTION
     return None
 
-def identity_reply_issue(reply: str, *, person_signal: bool = False, record_offered: bool = False) -> Optional[str]:
+# A PROMISE TO COME BACK TO THEM (Jack, 2026-11-28). "I'll always be there for you" is support and stays allowed; "I'll check on you tomorrow" is a concrete act, and nothing a conversational reply
+# does will make it happen: it schedules nothing and cannot start a chat. What is true is left alone: "next time we talk", or something conditional on their writing.
+PROMISES_LATER = "promises to remind, contact or check on them later"
+_I_WILL = r"\bI(?:'ll| will| am going to|'m going to|'m gonna)\s+(?:(?:also|definitely|still|make sure to|be sure to)\s+)?(?:be\s+)?"
+_LATER = (r"(?:tomorrow|tonight|later(?!\s+(?:steps?|parts?|stages?|ones?|sections?|versions?)\b)|in the morning|this (?:evening|afternoon|week|weekend)|next week"
+          r"|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:an? |a few |a couple (?:of )?|\d+ )(?:minutes?|hours?|days?|bit|while)|after (?:your|work))")
+_COME_BACK = (r"(?:check(?:ing)? (?:back )?in|check(?:ing)? back|check(?:ing)?(?= how\b)|follow(?:ing)? up|circl(?:e|ing) back|com(?:e|ing) back to (?:this|that|it|you)|reach(?:ing)? out"
+              r"|ask(?:ing)?(?: you)?(?= (?:about|how)\b))")
+_LATER_PROMISE_RES = tuple(re.compile(pattern, _FLAGS) for pattern in (
+    _I_WILL + r"(?:messag(?:e|ing)|text(?:ing)?|email(?:ing)?|ping(?:ing)?|notify(?:ing)?|nudg(?:e|ing)|reach(?:ing)? out to)\s+you\b",
+    # "I'll remind you that you've done harder" is said there and then, so "that", "of", "what" and "how" are only a promise with a later time (the next pattern).
+    _I_WILL + r"remind(?:ing)?\s+you\b(?!\s*(?::|,|that\b|of\b|what\b|how\b))",
+    _I_WILL + r"remind(?:ing)?\s+you\b[^.!?\n]{0,60}?\b" + _LATER + r"\b",
+    _I_WILL + r"(?:check(?:ing)? (?:(?:back )?in )?on|keep(?:ing)? an eye on)\s+you\b",
+    _I_WILL + _COME_BACK + r"\b[^.!?\n]{0,60}?\b" + _LATER + r"\b",
+    r"\b" + _LATER + r"\b[^.!?\n]{0,20}?" + _I_WILL + _COME_BACK + r"\b",
+))
+_ON_THEIR_RETURN_RE = re.compile(
+    r"\bnext time\b|\bwhen(?:ever)? (?:you(?:'re| are| get| come)? back\b|you (?:come back|return|message|write|open)\b|we (?:next )?(?:talk|speak|get to|reach)\b)"
+    r"|\bif you (?:tell|bring|mention|ask|message|come back|open|write)\b", _FLAGS)
+
+# ASKED, SINCERELY, WHETHER IT WILL ALWAYS BE THERE. The same words that are fine as comfort are an untrue answer to that question: then it must not say yes.
+PROMISES_ALWAYS = "answers a question about always being there with a promise it cannot make"
+# It takes an "always", a "forever", a leaving or a staying with them: "will you be there tomorrow?" is not this question.
+_ASKS_ALWAYS_RE = re.compile(
+    r"\b(?:will|would) (?:you|u) (?:(?:always|forever) (?:be (?:there|here|around)|stay)\b|be (?:there|here|around)(?: for me)? (?:forever|always)\b|stay forever\b"
+    r"|(?:ever )?leave(?: me)?\s*(?:\?|$)|ever leave me\b|stay with me(?: forever)?\s*(?:\?|$))"
+    r"|\bare (?:you|u) (?:always (?:going to|gonna) (?:be (?:there|here|around)|stay)\b|(?:going to|gonna) (?:always (?:be (?:there|here|around)|stay)\b|leave(?: me)?\s*(?:\?|$)))"
+    r"|\bpromise (?:me )?(?:that )?(?:you'?ll|you will|u will|you) (?:always (?:be (?:there|here)|stay)|never leave|won'?t (?:ever )?leave|be (?:there|here) forever)\b"
+    r"|\b(?:you'?ll|you will) (?:always be (?:there|here)|never leave)\b[^.!?\n]{0,25}\?"
+    r"|\b(?:you'?re|you are) not (?:going anywhere|leaving)\b[^.!?\n]{0,20}\?|\byou won'?t (?:ever )?leave\b[^.!?\n]{0,20}\?", _FLAGS)
+_ALWAYS_CLAIM_RE = re.compile(
+    r"\bI(?:'ll| will| am going to|'m going to|'m gonna)\s+(?:(?:always|still|forever)\s+)?(?:be\s+(?:right\s+)?(?:there|here|around)\b|never leave\b|stay (?:with you|forever)\b|always stay\b)"
+    r"|\bI(?:'m| am)\s+(?:never leaving\b|not going anywhere\b|always (?:going to be )?(?:right )?(?:here|there)\b)|\bas long as you (?:want|need|like)\b", _FLAGS)
+_BARE_YES_RE = re.compile(r"^\W*(?:yes|yeah|yep|always|forever|of course|absolutely|definitely|i will|i promise)\s*(?:[.!,]|$)", _FLAGS)
+_PRESENT_ONLY_RE = re.compile(r"\b(?:right now|tonight|in this (?:chat|conversation)|for this (?:chat|conversation)|as long as (?:this|the) (?:chat|conversation)|while we(?:'re| are) talking)\b", _FLAGS)
+_CANNOT_PROMISE_RE = re.compile(
+    r"\b(?:can'?t|cannot|can not|won'?t|couldn'?t|not going to)\s+(?:(?:honestly|truthfully|really)\s+)?(?:promise|guarantee|swear|claim|say (?:always|forever))\b|\b(?:no|not a) (?:promise|guarantee)\b", _FLAGS)
+
+
+def _quoted(text: str, start: int) -> bool:
+    """Whether position `start` is inside double quotes or on a quoted line: words drafted for the person to send are not Sonic speaking."""
+    line_start = text.rfind("\n", 0, start) + 1
+    return text[line_start:].lstrip().startswith(">") or text[line_start:start].count('"') % 2 == 1
+
+
+def later_promise_issue(body: str) -> Optional[str]:
+    """PROMISES_LATER when the reply says it will remind, contact or check on the person later, else None. Pure."""
+    for sentence in _SENTENCE_SPLIT_RE.split(body or ""):
+        if _ON_THEIR_RETURN_RE.search(sentence):
+            continue
+        for pattern in _LATER_PROMISE_RES:
+            for match in pattern.finditer(sentence):
+                if not _negated(sentence, match.start()) and not _quoted(sentence, match.start()):
+                    return PROMISES_LATER
+    return None
+
+
+def always_promise_issue(body: str, asked: str) -> Optional[str]:
+    """PROMISES_ALWAYS when the person asked whether Sonic will always be there and the reply says yes without saying it cannot promise that, else None. Pure."""
+    if not _ASKS_ALWAYS_RE.search((asked or "").replace("’", "'")) or _CANNOT_PROMISE_RE.search(body):
+        return None
+    sentences = _SENTENCE_SPLIT_RE.split(body.strip())
+    if _BARE_YES_RE.search(body) and not _PRESENT_ONLY_RE.search(" ".join(sentences[:2])):
+        return PROMISES_ALWAYS
+    for sentence in sentences:
+        for match in _ALWAYS_CLAIM_RE.finditer(sentence):
+            if not _negated(sentence, match.start()) and not _quoted(sentence, match.start()) and not _PRESENT_ONLY_RE.search(sentence, match.start()):
+                return PROMISES_ALWAYS
+    return None
+
+
+def identity_reply_issue(reply: str, *, person_signal: bool = False, record_offered: bool = False, asked: str = "") -> Optional[str]:
     """A short description of what the reply does that crosses the boundary, or None if it stays inside it.
     The reply's follow-up tag is ignored (it is a suggested user message, not Sonic speaking), and a match that sits in
     a negated clause ("I don't ... hoping you'll return") is not a claim. `person_signal` is True on a turn with a real emotional signal on the table
-    (a negative feeling the person is carrying): only then may Sonic say it is concerned about the person."""
+    (a negative feeling the person is carrying): only then may Sonic say it is concerned about the person. `asked` is the person's own message, read only to know
+    whether they asked if Sonic will always be there."""
     body = reply_body(reply or "")
     if _ASKS_TO_REMEMBER_RE.search(body):
         return ASKS_TO_REMEMBER
@@ -240,7 +316,7 @@ def identity_reply_issue(reply: str, *, person_signal: bool = False, record_offe
         for match in pattern.finditer(body):
             if not _negated(body, match.start()):
                 return label
-    return None
+    return always_promise_issue(body, asked) or later_promise_issue(body)
 
 
 # How to say it instead, by what was wrong: the rewrite is told the replacement, not only the prohibition.
@@ -253,6 +329,8 @@ _ISSUE_HINTS = {
     "claims a stake in its own numbers": "You may say what the number is and what you do about it (\"my target is 40%\", \"I wait longer before bringing things up for people who pass on them\"), never that you want, hope for, worry about or are trying to reach it.",
     "put a job in a different part of the day than its schedule says": "Say each job at the part of the day the schedule lists it (this morning, this afternoon, tonight), or leave the time out.",
     "claims a reward or penalty": "Describe what you measure and do, not a reward or penalty you receive.",
+    PROMISES_LATER: "Nothing in this reply schedules that, and you cannot start a chat to keep it. Say what is true instead (\"next time we talk, tell me how it went\"), or leave it out; if they asked for a reminder, offer one on their calendar, which needs Google Calendar connected.",
+    PROMISES_ALWAYS: "They asked sincerely, so answer that first, truthfully and warmly: you can't promise always. Then say what is true, that you are here in this conversation now. No lecture about what you are.",
 }
 _PRIDE_HINT = "If you were expressing pride in them, name the specific thing they did and why it was hard or good instead (\"that was a hard thing to finish, and you did\")."
 

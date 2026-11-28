@@ -22,6 +22,7 @@ IDENTITY_REASONS = (
     "event_time",         # named a time for an event it was never told the time of (event_fields.reply_issue)
     "status",             # said all is well while the status on record shows a problem (self_report.reply_issue)
     "routine_time",       # a scheduled job said to run at a different time than listed (routines.reply_issue)
+    "promise",            # a promise nothing will keep: to remind, contact or check on them later, or to always be there when they asked
     "identity_other",
 )
 OTHER_KINDS = ("safety", "encouragement", "closing", "other")
@@ -31,6 +32,7 @@ SOURCES = {"shelf": "shelf", "event": "event_time", "status": "status", "routine
 
 # Checked in order: the first group with a word in the description wins (so "claims a feeling about how long they talked" is talk_length, not feeling).
 _IDENTITY_WORDS = (
+    ("promise", ("promises to", "promise it cannot make")),
     ("talk_length", ("how long they have talked", "how long they talked")),
     ("concern_no_signal", ("no emotional signal",)),
     ("stake", ("stake in its own", "reward or penalty")),

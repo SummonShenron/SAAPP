@@ -2038,7 +2038,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 # its own rules for what the reply must do.
                 identity_issue = None if safety_plan.active else identity_reply_issue(
                     checked_reply, person_signal=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)) != "open",  # concern for the person only with a real emotional signal
-                    record_offered=bool(llm_turn.experience_offered or llm_turn.shape_offered))      # a past-event statement about its record is only let through when a real case was put in this turn's prompt
+                    record_offered=bool(llm_turn.experience_offered or llm_turn.shape_offered),      # a past-event statement about its record is only let through when a real case was put in this turn's prompt
+                    asked=_their_words)                                                              # "will you always be there?" is the one message that makes "I'll always be there" an untrue answer
                 identity_source = "identity"          # which check raised an identity issue, for the rewrite's reason count (backend/utils/revision_reasons.py)
                 if identity_issue is None and not safety_plan.active:
                     # An invented read, or a verdict on a piece on the reading shelf: also a matter of what Sonic is (backend/utils/reading_shelf.py).

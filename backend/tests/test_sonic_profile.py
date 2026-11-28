@@ -61,7 +61,8 @@ def test_the_block_is_small_enough_to_ride_every_prompt():
     # Grew by about 650 characters (160 tokens) for CARE_AND_CONCERN (docs/feelings-policy.md): how care, concern, pride and its own numbers are said.
     # Grew by about 250 characters for the jobs sentence in SELF_TRUTHS ("what were you up to last night" means its jobs, not a disclaimer).
     # Grew by about 190 characters for the casual "are you excited too?" line in CARE_AND_CONCERN (2026-11-01; the limit was not re-run when it was added).
-    assert len(profile_prompt_block()) < 5050
+    # Grew by about 270 characters (2026-11-28) for the two promise rules in CARE_AND_CONCERN: no "I'll check on you tomorrow", and no yes to "will you always be there?".
+    assert len(profile_prompt_block()) < 5350
 
 
 def test_the_profile_commits_to_honest_pushback_once_and_never_to_unanchored_hope():

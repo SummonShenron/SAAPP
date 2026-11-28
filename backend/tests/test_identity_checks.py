@@ -129,6 +129,7 @@ def test_the_app_runs_the_identity_check_on_conversational_replies_and_skips_it_
     assert 'person_signal=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)) != "open"' in source          # concern for the person needs a real emotional signal
     assert "build_identity_revision_prompt(prompt, full_response, identity_issue)" in source
     assert 'revision_tag = "identity"' in source
+    assert "asked=_their_words)" in source and source.index("_their_words = final_state.get") < source.index("asked=_their_words)")      # their own message, so "will you always be there?" is seen
 
 
 def test_negation_only_excuses_a_match_in_its_own_clause_and_never_a_pattern_that_carries_its_own_negation():

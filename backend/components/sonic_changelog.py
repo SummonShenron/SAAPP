@@ -2126,4 +2126,18 @@ CHANGELOG = [
         "keywords": ["joking", "going to bed", "news", "asked a question", "answer first", "attune"],
         "volunteer": [],
     },
+    {
+        "id": "promises_i_can_keep",
+        "requires": [
+            "backend/utils/identity_checks.py::def later_promise_issue",
+            "app.py::asked=_their_words",
+        ],
+        "month": "2026-11",
+        "title": "Promises I can keep",
+        "line": (
+            "In conversation I now check myself before promising to remind or check on you later, when nothing would do it. And if you ask whether I'll always be there, I aim to answer truthfully instead of just saying yes."
+        ),
+        "keywords": ["promise", "remind", "check on", "always be there", "honest"],
+        "volunteer": [],
+    },
 ]

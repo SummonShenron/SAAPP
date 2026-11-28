@@ -13,7 +13,7 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 def all_identity_descriptions():
     labels = {label for _pattern, label in ic._ALL} | {label for _pattern, label in ic._PERSON_CONCERN}
-    return sorted(labels | {ic.FELT_RECOLLECTION, ic.ASKS_TO_REMEMBER})
+    return sorted(labels | {ic.FELT_RECOLLECTION, ic.ASKS_TO_REMEMBER, ic.PROMISES_LATER, ic.PROMISES_ALWAYS})
 
 
 def test_every_identity_description_lands_in_a_named_group():
@@ -33,6 +33,8 @@ def test_every_identity_description_lands_in_a_named_group():
     ("is concerned about the person with no emotional signal on the table", "concern_no_signal"),
     ("claims a stake in its own numbers", "stake"),
     ("puts a feeling on how long they have talked", "talk_length"),
+    (ic.PROMISES_LATER, "promise"),
+    (ic.PROMISES_ALWAYS, "promise"),
 ])
 def test_identity_descriptions_are_grouped_by_what_they_are_about(description, reason):
     assert rr.identity_reason(description) == reason
@@ -53,6 +55,11 @@ def test_every_reason_is_a_counter_and_tally_records_it():
     counts = {}
     self_counters.tally(counts, "revised_reason", rr.reason_for("identity", "claims a feeling"))
     assert counts == {"revised_reason_feeling": 1}
+    for description in all_identity_descriptions():
+        assert rr.identity_reason(description) in rr.IDENTITY_REASONS, description          # a group the check names must be one that is counted
+    counts = {}
+    self_counters.tally(counts, "revised_reason", rr.reason_for("identity", ic.PROMISES_LATER))
+    assert counts == {"revised_reason_promise": 1}
 
 
 def test_the_rewrite_counts_its_reason_and_each_check_names_its_source():
