@@ -1,7 +1,7 @@
 // Run with: node --test src/components/choiceCardLogic.test.mjs   (from local/; Node 22.18+ runs the TypeScript module directly)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_OTHER_CHARS, answerText, cleanOther, messageFor, parseChoiceCard } from './choiceCardLogic.ts';
+import { MAX_OTHER_CHARS, afterAnswer, answerText, cleanOther, goesAsMessage, messageFor, parseChoiceCard } from './choiceCardLogic.ts';
 
 const good = {
   choice_id: 'abc123',
@@ -46,7 +46,28 @@ test('an answered card says what was chosen or written', () => {
   assert.equal(answerText(card, { index: 9 }), 'You answered.');
 });
 
-// ---- the support card (backend/utils/support_choice.py): nothing is waiting, so a tap is the person's next message ----
+// ---- the support card (backend/utils/support_choice.py): a short wait for the tap, and a message once nobody is waiting ----
+
+test('the support card answers the waiting turn, and only a card that says so falls back to a message', () => {
+  const waiting = parseChoiceCard({ ...support, mode: 'answer', fallback: 'message' });
+  assert.equal(waiting.mode, 'answer');
+  assert.equal(waiting.fallback, 'message');
+  assert.equal(goesAsMessage(waiting, { index: 1 }), false);
+  assert.equal(goesAsMessage(waiting, { other: 'something of my own' }), true);       // words are sent as an ordinary message, never to the waiting turn
+  assert.equal(afterAnswer(waiting, 'recorded'), 'answered');
+  assert.equal(afterAnswer(waiting, 'no_waiter'), 'send');
+  assert.equal(afterAnswer(waiting, 'invalid'), 'expired');
+
+  const tool = parseChoiceCard(good);
+  assert.equal(tool.fallback, undefined);
+  assert.equal(parseChoiceCard({ ...good, fallback: 'anything' }).fallback, undefined);
+  assert.equal(goesAsMessage(tool, { index: 0 }), false);
+  assert.equal(goesAsMessage(tool, { other: 'words' }), false);
+  assert.equal(afterAnswer(tool, 'no_waiter'), 'expired');
+  assert.equal(afterAnswer(tool, 'recorded'), 'answered');
+
+  assert.equal(goesAsMessage(parseChoiceCard(support), { index: 0 }), true);           // a message-mode card from an older server still sends
+});
 
 const support = {
   choice_id: 'sup1',

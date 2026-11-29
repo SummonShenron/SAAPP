@@ -16,10 +16,15 @@ export interface ChoiceCardData {
   question: string;
   options: ChoiceOption[];
   /**
-   * "answer" (the default): a tool turn is waiting, and the card answers it (POST /api/chat/choice/{id}).
-   * "message": nothing is waiting (the support card after a conversational reply, backend/utils/support_choice.py), so a tap is sent as the person's next message, carrying the option's key.
+   * "answer" (the default): a turn is waiting, and the card answers it (POST /api/chat/choice/{id}).
+   * "message": nothing is waiting, so a tap is sent as the person's next message, carrying the option's key (the support card before 2026-11-29).
    */
   mode: 'answer' | 'message';
+  /**
+   * "message": once nobody is waiting any more, a tap is sent as the next message instead of being refused, and the person's own words always go as a message
+   * (the support card, which waits a short while before the reply is written: backend/utils/support_choice.py).
+   */
+  fallback?: 'message';
 }
 
 /** An option by its position (0 is the first button), or the person's own words. */
@@ -44,7 +49,18 @@ export function parseChoiceCard(payload: unknown): ChoiceCardData | null {
     const key = typeof o.key === 'string' && /^[a-z_]{1,20}$/.test(o.key) ? o.key : undefined;
     options.push({ label, description: typeof o.description === 'string' ? o.description.trim() : '', recommended: o.recommended === true, ...(key ? { key } : {}) });
   }
-  return { choice_id: id, question, options, mode: raw.mode === 'message' ? 'message' : 'answer' };
+  return { choice_id: id, question, options, mode: raw.mode === 'message' ? 'message' : 'answer', ...(raw.fallback === 'message' ? { fallback: 'message' as const } : {}) };
+}
+
+/** Whether this answer goes out as a message rather than back to a waiting turn. */
+export function goesAsMessage(card: ChoiceCardData, answer: ChoiceAnswer): boolean {
+  return card.mode === 'message' || (card.fallback === 'message' && !('index' in answer));
+}
+
+/** What the card does with the server's reply to an answer sent back to a turn: it was taken, it goes as a message instead (nobody waiting, on a card that allows that), or it is too late. */
+export function afterAnswer(card: ChoiceCardData, status: 'recorded' | 'no_waiter' | 'invalid'): 'answered' | 'send' | 'expired' {
+  if (status === 'recorded') return 'answered';
+  return status === 'no_waiter' && card.fallback === 'message' ? 'send' : 'expired';
 }
 
 /** The person's own words as they are sent: trimmed, spaces collapsed, cut to what the server accepts. Empty means there is nothing to send. */

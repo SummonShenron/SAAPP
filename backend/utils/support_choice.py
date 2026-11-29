@@ -1,8 +1,14 @@
 """Asking someone who is having a hard time what they want from Sonic (just listen, advice, or help fixing it), instead of guessing, and keeping their answer for the rest of that stretch.
 
-WHY (Jack, 2026-11-23). The reasoner reads a hidden "need" from every message (venting, solving...), and the reply follows the guess. A friend asks. The coding tool loop already has a choice card
-(backend/services/choice_cards.py), but that card pauses a turn that is waiting; a conversational reply has nothing waiting. So here the reply is written first, in full, and the card comes at the end;
-a tap sends the option as the person's next message, carrying which option it was (`support_choice` on the chat request), and that sets the mode.
+WHY (Jack, 2026-11-23). The reasoner reads a hidden "need" from every message (venting, solving...), and the reply follows the guess. A friend asks.
+
+THE CARD COMES FIRST (Jack, 2026-11-29). It began as a card after a reply that had already been written, drawn above it, so "You chose: Give me advice" sat over a reply that was not advice, and the tap
+was answered as a message of its own. Now the turn shows the card before writing anything and waits (backend/services/choice_cards.py), up to WAIT_SECONDS:
+- they tap: the option is marked on THEIR message, and one reply is written in that mode about what they actually said;
+- no tap in time: the reply is written with no mode, so a locked phone still comes back to a finished reply;
+- they type instead, or send a new message: this turn ends without a reply, and that message gets one in full (read for safety and mood like any other), with the first one above it in the history;
+- Stop: the turn ends.
+A tap after the wait has passed is sent as their next message, carrying which option it was (`support_choice` on the chat request), and that sets the mode.
 
 WHEN THE CARD IS OFFERED (`should_offer`, all in code):
 - this message was read as low, distressed or frustrated, at least OFFER_MIN_INTENSITY, and not a small lift;
@@ -14,17 +20,21 @@ WHAT A MODE DOES (`mode_block`): "listen" stays with them (no advice, at most on
 steps. It lasts MODE_HOURS from the pick, and they can change it any time by saying so (the block says to follow that). The pick is a mark on their own message, saved with the conversation, so
 nothing else is stored.
 """
+import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from backend.services import choice_cards, steering
 from backend.utils import view_check
 from backend.utils.emotion_utils import NEGATIVE_VALENCES
 from backend.utils.time_utils import sent_at
 
 MODE_MARK = "support_mode"          # on their message: the option they picked ("listen", "advice", "fix")
-CARD_MARK = "support_card"          # on Sonic's reply: a card was shown with it
+CARD_MARK = "support_card"          # on their message: a card was shown for it (conversations saved before 2026-11-29 carry it on Sonic's reply instead)
+WAIT_SECONDS = float(os.getenv("SUPPORT_CARD_WAIT_SECONDS", "90"))      # how long the reply waits for a tap before it is written anyway
+PICKED, NO_TAP, MOVED_ON, STOPPED = "picked", "none", "moved_on", "stopped"
 MODE_HOURS = 6
 LISTEN_TURNS = 10            # how many of their messages "just listen" holds for after the tap
 OFFER_MIN_INTENSITY = 0.35
@@ -70,10 +80,10 @@ def current_mode(messages: Iterable[Any], now: Optional[datetime] = None) -> Opt
 
 
 def card_offered_recently(messages: Iterable[Any], now: Optional[datetime] = None) -> bool:
-    """True when one of Sonic's replies in the last MODE_HOURS carried a card. Pure apart from the clock."""
+    """True when a card was shown in the last MODE_HOURS, whether or not a reply followed it. Pure apart from the clock."""
     moment = now or datetime.now(timezone.utc)
     for message in reversed(list(messages or [])):
-        if getattr(message, "type", "") == "ai" and (getattr(message, "additional_kwargs", None) or {}).get(CARD_MARK):
+        if (getattr(message, "additional_kwargs", None) or {}).get(CARD_MARK):
             when = sent_at(message)
             if when is not None and moment - when <= timedelta(hours=MODE_HOURS):
                 return True
@@ -82,7 +92,7 @@ def card_offered_recently(messages: Iterable[Any], now: Optional[datetime] = Non
 
 def should_offer(emotional_state: Any, message: str, messages: Iterable[Any], *, page_can_show: bool, conversational: bool, closing: bool, safety_active: bool,
                  now: Optional[datetime] = None) -> bool:
-    """Whether this reply ends with the card (see the module docstring). Pure apart from the clock."""
+    """Whether the card goes up before this reply (see the module docstring). `messages` is the conversation before this message. Pure apart from the clock."""
     if not page_can_show or not conversational or closing or safety_active or stated_what_they_want(message):
         return False
     state = emotional_state if isinstance(emotional_state, dict) else {}
@@ -98,17 +108,40 @@ def should_offer(emotional_state: Any, message: str, messages: Iterable[Any], *,
 
 
 def card() -> Dict[str, Any]:
-    """The card for the page: the same shape as a tool-loop choice card, with `mode` "message" (a tap is sent as their next message) and each option's `key`. Pure apart from the new id."""
+    """The card for the page: the same shape as a tool-loop choice card, answered back to the waiting turn (`mode` "answer"), with each option's `key`. `fallback` "message" tells the page that once
+    nobody is waiting, a tap is sent as their next message instead. Pure apart from the new id."""
     return {
-        "choice_id": uuid.uuid4().hex, "question": QUESTION, "mode": "message", "kind": "support",
+        "choice_id": uuid.uuid4().hex, "question": QUESTION, "mode": "answer", "fallback": "message", "kind": "support",
         "options": [{"key": key, "label": label, "description": description, "recommended": False} for key, label, description in OPTIONS],
     }
 
 
-OFFER_NOTE = (
-    "\nA CARD WILL FOLLOW YOUR REPLY asking what would help most: just listen, advice, or help fixing it. So write your reply to what they said, in full, and do not end with a question of "
-    "your own or ask what they want from you: the card asks that. Do not mention the card.\n"
-)
+def show(username: str, shown: Dict[str, Any], message: Any) -> None:
+    """Gets ready to wait for `shown`, and marks their message as the one it was shown for. Call before the card is streamed, so a very quick tap cannot arrive first."""
+    choice_cards.register(username, shown, words=False)
+    message.additional_kwargs[CARD_MARK] = True
+
+
+async def wait_for_pick(shown: Dict[str, Any], message: Any, timeout: Optional[float] = None) -> Tuple[str, Optional[str]]:
+    """Waits for the tap and says how the wait ended: (PICKED, key), with the mode marked on their message; (NO_TAP, None) when the time ran out; (MOVED_ON, None) when they typed or sent a new
+    message instead; (STOPPED, None) for the Stop button. Never raises except when the turn itself is cancelled."""
+    answer = await choice_cards.wait_for(shown["choice_id"], timeout=WAIT_SECONDS if timeout is None else timeout)
+    if answer and answer["kind"] == "picked":
+        key = shown["options"][answer["index"]]["key"]
+        message.additional_kwargs[MODE_MARK] = key
+        return PICKED, key
+    if (answer and answer["kind"] == "typed") or steering.moved_on():
+        return MOVED_ON, None
+    if steering.wait_stopped():
+        return STOPPED, None
+    return NO_TAP, None
+
+
+def counts_for_wait(outcome: str, key: Optional[str] = None) -> Dict[str, int]:
+    """The counters for how a wait ended (self_counters SUPPORT_KEYS). Pure."""
+    if outcome == PICKED:
+        return counts_for_pick(key)
+    return {f"support_card_{outcome}": 1} if outcome in (NO_TAP, MOVED_ON, STOPPED) else {}
 
 _MODE_TEXT = {
     "listen": (

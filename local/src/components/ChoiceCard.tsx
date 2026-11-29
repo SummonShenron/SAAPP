@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { MAX_OTHER_CHARS, answerText, cleanOther, messageFor, type ChoiceAnswer, type ChoiceCardData } from './choiceCardLogic';
+import { MAX_OTHER_CHARS, afterAnswer, answerText, cleanOther, goesAsMessage, messageFor, type ChoiceAnswer, type ChoiceCardData } from './choiceCardLogic';
 import './__styles__/ChoiceCard.css';
 
 interface ChoiceCardProps {
   card: ChoiceCardData;
-  /** Message mode: sends the pick as the person's next message (the chat page's own send), with the option's key. */
+  /** Sends the pick or the words as a message (the chat page decides when it can go), with the option's key. Used when nothing is waiting for the answer. */
   onSendMessage?: (text: string, key?: string) => void;
 }
 
@@ -16,9 +16,10 @@ type State =
   | { kind: 'expired' };
 
 /**
- * One question from Sonic with a few options (its ask_choice tool, backend/services/choice_cards.py): a button for each option, its recommendation first, and a box for something else.
- * Sonic's turn is waiting for the answer, so pressing a button sends it straight back and Sonic carries on, with everything it had read still in hand. If nobody is waiting any more
- * (the turn timed out or ended), the card says so, and the answer can simply be typed as a message.
+ * One question from Sonic with a few options (its ask_choice tool, backend/services/choice_cards.py, and the support card, backend/utils/support_choice.py): a button for each option, its
+ * recommendation first, and a box for something else. Sonic's turn is waiting for the answer, so pressing a button sends it straight back and Sonic carries on, with everything it had read
+ * still in hand. If nobody is waiting any more (the turn timed out or ended), the card says so, and the answer can simply be typed as a message; a card with a message fallback sends it that
+ * way itself.
  */
 export default function ChoiceCard({ card, onSendMessage }: ChoiceCardProps) {
   const [state, setState] = useState<State>({ kind: 'open' });
@@ -29,22 +30,27 @@ export default function ChoiceCard({ card, onSendMessage }: ChoiceCardProps) {
 
   const open = state.kind === 'open';
 
+  const sendAsMessage = (answer: ChoiceAnswer) => {
+    const { text, key } = messageFor(card, answer);
+    if (!text || !onSendMessage) return;
+    onSendMessage(text, key);
+    setState({ kind: 'answered', answer });
+  };
+
   const send = async (answer: ChoiceAnswer) => {
     if (state.kind !== 'open') return;
     setError('');
-    if (card.mode === 'message') {
-      // Nothing is waiting: the pick is the person's next message (the support card, backend/utils/support_choice.py).
-      const { text, key } = messageFor(card, answer);
-      if (!text || !onSendMessage) return;
-      onSendMessage(text, key);
-      setState({ kind: 'answered', answer });
+    if (goesAsMessage(card, answer)) {
+      sendAsMessage(answer);
       return;
     }
     setState({ kind: 'sending' });
     try {
       const reply = await api.answerChoice(card.choice_id, 'index' in answer ? { index: answer.index } : { other: answer.other });
       if (!alive.current) return;
-      setState(reply.status === 'recorded' ? { kind: 'answered', answer } : { kind: 'expired' });
+      const next = afterAnswer(card, reply.status);
+      if (next === 'send') sendAsMessage(answer);
+      else setState(next === 'answered' ? { kind: 'answered', answer } : { kind: 'expired' });
     } catch (problem) {
       if (!alive.current) return;
       setError(problem instanceof Error ? problem.message : 'Could not send your answer.');

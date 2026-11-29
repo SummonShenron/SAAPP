@@ -1337,7 +1337,7 @@ CHANGELOG = [
         ],
         "month": "2026-10",
         "title": "Stopping and steering",
-        "line": "You can stop me mid-answer with the stop button, and send a new message to steer me while I'm still working.",
+        "line": "You can stop me mid-answer with the stop button, or send a message to steer me while I'm working. If I'm waiting on a card, typing ends the wait and I read what you wrote.",
         "keywords": ["stop", "cancel", "interrupt", "steer", "redirect"],
         "volunteer": ["stop button", "can i interrupt"],
     },
@@ -1910,7 +1910,7 @@ CHANGELOG = [
         "month": "2026-11",
         "title": "Asking what would help",
         "line": (
-            "When you're having a hard time, I can now ask with a quick card whether you want me to just listen, give advice, or help fix it, and stick with your answer for the next few hours."
+            "When you're having a hard time, I can now ask before replying whether you want me to just listen, advise or help fix it, and answer that way. No tap in about a minute and a half and I reply anyway."
         ),
         "keywords": ["just listen", "advice", "fix it", "vent", "what would help", "support"],
         "volunteer": [],

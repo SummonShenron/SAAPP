@@ -177,6 +177,15 @@ async def test_a_run_that_did_not_finish_is_not_counted_as_failed(monkeypatch):
 
 
 @run_async
+async def test_a_check_called_off_by_a_typed_message_is_never_reported_or_counted_as_a_run(monkeypatch):
+    _connect_folder()
+    asked = _runner(monkeypatch, True, {"id": "j1", "check": "tests", "status": rj.CANCELLED, rj.TYPED_INSTEAD: True})
+    seen = await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), state_extra={"runner_cards": True})
+    assert "APPLIED" in seen["observation"] and "NOT RUN: the person sent a message instead" in seen["observation"]
+    assert aec.AUTO_RAN_MARK not in seen["observation"] and not aec.ran_in(seen["observation"]) and not any("code_after_edit_check_run" in c for c in asked["counts"])
+
+
+@run_async
 async def test_with_the_setting_off_nothing_runs_and_the_result_names_the_check(monkeypatch):
     _connect_folder()
     asked = _runner(monkeypatch, False, FAILED_RUN)

@@ -303,6 +303,22 @@ async def test_decline_tells_the_loop_not_to_propose_it_again_and_sends_nothing(
 
 
 @run_async
+async def test_a_message_typed_instead_of_a_press_changes_nothing_and_is_counted_as_typed(monkeypatch, google):
+    from backend.services import steering
+
+    async def type_instead(card):
+        steering.submit("jack::typed", "make it Friday instead")
+
+    run = steering.open_run("jack::typed", [])
+    try:
+        seen = await asyncio.wait_for(_drive(monkeypatch, google, type_instead), 20)
+    finally:
+        steering.close_run("jack::typed", run)
+    assert seen["observations"][0].startswith("NOT DECIDED") and google.writes() == [] and cards.waiting_count() == 0
+    assert {"calendar_change_typed": 1} in seen["counts"] and {"calendar_change_timeout": 1} not in seen["counts"]
+
+
+@run_async
 async def test_no_press_in_time_changes_nothing_and_is_counted(monkeypatch, google):
     monkeypatch.setattr(cards, "WAIT_SECONDS", 0.05)
 
@@ -442,12 +458,12 @@ def test_every_calendar_counter_is_one_the_tally_accepts_is_recorded_and_the_sta
     from backend.utils import self_counters
     from backend.state.graph_state import GraphState
 
-    assert set(self_counters.CALENDAR_CHANGE_KEYS) == {"calendar_change_shown", "calendar_change_applied", "calendar_change_declined", "calendar_change_failed", "calendar_change_timeout", "calendar_change_refused"}
+    assert set(self_counters.CALENDAR_CHANGE_KEYS) == {"calendar_change_shown", "calendar_change_applied", "calendar_change_declined", "calendar_change_failed", "calendar_change_timeout", "calendar_change_refused", "calendar_change_typed"}
     assert set(self_counters.CALENDAR_CHANGE_KEYS) <= set(self_counters.KEYS) and "change_cards" in GraphState.__annotations__
     # The tally keys are built from a prefix and a suffix by the shared handler (_propose_change): both halves must be there, and the loop tests above prove each key really is recorded.
     workflow = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     assert '"calendar_change"' in workflow
-    for suffix in ("shown", "applied", "declined", "failed", "timeout", "refused"):
+    for suffix in ("shown", "applied", "declined", "failed", "timeout", "refused", "typed"):
         assert f'f"{{prefix}}_{suffix}"' in workflow, f"{suffix} is never recorded"
 
 

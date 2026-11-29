@@ -47,7 +47,7 @@ def card_payload(proposal: Dict[str, Any]) -> Dict[str, Any]:
 
 def register(proposal: Dict[str, Any]) -> None:
     """Starts waiting for this proposal's decision. Call before the card is streamed, so a very quick press cannot arrive first."""
-    _waiting[proposal["proposal_id"]] = {"proposal": proposal, "event": asyncio.Event(), "outcome": None, "deciding": False}
+    _waiting[proposal["proposal_id"]] = {"proposal": proposal, "event": asyncio.Event(), "outcome": None, "deciding": False, "mark": steering.typed_mark()}
 
 
 def forget(proposal_id: str) -> None:
@@ -83,8 +83,8 @@ async def decide(username: str, proposal_id: str, decision: Any) -> Dict[str, An
 
 
 async def wait_for(proposal_id: str, timeout: Optional[float] = None, on_tick: Optional[Callable[[int], Awaitable[None]]] = None) -> Optional[Dict[str, Any]]:
-    """Waits for the decision on `proposal_id` and returns the outcome ({"kind", "message"}), or None when there was none within `timeout` seconds. `on_tick(seconds_waited)` runs every HEARTBEAT_SECONDS so the
-    stream stays open. Always forgets the proposal afterwards, including when the wait is cancelled."""
+    """Waits for the decision on `proposal_id` and returns the outcome ({"kind", "message"}; "typed" when they sent a message instead of pressing), or None when there was none within `timeout` seconds or the turn
+    was stopped. `on_tick(seconds_waited)` runs every HEARTBEAT_SECONDS so the stream stays open. Always forgets the proposal afterwards, including when the wait is cancelled."""
     entry = _waiting.get(proposal_id)
     if entry is None:
         return None
@@ -94,10 +94,16 @@ async def wait_for(proposal_id: str, timeout: Optional[float] = None, on_tick: O
     try:
         while waited < limit:
             step = min(HEARTBEAT_SECONDS, limit - waited)
-            how = await steering.wait_event(entry["event"], step)
+            # A press being carried out right now is let finish (its Google call may already be under way): a typed message does not end that wait.
+            how = await steering.wait_event(entry["event"], step, None if entry["deciding"] else entry["mark"])
             if how == "set":
                 ended = entry["outcome"]["kind"]
                 return entry["outcome"]
+            if how == "typed":
+                if entry["deciding"]:
+                    continue
+                ended = "typed"
+                return {"kind": "typed", "message": ""}
             if how == "stopped":
                 ended = "stopped"           # Stop, or a new message instead of an answer: nobody is waiting any more, so nothing is applied
                 return None
@@ -122,6 +128,9 @@ def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> 
         minutes = max(int(WAIT_SECONDS // 60), 1)
         return (f"NO DECISION: nothing was pressed within {minutes} minutes, so nothing in their {proposal.get('subject', 'calendar')} was changed, and the card no longer works. Say that plainly in your final answer and stop; "
                 "they can ask again.")
+    if outcome["kind"] == "typed":
+        return (f"NOT DECIDED: they sent a message instead of pressing, so nothing in their {proposal.get('subject', 'calendar')} was changed, and the card no longer works. Their message follows: act on it. "
+                "If it asks for a different change, propose that one.")
     if outcome["kind"] == "applied":
         return f"APPLIED: {outcome['message']} It is done. Say so in one short sentence and, if the person asked for more, carry on with the rest. Do not propose the same change again."
     if outcome["kind"] == "declined":

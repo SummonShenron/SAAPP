@@ -283,7 +283,8 @@ def test_the_endpoint_the_request_flag_the_stream_event_and_the_card_are_wired_b
     chat = (ROOT / "local" / "src" / "pages" / "Chat.tsx").read_text(encoding="utf-8")
     assert "payload.event === 'choice_card'" in chat and "parseChoiceCard(payload)" in chat and "<ChoiceCard" in chat
     card = (ROOT / "local" / "src" / "components" / "ChoiceCard.tsx").read_text(encoding="utf-8")
-    assert "api.answerChoice(card.choice_id" in card and "no_waiter" not in card and "reply.status === 'recorded'" in card
+    logic = (ROOT / "local" / "src" / "components" / "choiceCardLogic.ts").read_text(encoding="utf-8")
+    assert "api.answerChoice(card.choice_id" in card and "afterAnswer(card, reply.status)" in card and "if (status === 'recorded') return 'answered';" in logic
 
 
 def test_the_choice_module_logs_nothing_the_person_wrote():

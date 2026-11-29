@@ -59,7 +59,7 @@ def test_the_chat_endpoint_reads_syncs_and_saves_the_conversation_in_worker_thre
     source = (pathlib.Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
     assert "await asyncio.to_thread(load_session_messages, username, session_id)" in source
     assert "await asyncio.to_thread(sync_session_messages, username, session_id, chat_sessions[history_key])" in source
-    assert source.count("await asyncio.to_thread(save_conversation_turn,") == 5
+    assert source.count("await asyncio.to_thread(save_conversation_turn,") == 6
     assert "\n    save_conversation_turn(" not in source and " save_conversation_turn(username" not in source.replace("to_thread(save_conversation_turn", "")
 
 

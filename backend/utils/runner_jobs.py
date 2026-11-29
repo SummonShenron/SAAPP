@@ -963,6 +963,11 @@ def waiting_text(seconds: int, status: str) -> Dict[str, str]:
     return {"title": "Waiting for you to press Run...", "detail": f"{clock} so far. Nothing runs until you press Run."}
 
 
+TYPED_INSTEAD = "typed_instead"        # on a job returned by wait_for_result: the person sent a message instead of pressing Run, so it was cancelled before it ran
+_TYPED_INSTEAD_TEXT = ("NOT RUN: the person sent a message instead of pressing Run, so nothing ran and that card is closed. Their message follows: act on it. "
+                       "If what they ask still needs the run, ask for it again.")
+
+
 def _cancel_unseen(db: Any, username: str, job_id: str) -> None:
     """Cancels a check whose turn ended, so it cannot run later unseen. Never raises."""
     try:
@@ -982,12 +987,18 @@ async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional
 
     limit = WAIT_SECONDS if timeout is None else timeout
     started = last_tick = time.monotonic()
+    mark = steering.typed_mark()
     try:
         with steering.person_wait():
             while True:
                 job = await asyncio.to_thread(get_job, db, username, job_id)
                 if job is None or job["status"] not in OPEN_STATES:
                     return job
+                if job["status"] == AWAITING and steering.typed_since(mark) and not steering.wait_stopped():
+                    # They typed instead of pressing Run. Only a check still waiting for that press: one they have already started runs on.
+                    _cancel_unseen(db, username, job_id)
+                    cancelled = await asyncio.to_thread(get_job, db, username, job_id)
+                    return None if cancelled is None else {**cancelled, TYPED_INSTEAD: cancelled["status"] == CANCELLED}
                 elapsed = time.monotonic() - started
                 if elapsed >= limit:
                     return job
@@ -1206,6 +1217,8 @@ def api_result(db: Any, key: Dict[str, Any], job_id: str, body: Dict[str, Any], 
 
 def format_result(job: Dict[str, Any]) -> str:
     """A job's outcome as the tool tells the model. The output is text a command produced on someone's machine, so it is labelled as data. Pure."""
+    if job.get(TYPED_INSTEAD):
+        return _TYPED_INSTEAD_TEXT
     name, status = job.get("check"), job.get("status")
     if job.get("kind") == KIND_COMMAND:
         return _format_command_result(job)
