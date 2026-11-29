@@ -38,6 +38,9 @@ class _Run:
     stop: bool = False          # the person pressed Stop (POST /api/chat/stop): the only thing that ends a turn early now that a lost connection does not
     interrupt: Optional["asyncio.Event"] = None     # set with `stop`, so a turn blocked on a person's answer (wait_event) wakes at once instead of at its next check
     waiting: int = 0            # how many waits for a person's answer this turn is inside right now
+    sent: int = 0               # messages taken from the person so far this turn, so a wait can tell one arrived after its card went up
+    typed: Optional["asyncio.Event"] = None         # set by each of them, to wake a wait at once
+    moved_on: bool = False      # a new message arrived as a new request while this turn waited (abandon_wait): it ends quietly, unlike Stop
 
 
 _runs: dict = {}
@@ -96,7 +99,38 @@ def abandon_wait(key: str) -> bool:
         run = _runs.get(key)
         if run is None or run.waiting <= 0:
             return False
+        run.moved_on = True
     return request_stop(key) == "stopping"
+
+
+def moved_on(key: Optional[str] = None) -> bool:
+    """Whether the turn this code runs in was ended because a new message arrived as a new request, not because the person pressed Stop."""
+    with _lock:
+        run = _runs.get(key or _turn_key.get() or "")
+        return bool(run and run.moved_on)
+
+
+# A MESSAGE TYPED WHILE A CARD IS UP (2026-11-29). The page sends it here (POST /api/chat/steer), not as a new request, so it used to sit in the queue until the card was pressed or the wait ran out,
+# up to ten minutes. A wait now takes a mark when its card goes up (typed_mark) and ends as soon as a later message arrives; the message stays queued for whoever picks it up.
+def typed_mark() -> int:
+    """How many messages the turn this code runs in has taken so far. Call when a card goes up, and give it to wait_event or typed_since."""
+    with _lock:
+        run = _runs.get(_turn_key.get() or "")
+        return run.sent if run else 0
+
+
+def typed_since(mark: int) -> bool:
+    """Whether the person has sent a message to this turn since `mark` was taken."""
+    with _lock:
+        run = _runs.get(_turn_key.get() or "")
+        return bool(run and run.sent > mark)
+
+
+def has_pending(key: str) -> bool:
+    """Whether a message is queued for this conversation's running turn and not yet taken in."""
+    with _lock:
+        run = _runs.get(key)
+        return bool(run and run.pending)
 
 
 class person_wait:
@@ -121,20 +155,27 @@ def wait_stopped(key: Optional[str] = None) -> bool:
     return stop_requested(key or _turn_key.get() or "")
 
 
-async def wait_event(event: "asyncio.Event", timeout: float) -> str:
-    """Waits up to `timeout` seconds for `event` (the person's press or answer) and says how it ended: "set", "timeout", or "stopped" (the person pressed Stop, or sent a new message instead
-    of answering, while this turn was waiting). A press that arrived at the same moment wins. A browser that merely went away does NOT end it: the turn is meant to carry on (a locked phone).
-    Outside a registered turn it is a plain timed wait."""
+async def wait_event(event: "asyncio.Event", timeout: float, mark: Optional[int] = None) -> str:
+    """Waits up to `timeout` seconds for `event` (the person's press or answer) and says how it ended: "set", "timeout", "stopped" (the person pressed Stop, or sent a new message as a new
+    request, while this turn was waiting) or, when `mark` is given (typed_mark), "typed" (they typed a message into this turn after the mark). A press that arrived at the same moment wins.
+    A browser that merely went away does NOT end it: the turn is meant to carry on (a locked phone). Outside a registered turn it is a plain timed wait."""
     key = _turn_key.get()
     with _lock:
         run = _runs.get(key) if key else None
         if run is not None:
             if run.stop and not event.is_set():
                 return "stopped"
+            if mark is not None and run.sent > mark and not event.is_set():
+                return "typed"
             if run.interrupt is None:
                 run.interrupt = asyncio.Event()
             run.waiting += 1
             interrupt = run.interrupt
+            typing = None
+            if mark is not None:
+                if run.typed is None or run.typed.is_set():
+                    run.typed = asyncio.Event()
+                typing = run.typed
     if run is None:
         try:
             await asyncio.wait_for(event.wait(), timeout=timeout)
@@ -143,18 +184,22 @@ async def wait_event(event: "asyncio.Event", timeout: float) -> str:
             return "timeout"
     pressed = asyncio.ensure_future(event.wait())
     interrupted = asyncio.ensure_future(interrupt.wait())
+    wrote = asyncio.ensure_future(typing.wait()) if typing is not None else None
+    tasks = [task for task in (pressed, interrupted, wrote) if task is not None]
     try:
-        await asyncio.wait({pressed, interrupted}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(set(tasks), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
     finally:
         with _lock:
             run.waiting -= 1
-        for task in (pressed, interrupted):
+        for task in tasks:
             if not task.done():
                 task.cancel()
     if pressed.done() and not pressed.cancelled():
         return "set"
     if interrupted.done() and not interrupted.cancelled():
         return "stopped"
+    if wrote is not None and wrote.done() and not wrote.cancelled():
+        return "typed"
     return "timeout"
 
 
@@ -194,6 +239,9 @@ def submit(key: str, text: str) -> str:
         if len(run.pending) >= MAX_PENDING_STEERS:
             return "too_many"
         run.pending.append(text[:MAX_STEER_CHARS])
+        run.sent += 1
+        if run.typed is not None:
+            run.typed.set()
     return "queued"
 
 

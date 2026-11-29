@@ -197,8 +197,8 @@ def test_the_chat_stream_tallies_each_signal_and_flushes_on_both_exits():
         'tally(turn_counts, "turn_failed", failed.kind)',
     ):
         assert needle in source, needle
-    # Three exits save the turn's counts: one paused by the usage budget (before any model call), one that finished, one that failed.
-    assert source.count("await asyncio.to_thread(record_turn_counts, turn_counts)") == 3
+    # Four exits save the turn's counts: one paused by the usage budget (before any model call), one ended at the support card (they typed instead, or pressed Stop), one that finished, one that failed.
+    assert source.count("await asyncio.to_thread(record_turn_counts, turn_counts)") == 4
 
 
 def test_each_initiation_refusal_reason_tallies_under_its_own_key():

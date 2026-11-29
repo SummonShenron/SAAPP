@@ -239,6 +239,7 @@ interface ChatMessageListProps {
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   attachmentsRef: React.MutableRefObject<{ filename: string; content: string }[]>;
   handleSendMessageRef: React.MutableRefObject<(text: string, attachments: { filename: string; content: string }[], replaceIds?: string[], supportChoice?: string) => void>;
+  sendFromCardRef: React.MutableRefObject<(text: string, supportChoice?: string) => void>;
   handleFeedbackRef: React.MutableRefObject<(messageId: string, choice: 'like' | 'dislike') => void>;
   getTokenRef: React.MutableRefObject<(() => Promise<string | null>) | undefined>;
   canEditLocal: boolean;
@@ -319,7 +320,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 // sessionId/principal/etc — the same class of bug fixed earlier for attachmentsRef.
 const ChatMessageList = React.memo(function ChatMessageList({
   messages, earlierCount, loadingEarlier, loadEarlierRef, hasChatted, loading, agentStatus, latestStepTitle, liveSteps, theme, isEmbedded,
-  chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, handleFeedbackRef, getTokenRef,
+  chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
   canEditLocal, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer,
 }: ChatMessageListProps) {
   // The reply whose "Source: Memory" citation was clicked: its viewer is open while this is set.
@@ -410,7 +411,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
                   />
                 </div>
               )}
-              {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => handleSendMessageRef.current(text, attachmentsRef.current, [], key)} />}
+              {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {msg.runnerCheck && <RunnerCheckCard key={msg.runnerCheck.job.id} job={msg.runnerCheck.job} runner={msg.runnerCheck.runner} />}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
@@ -852,7 +853,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   // folded them into the agent's work; whatever is still unapplied when the turn ends is re-sent
   // as an ordinary message so a steer is never lost.
   const steerLogRef = useRef<{ id: string; text: string; applied: boolean }[]>([]);
-  const pendingResendRef = useRef<{ id: string; text: string }[]>([]);
+  const pendingResendRef = useRef<{ id: string; text: string; supportChoice?: string }[]>([]);
   // The server holds a turn open while a proposed change waits for Apply or Decline. If the person's report finds nobody waiting (the server restarted under the turn, for one), the turn is dead and the
   // page must not stay busy until a reload: `awaitedProposalRef` is the proposal this turn waits on, `lostTurnRef` says the turn was ended for that reason.
   const awaitedProposalRef = useRef<string | null>(null);
@@ -2313,13 +2314,30 @@ useEffect(() => {
     } catch (err) {
       console.warn("Steering request failed; it will be sent as a normal message instead.", err);
     }
-    if (status === 'queued') setPatchySteer(c => c + 1);
+    if (status === 'queued') {
+      setPatchySteer(c => c + 1);
+      // A message typed while a card is up ends that wait (backend/services/steering.py), so this turn no longer waits on a proposal: pressing its card afterwards must not read as a lost turn.
+      awaitedProposalRef.current = null;
+    }
     if (status !== 'queued') {
       // Nothing could act on it (no running turn, work phase already over, ...): send it as the next
       // message as soon as the current turn is done.
       steerLogRef.current = steerLogRef.current.filter(entry => entry.id !== id);
       setMessages(prev => prev.map(m => (m.id === id ? { ...m, steer: 'deferred' } : m)));
       pendingResendRef.current.push({ id, text: trimmed });
+      setResendTick(t => t + 1);
+    }
+  };
+
+  // A pick or a few words from a card that nothing is waiting for (components/ChoiceCard.tsx). While Sonic is working, words go in like anything typed, and an option waits for the turn to end so it
+  // keeps which option it was.
+  const sendFromCard = (text: string, supportChoice?: string) => {
+    if (!loading) {
+      void handleSendMessage(text, attachmentsRef.current, [], supportChoice);
+    } else if (!supportChoice) {
+      void handleSteer(text);
+    } else {
+      pendingResendRef.current.push({ id: genId(), text, supportChoice });
       setResendTick(t => t + 1);
     }
   };
@@ -2359,6 +2377,7 @@ useEffect(() => {
 // below can skip re-rendering on unrelated state changes (e.g. typing) without ever calling a
 // stale version of these handlers — the same stale-closure fix applied earlier to attachmentsRef.
 const handleSendMessageRef = useRef(handleSendMessage);
+const sendFromCardRef = useRef(sendFromCard);
 const handleFeedbackRef = useRef(handleFeedback);
 const getTokenRef = useRef(getToken);
 // The person's Apply or Decline, reported to the turn that waits on it. Only the FIRST report for the proposal this turn waits on can say the turn is gone: the server answers "no_waiter" when nobody is
@@ -2378,6 +2397,7 @@ useEffect(() => {
   // Pressing Start office hours is the person saying "let's begin": the first line goes in for them, and Sonic opens the meeting.
   meetingStartedRef.current = (name: string) => { void handleSendMessageRef.current(`Let's start our ${name}.`, []); };
   handleSendMessageRef.current = handleSendMessage;
+  sendFromCardRef.current = sendFromCard;
   handleFeedbackRef.current = handleFeedback;
   getTokenRef.current = getToken;
   localEditActionsRef.current = { apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, connect: workspace.connect, canConnect: workspace.supported };
@@ -2391,7 +2411,7 @@ useEffect(() => {
   const next = pendingResendRef.current.shift();
   if (!next) return;
   setMessages(prev => prev.filter(m => m.id !== next.id));
-  handleSendMessageRef.current(next.text, []);
+  handleSendMessageRef.current(next.text, [], [], next.supportChoice);
 }, [loading, resendTick]);
 
 const sendFeedbackPayload = async (
@@ -2770,6 +2790,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           messagesEndRef={messagesEndRef}
           attachmentsRef={attachmentsRef}
           handleSendMessageRef={handleSendMessageRef}
+          sendFromCardRef={sendFromCardRef}
           handleFeedbackRef={handleFeedbackRef}
           getTokenRef={getTokenRef}
           canEditLocal={workspace.canEdit}

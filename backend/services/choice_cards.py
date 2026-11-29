@@ -10,6 +10,7 @@ waiting as a proposed edit's Apply or Decline (backend/services/local_edit_decis
 - ONE QUESTION, FEW OPTIONS. The card is validated here: a question, two to four distinct options with short labels, no "other" option of its own (the card always has a "Something else" box), at most two asks in a turn so it never becomes an interview.
 - ONE PERSON'S. An answer is accepted only from the person the card was shown to.
 - BOUNDED. CHOICE_WAIT_SECONDS (default 600); a turn that is cancelled, stopped (Stop) or answered with a new message instead of a tap stops waiting at once (steering.wait_event); a browser that merely went away does not end it. No answer means nothing was decided, and the turn says so and stops: Sonic does not guess.
+  A message typed into the waiting turn (the composer sends it as steering) ends the wait too, as "typed": the loop takes the message in at its next step.
 - ONLY WHEN THE PAGE CAN ANSWER. A page from before this existed would never answer; the chat request carries `choice_cards`, and the tool is only offered when it is true.
 - NO TEXT IS LOGGED: the question, the options and the person's own words are never written to a log; only that a wait ended, and how.
 """
@@ -93,9 +94,10 @@ def validate_card(args: Any) -> Tuple[Optional[Dict[str, Any]], str]:
     return {"choice_id": uuid.uuid4().hex, "question": question, "options": options}, ""
 
 
-def register(username: str, card: Dict[str, Any]) -> None:
-    """Starts waiting for `card`'s answer. Call before the card is streamed, so a very quick tap cannot arrive first."""
-    _waiting[card["choice_id"]] = {"username": username, "count": len(card["options"]), "event": asyncio.Event(), "answer": None}
+def register(username: str, card: Dict[str, Any], words: bool = True) -> None:
+    """Starts waiting for `card`'s answer. Call before the card is streamed, so a very quick tap cannot arrive first. `words=False` takes a tap only: the person's own words belong in an ordinary
+    message, which is read in full (the support card)."""
+    _waiting[card["choice_id"]] = {"username": username, "count": len(card["options"]), "event": asyncio.Event(), "answer": None, "words": words, "mark": steering.typed_mark()}
 
 
 def forget(choice_id: str) -> None:
@@ -115,6 +117,8 @@ def answer(username: str, choice_id: str, index: Any = None, other: Any = None) 
     words = _clip(other)[:MAX_OTHER_CHARS]
     if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < entry["count"]:
         entry["answer"] = {"kind": "picked", "index": index}
+    elif words and not entry["words"]:
+        return "no_waiter"          # the page then sends the words as their next message
     elif words:
         entry["answer"] = {"kind": "other", "text": words}
     else:
@@ -124,8 +128,8 @@ def answer(username: str, choice_id: str, index: Any = None, other: Any = None) 
 
 
 async def wait_for(choice_id: str, timeout: Optional[float] = None, on_tick: Optional[Callable[[int], Awaitable[None]]] = None) -> Optional[Dict[str, Any]]:
-    """Waits for the answer to `choice_id` and returns it ({"kind": "picked", "index"} or {"kind": "other", "text"}), or None if there was none within `timeout` seconds. `on_tick(seconds_waited)` is called every HEARTBEAT_SECONDS so the
-    stream stays open. Always forgets the card afterwards, including when the wait is cancelled."""
+    """Waits for the answer to `choice_id` and returns it ({"kind": "picked", "index"}, {"kind": "other", "text"}, or {"kind": "typed"} when they typed a message instead), or None if there was none within `timeout` seconds
+    or the turn was stopped. `on_tick(seconds_waited)` is called every HEARTBEAT_SECONDS so the stream stays open. Always forgets the card afterwards, including when the wait is cancelled."""
     entry = _waiting.get(choice_id)
     if entry is None:
         return None
@@ -135,10 +139,13 @@ async def wait_for(choice_id: str, timeout: Optional[float] = None, on_tick: Opt
     try:
         while waited < limit:
             step = min(HEARTBEAT_SECONDS, limit - waited)
-            how = await steering.wait_event(entry["event"], step)
+            how = await steering.wait_event(entry["event"], step, entry["mark"])
             if how == "set":
                 ended = entry["answer"]["kind"]
                 return entry["answer"]
+            if how == "typed":
+                ended = "typed"
+                return {"kind": "typed"}
             if how == "stopped":
                 ended = "stopped"           # Stop, or a new message instead of an answer: nobody is waiting any more, so nothing is applied
                 return None
@@ -163,6 +170,8 @@ def result_text(card: Dict[str, Any], answer_given: Optional[Dict[str, Any]]) ->
         minutes = max(int(WAIT_SECONDS // 60), 1)
         return (f"No answer came within {minutes} minutes, so nothing was decided. Do not guess and do not carry on as if they had chosen: say in your final answer what you were going to ask and why, and stop. "
                 "They can answer in their next message.")
+    if answer_given["kind"] == "typed":
+        return "They typed a message instead of tapping, so no option was chosen. Their message follows: treat it as their answer and act on it. Do not show the same question again."
     if answer_given["kind"] == "picked":
         option = card["options"][answer_given["index"]]
         detail = f" ({option['description']})" if option.get("description") else ""

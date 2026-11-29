@@ -3637,7 +3637,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 outcome = await change_cards.wait_for(proposal["proposal_id"], on_tick=_still_waiting)
             finally:
                 change_cards.forget(proposal["proposal_id"])
-            key = {"applied": f"{prefix}_applied", "declined": f"{prefix}_declined", "failed": f"{prefix}_failed"}.get(outcome["kind"] if outcome else "", f"{prefix}_timeout")
+            key = {"applied": f"{prefix}_applied", "declined": f"{prefix}_declined", "failed": f"{prefix}_failed", "typed": f"{prefix}_typed"}.get(outcome["kind"] if outcome else "", f"{prefix}_timeout")
             await asyncio.to_thread(record_turn_counts, {key: 1})
             return change_cards.result_text(proposal, outcome)
 
@@ -4069,6 +4069,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             finished = await runner_jobs.wait_for_result(db, username, job["id"], timeout=after_edit_check.WAIT_SECONDS, on_tick=_still_waiting)
             if not finished:
                 return ""
+            if finished.get(runner_jobs.TYPED_INSTEAD):
+                return "\n\n" + runner_jobs.format_result(finished)          # nothing ran, so none of the "it ran" wording below
             done = finished.get("status") == runner_jobs.DONE and not finished.get("timed_out")
             passed = done and finished.get("exit_code") == 0
             counts = {"code_after_edit_check_run": 1}
@@ -4088,6 +4090,12 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 return (
                     shown + " NO DECISION: there was no answer within "
                     f"{int(local_edit_decisions.WAIT_SECONDS // 60)} minutes, so nothing was changed. Say that plainly in a short answer and stop; do not propose it again."
+                )
+            if decision["outcome"] == "typed":
+                # They wrote instead of pressing: the message is queued, and the loop takes it in at its next step. The card stays on their screen.
+                return (
+                    shown + " NOT DECIDED YET: they sent a message instead of pressing Apply or Decline, so nothing has been changed. The card is still on their screen. "
+                    "Their message follows: read it and act on it. If it asks for a different change, propose that one; do not claim these edits were applied."
                 )
             if decision["outcome"] == "declined":
                 if plan_phase == code_plan.EXECUTE_PHASE:

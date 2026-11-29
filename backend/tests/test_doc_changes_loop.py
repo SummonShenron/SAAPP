@@ -237,7 +237,7 @@ def test_the_tools_have_native_declarations_with_what_they_need_and_are_offered_
 def test_every_document_counter_is_one_the_tally_accepts_and_is_built_by_the_shared_handler():
     from backend.utils import self_counters
 
-    assert set(self_counters.DOC_CHANGE_KEYS) == {f"doc_change_{w}" for w in ("shown", "applied", "declined", "failed", "timeout", "refused")} and set(self_counters.DOC_CHANGE_KEYS) <= set(self_counters.KEYS)
+    assert set(self_counters.DOC_CHANGE_KEYS) == {f"doc_change_{w}" for w in ("shown", "applied", "declined", "failed", "timeout", "refused", "typed")} and set(self_counters.DOC_CHANGE_KEYS) <= set(self_counters.KEYS)
     assert '"doc_change"' in (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
 
 

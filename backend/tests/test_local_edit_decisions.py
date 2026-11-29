@@ -160,6 +160,20 @@ async def test_declined_tells_the_loop_why_and_changes_nothing_on_the_server(mon
 
 
 @run_async
+async def test_a_message_typed_instead_of_a_press_tells_the_loop_to_read_it_and_changes_nothing(monkeypatch):
+    from backend.services import steering
+
+    _connect_folder()
+    run = steering.open_run("jack::typed", [])
+    try:
+        seen = await asyncio.wait_for(_drive(monkeypatch, lambda pid: steering.submit("jack::typed", "also rename it")), 20)
+    finally:
+        steering.close_run("jack::typed", run)
+    assert "NOT DECIDED YET" in seen["observation"] and "The card is still on their screen" in seen["observation"] and "act on it" in seen["observation"]
+    assert "DECLINED" not in seen["observation"] and "NO DECISION" not in seen["observation"] and "'hi ' + name" in _text_on_server("src/app.py")
+
+
+@run_async
 async def test_no_answer_in_time_says_nothing_changed_and_to_stop(monkeypatch):
     _connect_folder()
     monkeypatch.setattr(led, "WAIT_SECONDS", 0.05)

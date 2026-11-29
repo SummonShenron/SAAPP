@@ -221,6 +221,176 @@ def test_the_chat_endpoint_gives_a_waiting_turn_a_moment_to_end_instead_of_a_409
     assert block.count("steering.is_running(history_key)") == 3 and block.index("abandon_wait") < len(block)
 
 
+# ---- a message typed into the waiting turn (2026-11-29) --------------------------------------------------------------------------------------
+# The page sends what is typed during a turn as steering (POST /api/chat/steer), not as a new request, so until then it sat in the queue until the card was pressed or the wait ran out.
+
+def _typed():
+    async def type_it():
+        assert steering.submit(KEY, "actually, make it three o'clock") == "queued"
+    return type_it
+
+
+async def _in_a_turn_after(register, wait, after, body_time=0.1):
+    """Like _in_a_turn, with the card registered inside the turn (as the tools do) and the queued messages read back after the wait."""
+    seen = {}
+
+    async def produce():
+        run = steering.open_run(KEY, [])
+        try:
+            register()
+            started = time.monotonic()
+            seen["result"] = await wait()
+            seen["took"] = time.monotonic() - started
+            seen["queued"] = list(run.pending)
+            seen["waiting"] = run.waiting
+            yield "done"
+        finally:
+            steering.close_run(KEY, run)
+
+    reader = asyncio.create_task(_drain(detached_stream.relay(produce)))
+    await asyncio.sleep(body_time)
+    await after()
+    await reader
+    return seen
+
+
+def test_typing_ends_a_choice_card_wait_and_the_message_stays_queued_for_the_loop():
+    card, _ = choices.validate_card({"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]})
+    seen = _run(_in_a_turn_after(lambda: choices.register("jack", card), lambda: choices.wait_for(card["choice_id"], timeout=30), _typed()))
+    assert seen["result"] == {"kind": "typed"} and seen["took"] < 2 and choices.waiting_count() == 0
+    assert seen["queued"] == ["actually, make it three o'clock"] and seen["waiting"] == 0
+    told = choices.result_text(card, seen["result"])
+    assert "typed a message instead" in told and "no option was chosen" in told and "No answer came" not in told
+
+
+def test_typing_ends_a_change_card_wait_with_nothing_applied():
+    applied = []
+    proposal = _change_proposal()
+    proposal["apply"] = lambda p: applied.append(1) or "done"
+    seen = _run(_in_a_turn_after(lambda: cards.register(proposal), lambda: cards.wait_for("p1", timeout=30), _typed()))
+    assert seen["result"] == {"kind": "typed", "message": ""} and seen["took"] < 2 and applied == [] and cards.waiting_count() == 0
+    told = cards.result_text(proposal, seen["result"])
+    assert "sent a message instead" in told and "was changed" in told and "APPLIED" not in told and "FAILED" not in told
+
+
+def test_a_press_already_being_carried_out_is_not_cut_short_by_typing():
+    proposal = _change_proposal()
+
+    def slow(p):
+        time.sleep(0.5)
+        return "done"
+
+    proposal["apply"] = slow
+
+    async def press_then_type():
+        press = asyncio.create_task(cards.decide("jack", "p1", "apply"))
+        await asyncio.sleep(0.1)
+        steering.submit(KEY, "thanks")
+        assert (await press)["status"] == "applied"
+
+    seen = _run(_in_a_turn_after(lambda: cards.register(proposal), lambda: cards.wait_for("p1", timeout=30), press_then_type))
+    assert seen["result"] == {"kind": "applied", "message": "done"}
+
+
+def test_typing_ends_an_edit_decision_wait_and_a_press_afterwards_is_known_to_be_harmless():
+    edits.remember_proposal("jack", "e9", {"a.py": (1, 0)})
+    seen = _run(_in_a_turn_after(lambda: edits.register("jack", "e9"), lambda: edits.wait_for("e9", timeout=30), _typed()))
+    assert seen["result"] == {"outcome": "typed", "reason": ""} and seen["took"] < 2 and edits.waiting_count() == 0
+    assert edits.decide("jack", "e9", "applied") == "no_waiter" and edits.why_no_waiter("jack", "e9") == "typed"
+    assert edits.no_waiter_counts("applied", "no_waiter", "typed") == {"apply_no_waiter_typed": 1}
+    from backend.utils import self_counters
+    assert "apply_no_waiter_typed" in self_counters.KEYS
+
+
+def test_a_message_sent_before_the_card_went_up_does_not_end_its_wait():
+    cards.register(_change_proposal())          # replaced below, inside the turn
+    cards._waiting.clear()
+
+    def register():
+        steering.submit(KEY, "also check the other file")          # typed while the model was still working
+        cards.register(_change_proposal())
+
+    async def nothing():
+        pass
+
+    seen = _run(_in_a_turn_after(register, lambda: cards.wait_for("p1", timeout=0.4), nothing))
+    assert seen["result"] is None and seen["took"] >= 0.35 and seen["queued"] == ["also check the other file"]
+
+
+def test_a_message_sent_between_the_card_and_the_wait_ends_it_at_once():
+    def register():
+        cards.register(_change_proposal())
+        steering.submit(KEY, "wait")
+
+    async def nothing():
+        pass
+
+    seen = _run(_in_a_turn_after(register, lambda: cards.wait_for("p1", timeout=30), nothing))
+    assert seen["result"]["kind"] == "typed" and seen["took"] < 1
+
+
+@pytest.mark.parametrize("kind", ["choice", "edit"])
+def test_a_choice_or_edit_card_also_sees_a_message_sent_between_the_card_and_the_wait(kind):
+    card, _ = choices.validate_card({"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]})
+    module, key, register = ((choices, card["choice_id"], lambda: choices.register("jack", card)) if kind == "choice" else (edits, "e7", lambda: edits.register("jack", "e7")))
+
+    def register_then_type():
+        register()
+        steering.submit(KEY, "wait")
+
+    async def nothing():
+        pass
+
+    seen = _run(_in_a_turn_after(register_then_type, lambda: module.wait_for(key, timeout=30), nothing))
+    assert seen["result"] in ({"kind": "typed"}, {"outcome": "typed", "reason": ""}) and seen["took"] < 1
+
+
+def test_a_wait_woken_by_typing_says_so_at_once_and_one_that_takes_no_mark_is_left_alone():
+    async def go():
+        run = steering.open_run(KEY, [])
+        try:
+            mark = steering.typed_mark()
+            marked = asyncio.create_task(steering.wait_event(asyncio.Event(), 5, mark))
+            await asyncio.sleep(0.05)
+            steering.submit(KEY, "hello")
+            woken = await marked
+            unmarked = asyncio.create_task(steering.wait_event(asyncio.Event(), 0.3))
+            await asyncio.sleep(0.05)
+            steering.submit(KEY, "again")
+            return woken, await unmarked
+        finally:
+            steering.close_run(KEY, run)
+
+    assert _run(go()) == ("typed", "timeout")
+
+
+def test_typing_cancels_a_check_that_is_still_waiting_for_run_and_says_it_did_not_run():
+    db = FakeDB()
+    record, _ = connected(db, now=rj._now())
+    job = rj.create_job(db, "jack@example.com", record["_id"], "tests", None)
+    seen = _run(_in_a_turn_after(lambda: None, lambda: rj.wait_for_result(db, "jack@example.com", job["id"], timeout=30, poll=0.05), _typed(), body_time=0.3))
+    assert seen["result"]["status"] == rj.CANCELLED and seen["result"][rj.TYPED_INSTEAD] is True and seen["took"] < 3
+    assert rj.approve_job(db, "jack@example.com", job["id"]) is None
+    told = rj.format_result(seen["result"])
+    assert told.startswith("NOT RUN: the person sent a message instead of pressing Run") and "CANCELLED by the person" not in told and "Do not offer" not in told
+
+
+def test_typing_does_not_stop_a_check_they_already_started():
+    db = FakeDB()
+    record, _ = connected(db, now=rj._now())
+    job = rj.create_job(db, "jack@example.com", record["_id"], "tests", None)
+    assert rj.approve_job(db, "jack@example.com", job["id"])
+    seen = _run(_in_a_turn_after(lambda: None, lambda: rj.wait_for_result(db, "jack@example.com", job["id"], timeout=0.8, poll=0.05), _typed(), body_time=0.3))
+    assert seen["result"]["status"] == rj.APPROVED and seen["took"] >= 0.7 and rj.TYPED_INSTEAD not in seen["result"]
+
+
+def test_the_page_stops_treating_a_card_as_awaited_once_something_is_typed():
+    chat = (ROOT / "local" / "src" / "pages" / "Chat.tsx").read_text(encoding="utf-8")
+    steer = chat[chat.index("const handleSteer = async"):chat.index("const sendFromCard = ")]
+    queued = steer[steer.index("if (status === 'queued') {"):steer.index("if (status !== 'queued') {")]
+    assert "awaitedProposalRef.current = null;" in queued
+
+
 # ---- the helper itself -----------------------------------------------------------------------------------------------------------------------
 
 def test_a_press_and_a_stop_at_the_same_moment_is_a_press():

@@ -10,7 +10,8 @@ reason when they give one), or no answer within the timeout, in which case nothi
 - ONE PERSON'S. A decision is accepted only from the person the proposal was made for.
 - NOTHING IS APPLIED HERE. The browser still writes the files; this only carries its report back. A report with no one waiting (the turn ended, or the wait timed out) is
   ignored, and the card behaves as it always did.
-- BOUNDED. LOCAL_EDIT_WAIT_SECONDS (default 600, ten minutes); a turn that is cancelled, stopped (Stop) or answered with a new message instead of a press stops waiting at once (steering.wait_event); a browser that merely went away does not end it. The waiting is in this process,
+- BOUNDED. LOCAL_EDIT_WAIT_SECONDS (default 600, ten minutes); a turn that is cancelled, stopped (Stop) or answered with a new message instead of a press stops waiting at once (steering.wait_event); a browser that merely went away does not end it.
+  A message typed into the waiting turn ends the wait too ("typed"): the loop takes it in, and the card stays on screen, still able to apply. The waiting is in this process,
   so it needs the decision to reach the same server instance (one worker today; with more, a report that lands elsewhere is simply not seen and the wait times out).
 - ONLY WHEN THE BROWSER SAYS IT CAN REPORT. A page from before this existed would never answer, and a turn must not wait ten minutes for it (the chat request carries
   `edit_decisions`).
@@ -49,7 +50,7 @@ def _clean_reason(text: Any) -> str:
 
 def register(username: str, proposal_id: str) -> None:
     """Starts waiting for `proposal_id`. Call before the card is streamed, so a very quick button press cannot arrive first."""
-    _waiting[proposal_id] = {"username": username, "event": asyncio.Event(), "outcome": None}
+    _waiting[proposal_id] = {"username": username, "event": asyncio.Event(), "outcome": None, "mark": steering.typed_mark()}
 
 
 def remember_proposal(username: str, proposal_id: str, changes: Dict[str, Any]) -> None:
@@ -96,8 +97,9 @@ def waiting_count() -> int:
 
 # WHY NOBODY WAS WAITING (2026-11-05). In production the turn twice ended the moment Apply was pressed, and nothing said why. A report that finds no waiter now says which of these it was, and is counted:
 # "cancelled" (the stream was cut while the turn waited: a proxy, the browser, a reload), "timeout" (the wait ran out), "decided" (this proposal was already answered: a second press), or "not_here" (this process
-# never held it: another instance took the report, the server restarted, or it is more than six hours old). Only the first two cases and the last are failures; "decided" is a harmless second press.
-NO_WAITER_REASONS = ("cancelled", "timeout", "decided", "not_here")
+# never held it: another instance took the report, the server restarted, or it is more than six hours old). Only the first two cases and the last are failures; "decided" is a harmless second press, and so is
+# "typed" (2026-11-29: they sent a message instead, and pressed the card afterwards).
+NO_WAITER_REASONS = ("cancelled", "timeout", "decided", "not_here", "typed")
 
 
 def why_no_waiter(username: str, proposal_id: str) -> str:
@@ -149,10 +151,13 @@ async def wait_for(proposal_id: str, timeout: Optional[float] = None, on_tick: O
     try:
         while waited < limit:
             step = min(HEARTBEAT_SECONDS, limit - waited)
-            how = await steering.wait_event(entry["event"], step)
+            how = await steering.wait_event(entry["event"], step, entry["mark"])
             if how == "set":
                 ended = "decided"
                 return entry["outcome"]
+            if how == "typed":
+                ended = "typed"
+                return {"outcome": "typed", "reason": ""}
             if how == "stopped":
                 ended = "stopped"           # Stop, or a new message instead of an answer: nobody is waiting any more, so nothing is applied
                 return None

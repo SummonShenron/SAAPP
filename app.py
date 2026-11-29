@@ -917,7 +917,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     clarify_reply_to = previous_marks.get(clarify_utils.CLARIFY_MARK)  # Sonic's last reply asked how a thing fits into their life: this message is the answer (or not)
     previous_reply = open_loops_utils.previous_reply(chat_sessions[history_key])  # so "Friday at 2" can be tied to what Sonic just asked about
     support_pick = request.support_choice if request.support_choice in support_choice_utils.KEYS else None
-    chat_sessions[history_key].append(stamp(HumanMessage(content=question, additional_kwargs={support_choice_utils.MODE_MARK: support_pick} if support_pick else {})))
+    turn_message = stamp(HumanMessage(content=question, additional_kwargs={support_choice_utils.MODE_MARK: support_pick} if support_pick else {}))     # this turn's own message
+    chat_sessions[history_key].append(turn_message)
 
     # The messages this turn sends word for word, and the summary of the older ones (backend/utils/conversation_summary.py): every message the summary does not cover, or the old last 10 for a
     # guest or in low-power mode.
@@ -1298,6 +1299,39 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             kb_images = collect_kb_images(documents_sorted) if source_type in ("kb_strict", "kb_open") else []
             # Pictures Sonic made this turn (a card with the person's words on their photo) are shown the same way a library picture is.
             kb_images = [*kb_images, *(final_state.get("generated_images") or [])]
+
+            # WHAT THEY WANT FROM SONIC, ASKED BEFORE THE REPLY IS WRITTEN (backend/utils/support_choice.py): at the start of a hard stretch the card goes up first and the turn waits, so one reply is
+            # written, in the mode they tapped, about what they actually said. It waits HERE because everything below may depend on the pick. Never under a safety plan, for a guest, or when they have
+            # already typed something more.
+            support_offer = (support_pick is None and not is_guest_username(username) and choice_cards.enabled() and support_choice_utils.should_offer(
+                final_state.get("emotional_state"), question, chat_sessions[history_key][:-1], page_can_show=bool(request.choice_cards),
+                conversational=source_type == "conversational", closing=is_closing_message(question), safety_active=risk_level != RISK_NONE) and not steering.has_pending(history_key))
+            if support_offer:
+                support_card = support_choice_utils.card()
+                support_choice_utils.show(username, support_card, turn_message)
+                tally(turn_counts, "support_choice_offered")
+                yield f"data: {json.dumps({'event': 'node_progress', 'node': 'formatter_node', 'title': 'Waiting for your pick...', 'detail': f'The reply is written either way after about {int(support_choice_utils.WAIT_SECONDS)} seconds.'})}\n\n"
+                yield f"data: {json.dumps({'event': 'choice_card', **support_card})}\n\n"
+                wait_outcome, picked = await support_choice_utils.wait_for_pick(support_card, turn_message)
+                for _key, _count in support_choice_utils.counts_for_wait(wait_outcome, picked).items():
+                    turn_counts[_key] = turn_counts.get(_key, 0) + _count
+                if wait_outcome in (support_choice_utils.MOVED_ON, support_choice_utils.STOPPED):
+                    # No reply to this message from this turn. What they said is still saved and remembered; a message they typed instead is sent by the page as the next one and answered in full.
+                    if wait_outcome == support_choice_utils.STOPPED:
+                        chat_sessions[history_key].append(stamp(AIMessage(content="_[Stopped by user before responding]_")))
+                    await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
+                    if budget_guard.allows("memory_summaries", budget_state):
+                        spawn_background_task(index_conversation_turn(
+                            services.get("user_memory_vector_store"), username, question, "(No reply was written: they sent something else first.)", session_id, previous_reply))
+                    if open_loops_utils.open_loops_enabled() and budget_guard.allows("open_loops", budget_state):
+                        spawn_background_task(open_loops_utils.capture_open_loops(
+                            username, question, await asyncio.to_thread(get_user_timezone, username), risk_active=False, previous_reply=previous_reply))
+                    await asyncio.to_thread(record_turn_counts, turn_counts)
+                    llm_turns.finish(llm_turn)
+                    await asyncio.to_thread(llm_usage.flush)
+                    log_timings(relevance_grade, wait_outcome)
+                    yield f"data: {json.dumps({'event': 'final_generation', 'text': ''})}\n\n"
+                    return
 
             # "I hear you" only when no recent reply opened with it (it had become a stamp: emotion_utils.HEAR_YOU_GAP).
             hear_you_ok = not opened_with_hear_you(earlier_ai_replies(chat_sessions[history_key], HEAR_YOU_GAP))
@@ -1854,8 +1888,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if carried_corrections:
                 prompt = prompt + corrections_utils.build_block(carried_corrections)
                 tally(turn_counts, "corrections_carried")
-            # What they want from Sonic right now (backend/utils/support_choice.py): a mode they picked on the support card holds for a few hours; otherwise, at the start of a hard stretch where
-            # Sonic would only be guessing, the reply is followed by a card that asks (just listen / advice / help fixing it). Never under a safety plan.
+            # What they want from Sonic right now (backend/utils/support_choice.py): a mode they picked on the support card (just now, above, or earlier) holds for a few hours. Never under a safety plan.
             if support_pick:
                 for _key, _count in support_choice_utils.counts_for_pick(support_pick).items():
                     turn_counts[_key] = turn_counts.get(_key, 0) + _count
@@ -1894,11 +1927,6 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if _doing:
                 prompt = prompt + message_doing.build_block(_doing)
                 tally(turn_counts, "doing", _doing)
-            support_offer = (support_mode is None and not is_guest_username(username) and support_choice_utils.should_offer(
-                final_state.get("emotional_state"), question, chat_sessions[history_key][:-1], page_can_show=bool(request.choice_cards),
-                conversational=source_type == "conversational", closing=is_closing_message(question), safety_active=risk_level != RISK_NONE))
-            if support_offer:
-                prompt = prompt + support_choice_utils.OFFER_NOTE
             # A timeline for a question about the history of something ongoing (backend/utils/timeline.py): every fact and note that names it, oldest first, so "what interview steps have I had
             # with Casey's?" is answered from all of them, not from the five vaguest facts (2026-11-23). Only on a history question; no model call.
             if not is_guest_username(username) and get_db() is not None and timeline_utils.asks_for_history(question):
@@ -2249,13 +2277,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if context_view:
                 yield f"data: {json.dumps({'event': 'context', **context_view})}\n\n"
             yield f"data: {json.dumps({'event': 'final_generation', 'text': full_response})}\n\n"
-            if support_offer:
-                # The support card: a tap sends the option as their next message (support_choice), which sets the mode (backend/utils/support_choice.py).
-                yield f"data: {json.dumps({'event': 'choice_card', **support_choice_utils.card()})}\n\n"
-                tally(turn_counts, "support_choice_offered")
             ai_message = stamp(AIMessage(content=full_response))
-            if support_offer:
-                ai_message.additional_kwargs[support_choice_utils.CARD_MARK] = True
             try:
                 ai_message.additional_kwargs[reply_stamp.KEY] = reply_stamp.build(
                     written_tier, tier_reason, reply_choice, [e["id"] for e in voice_example_entries], [n["id"] for n in people_note_entries],

@@ -361,9 +361,10 @@ def test_the_chat_turn_decides_the_budget_first_and_pauses_the_extras_and_the_mo
     state_at = source.index("budget_state = await asyncio.to_thread(budget_guard.current_state, None, None, budget_guard.limit_username(username, is_admin_user), True)")
     assert state_at < source.index('"budget_level": budget_state.get("level")') < source.index("async def token_streamer():")
     assert "effective_deep_thinking = False" in source[state_at: state_at + 300]
-    for gate in ('budget_guard.allows("answer_recheck", budget_state)', 'budget_guard.allows("memory_summaries", budget_state)',
-                 'budget_guard.allows("open_loops", budget_state)'):
-        assert source.count(gate) == 1, gate
+    assert source.count('budget_guard.allows("answer_recheck", budget_state)') == 1
+    # Twice each: after a reply, and when the turn ends at the support card with no reply and their message is still remembered (app.py, 2026-11-29). Both are paused in low power.
+    for gate in ('budget_guard.allows("memory_summaries", budget_state)', 'budget_guard.allows("open_loops", budget_state)'):
+        assert source.count(gate) == 2, gate
     streamer = source[source.index("async def token_streamer():"): source.index("async def steerable_turn():")]
     blocked_at = streamer.index("if budget_guard.blocked(budget_state):")
     assert blocked_at < streamer.index("workflow.ainvoke")           # the stop is before any model-calling work
