@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { usePatchyMood, type PatchySignals } from '../hooks/usePatchyMood';
 import { useStretchRig } from '../hooks/useStretchRig';
 import { useYawn } from '../hooks/useYawn';
+import { useWatchCheck } from '../hooks/useWatchCheck';
+import { APPROVED_MS } from './patchyWatch';
 import { PatchyHead, PatchyRightArm } from './PatchyParts';
 import { loopVictory, motionAllowed, patchyRootClass, patchyTitle, type ArmPose } from './patchyLook';
 import { STRETCH_STAGES, STRETCH_START_DELAY_MS, stretchFlags } from './patchyStretch';
@@ -20,6 +22,8 @@ import './__styles__/MiniPatchy.css';
 //    over his eye), PUZZLED (a shrug, one brow up, a sweat drop, a question mark when a query is rewritten or an answer reconsidered) and
 //    WRITING (both hands on the keyboard, code building line by line);
 //  - when a turn ends he celebrates (a check pops off the laptop and he hops), or, if it failed, his face turns sorry and red instead;
+//  - while a turn waits for you to answer a card (Apply, Run, a choice) he stops working and looks at you, and after a while checks his wristwatch, then looks up with a brow raised; in a long wait he holds it to his ear
+//    (patchyWatch.ts). Say yes and he hops back to work; say anything else and he nods "got it";
 //  - he watches the box while you type, nods "got it" when you steer a running turn, and gets drowsy after a long quiet;
 //  - the usage budget shows too: a sweat drop at the notice level, heavy lids when chat is throttled, asleep when it is paused;
 //  - poke him and he giggles (pink), idle he waves now and then.
@@ -115,6 +119,21 @@ export function MiniPatchy(props: PatchySignals) {
     rightHandRef.current?.setAttribute('cx', String(rig.right[4]));
     rightHandRef.current?.setAttribute('cy', String(rig.right[5]));
   });
+  // Waiting on the person, he checks his watch now and then (patchyWatch.ts).
+  const beat = useWatchCheck(mood === 'waiting', energy);
+  // They said yes to the card (the page bumps `approved`): a little hop on the way back to work. A low person is not hopped at.
+  const [seenApproved, setSeenApproved] = useState(props.approved ?? 0);
+  const [hopping, setHopping] = useState(false);
+  if ((props.approved ?? 0) !== seenApproved) {
+    setSeenApproved(props.approved ?? 0);
+    if (motionAllowed() && energy !== 'subdued') setHopping(true);
+  }
+  useEffect(() => {
+    if (!hopping) return undefined;
+    const timer = window.setTimeout(() => setHopping(false), APPROVED_MS);
+    return () => window.clearTimeout(timer);
+  }, [hopping, seenApproved]);
+  const approving = hopping && mood === 'active';
   // Drowsy, he yawns every so often (patchyYawn.ts); in the tool loop, the gears turn.
   const yawning = useYawn(mood === 'drowsy');
   const looping = props.loop === true && mood === 'active';
@@ -125,6 +144,8 @@ export function MiniPatchy(props: PatchySignals) {
     : stretch.stretching ? (stretch.reach ? 'cheer' : 'hang')
     : yawning ? 'yawn'
     : victory ? 'cheer'
+    : approving ? 'cheer'
+    : mood === 'waiting' ? (beat === 'listen' ? 'listen' : beat === 'none' ? 'hang' : 'watch') // between checks the arm just hangs; no wave, he is not saying hello
     : mood === 'active' ? (look === 'thinking' ? 'think' : look === 'searching' ? 'search' : look === 'puzzled' ? 'puzzle' : 'type')
     : mood === 'idle' ? 'hang'
     : mood === 'praise' ? 'fistpump' // praise: right arm snaps up into the fist pump
@@ -137,7 +158,7 @@ export function MiniPatchy(props: PatchySignals) {
   return (
     <button
       type="button"
-      className={`${patchyRootClass({ mood, look, energy, budget, steered, reading })}${stretch.stretching ? ' mp-stretching' : ''}${stretch.down ? ' mp-down' : ''}${stretch.rigging ? ' mp-rigging' : ''}${stretch.stand ? ' mp-stand' : ''}${stretch.reach ? ' mp-reach' : ''}${yawning ? ' mp-yawn' : ''}${looping ? ' mp-looping' : ''}${victory ? ' mp-victory' : ''}${greeting ? ' mp-hello' : ''}${tada ? ' mp-tada' : ''}`}
+      className={`${patchyRootClass({ mood, look, energy, budget, steered, reading })}${stretch.stretching ? ' mp-stretching' : ''}${stretch.down ? ' mp-down' : ''}${stretch.rigging ? ' mp-rigging' : ''}${stretch.stand ? ' mp-stand' : ''}${stretch.reach ? ' mp-reach' : ''}${yawning ? ' mp-yawn' : ''}${looping ? ' mp-looping' : ''}${victory ? ' mp-victory' : ''}${greeting ? ' mp-hello' : ''}${tada ? ' mp-tada' : ''}${beat !== 'none' ? ` mp-check-${beat}` : ''}${approving ? ' mp-approved' : ''}`}
       style={stretch.stretching ? ({ '--mp-lean': stretch.lean } as CSSProperties) : undefined}
       onClick={poke}
       title={patchyTitle({ mood, look, energy })}
@@ -229,7 +250,7 @@ export function MiniPatchy(props: PatchySignals) {
             <circle className="mp-hand mp-hand-l" cx="32.5" cy="78.5" r="3.5" fill="#8E95A2" />
           </g>
 
-          <PatchyHead mood={mood} look={look} energy={energy} budget={budget} scrunched={stretch.reach} yawning={yawning} />
+          <PatchyHead mood={mood} look={look} energy={energy} budget={budget} scrunched={stretch.reach} yawning={yawning} checking={beat} />
 
           {/* Right arm, in front of the head (a hand to it, a magnifying glass over the eye): idle, it hangs and waves now and then; typing, it joins in on the keyboard; otherwise it does what the look calls for */}
           <g className="mp-rarm">

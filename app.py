@@ -1657,7 +1657,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             await asyncio.to_thread(load_user_facts, username)
             guardrail_context = await asyncio.to_thread(fetch_relevant_corrections, username, question)
             # question_embedding (computed above, before the relatable line) is threaded through both fact + semantic memory recall — they embed the identical question string this turn.
-            memory_context = await asyncio.to_thread(lambda: fetch_relevant_user_facts(username, question, precomputed_embedding=question_embedding, messages=chat_sessions[history_key]))
+            memory_context = await asyncio.to_thread(lambda: fetch_relevant_user_facts(username, question, precomputed_embedding=question_embedding, messages=chat_sessions[history_key], counts=turn_counts))
             goal_nudge_context = "" if (risk_level != RISK_NONE or open_loop_entry) else await asyncio.to_thread(fetch_goal_nudge_context, username)
 
             if guardrail_context:

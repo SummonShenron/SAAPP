@@ -11,10 +11,10 @@ import type { PatchyBudget, PatchyEnergy, PatchyLook } from './components/patchy
 
 // A gallery of every Patchy look and mood, for checking them by eye (open /patchy-preview.html on the dev server).
 // `bump` repeats a short-lived trigger every few seconds so its animation can be watched: a failure, a celebration, a steer nod, typing or a poke.
-type Bump = 'fault' | 'cheer' | 'praise' | 'sad' | 'steer' | 'poke' | 'greet' | 'plan';
+type Bump = 'fault' | 'cheer' | 'praise' | 'sad' | 'steer' | 'poke' | 'greet' | 'plan' | 'approve';
 
-function Cell({ label, look = 'idle', energy = 'open', budget = 'ok', bump, drowsy, hero, engaged, typed = 0, loop, loopCheer }: {
-  label: string; look?: PatchyLook; energy?: PatchyEnergy; budget?: PatchyBudget; bump?: Bump; drowsy?: boolean; hero?: boolean; engaged?: boolean; typed?: number; loop?: boolean; loopCheer?: boolean;
+function Cell({ label, look = 'idle', energy = 'open', budget = 'ok', bump, drowsy, hero, engaged, typed = 0, loop, loopCheer, waiting }: {
+  label: string; look?: PatchyLook; energy?: PatchyEnergy; budget?: PatchyBudget; bump?: Bump; drowsy?: boolean; hero?: boolean; engaged?: boolean; typed?: number; loop?: boolean; loopCheer?: boolean; waiting?: boolean;
 }) {
   const [n, setN] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -29,7 +29,8 @@ function Cell({ label, look = 'idle', energy = 'open', budget = 'ok', bump, drow
     return () => { clearTimeout(first); clearInterval(every); };
   }, [bump]);
   const signals = {
-    look, energy, budget, loop, loopCheer,
+    look, energy, budget, loop, loopCheer, waiting,
+    approved: bump === 'approve' ? n : 0,
     cheer: bump === 'cheer' ? n : 0,
     fault: bump === 'fault' ? n : 0,
     praise: bump === 'praise' ? n : 0,
@@ -195,7 +196,7 @@ function StretchLoop() {
   );
 }
 
-// ?one=yawn | loop | loop-search | think: one small Patchy, shown big, to look at a single look closely.
+// ?one=yawn | loop | loop-search | think | waiting (a watch check after 8 seconds; &slow=3 to look) | approved: one small Patchy, shown big, to look at a single look closely.
 function One({ what }: { what: string }) {
   return (
     <div style={{ transform: 'scale(4.5)', transformOrigin: '0 0', margin: '230px 0 0 120px', width: 190 }}>
@@ -207,6 +208,8 @@ function One({ what }: { what: string }) {
       {what === 'hello' && <Cell label="" bump="greet" />}
       {what === 'tada' && <Cell label="" bump="plan" />}
       {what === 'steerloop' && <Cell label="" look="writing" loop bump="steer" />}
+      {what === 'waiting' && <Cell label="" look="writing" waiting />}
+      {what === 'approved' && <Cell label="" look="writing" bump="approve" />}
     </div>
   );
 }
@@ -239,6 +242,12 @@ createRoot(document.getElementById('root')!).render(
       <Cell label="box engaged" engaged />
       <Cell label="reading what you type" engaged typed={12} />
       <Cell label="poked" bump="poke" />
+    </Section>
+    <Section title="Waiting on you: a watch check after 8 seconds, to his ear on the third">
+      <Cell label="waiting" look="writing" waiting />
+      <Cell label="waiting, easing (half as often)" look="writing" waiting energy="easing" />
+      <Cell label="waiting, subdued (no watch)" look="writing" waiting energy="subdued" />
+      <Cell label="you said yes (hop)" look="writing" bump="approve" />
     </Section>
     <Section title="Quiet and the usage budget">
       <Cell label="drowsy (long quiet)" drowsy />

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useSmoothVector } from '../hooks/useSmoothVector';
 import { motionAllowed, type ArmPose, type PatchyBudget, type PatchyEnergy, type PatchyLook, type PatchyMood } from './patchyLook';
+import { wristPoint, type WatchBeat } from './patchyWatch';
 import './__styles__/MiniPatchy.css';
 
 // The pieces the small Patchy (MiniPatchy, on the chat input) and the full-size one (PatchyHero, on the empty chat) share: the head with every
@@ -34,6 +35,10 @@ const POSES: Record<ArmPose, Pose> = {
   cheer: { v: [84, 50, 86, 36, 82, 24] },
   // A fist pump: the arm is up as in cheer, and the fist bounces twice (1.6 s). The bounce is smaller when subdued (see MiniPatchy.css).
   fistpump: { v: [84, 60, 88, 48, 84, 38], alt: [84, 46, 86, 30, 82, 16], dur: 0.8 },
+  // The wrist up beside his chin, elbow out: checking the time (patchyWatch.ts).
+  watch: { v: [94, 66, 88, 48, 66, 53] },
+  // The wrist held to his ear, shaking it a little: is it still ticking?
+  listen: { v: [96, 62, 96, 40, 78, 36], alt: [96, 62, 97, 38, 79, 33], dur: 0.45 },
   hug: { v: [72, 75, 64, 75, 57, 70] },
   // A hand up over his mouth: he is yawning (patchyYawn.ts).
   yawn: { v: [84, 58, 72, 52, 60, 46] },
@@ -68,7 +73,9 @@ export function PatchyRightArm({ pose, wave = false, waveDur = 8, handClass }: {
   const waving = wave && pose === 'hang';
   const pathRef = useRef<SVGPathElement>(null);
   const handRef = useRef<SVGCircleElement>(null);
+  const watchRef = useRef<SVGGElement>(null);
   const [first] = useState(() => POSES[pose].v);
+  const timing = pose === 'watch' || pose === 'listen';          // the watch is only on his wrist while he is checking it
 
   useSmoothVector({
     target: t => armAt(pose, waving, waveDur, moving ? t : 0),
@@ -79,12 +86,26 @@ export function PatchyRightArm({ pose, wave = false, waveDur = 8, handClass }: {
       pathRef.current?.setAttribute('d', armPath(v));
       handRef.current?.setAttribute('cx', String(v[4]));
       handRef.current?.setAttribute('cy', String(v[5]));
+      watchRef.current?.setAttribute('transform', `translate(${wristPoint(v).join(' ')})`);
     },
   });
 
   return (
     <g className="mp-scan">
       <path ref={pathRef} d={armPath(first)} stroke="#8E95A2" strokeWidth="4" strokeLinecap="round" fill="none" />
+      {/* His wristwatch, strapped to the arm just short of the hand, and the ticks it gives off at his ear */}
+      <g ref={watchRef} className={`mp-watch ${fade(timing)}`} transform={`translate(${wristPoint(first).join(' ')})`}>
+        <circle r="5" fill="#B7BECB" />
+        <circle r="3.6" fill="#0C1016" />
+        <path className="mp-stroke-accent" d="M0 -2.4 V0 L1.8 0.9" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      </g>
+      <g className={fade(pose === 'listen')}>
+        <g className="mp-ticks mp-stroke-accent" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M84 28 L87 24" />
+          <path d="M90 33 L95 30" />
+          <path d="M77 23 L77 18" />
+        </g>
+      </g>
       <circle ref={handRef} className={`mp-accent${handClass ? ` ${handClass}` : ''}`} cx={first[4]} cy={first[5]} r="3.5" />
       {/* The magnifying glass: its handle runs from the hand to a lens framing the right eye. It fades in and out with the search pose. */}
       <g className={fade(pose === 'search')}>
@@ -127,14 +148,16 @@ interface HeadProps {
   mouthless?: boolean;
   /** Mid-yawn: eyes squeezed shut and the mouth open wide (patchyYawn.ts). */
   yawning?: boolean;
+  /** The beat of a watch check he is on (patchyWatch.ts): reading it or listening to it the mouth goes flat, and looking up from it one brow is raised. */
+  checking?: WatchBeat;
 }
 
-export function PatchyHead({ mood, look, energy, budget, focused = false, turned = focused, scrunched = false, mouthless = false, yawning = false }: HeadProps) {
+export function PatchyHead({ mood, look, energy, budget, focused = false, turned = focused, scrunched = false, mouthless = false, yawning = false, checking = 'none' }: HeadProps) {
   const doing: PatchyLook = mood === 'active' ? look : 'idle';
   const laughing = mood === 'laugh';
   const closedEyes = mood === 'soft' || mood === 'asleep';
   const eyesOpen = !closedEyes && !laughing && !scrunched && !yawning;
-  const calm = mood === 'idle' || mood === 'watching' || mood === 'drowsy';
+  const calm = mood === 'idle' || mood === 'watching' || mood === 'drowsy' || mood === 'waiting';
   // Heavy lids: a long quiet, or a chat that has been slowed down.
   const lids = mood === 'drowsy' || (budget === 'throttled' && (mood === 'idle' || mood === 'watching'));
   const sweat = (doing === 'puzzled' && energy !== 'subdued') || (budget === 'notice' && calm);
@@ -148,6 +171,7 @@ export function PatchyHead({ mood, look, energy, budget, focused = false, turned
     : doing === 'puzzled' ? [42, 43, 46, 40, 50, 43, 54, 46, 58, 43]
     : doing === 'thinking' ? flat(46, 42.5, 54)
     : doing === 'searching' ? flat(45, 42.5, 55)
+    : checking === 'look' || checking === 'listen' ? flat(46, 42.5, 54)
     : lids ? flat(46, 43, 54)
     : energy === 'subdued' ? quad(45, 43.5, 50, 40.5, 55, 43.5)
     : energy === 'easing' ? quad(44, 41.5, 50, 44.5, 56, 41.5)
@@ -197,6 +221,8 @@ export function PatchyHead({ mood, look, energy, budget, focused = false, turned
               <path d="M37 29 Q41 25.5 45 28.5" />
               <path d="M55 31.5 L63 30" />
             </g>
+            {/* One brow up on its own: looking up from his watch at you */}
+            <path className={`mp-brow-up mp-stroke-accent ${fade(checking === 'up')}`} d="M54 29 Q58 26 62 28.5" strokeWidth="1.8" strokeLinecap="round" fill="none" />
             <g className={`mp-stroke-accent ${fade(worried && doing !== 'puzzled')}`} strokeWidth="1.8" strokeLinecap="round">
               <path d="M37.5 31.5 L45.5 28.5" />
               <path d="M62.5 31.5 L54.5 28.5" />

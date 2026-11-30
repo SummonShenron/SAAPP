@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { theyAnswered } from './turnWaiting';
 import { MAX_OTHER_CHARS, afterAnswer, answerText, cleanOther, goesAsMessage, messageFor, type ChoiceAnswer, type ChoiceCardData } from './choiceCardLogic';
 import './__styles__/ChoiceCard.css';
 
@@ -47,8 +48,9 @@ export default function ChoiceCard({ card, onSendMessage }: ChoiceCardProps) {
     setState({ kind: 'sending' });
     try {
       const reply = await api.answerChoice(card.choice_id, 'index' in answer ? { index: answer.index } : { other: answer.other });
-      if (!alive.current) return;
       const next = afterAnswer(card, reply.status);
+      theyAnswered(card.choice_id, next === 'answered' ? 'noted' : null);          // the turn has its answer, or is not there to have it: it waits on this card no longer
+      if (!alive.current) return;
       if (next === 'send') sendAsMessage(answer);
       else setState(next === 'answered' ? { kind: 'answered', answer } : { kind: 'expired' });
     } catch (problem) {

@@ -41,6 +41,8 @@ import MemorySourceDialog from '../components/MemorySourceDialog';
 import BudgetBanner from '../components/BudgetBanner';
 import SessionColumn, { type ConnectionProps, type FolderControls, type RepoControls } from '../components/SessionColumn';
 import { useRunnerPick } from '../hooks/useRunnerPick';
+import { useTurnWaiting } from '../hooks/useTurnWaiting';
+import { theyAnswered, turnAsked, turnMovedOn } from '../components/turnWaiting';
 import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
@@ -871,6 +873,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   useEffect(() => { toolStepsRef.current = toolSteps; }, [toolSteps]);
   // Bumped when a turn fails (his face turns sorry instead of celebrating), and when a message is steered into a running turn (he nods).
   const [patchyFault, setPatchyFault] = useState(0);
+  const turnWaiting = useTurnWaiting();          // the card the running turn is waiting on, for Mini Patchy's watch (components/turnWaiting.ts)
   const [patchySteer, setPatchySteer] = useState(0);
   // Bumped on positive feedback (fist pump) and when a negative feedback note is submitted (sad face).
   const [patchyPraise, setPatchyPraise] = useState(0);
@@ -2020,6 +2023,7 @@ useEffect(() => {
                 const decision = proposal.demo ? { auto: false } : decideAutoApply(approvalLevelRef.current, proposal, autoAppliedAtRef.current, Date.now());
                 proposal.auto = decision.auto;
                 proposal.autoSkipReason = decision.auto ? undefined : decision.reason;
+                if (proposal.awaiting) turnAsked(proposal.proposal_id, decision.auto);
                 if (decision.auto) autoAppliedAtRef.current = [...autoAppliedAtRef.current.filter(t => Date.now() - t < 60_000), Date.now()];
                 setMessages(prev => {
                   const updated = [...prev];
@@ -2034,6 +2038,8 @@ useEffect(() => {
                 // One question with a few options: a card on the in-progress AI bubble. Sonic's turn is waiting for the answer, which the card sends straight back.
                 const card = parseChoiceCard(payload);
                 if (card) {
+                  // The support card (the one with a message fallback) is put to someone having a hard time: nobody checks a watch at them.
+                  if (card.mode === 'answer' && !card.fallback) turnAsked(card.choice_id);
                   setMessages(prev => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
@@ -2048,6 +2054,7 @@ useEffect(() => {
                 // A change to the person's Google Calendar: a card on the in-progress AI bubble. Sonic's turn is waiting for Apply or Decline, which the card sends straight back.
                 const card = parseChangeCard(payload);
                 if (card) {
+                  turnAsked(card.proposal_id);
                   setMessages(prev => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
@@ -2071,6 +2078,7 @@ useEffect(() => {
               }
               if (payload.event === 'runner_check' && payload.job) {
                 // Sonic asked to run one of the person's own checks on their machine: a card with the exact command and Run / Cancel. Nothing runs until Run is pressed.
+                if ((payload.job as RunnerJob).status === 'awaiting_approval') turnAsked((payload.job as RunnerJob).id);
                 setMessages(prev => {
                   const updated = [...prev];
                   const lastIndex = updated.length - 1;
@@ -2085,6 +2093,7 @@ useEffect(() => {
                   hasStreamedRef.current = true;
                   postPatchyStatus('streaming');
                 }
+                turnMovedOn();          // words only come once nothing is being waited for
                 streamedText = true;
                 pacer.push(payload.text);      // shown a word at a time, not as it arrives
               }
@@ -2159,6 +2168,7 @@ useEffect(() => {
                   hasStreamedRef.current = true;
                   postPatchyStatus('streaming');
                 }
+                turnMovedOn();
                 const finalText = payload.text;
                 const settle = () => setMessages(prev => prev.map(m => (m.id === aiMessageId ? { ...m, streaming: false, text: finalText } : m)));
                 if (!streamedText && typeof finalText === 'string' && finalText.trim()) {
@@ -2273,6 +2283,7 @@ useEffect(() => {
         }
       }
       if (stoppedByUser) pendingResendRef.current = [];
+      turnMovedOn();
       abortControllerRef.current = null;
       awaitedProposalRef.current = null;
       lostTurnRef.current = false;
@@ -2323,6 +2334,7 @@ useEffect(() => {
       setPatchySteer(c => c + 1);
       // A message typed while a card is up ends that wait (backend/services/steering.py), so this turn no longer waits on a proposal: pressing its card afterwards must not read as a lost turn.
       awaitedProposalRef.current = null;
+      turnMovedOn();
     }
     if (status !== 'queued') {
       // Nothing could act on it (no running turn, work phase already over, ...): send it as the next
@@ -2388,6 +2400,7 @@ const getTokenRef = useRef(getToken);
 // The person's Apply or Decline, reported to the turn that waits on it. Only the FIRST report for the proposal this turn waits on can say the turn is gone: the server answers "no_waiter" when nobody is
 // waiting any more (the server restarted under the turn, or the wait timed out), and then the page ends the turn instead of staying busy until a reload. Undo is never a reason to end a turn.
 const decideOnProposal = (proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason: string) => {
+  if (outcome !== 'undone') theyAnswered(proposalId, outcome === 'applied' ? 'approved' : 'noted');
   const awaited = outcome !== 'undone' && awaitedProposalRef.current === proposalId;
   if (awaited) awaitedProposalRef.current = null;
   void api.reportEditDecision(proposalId, outcome, reason).then(result => {
@@ -2903,7 +2916,9 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
                   greet={patchyGreet}
                   planDone={!!codePlan && workspace.canEdit && isLongPlanDone(codePlan.state, codePlan.steps.length)}
                   fault={patchyFault}
-                  steer={patchySteer}
+                  steer={patchySteer + turnWaiting.noted}
+                  waiting={loading && turnWaiting.cardId !== null}
+                  approved={turnWaiting.approved}
                   praise={patchyPraise}
                   sad={patchySad}
                   engaged={inputEngaged}
