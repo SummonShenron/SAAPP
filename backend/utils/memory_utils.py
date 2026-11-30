@@ -810,7 +810,7 @@ def fetch_relevant_user_facts(
     nobody is told who they are.
 
     A name the message uses that their facts also use ("Casey's") brings the best facts that mention it, whatever their rank (backend/utils/named_facts.py): on 2026-11-30 a message mostly about
-    a run named Casey's in passing, the best of sixteen Casey's facts ranked 19th, and the reply said it had nothing saved about it. `counts` (the turn's counters) gets memory_named_facts
+    a run named Casey's in passing, the best of sixteen Casey's facts ranked 19th, and the reply said it had nothing saved about it. `counts` (the turn's counters) gets memory_mentioned_facts
     when that added a fact the ranking left out.
     """
     try:
@@ -861,7 +861,7 @@ def fetch_relevant_user_facts(
         named, names = named_facts.pick(question, ranked_other)
         added = [f for f in named if f not in matched]
         if added and counts is not None:
-            counts["memory_named_facts"] = counts.get("memory_named_facts", 0) + 1
+            counts["memory_mentioned_facts"] = counts.get("memory_mentioned_facts", 0) + 1
         # A fact chosen because it matches the question brings along the facts bound to it (the project, and where it is done), so the context the
         # person already gave about the same thing is not lost. Identity facts are always shown anyway and do not bring anything extra.
         top_facts = identity_facts + domain_anchors(other_facts) + matched + added + fact_links.linked_extras(matched, facts)

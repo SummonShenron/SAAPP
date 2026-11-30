@@ -57,7 +57,7 @@ def test_a_name_mentioned_in_passing_brings_its_facts_although_they_rank_last():
     assert CASEY_ROLE in block and CASEY_ONSITE in block                      # the two best facts that name it
     assert CASEY_OLD not in block                                             # at most FACTS_PER_NAME
     assert "THEY NAMED Casey: " in block and "never say you have nothing saved about it" in block
-    assert counts == {"memory_named_facts": 1}
+    assert counts == {"memory_mentioned_facts": 1}
 
 
 def test_without_the_name_nothing_is_added_and_nothing_is_counted():
@@ -138,4 +138,4 @@ def test_the_reply_passes_its_turn_counters_and_the_counter_is_known():
 
     app_source = (Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
     assert "messages=chat_sessions[history_key], counts=turn_counts))" in app_source
-    assert "memory_named_facts" in self_counters._PLAIN_KEYS
+    assert "memory_mentioned_facts" in self_counters._PLAIN_KEYS
