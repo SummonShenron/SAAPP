@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { theyAnswered } from './turnWaiting';
 import { outcomeLine, type ChangeCardData, type ChangeStatus } from './changeCardLogic';
 import './__styles__/ChangeCard.css';
 
@@ -29,6 +30,7 @@ export default function ChangeCard({ card }: ChangeCardProps) {
     setState({ kind: 'sending' });
     try {
       const reply = await api.decideChange(card.proposal_id, decision);
+      theyAnswered(card.proposal_id, reply.status === 'applied' ? 'approved' : reply.status === 'declined' ? 'noted' : null);
       if (!alive.current) return;
       setState({ kind: 'done', status: reply.status, message: reply.message || '' });
     } catch (problem) {

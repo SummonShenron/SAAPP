@@ -1712,6 +1712,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "named_things_recalled",
+        "requires": [
+            "backend/utils/named_facts.py::def pick",
+            "backend/utils/memory_utils.py::named_facts.pick",
+        ],
+        "month": "2026-11",
+        "title": "When you name something, I bring what I know about it",
+        "line": (
+            "When you mention something by name that I have notes about (a place, an employer, a person), I now bring those notes into my reply even if the rest of your message is about something else."
+        ),
+        "keywords": ["forgot", "didn't remember", "nothing saved", "you should know", "remember", "my notes about"],
+        "volunteer": [],
+    },
+    {
         "id": "voice_examples",
         "requires": [
             "backend/utils/voice_examples.py::def select",

@@ -5,7 +5,7 @@ import time
 import uuid
 import logging
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -14,7 +14,7 @@ from backend.utils.db_utils import get_db
 from backend.utils.embedding_utils import embed_text, cosine_similarity
 from backend.components.constraints import FACT_CONFLICT_PROMPT, GOAL_STATUS_PROMPT
 from backend.models.models import lite_llm
-from backend.utils import conversation_people, fact_links, name_aliases
+from backend.utils import conversation_people, fact_links, name_aliases, named_facts
 from backend.services.memory_search import flag_stale_chunks_for_superseded_fact
 
 logger = logging.getLogger("SASS Logger")
@@ -789,7 +789,7 @@ def fetch_goal_nudge_context(username: str) -> str:
 
 
 def fetch_relevant_user_facts(
-    username: str, question: str, limit: int = 5, precomputed_embedding: Optional[List[float]] = None, messages=None,
+    username: str, question: str, limit: int = 5, precomputed_embedding: Optional[List[float]] = None, messages=None, counts: Optional[Dict[str, int]] = None,
 ) -> str:
     """
     Builds a short "known about this user" context block for passive injection into every
@@ -808,6 +808,10 @@ def fetch_relevant_user_facts(
     messages: the conversation so far (backend/utils/conversation_people.py). A message with no name in it ("I'm afraid I won't see her again") used to be matched on its words
     alone and picked facts about people who had not come up in weeks; now facts about the people the conversation has been about rank higher, and a reply to a message that names
     nobody is told who they are.
+
+    A name the message uses that their facts also use ("Casey's") brings the best facts that mention it, whatever their rank (backend/utils/named_facts.py): on 2026-11-30 a message mostly about
+    a run named Casey's in passing, the best of sixteen Casey's facts ranked 19th, and the reply said it had nothing saved about it. `counts` (the turn's counters) gets memory_named_facts
+    when that added a fact the ranking left out.
     """
     try:
         facts = load_user_facts(username)
@@ -854,15 +858,19 @@ def fetch_relevant_user_facts(
             )
 
         matched = ranked_other[:remaining_slots]
+        named, names = named_facts.pick(question, ranked_other)
+        added = [f for f in named if f not in matched]
+        if added and counts is not None:
+            counts["memory_named_facts"] = counts.get("memory_named_facts", 0) + 1
         # A fact chosen because it matches the question brings along the facts bound to it (the project, and where it is done), so the context the
         # person already gave about the same thing is not lost. Identity facts are always shown anyway and do not bring anything extra.
-        top_facts = identity_facts + domain_anchors(other_facts) + matched + fact_links.linked_extras(matched, facts)
+        top_facts = identity_facts + domain_anchors(other_facts) + matched + added + fact_links.linked_extras(matched, facts)
         seen_ids: set = set()
         top_facts = [f for f in top_facts if not (f.id in seen_ids or seen_ids.add(f.id))]
         if not top_facts:
             return ""
 
-        return format_facts_block(top_facts) + conversation_people.people_note(people, question)
+        return format_facts_block(top_facts) + named_facts.note(names) + conversation_people.people_note(people, question)
     except Exception:
         logger.exception("[MEMORY WARNING] Could not fetch user facts for %s", username)
         return ""

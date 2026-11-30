@@ -26,6 +26,10 @@ export interface PatchySignals {
   fault?: number;
   /** Bump to nod "got it" (a message was steered into the running turn). */
   steer?: number;
+  /** The running turn is waiting for the person to answer a card (turnWaiting.ts): he stops working, looks at them and now and then checks his watch. Only the small Patchy is told. */
+  waiting?: boolean;
+  /** Bump when they say yes to that card: a little hop on the way back to work (patchyWatch.ts). Only the small Patchy does it. */
+  approved?: number;
   /** The input has focus (the person clicked into it): he turns to watch it. */
   engaged?: boolean;
   /** The length of what the person has typed so far. Text in the box makes him read it; any change is activity that wakes him. */
@@ -41,7 +45,7 @@ export interface PatchySignals {
  * are bumped, or plain values); the short-lived states they start (a celebration, a failure face, typing, a laugh) end on their own timers.
  */
 export function usePatchyMood({
-  look = 'idle', cheer = 0, praise = 0, sad = 0, fault = 0, steer = 0, engaged = false, typed = 0, energy = 'open', budget = 'ok', drowsyAfterMs = DROWSY_AFTER_MS,
+  look = 'idle', cheer = 0, praise = 0, sad = 0, fault = 0, steer = 0, engaged = false, typed = 0, energy = 'open', budget = 'ok', drowsyAfterMs = DROWSY_AFTER_MS, waiting = false,
 }: PatchySignals) {
   const [laughing, setLaughing] = useState(false);
   const [nudged, setNudged] = useState(false);
@@ -120,7 +124,7 @@ export function usePatchyMood({
     return () => clearTimeout(timer);
   }, [drowsy, activity, drowsyAfterMs]);
 
-  const mood: PatchyMood = resolveMood({ laughing, nudged, faulted, celebrating, praised, sad: saddened, watching: engaged, drowsy, look, budget });
+  const mood: PatchyMood = resolveMood({ laughing, nudged, faulted, celebrating, praised, sad: saddened, watching: engaged, drowsy, look, budget, waiting });
 
   // A low or frustrated user doesn't get giggled at: poking him just earns a soft nod.
   const poke = () => {

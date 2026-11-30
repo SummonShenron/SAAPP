@@ -16,10 +16,10 @@ export type PatchyLook = 'idle' | 'thinking' | 'searching' | 'puzzled' | 'writin
 /** The usage budget's level as far as he is concerned ('off' and unknown count as fine). */
 export type PatchyBudget = 'ok' | 'notice' | 'throttled' | 'blocked';
 
-export type PatchyMood = 'laugh' | 'soft' | 'error' | 'active' | 'done' | 'praise' | 'sad' | 'asleep' | 'watching' | 'drowsy' | 'idle';
+export type PatchyMood = 'laugh' | 'soft' | 'error' | 'waiting' | 'active' | 'done' | 'praise' | 'sad' | 'asleep' | 'watching' | 'drowsy' | 'idle';
 
 /** The poses of the right arm (PatchyParts.tsx draws them). */
-export type ArmPose = 'hang' | 'type' | 'ready' | 'think' | 'search' | 'puzzle' | 'cheer' | 'fistpump' | 'hug' | 'yawn';
+export type ArmPose = 'hang' | 'type' | 'ready' | 'think' | 'search' | 'puzzle' | 'cheer' | 'fistpump' | 'watch' | 'listen' | 'hug' | 'yawn';
 
 /** The class on a Patchy's root: it picks the accent color and every animation in MiniPatchy.css. */
 export function patchyRootClass(p: { mood: PatchyMood; look: PatchyLook; energy: PatchyEnergy; budget: PatchyBudget; steered: boolean; reading?: boolean }): string {
@@ -34,6 +34,7 @@ export function patchyTitle(p: { mood: PatchyMood; look: PatchyLook; energy: Pat
   if (p.mood === 'sad') return 'Hmm…';
   if (p.mood === 'error') return 'Something went wrong';
   if (p.mood === 'asleep') return 'Resting while chat is paused';
+  if (p.mood === 'waiting') return 'Waiting for you';
   if (p.mood === 'active') {
     if (p.look === 'thinking') return 'Thinking…';
     if (p.look === 'searching') return 'Searching…';
@@ -121,16 +122,19 @@ export interface MoodInputs {
   drowsy: boolean;
   look: PatchyLook;
   budget: PatchyBudget;
+  /** The running turn is waiting for the person to answer a card (turnWaiting.ts); optional, so older callers still type-check. */
+  waiting?: boolean;
 }
 
 /**
- * The one expression to show. In order: a poke always gets an answer; a failure outranks everything but that; a running turn shows its look;
- * a finished one celebrates; a paused chat (the budget's block) sleeps; engaging with the input makes him watch it; a long quiet makes him drowsy.
+ * The one expression to show. In order: a poke always gets an answer; a failure outranks everything but that; a turn waiting on the person waits with them (and watches the box instead while they are in it); a running turn shows
+ * its look; a finished one celebrates; a paused chat (the budget's block) sleeps; engaging with the input makes him watch it; a long quiet makes him drowsy.
  */
 export function resolveMood(s: MoodInputs): PatchyMood {
   if (s.laughing) return 'laugh';
   if (s.nudged) return 'soft';
   if (s.faulted) return 'error';
+  if (s.waiting) return s.watching ? 'watching' : 'waiting';
   if (s.look !== 'idle') return 'active';
   if (s.praised) return 'praise';
   if (s.sad) return 'sad';

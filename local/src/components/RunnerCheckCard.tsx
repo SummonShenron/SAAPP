@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type RunnerJob } from '../api';
+import { theyAnswered } from './turnWaiting';
 import { SESSION_IDLE_MINUTES, canStopServer, classSentence, deviceLabel, filesLine, followUpLine, headline, isCommand, isFinal, isLook, isServe, lookLines, lookNote, needsSecondStep, serveNote, serverExposed, verdict } from '../runnerLogic';
 import './__styles__/RunnerCheckCard.css';
 
@@ -35,6 +36,11 @@ export default function RunnerCheckCard({ job: first, runner }: RunnerCheckCardP
     }
   }, [first.id]);
 
+  // However it stops needing the press (it ran out of time, or was approved somewhere else), the turn is not waiting on them any more.
+  useEffect(() => {
+    if (job.status !== 'awaiting_approval') theyAnswered(job.id, null);
+  }, [job.id, job.status]);
+
   // Until there is an outcome, ask the server how it is going. A card whose check was already finished is never asked about.
   useEffect(() => {
     if (isFinal(job.status)) return undefined;
@@ -61,6 +67,7 @@ export default function RunnerCheckCard({ job: first, runner }: RunnerCheckCardP
     setError('');
     try {
       const updated = action === 'run' ? await api.approveRunnerJob(job.id, confirmed) : await api.cancelRunnerJob(job.id);
+      theyAnswered(job.id, action === 'run' ? 'approved' : 'noted');          // before the new status is drawn, so their own press is what is reacted to
       if (alive.current) setJob(updated);
     } catch (problem) {
       if (alive.current) setError(problem instanceof Error ? problem.message : 'That did not work.');
