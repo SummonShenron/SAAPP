@@ -174,6 +174,30 @@ def test_the_runner_a_job_goes_to_is_the_one_in_that_folder_or_the_only_one():
     assert second["_id"] != first["_id"]
 
 
+def test_connected_runner_with_a_chosen_id_returns_only_that_runner():
+    db = FakeDB()
+    first, _ = connected(db, name="laptop", root="saapp")
+    second, _ = connected(db, name="desktop", root="saapp")
+    view = rj.connected_runner(db, "jack@example.com", "saapp", NOW, runner_id=second["_id"])
+    assert view is not None and view["id"] == second["_id"] and view["id"] != first["_id"]
+    assert rj.connected_runner(db, "jack@example.com", "saapp", NOW) is None          # two match and none is chosen: the card has to ask
+
+
+def test_connected_runner_refuses_a_chosen_runner_that_is_not_connected():
+    db = FakeDB()
+    key = paired(db, name="tablet")
+    asleep = rj.authenticate(db, key["key"])                                              # paired, never said hello: not connected
+    connected(db, name="desktop", root="saapp")
+    assert rj.connected_runner(db, "jack@example.com", "saapp", NOW, runner_id=asleep["_id"]) is None   # no fallback to the other runner
+
+
+def test_connected_runner_refuses_another_persons_runner():
+    db = FakeDB()
+    theirs, _ = connected(db, username="someone@else.com", name="laptop", root="saapp")
+    connected(db, name="desktop", root="saapp")
+    assert rj.connected_runner(db, "jack@example.com", "saapp", NOW, runner_id=theirs["_id"]) is None
+
+
 # ---- jobs ------------------------------------------------------------------------------------------------------------------------------------
 
 def test_a_job_can_only_be_asked_of_a_connected_runner_for_a_check_it_has_with_plain_files_and_one_at_a_time():

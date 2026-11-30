@@ -52,7 +52,7 @@ def the_person_and_the_runner(db, record, outcome):
     return thread
 
 
-async def drive(monkeypatch, decisions, *, db=None, runner_cards=True, username="jack", engine="native"):
+async def drive(monkeypatch, decisions, *, db=None, runner_cards=True, username="jack", engine="native", state_extra=None):
     """Runs tool_agent_node with the loop replaced by one that calls the tool and records what it returned, the events it emitted and what it offered."""
     from backend.tests.test_tool_agent_node import _setup_github_repo, _state
 
@@ -68,11 +68,13 @@ async def drive(monkeypatch, decisions, *, db=None, runner_cards=True, username=
             seen["observations"].append(await kwargs["act"](decision))
         seen["prompt"] = kwargs.get("prompt_template") or legacy_loop.menu_of(kwargs.get("tools"))
         seen["tools"] = [t["name"] for t in (kwargs.get("tools") or [])]
+        seen["question"] = kwargs.get("question") or ""
         return {"final_answer": "done", "attempts": [], "show_work": False}
 
     monkeypatch.setattr(aw.native_loop, "run", fake_run)
     state = _state("run the tests for me", username=username)
     state["runner_cards"] = runner_cards
+    state.update(state_extra or {})
     await aw.tool_agent_node(state)
     seen["events"] = [(c.args[0], c.args[1]) for c in emit.call_args_list]
     return seen

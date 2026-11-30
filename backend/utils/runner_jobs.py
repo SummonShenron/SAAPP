@@ -602,16 +602,35 @@ def runners_for(db: Any, username: str, now: Optional[datetime] = None) -> List[
     return [public_runner(key, db[RUNNERS].find_one({"_id": key["_id"]}) or {}, now) for key in _active_keys(db, username)]
 
 
-def connected_runner(db: Any, username: str, folder_name: str = "", now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+def connected_runner(db: Any, username: str, folder_name: str = "", now: Optional[datetime] = None, runner_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The connected runner's project a check should go to, as a `runner_view`: the project named like the folder connected in chat (`folder_name`); failing that, the only project of the only connected
-    runner. None when none is connected or more than one could be meant (the card has to ask). Blocking."""
+    runner. None when none is connected or more than one could be meant (the card has to ask). With `runner_id` (the computer the person picked), only that runner is considered, and None when it is not
+    connected: no fallback to another computer. Blocking."""
     live = [r for r in runners_for(db, username, now) if r["connected"]]
+    if runner_id:
+        live = [r for r in live if r["id"] == runner_id]
     named = [(r, p) for r in live for p in r["projects"] if folder_name and p["name"].lower() == folder_name.lower()]
     if len(named) == 1:
         return runner_view(*named[0])
     if not named and len(live) == 1 and len(live[0]["projects"]) == 1:
         return runner_view(live[0], live[0]["projects"][0])
     return None
+
+
+def chosen_runner_problem(db: Any, username: str, folder_name: str, runner_id: str, now: Optional[datetime] = None) -> str:
+    """Why the computer the person picked has nothing a check could go to (`connected_runner` returned None for it), as one sentence for Sonic. Only their own runners are looked at, so another
+    person's id reads as one that is gone. Blocking."""
+    chosen = next((r for r in runners_for(db, username, now) if r["id"] == runner_id), None)
+    if chosen is None:
+        return "The computer they picked for checks is no longer one of their runners."
+    name = chosen["name"]
+    if not chosen["connected"]:
+        return f'The computer they picked for checks, "{name}", is not connected.'
+    if not chosen["projects"]:
+        return f'The computer they picked for checks, "{name}", has no project added.'
+    if folder_name:
+        return f'The computer they picked for checks, "{name}", has no single project named "{folder_name}".'
+    return f'The computer they picked for checks, "{name}", serves more than one project and no folder is connected to say which.'
 
 
 # ---------------------------------------------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { folderCard, folderLine, runnerLine } from './sessionColumnLogic.ts';
+import { folderCard, folderLine, runnerLine, runnerPairingAllowed } from './sessionColumnLogic.ts';
 
 const NOW = new Date('2026-11-12T12:00:00Z');
 const runner = (over = {}) => ({ id: 'r1', name: 'my pc', connected: true, last_seen: '2026-11-12T11:59:50Z', projects: [], requests: [], ...over });
@@ -61,9 +61,96 @@ test('the Run line agrees with the button under it: the offer exists exactly whe
 
 test('the panel draws the card while a folder is open (hidden Run line for a guest) and the old rows when none is', () => {
   const column = readFileSync(new URL('./SessionColumn.tsx', import.meta.url), 'utf8');
-  assert.match(column, /const card = folderCard\(runners, folder\.status, folder\.name, folder\.fileCount, now\);/);
+  assert.match(column, /const card = folderCard\(runners, folder\.status, folder\.name, folder\.fileCount, now, pick\);/);
+  assert.match(column, /aria-label="Runner for checks"/);
+  assert.match(column, /const \[pick, setPick\] = useRunnerPick\(runners\);/);
   assert.match(column, /\{card \? <Row line=\{card\.files\} \/> : null\}/);
   assert.match(column, /\{card \? \(runnerEnabled \? <Row line=\{card\.run\} \/> : null\) : \(runner && <Row line=\{runner\} \/>\)\}/);
   assert.match(column, /\{!card && <Row line=\{folderRow\} \/>\}/);
   assert.match(column, /\{projectOffer && <RunnerProjectAsk offer=\{projectOffer\} onAsked=\{onRunnerAsked\} \/>\}/);
+});
+
+test('chosen runner with the folder added is ready', () => {
+  const runners = [runner({ id: 'a', name: 'laptop', projects: [] }), runner({ id: 'b', name: 'desktop', projects: [project('store-api')] })];
+  const card = folderCard(runners, 'connected', 'store-api', 3, NOW, 'b');
+  assert.equal(card.runKind, 'ready');
+  assert.equal(card.run.text, 'Run · ready');
+});
+
+test('chosen runner without the folder is needs_project', () => {
+  const runners = [runner({ id: 'a', name: 'laptop', projects: [] }), runner({ id: 'b', name: 'desktop', projects: [project('store-api')] })];
+  const card = folderCard(runners, 'connected', 'store-api', 3, NOW, 'a');
+  assert.equal(card.runKind, 'needs_project');
+});
+
+test('no pick keeps the old behaviour', () => {
+  const runners = [runner({ id: 'a', name: 'laptop', projects: [] }), runner({ id: 'b', name: 'desktop', projects: [project('store-api')] })];
+  assert.equal(folderCard(runners, 'connected', 'store-api', 3, NOW).runKind, 'ready');
+});
+
+test('a picked runner that is not answering is named on the Run line', () => {
+  const runners = [runner({ id: 'a', name: 'laptop', connected: false, projects: [] }), runner({ id: 'b', name: 'desktop', projects: [project('store-api')] })];
+  const card = folderCard(runners, 'connected', 'store-api', 3, NOW, 'a');
+  assert.equal(card.runKind, 'not_answering');
+  assert.equal(card.run.text, 'Run · runner not answering');
+  assert.match(card.run.detail, /laptop/);
+});
+
+test('pairing allowed below the maximum', () => {
+  const result = runnerPairingAllowed(2, 5);
+  assert.equal(result.allowed, true);
+});
+
+test('pairing refused at the maximum', () => {
+  const result = runnerPairingAllowed(5, 5);
+  assert.equal(result.allowed, false);
+  assert.equal(typeof result.message, 'string');
+  assert.ok(result.message.length > 0);
+  assert.match(result.message, /5/);
+});
+
+test('pairing refused above the maximum', () => {
+  const result = runnerPairingAllowed(6, 5);
+  assert.equal(result.allowed, false);
+});
+
+test('the panel pairs through the shared code store and setup block, once per press, up to the limit', () => {
+  const column = readFileSync(new URL('./SessionColumn.tsx', import.meta.url), 'utf8');
+  assert.match(column, /disabled=\{!pairAllowed\.allowed \|\| pairing\.asking \|\| shownCode !== null\}/);      // not while asking, nor while a code is still good
+  assert.match(column, /onClick=\{\(\) => \{ void startPairing\(runners, folder\.name \?\? '', createRunnerPairing\)\.then\(\(\) => setNow\(new Date\(\)\)\); \}\}/);
+  assert.match(column, /\{!pairAllowed\.allowed && <span className="sc-option-hint">\{pairAllowed\.message\}<\/span>\}/);
+  assert.match(column, /\{pairing\.error && <span className="sc-option-hint" role="alert">\{pairing\.error\}<\/span>\}/);
+  assert.match(column, /<RunnerPairingSetup pairing=\{shownCode\} now=\{now\.getTime\(\)\} onDone=\{clearPairing\}/);
+  assert.match(column, /const shownCode = pairingNow === 'waiting' \? pairing\.entry!\.pairing : null;/);
+  assert.match(column, /if \(pairingNow && pairingNow !== 'waiting'\) clearPairing\(\);/);                       // used or expired: it goes
+  assert.match(column, /const timer = window\.setInterval\(\(\) => onRunnerAsked\?\.\(\), 40_000\);/);          // the new computer shows up while the code does
+  assert.equal((column.match(/from '\.\.\/api';/g) ?? []).length, 1);
+});
+
+test('choosing and pairing need no folder, and Settings shows the same setup block', () => {
+  const column = readFileSync(new URL('./SessionColumn.tsx', import.meta.url), 'utf8');
+  assert.match(column, /\{runnerEnabled && runners !== null && runners\.length > 0 && \(\s*<div className="sc-runner-pick">/);
+  assert.match(column, /<select className="sc-select" value=\{pick \?\? ''\} onChange=\{event => setPick\(event\.target\.value \|\| null\)\}/);
+  assert.match(column, /<option value="">Automatic<\/option>/);                                                     // so the first computer in the list can be chosen, and a choice undone
+  const settings = readFileSync(new URL('./RunnerSettingsCard.tsx', import.meta.url), 'utf8');
+  assert.match(settings, /<RunnerPairingSetup pairing=\{pairing\} now=\{now\} onDone=\{\(\) => setPairing\(null\)\}/);
+  assert.doesNotMatch(settings, /runner-code-line/);
+  const setup = readFileSync(new URL('./RunnerPairingSetup.tsx', import.meta.url), 'utf8');
+  for (const piece of [/\{pairing\.code\}/, /download\(scripts\[os\]\)/, /pairing\.commands\.join/, /pairing\.install_problem/, /minutesLeft\(pairing\.expires_at, now\)/, /copy\('code', pairing\.code\)/]) assert.match(setup, piece);
+});
+
+test('the status lines in the column and the narrow-screen strip are about the chosen computer', () => {
+  const column = readFileSync(new URL('./SessionColumn.tsx', import.meta.url), 'utf8');
+  assert.equal((column.match(/runnerLine\(runnersInUse\(runners, pick\), now\)/g) ?? []).length, 2);
+  const rail = readFileSync(new URL('./SessionRail.tsx', import.meta.url), 'utf8');
+  assert.match(rail, /runnerLine\(runnersInUse\(connection\.runners, runnerPick\)\)\.tone/);
+});
+
+test('with a choice, the card speaks about that computer only; with none and two holding the folder it asks which', () => {
+  const both = [runner({ id: 'a', name: 'laptop', projects: [project('store-api')] }), runner({ id: 'b', name: 'desktop', projects: [project('store-api')] }), runner({ id: 'c', name: 'nas', projects: [project('store-api')] })];
+  const unchosen = folderCard(both, 'connected', 'store-api', 3, NOW);
+  assert.equal(unchosen.runKind, 'choose');
+  assert.equal(unchosen.run.tone, 'warn');
+  assert.match(unchosen.run.detail, /^More than one of your computers/);
+  assert.equal(folderCard(both, 'connected', 'store-api', 3, NOW, 'b').runKind, 'ready');
 });

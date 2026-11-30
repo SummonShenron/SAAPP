@@ -73,24 +73,31 @@ export function folderLine(status: string, name: string | null, fileCount: numbe
 
 /** The one folder card (2026-11-12): while a folder is open, the Connection card shows it as ONE thing with two abilities, "Files" (Sonic reading the folder: the browser's upload) and "Run" (the runner running checks in
  *  it), each on its own line, instead of an unrelated runner row and folder row. `runKind` says which help belongs under the Run line. null when no folder is open (the runner row and "No folder connected" stay as they were). */
-export type RunKind = 'checking' | 'none' | 'not_answering' | 'needs_project' | 'ready';
+export type RunKind = 'checking' | 'none' | 'not_answering' | 'needs_project' | 'ready' | 'choose';
 export interface FolderCard { files: Line; run: Line; runKind: RunKind; }
 const FILES_TEXT: Record<string, string> = {
   connected: 'Files · in sync', syncing: 'Files · syncing', 'not-uploaded': 'Files · not on the server yet', 'needs-permission': 'Files · reconnect the folder', error: 'Files · sync failed',
 };
-export function folderCard(runners: RunnerInfo[] | null, folderStatus: string, folderName: string | null, fileCount: number | null, now: Date = new Date()): FolderCard | null {
+export function folderCard(runners: RunnerInfo[] | null, folderStatus: string, folderName: string | null, fileCount: number | null, now: Date = new Date(), chosenRunnerId: string | null = null): FolderCard | null {
   const name = (folderName ?? '').trim();
   if (!name || !(folderStatus in FILES_TEXT)) return null;
   const files: Line = { ...folderLine(folderStatus, folderName, fileCount), text: FILES_TEXT[folderStatus] };
   if (runners === null) return { files, run: { tone: 'off', text: 'Run · checking the runner', detail: '' }, runKind: 'checking' };
   if (runners.length === 0) return { files, run: { tone: 'off', text: 'Run · no runner set up', detail: 'Settings has the steps to run checks on your machine.' }, runKind: 'none' };
-  const live = runners.filter(r => r.connected);
+  // A chosen runner ("Runner for checks") is the only one checked; with none chosen, every connected runner is, as before.
+  const chosen = chosenRunnerId !== null ? runners.find(r => r.id === chosenRunnerId) : undefined;
+  const live = chosenRunnerId !== null ? runners.filter(r => r.id === chosenRunnerId && r.connected) : runners.filter(r => r.connected);
   if (live.length === 0) {
-    const seen = lastSeenText(runners[0].last_seen, now);
-    return { files, run: { tone: 'warn', text: 'Run · runner not answering', detail: seen ? `Last seen ${seen}` : 'Start it on your computer.' }, runKind: 'not_answering' };
+    const shown = chosen ?? runners[0];
+    const seen = lastSeenText(shown.last_seen, now);
+    const named = chosen?.name ? `${chosen.name} · ` : '';
+    return { files, run: { tone: 'warn', text: 'Run · runner not answering', detail: seen ? `${named}Last seen ${seen}` : `${named}Start it on your computer.` }, runKind: 'not_answering' };
   }
   const wanted = name.toLowerCase();
-  for (const runner of live) {
+  // Two connected computers with this folder and no pick: the card asks which one, rather than guessing (the server refuses to guess too: runner_jobs.connected_runner).
+  const matching = live.filter(r => (r.projects ?? []).some(p => p.name.toLowerCase() === wanted));
+  if (matching.length > 1 && chosenRunnerId === null) return { files, run: { tone: 'warn', text: 'Run · choose a runner', detail: 'More than one of your computers has this folder. Pick one in Runner for checks.' }, runKind: 'choose' };
+  for (const runner of matching) {
     const project = (runner.projects ?? []).find(p => p.name.toLowerCase() === wanted);
     if (project) return { files, run: { tone: 'ok', text: 'Run · ready', detail: [project.name, lastSeenText(runner.last_seen, now)].filter(Boolean).join(' · ') }, runKind: 'ready' };
   }
@@ -102,6 +109,12 @@ export function folderCard(runners: RunnerInfo[] | null, folderStatus: string, f
   return { files, run: { tone: 'warn', text: 'Run · not added yet', detail: `${live[0].name || 'Your runner'} does not know "${name}"` }, runKind: 'needs_project' };
 }
 
+/** Whether the person may pair one more runner: not once they already have the most allowed (`max`). `message` is the line the Connection card shows when pairing is refused, and it names the maximum. */
+export function runnerPairingAllowed(runnerCount: number, max: number): { allowed: boolean; message: string } {
+  if (runnerCount < max) return { allowed: true, message: '' };
+  return { allowed: false, message: `You already have the most runners allowed (${max}), so a new one cannot be paired.` };
+}
+
 /** What the Connection card offers about the runner for the folder that is open (2026-11-12, one pick instead of two): the page sends only the folder's NAME and a window on the person's computer asks them to confirm it (the browser
  *  never gives a path, so a second step there cannot be skipped). `offer` is the button; `waiting` is the window being open; the others are how the last ask ended, each with the button to try again. */
 export type RunnerProjectKind = 'offer' | 'waiting' | 'declined' | 'no_picker' | 'error' | 'expired';
@@ -110,10 +123,11 @@ const FOLDER_STATUSES_WITH_A_FOLDER = ['connected', 'syncing', 'not-uploaded', '
 
 /** The offer for the open folder, or null: no folder, no runner answering (those rows have their own help), or a connected runner that already has a project named like the folder (case aside, as the server matches it:
  *  runner_jobs.connected_runner). With several runners connected the first one is asked. A request that finished as "added" is no longer shown (the project is about to be listed); if the project is later removed the offer comes back. */
-export function runnerProjectOffer(runners: RunnerInfo[] | null, folderStatus: string, folderName: string | null): RunnerProjectOffer | null {
+export function runnerProjectOffer(runners: RunnerInfo[] | null, folderStatus: string, folderName: string | null, chosenRunnerId: string | null = null): RunnerProjectOffer | null {
   const name = (folderName ?? '').trim();
   if (!name || !runners || !FOLDER_STATUSES_WITH_A_FOLDER.includes(folderStatus)) return null;
-  const live = runners.filter(r => r.connected);
+  // With a pick, only the picked computer is asked: a computer without the folder gets the add-folder button even when another one has it.
+  const live = runners.filter(r => r.connected && (chosenRunnerId === null || r.id === chosenRunnerId));
   if (live.length === 0) return null;
   const wanted = name.toLowerCase();
   if (live.some(r => (r.projects ?? []).some(p => p.name.toLowerCase() === wanted))) return null;

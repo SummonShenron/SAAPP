@@ -133,8 +133,9 @@ export function canStop(row: { status: string }): boolean {
 // Which runner and project the card talks to: the connected runner's project named like the open folder; failing that, the only project of the only connected runner. null when there is no
 // such runner (the card is then not drawn). The same rule the server uses for Sonic's own commands (runner_jobs.connected_runner).
 export interface TerminalRunner { id: string; name?: string; connected: boolean; commands?: boolean; projects: { id: string; name: string }[]; }
-export function terminalTarget(runners: ReadonlyArray<TerminalRunner> | null | undefined, folderName: string): { runnerId: string; projectId: string; projectName: string } | null {
-  const live = (runners ?? []).filter((runner) => runner.connected && runner.commands !== false && runner.projects.length > 0);
+export function terminalTarget(runners: ReadonlyArray<TerminalRunner> | null | undefined, folderName: string, chosenRunnerId: string | null = null): { runnerId: string; projectId: string; projectName: string } | null {
+  // With a pick, only the picked computer is considered: when it cannot take commands the result is null, never another computer.
+  const live = (runners ?? []).filter((runner) => runner.connected && runner.commands !== false && runner.projects.length > 0 && (chosenRunnerId === null || runner.id === chosenRunnerId));
   const wanted = folderName.trim().toLowerCase();
   if (wanted) {
     for (const runner of live) {

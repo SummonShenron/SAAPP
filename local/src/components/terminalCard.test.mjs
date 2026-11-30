@@ -140,8 +140,8 @@ test('the card talks to the project named like the open folder, else the only pr
 
 test('the terminal is a blade opened from the top bar, drawn in the app shell, and the column no longer carries a card for it', () => {
   const chat = read('../pages/Chat.tsx');
-  assert.match(chat, /const target = terminalTarget\(runnerList, workspace\.folderName \?\? ''\);\s*if \(target\) return \{ \.\.\.target, choices: undefined/);   // the open folder names a project: it wins
-  assert.match(chat, /const choices = terminalChoices\(runnerList\);\s*if \(choices\.length === 0\) return null;/);                            // no connected project at all: no button
+  assert.match(chat, /const target = terminalTarget\(runnerList, workspace\.folderName \?\? '', runnerPick\);\s*if \(target\) return \{ \.\.\.target, choices: undefined/);   // the open folder names a project: it wins
+  assert.match(chat, /const choices = terminalChoices\(runnerList\)\.filter\(choice => runnerPick === null \|\| choice\.runnerId === runnerPick\);\s*if \(choices\.length === 0\) return null;/);                            // no connected project at all: no button
   assert.match(chat, /return \{ \.\.\.\(picked \?\? choices\[0\]\), choices \};/);                                                                  // the dropdown is still there after a pick
   assert.match(chat, /import \{ terminalChoices, terminalTarget, type TerminalChoice \} from '\.\.\/components\/terminalLogic';/);
   assert.match(chat, /\{terminal && \(\s*<button[^>]*onClick=\{\(\) => setShowTerminal\(open => !open\)\}/);   // the top-bar button, only while a runner is connected

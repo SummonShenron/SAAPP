@@ -139,3 +139,19 @@ div.chat-page.chat-page { position: relative; container: chatpage / inline-size;
 .sc-nudge-title { font-weight: 600; font-size: 0.9rem; }
 .sc-nudge-text { margin: 0; font-size: 0.8rem; line-height: 1.45; color: var(--text-muted); }
 .sc-nudge-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+
+/* Choosing the computer for checks and pairing another (SessionColumn.tsx ConnectionPanel). The setup block is the Settings card's (RunnerPairingSetup.tsx), sized for the column: the account-* classes
+   it uses belong to the Account page, whose styles are not loaded here. */
+.sc-runner-pick { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; margin: 8px 0 4px 16px; }
+.sc-runner-pick > .sc-btn { align-self: flex-start; }
+.sc-runner-pick > .sc-option-hint { min-width: 0; overflow-wrap: anywhere; }
+.runner-pairing.runner-pairing-panel { min-width: 0; margin-top: 4px; padding: 8px; font-size: 0.76rem; }
+.runner-pairing-panel .account-label { font-size: 0.76rem; font-weight: 600; }
+.runner-pairing-panel .account-hint, .runner-pairing-panel .account-note { margin: 6px 0 0; font-size: 0.72rem; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }
+.runner-pairing-panel .account-btn { min-height: 0; padding: 5px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: none; color: var(--text-main); font: inherit; font-size: 0.76rem; cursor: pointer; }
+.runner-pairing-panel .runner-primary { background: var(--accent-primary); border-color: transparent; color: var(--on-accent, #fff); text-align: left; }
+.runner-pairing-panel .runner-code { font-size: 0.9rem; }
+.runner-pairing-panel .runner-link, .runner-pairing-panel .runner-details summary { font-size: 0.72rem; }
+.runner-pairing-panel code { overflow-wrap: anywhere; }
+.runner-pairing-panel .runner-details pre { max-height: 10rem; font-size: 0.68rem; }
+.runner-pairing-panel .runner-code-line, .runner-pairing-panel .runner-os, .runner-pairing-panel .runner-done { gap: 6px; }

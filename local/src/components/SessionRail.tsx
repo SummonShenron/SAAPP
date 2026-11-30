@@ -6,6 +6,8 @@ import { ConnectionPanel, Gauge, RepoFields, RunnerNudge, ScopeField, type Conne
 import { ChipChoices, ModelChoices, ModelGlyph, glyph, modelChip, type ChatSettings, type ChipControl } from './ComposerChips';
 import { chipLabel, isChanged, type ChipKey } from './composerChipsLogic';
 import { contextGauge, folderLine, gaugeSummary, runnerLine, type ContextUse } from './sessionColumnLogic';
+import { runnersInUse } from './runnerPick';
+import { useRunnerPick } from '../hooks/useRunnerPick';
 import CompactionMeter from './CompactionMeter';
 import { gaugesSummary, isOverloaded, meterCaption, meterName, meterTitle, type CompactionView } from './compactionMeterLogic';
 import './__styles__/SessionRail.css';
@@ -48,6 +50,7 @@ function MiniRing({ fraction, level }: { fraction: number; level: string }) {
  */
 const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMeter, onFold, folding, scope, repo, settings, connection }) => {
   const [open, setOpen] = useState<Panel | null>(null);
+  const [runnerPick] = useRunnerPick(connection?.runners ?? null);          // the dot speaks about the computer picked for checks, as the card does
   const rail = useRef<HTMLElement>(null);
   const contextView = contextGauge(context);
   const hasGauges = !!(compaction || usage);
@@ -69,7 +72,7 @@ const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMete
   // The Connection button's dot: amber when the runner is not answering or the folder needs attention, green when either is connected and none is not, none when there is nothing connected.
   const connectionTone = (() => {
     if (!connection) return null;
-    const tones = [connection.runnerEnabled ? runnerLine(connection.runners).tone : 'off', folderLine(connection.folder.status, connection.folder.name, connection.folder.fileCount).tone];
+    const tones = [connection.runnerEnabled ? runnerLine(runnersInUse(connection.runners, runnerPick)).tone : 'off', folderLine(connection.folder.status, connection.folder.name, connection.folder.fileCount).tone];
     if (connection.runnerSetup?.visible) return 'warn';          // no runner set up and the nudge is due: the button asks for a look, like a runner that is not answering
     return tones.includes('warn') ? 'warn' : tones.includes('ok') ? 'ok' : null;
   })();

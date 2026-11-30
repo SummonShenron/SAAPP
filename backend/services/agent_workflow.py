@@ -3271,11 +3271,16 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         # A runner on the person's own machine (backend/utils/runner_jobs.py, runner/): offered only when the page can show its card, the person is signed in, and exactly one runner of theirs is
         # connected (or one is in the folder they connected). The menu names the checks it has, so the model asks for one by name; it never supplies a command.
         runner_for_checks = None
+        runner_note = ""          # said with the request when the computer they picked can take nothing: without it the runner tools are just missing and the reply cannot say why
         if state.get("runner_cards") and not is_guest_username(username) and get_db() is not None:
             try:
-                runner_for_checks = await asyncio.to_thread(
-                    runner_jobs.connected_runner, get_db(), username, workspace_status(username).get("name", "") if local_workspace_handle is not None else ""
-                )
+                chosen_runner = state.get("runner_id") or None
+                runner_folder = workspace_status(username).get("name", "") if local_workspace_handle is not None else ""
+                runner_for_checks = await asyncio.to_thread(runner_jobs.connected_runner, get_db(), username, runner_folder, None, chosen_runner)
+                if runner_for_checks is None and chosen_runner:
+                    problem = await asyncio.to_thread(runner_jobs.chosen_runner_problem, get_db(), username, runner_folder, chosen_runner)
+                    runner_note = (f"\n\nTHEIR RUNNER: {problem} Nothing can run on their own machine in this turn, and no other computer of theirs is used instead. If the request needs a check or a command "
+                                   "on their machine, say this plainly, and that they can start that computer, add the project to it, or choose another under Connection, Runner for checks. Otherwise do not mention it.")
             except Exception:
                 logger.warning("[tool_agent_node] could not look for a connected runner.", exc_info=True)
         if runner_for_checks is not None and runner_jobs.runnable_checks(runner_for_checks):
@@ -4671,6 +4676,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             try:
                 loop_result = await _native_engine(
                     question=msg + (f"\n\n{code_plan.PLAN_RULES}" if plan_phase == code_plan.PLAN_PHASE else "") + (await _plan_files_block() if plan_phase == code_plan.EXECUTE_PHASE else "")
+                    + runner_note
                     + _care_pause_note(msg, state),          # cancelling therapy or other care while low: one gentle question first (backend/utils/goal_guard.py)
                     schema=schema,
                     act=_counted_act,
