@@ -40,6 +40,7 @@ import { api, BASE_URL, getAuthHeaders, getEffectivePrincipal, isGuestPrincipal,
 import MemorySourceDialog from '../components/MemorySourceDialog';
 import BudgetBanner from '../components/BudgetBanner';
 import SessionColumn, { type ConnectionProps, type FolderControls, type RepoControls } from '../components/SessionColumn';
+import { useRunnerPick } from '../hooks/useRunnerPick';
 import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
@@ -714,23 +715,26 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   // guest shares one identity) or in embed mode.
   const workspace = useLocalWorkspace({ enabled: !isEmbedded && !isGuestPrincipal(principal) });
   // What the session column shows about the connection: whether the runner answers (asked every half minute while the column is showing), and the folder's branch.
-  const { runners: runnerList, askSoon: checkRunnerSoon } = useRunnerPing(!isEmbedded && !isGuestPrincipal(principal));
+  const { runners: runnerList, limit: runnerLimit, askSoon: checkRunnerSoon } = useRunnerPing(!isEmbedded && !isGuestPrincipal(principal));
   // The runner's setup is in the Account settings, which is easy to miss: where no runner is set up, the session column and the phone strip say so once and open it (components/sessionColumnLogic.ts runnerNudgeVisible).
   // "Not now" keeps it away for a week, remembered in this browser; a browser that cannot remember simply shows it again.
   const [nudgeDismissed, setNudgeDismissed] = useState<number | null>(() => { try { return parseNudgeDismissed(localStorage.getItem(RUNNER_NUDGE_KEY)); } catch { return null; } });
   // The terminal (components/TerminalBlade.tsx): a button in the top bar opens it while a runner of theirs is connected to the project that is open. The runner is asked about whether or not the
   // session column is showing, because the terminal button depends on the answer too.
+  // The computer picked for checks (the Connection card's "Runner for checks"): the terminal uses it, and every message carries it (backend/utils/runner_jobs.py connected_runner).
+  const [runnerPick] = useRunnerPick(runnerList);
   // The project picked from the blade's dropdown, used only when the open folder names none of the connected projects.
   const [pickedChoice, setPickedChoice] = useState<TerminalChoice | null>(null);
   const terminal = useMemo(() => {
-    const target = terminalTarget(runnerList, workspace.folderName ?? '');
+    const target = terminalTarget(runnerList, workspace.folderName ?? '', runnerPick);
     if (target) return { ...target, choices: undefined as TerminalChoice[] | undefined };             // the open folder names a project: nothing to choose
-    const choices = terminalChoices(runnerList);
+    // With a pick, only the picked computer's projects are offered: never another computer's.
+    const choices = terminalChoices(runnerList).filter(choice => runnerPick === null || choice.runnerId === runnerPick);
     if (choices.length === 0) return null;
     // The dropdown stays available after a pick (the blade is always handed the choices), and a pick whose runner or project has gone is ignored.
     const picked = pickedChoice ? choices.find(choice => choice.runnerId === pickedChoice.runnerId && choice.projectId === pickedChoice.projectId) : undefined;
     return { ...(picked ?? choices[0]), choices };
-  }, [pickedChoice, runnerList, workspace.folderName]);
+  }, [pickedChoice, runnerList, workspace.folderName, runnerPick]);
   const [showTerminal, setShowTerminal] = useState(false);
   // "Start runner": opens the link the runner registered with Windows (it starts the runner with no window), then watches for it to connect. Only offered where that link can exist.
   // The button's state (components/sessionColumnLogic.ts runnerStartPhase): Starting... with a spinner while it waits for the runner to connect (the page asks every few seconds), Try again with what to run
@@ -2197,7 +2201,8 @@ useEffect(() => {
         true,
         demoProjectRef.current,
         replyBrowserOnly ? replyModel : null,
-        supportChoice ?? null
+        supportChoice ?? null,
+        runnerPick
       );
 
       // Attachments are scoped to the turn that sent them (already durably stored server-side
@@ -2695,6 +2700,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
     folderControls,
     runnerSetup,
     onRunnerAsked: checkRunnerSoon,
+    runnerLimit,
   };
   // The attach button. In the app it sits at the left of the text; the embedded widget keeps it with the other buttons at the right.
   const attachButton = (
@@ -3504,7 +3510,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
         <SessionColumn
           folder={{ status: workspace.status, name: workspace.folderName, fileCount: workspace.fileCount, branch: workspace.status === 'disconnected' ? null : folderBranch }}
           runnerEnabled={!isGuestPrincipal(principal)}
-          runners={runnerList}
+          runners={runnerList} runnerLimit={runnerLimit}
           runnerStart={runnerStart}
           runnerSetup={runnerSetup}
           onRunnerAsked={checkRunnerSoon}

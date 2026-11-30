@@ -2665,7 +2665,8 @@ export async function sendChatMessage(
   runnerCards = false,
   demoProject = false,
   guestReplyModel: ReplyModel | null = null,
-  supportChoice: string | null = null
+  supportChoice: string | null = null,
+  runnerId: string | null = null
 ): Promise<void> {
   const authHeaders = await getAuthHeaders();
   // A deliberate Stop surfaces as an AbortError and is the caller's to handle; every other failure is a ChatSendError that says what is
@@ -2703,6 +2704,8 @@ export async function sendChatMessage(
         reply_model: guestReplyModel,
         // This message is a tap on the support card (just listen / advice / help fixing it): which option it was (backend/utils/support_choice.py). Null for an ordinary message.
         support_choice: supportChoice,
+        // The computer picked for checks (components/runnerPick.ts): they go to it only. Null: the server picks.
+        runner_id: runnerId,
       }),
       signal,
     });

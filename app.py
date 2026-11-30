@@ -451,6 +451,7 @@ class ChatRequest(BaseModel):
     choice_cards: bool = False      # the page can show a choice card (one question, a few options) and report the answer (POST /api/chat/choice/{id}), so the tool loop may ask and wait (backend/services/choice_cards.py)
     change_cards: bool = False    # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so the tool loop may propose a change and wait (backend/services/change_cards.py)
     runner_cards: bool = False      # the page can show a local-runner check card (Run / Cancel), so the run_local_check tool may be offered (backend/utils/runner_jobs.py)
+    runner_id: Optional[str] = Field(default=None, max_length=64)   # the computer the person picked in the Connection card's "Runner for checks"; the checks go only to it (no fallback). None: the server picks, as before
     reply_model: Optional[str] = None        # the shared guest's base-model choice ("gemini", "lite" or "auto"), kept in their browser because the guests share one settings record; honoured for the guest only (backend/utils/user_settings_utils.py reply_choice_for_turn)
     demo_project: Optional[bool] = None      # the shared guest chose a demo card, so this turn works on the server's demo project (backend/utils/demo_project.py); ignored for anyone else
     folder_expected: Optional[bool] = None   # the browser has a local folder connected (and may write to it), so a turn that finds none on the server can say so (the answer then used GitHub), and so an edit is only proposed where it can be applied. None: an older page that does not say
@@ -975,6 +976,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         "edit_decisions": bool(request.edit_decisions),
         "code_followup": code_followup,
         "runner_cards": bool(request.runner_cards),
+        "runner_id": (request.runner_id or "").strip() or None,     # set every turn, so a choice they cleared does not stay in the conversation's state
         "choice_cards": bool(request.choice_cards),
         "change_cards": bool(request.change_cards),
         "demo_project": demo_turn,

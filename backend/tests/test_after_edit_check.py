@@ -169,6 +169,22 @@ async def test_a_pass_is_counted_as_a_run_not_a_failure(monkeypatch):
 
 
 @run_async
+async def test_after_edit_check_uses_the_chosen_runner(monkeypatch):
+    _connect_folder()
+    _runner(monkeypatch, True, PASSED_RUN)
+    picked = []
+    view = {"id": "r2", "name": "desktop", "root_name": "local-rag", "project_id": PID, "checks": [PYTEST], "settings": {"disabled": [], "fake_keys": True, "after_edit_auto": True}}
+
+    def chosen(db, username, root, now, runner_id=None):
+        picked.append(runner_id)
+        return view if runner_id == "r2" else None
+
+    monkeypatch.setattr(aw.runner_jobs, "connected_runner", chosen)
+    await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), state_extra={"runner_cards": True, "runner_id": "r2"})
+    assert picked and all(choice == "r2" for choice in picked)
+
+
+@run_async
 async def test_a_run_that_did_not_finish_is_not_counted_as_failed(monkeypatch):
     _connect_folder()
     asked = _runner(monkeypatch, True, {"id": "j1", "check": "tests", "status": rj.RUNNING})

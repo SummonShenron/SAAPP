@@ -31,6 +31,13 @@ test('with several runners the first connected one is asked, and any of them hav
   assert.equal(runnerProjectOffer([runner({ id: 'r1' }), runner({ id: 'r2', projects: [{ id: 'p', name: 'app' }] })], 'connected', 'app'), null);
 });
 
+test('the offer asks the chosen runner, not the first connected one', () => {
+  const runners = [runner({ id: 'r1', name: 'laptop' }), runner({ id: 'r2', name: 'desktop' })];
+  const offer = runnerProjectOffer(runners, 'connected', 'store-api', 'r2');
+  assert.equal(offer.runnerId, 'r2');
+  assert.equal(offer.runnerName, 'desktop');
+});
+
 test('an ask that is open shows as waiting; one that ended shows how, so the person can try again', () => {
   const ask = (state, name = 'store-api') => runnerProjectOffer([runner({ requests: [{ id: 'q', name, state }] })], 'connected', 'store-api')?.kind;
   assert.equal(ask('waiting'), 'waiting');
@@ -64,10 +71,10 @@ test('each state has its own sentence, the first names the folder, and none of t
 test('the card draws it only for a signed-in person, sends only the folder name, and the page refreshes the runner list after the ask', () => {
   const column = readFileSync(new URL('./SessionColumn.tsx', import.meta.url), 'utf8');
   const chat = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
-  assert.match(column, /const projectOffer = runnerEnabled \? runnerProjectOffer\(runners, folder\.status, folder\.name\) : null;/);   // a guest has no runner
+  assert.match(column, /const projectOffer = runnerEnabled \? runnerProjectOffer\(runners, folder\.status, folder\.name, pick\) : null;/);   // a guest has no runner
   assert.match(column, /\{projectOffer && <RunnerProjectAsk offer=\{projectOffer\} onAsked=\{onRunnerAsked\} \/>\}/);
   assert.match(column, /await api\.addRunnerProject\(offer\.runnerId, offer\.folderName\);/);        // the name, never a path
-  assert.match(column, /folderControls=\{folderControls\} runnerSetup=\{runnerSetup\} onRunnerAsked=\{onRunnerAsked\} \/>/);   // the column hands it on
+  assert.match(column, /folderControls=\{folderControls\} runnerSetup=\{runnerSetup\} onRunnerAsked=\{onRunnerAsked\} runnerLimit=\{runnerLimit\} \/>/);   // the column hands it on
   assert.match(chat, /onRunnerAsked: checkRunnerSoon,/);                  // the phone strip's Connection card
   assert.match(chat, /onRunnerAsked=\{checkRunnerSoon\}/);                // the column
 });

@@ -2140,4 +2140,18 @@ CHANGELOG = [
         "keywords": ["promise", "remind", "check on", "always be there", "honest"],
         "volunteer": [],
     },
+    {
+        "id": "choose_the_runner",
+        "requires": [
+            "backend/utils/runner_jobs.py::def chosen_runner_problem",
+            "app.py::request.runner_id",
+        ],
+        "month": "2026-11",
+        "title": "Choosing which computer",
+        "line": (
+            "With the runner on more than one computer, you can now pick which one my checks go to under Connection, and pair another there. When the one you picked can't take a check, no other computer is used."
+        ),
+        "keywords": ["runner", "computer", "choose", "switch", "pair"],
+        "volunteer": [],
+    },
 ]

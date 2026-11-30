@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { api, type CodePlan, type MemorySources, type RunnerInfo } from '../api';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { api, createRunnerPairing, type CodePlan, type MemorySources, type RunnerInfo } from '../api';
 import type { RingView } from './budgetText';
 import Ring from './Ring';
 import {
-  APPROVAL_OPTIONS, GIT_OPTIONS, RUNNER_INSTALL_CMD, RUNNER_INSTALL_POWERSHELL, contextGauge, folderLight, folderLine, folderCard, gaugeSummary, memoryLine, parseCollapsed, planProgress, runnerLine, runnerProjectHint, runnerProjectOffer, serializeCollapsed, toggleCollapsed,
+  APPROVAL_OPTIONS, GIT_OPTIONS, RUNNER_INSTALL_CMD, RUNNER_INSTALL_POWERSHELL, contextGauge, folderLight, folderLine, folderCard, gaugeSummary, memoryLine, runnerPairingAllowed, parseCollapsed, planProgress, runnerLine, runnerProjectHint, runnerProjectOffer, serializeCollapsed, toggleCollapsed,
   type ContextUse, type Line, type Option, type RunnerProjectOffer, type RunnerStartPhase, type ScopeChoice, RUNNER_NUDGE_TEXT, RUNNER_NUDGE_TITLE } from './sessionColumnLogic';
+import { useRunnerPick } from '../hooks/useRunnerPick';
+import { runnersInUse } from './runnerPick';
+import { clearPairing, getPairingState, pairingStatus, startPairing, subscribePairing } from './runnerPairing';
+import RunnerPairingSetup from './RunnerPairingSetup';
 import CompactionMeter from './CompactionMeter';
 import ColumnResizer from './ColumnResizer';
 import { gaugesSummary, isOverloaded, meterCaption, meterName, type CompactionView } from './compactionMeterLogic';
@@ -54,6 +58,8 @@ interface Props {
   plan: CodePlan | null;
   /** The scope Sonic answers from, as a dropdown right in the panel (it used to open the settings menu's picker down by the message box). null when there are none to pick. */
   scope: ScopeControls | null;
+  /** The most runners this person may have; optional. Without it the panel does not refuse, and the server's own limit message is shown instead. */
+  runnerLimit?: number | null;
   /** What the last reply drew on from memory. */
   memory: MemorySources | null;
   /** The folder's actions and options; null where a folder cannot be connected (a guest). */
@@ -176,6 +182,8 @@ export interface ConnectionProps {
   runnerSetup?: RunnerSetup | null;
   /** Called after "Let the runner run checks here" asked a runner to add the open folder, so the page can ask which projects the runner has now every few seconds (hooks/useRunnerPing askSoon). */
   onRunnerAsked?: () => void;
+  /** The most runners this person may have. Without it the panel does not refuse, and the server's own limit message is shown instead. */
+  runnerLimit?: number | null;
 }
 
 export interface RunnerSetup { visible: boolean; onOpen: () => void; onDismiss: () => void; }
@@ -232,22 +240,61 @@ function RunnerProjectAsk({ offer, onAsked }: { offer: RunnerProjectOffer; onAsk
   );
 }
 
-export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, folderControls, runnerSetup, onRunnerAsked }: ConnectionProps) {
+export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, folderControls, runnerSetup, onRunnerAsked, runnerLimit }: ConnectionProps) {
   // "2s ago" goes stale on its own: redraw the times every few seconds.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 15_000);
     return () => window.clearInterval(timer);
   }, []);
-  const runner = runnerEnabled ? runnerLine(runners, now) : null;
+  // The computer picked for checks (components/runnerPick.ts): the status lines, the card and the add-folder button are about it. No pick: as before, the server's own rule.
+  const [pick, setPick] = useRunnerPick(runners);
+  const runner = runnerEnabled ? runnerLine(runnersInUse(runners, pick), now) : null;
   const folderRow = folderLine(folder.status, folder.name, folder.fileCount);
-  const projectOffer = runnerEnabled ? runnerProjectOffer(runners, folder.status, folder.name) : null;
+  const projectOffer = runnerEnabled ? runnerProjectOffer(runners, folder.status, folder.name, pick) : null;
   // With a folder open it is one card with two abilities (Files, Run); with none, the runner row and "No folder connected" stand alone as before.
-  const card = folderCard(runners, folder.status, folder.name, folder.fileCount, now);
+  const card = folderCard(runners, folder.status, folder.name, folder.fileCount, now, pick);
+  // Pairing another computer (components/runnerPairing.ts keeps the code, so closing the panel does not lose it): the code goes once it is used or expires.
+  const pairing = useSyncExternalStore(subscribePairing, getPairingState);
+  const pairingNow = pairing.entry ? pairingStatus(pairing.entry, runners, now.getTime()) : null;
+  const shownCode = pairingNow === 'waiting' ? pairing.entry!.pairing : null;
+  useEffect(() => {
+    if (pairingNow && pairingNow !== 'waiting') clearPairing();
+  }, [pairingNow]);
+  // While a code is showing, ask about the runners every few seconds, so the new computer shows up as it connects (hooks/useRunnerPing askSoon lasts 45 seconds).
+  const waitingCode = shownCode?.code;
+  useEffect(() => {
+    if (!waitingCode) return undefined;
+    onRunnerAsked?.();
+    const timer = window.setInterval(() => onRunnerAsked?.(), 40_000);
+    return () => window.clearInterval(timer);
+  }, [waitingCode, onRunnerAsked]);
+  const pairAllowed = runnerPairingAllowed(runners?.length ?? 0, runnerLimit ?? Infinity);
   return (
     <>
     {card ? <Row line={card.files} /> : null}
     {card ? (runnerEnabled ? <Row line={card.run} /> : null) : (runner && <Row line={runner} />)}
+    {runnerEnabled && runners !== null && runners.length > 0 && (
+      <div className="sc-runner-pick">
+        <label className="sc-field" data-help="session.runnerPick">
+          <span className="sc-scope-label">Runner for checks</span>
+          <select className="sc-select" value={pick ?? ''} onChange={event => setPick(event.target.value || null)} aria-label="Runner for checks">
+            <option value="">Automatic</option>
+            {runners.map(r => <option key={r.id} value={r.id}>{`${r.name || 'Your runner'}${r.connected ? '' : ' (not answering)'}`}</option>)}
+          </select>
+        </label>
+        <button type="button" className="sc-btn" data-help="session.pairRunner" disabled={!pairAllowed.allowed || pairing.asking || shownCode !== null} aria-busy={pairing.asking}
+          onClick={() => { void startPairing(runners, folder.name ?? '', createRunnerPairing).then(() => setNow(new Date())); }}>          {/* a fresh clock, or the minutes left count from up to 15 seconds ago */}
+          {pairing.asking ? 'Making a code…' : '+ Pair new runner'}
+        </button>
+        {!pairAllowed.allowed && <span className="sc-option-hint">{pairAllowed.message}</span>}
+        {pairing.error && <span className="sc-option-hint" role="alert">{pairing.error}</span>}
+        {shownCode && (
+          <RunnerPairingSetup pairing={shownCode} now={now.getTime()} onDone={clearPairing} className="runner-pairing-panel"
+            expiredText="This code has expired." doneHint="This closes by itself when the new computer connects." />
+        )}
+      </div>
+    )}
     {projectOffer && <RunnerProjectAsk offer={projectOffer} onAsked={onRunnerAsked} />}
     {runner && runners !== null && runners.length === 0 && runnerSetup && (
       <div className="sc-runner-start">
@@ -303,7 +350,7 @@ export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, f
  * controls, the gauges, the plan while there is one, and what this conversation is scoped to. It only shows what the page already knows; settings stay in the "..." menu (the scope row
  * opens that menu's own picker). A card with nothing to show is not drawn, and any card can be folded (remembered in this browser).
  */
-const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, usage, context, compaction, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls }) => {
+const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls }) => {
   // "2s ago" goes stale on its own: redraw the times every few seconds.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -323,7 +370,8 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
     });
   };
 
-  const runner = runnerEnabled ? runnerLine(runners, now) : null;
+  const [pick] = useRunnerPick(runners);
+  const runner = runnerEnabled ? runnerLine(runnersInUse(runners, pick), now) : null;
   const folderRow = folderLine(folder.status, folder.name, folder.fileCount);
   const folderLightKind = folderLight(folder.status);
   const contextView = contextGauge(context);
@@ -346,7 +394,7 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
           </span>
         )}
       >
-        <ConnectionPanel folder={folder} runnerEnabled={runnerEnabled} runners={runners} runnerStart={runnerStart} folderControls={folderControls} runnerSetup={runnerSetup} onRunnerAsked={onRunnerAsked} />
+        <ConnectionPanel folder={folder} runnerEnabled={runnerEnabled} runners={runners} runnerStart={runnerStart} folderControls={folderControls} runnerSetup={runnerSetup} onRunnerAsked={onRunnerAsked} runnerLimit={runnerLimit} />
       </Card>
 
       {repo && (

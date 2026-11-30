@@ -65,6 +65,8 @@ export const HELP_TIPS: Record<string, HelpTip> = {
 
   // ---- the session column ----
   'session.connection': { title: 'Connection', what: 'Your computer and your folder: whether the runner is connected, and whether Sonic can see the folder you chose.', when: 'You want Sonic to run your checks or edit your files.', wont: 'Run anything on your computer without you approving it.' },
+  'session.runnerPick': { title: 'Runner for checks', what: 'Which of your computers Sonic\'s checks, the Terminal and the add-folder button go to. Automatic leaves it to SAAPP, which needs only one computer to match the open folder.', wont: 'Use another computer when the one you chose is off.' },
+  'session.pairRunner': { title: 'Pair new runner', what: 'Makes a one-time code and the setup for connecting another computer. The code works once and expires after a few minutes.' },
   'session.github': { title: 'GitHub', what: 'The repository Sonic reads and works on when you ask about code on GitHub.' },
   'session.gauges': { title: 'Gauges', what: 'How full Sonic\'s memory work is, and how much of your usage limit you have used.' },
   'session.plan': { title: 'Plan', what: 'The plan you approved, and which steps are done.' },
