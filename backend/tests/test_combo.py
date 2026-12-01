@@ -186,7 +186,7 @@ def test_the_loop_uses_the_combo_and_records_its_counts():
 
     root = pathlib.Path(__file__).resolve().parents[2]
     source = (root / "backend/services/native_loop.py").read_text(encoding="utf-8")
-    assert "combo = combo_rules.Combo(ACTION_TOOLS, ACTION_REFUND_CAP)" in source and "combo.after_step(calls, results)" in source
+    assert "combo = combo_rules.Combo(ACTION_TOOLS, ACTION_REFUND_CAP, free_tools=FREE_STEP_TOOLS)" in source and "combo.after_step(calls, results)" in source
     assert "**combo.counts(forced and stop_reason in (\"\", \"step_limit\"))" in source
 
 

@@ -87,8 +87,33 @@ def pick(question: str, ranked_facts: Sequence[Any]) -> Tuple[List[Any], List[st
     return chosen, [names[key] for key in used]
 
 
-def note(names: Sequence[str]) -> str:
-    """The line under the facts block when the message named something they have facts about."""
-    if not names:
-        return ""
-    return (f"THEY NAMED {', '.join(names)}: the saved facts above that mention it are about what they mean. Use them, and never say you have nothing saved about it.\n")
+EARLIER_NAMES = 2               # names from their earlier messages (backend/utils/recent_facts.py), one fact each, after the names in this message
+
+
+def pick_earlier(texts: Sequence[str], ranked_facts: Sequence[Any], already: Sequence[Any] = (), skip: Sequence[str] = ()) -> Tuple[List[Any], List[str]]:
+    """(facts, names) for the names in their EARLIER messages (`texts`, newest first) that this message did not use (`skip`, as written in the facts): for each of at most EARLIER_NAMES, the
+    best of `ranked_facts` that mentions it and is not `already` given."""
+    names = vocabulary(ranked_facts)
+    keys: List[str] = []
+    for text in texts or []:
+        for key in named_in(text, names):
+            if key not in keys and names[key] not in skip:
+                keys.append(key)
+    keys = keys[:EARLIER_NAMES]
+    chosen: List[Any] = []
+    for key in keys:
+        for fact in ranked_facts:
+            if getattr(fact, "active", True) and key in _words(getattr(fact, "fact", "") or "") and fact not in chosen and fact not in already:
+                chosen.append(fact)
+                break
+    return chosen, [names[key] for key in keys]
+
+
+def note(names: Sequence[str], earlier: Sequence[str] = ()) -> str:
+    """The lines under the facts block when the message named something they have facts about, or an earlier message did."""
+    lines = ""
+    if names:
+        lines += f"THEY NAMED {', '.join(names)}: the saved facts above that mention it are about what they mean. Use them, and never say you have nothing saved about it.\n"
+    if earlier:
+        lines += f"EARLIER IN THIS CONVERSATION THEY MENTIONED {', '.join(earlier)}: if this message is about it, the saved facts above that mention it apply.\n"
+    return lines

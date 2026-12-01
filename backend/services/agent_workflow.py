@@ -54,9 +54,9 @@ from backend.utils import calendar_changes, doc_changes
 from backend.utils import skills as project_skills
 from backend.utils.change_error import ChangeError
 from backend.services import local_edit_decisions
-from backend.services import sandbox_tests
+from backend.services import sandbox_tests, sonic_folder_tools
 from backend.services import ci_status, commit_flow, git_commit, pr_read
-from backend.utils import sonic_notes
+from backend.utils import note_requests, sonic_folder, sonic_notes
 from backend.utils import read_log
 from backend.utils import cross_file, symbol_refs
 from backend.utils import multi_read
@@ -184,6 +184,10 @@ LOCAL_TRACE_SYMBOL_LINE = (
 # GitHub token, and propose_git_commit runs git on their own machine through the runner, so neither needs this browser to hold the folder (withholding them said "no tool options" on a commit request, 2026-11-06).
 _NEEDS_THIS_BROWSERS_FOLDER = ("- propose_local_edits —",)
 
+# Sonic's own folder (backend/utils/sonic_folder.py). Notes are for any signed-in person; scratch files only on a turn with their own project folder connected.
+_NOTE_TOOLS = frozenset({"save_note", "read_notes"})
+_SCRATCH_TOOLS = frozenset({"scratch_file", "run_scratch"})
+
 # Told to the model on a guest's demo turn (backend/utils/demo_project.py): the folder is a made-up project, and what the guest sees at the end is a diff card whose Apply is a sign-up button.
 DEMO_PROJECT_NOTE = (
     "DEMO PROJECT: this folder is 'tallybox', a small made-up invoicing project the server holds so a visitor can watch you work; it is not their code and not Sonic's. Say 'the demo project' when "
@@ -243,6 +247,7 @@ _UNTRUSTED_CONTENT_TOOLS = frozenset({
     "search_onedrive_files", "read_onedrive_file", "search_library", "read_library_file", "search_my_knowledge", "list_app_incidents", "read_app_incident", "read_app_logs", "check_deploy_status", "ci_status", "read_ci_log", "read_pull_request", "read_pr_file_diff",
     "run_local_check",       # the output of a command on the person's machine: their own code, but anything it printed (a dependency, a test fixture) is text someone else wrote
     "run_local_command",     # the same, for a command line they approved (a file, a package or a git log can print anything)
+    "read_notes",            # their own notes, but a note can hold words that came from a page or an email (saved with their approval, or pasted on the page)
     "start_local_server",    # the server's own output
     "look_at_local_page",    # a page's text, console and picture: the person's own app, but a page shows whatever its data says (a comment, a name, a scraped line)
     "mcp__maps__find_places",    # Google's summary of places quotes reviews written by other people
@@ -922,7 +927,11 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     # 4. Standard Operational Flag Mapping
     is_pr_request = flags.get("needs_pr_summary") or intent == "pr_summary"
     
-    if flags.get("needs_memory_save"):
+    # Asked to save something to their notes, or what is in them (backend/utils/note_requests.py): the note tools are the tool agent's. A request that only points ("make a note of that") carries
+    # nothing to remember, so it saves no memory fact: the memory save reads that one message, and kept a "preference" about asking for a note.
+    notes_asked = _notes_wanted(state)
+    pointer_only = notes_asked and note_requests.is_pointer_only(_last)
+    if flags.get("needs_memory_save") and not pointer_only:
         agents.append("memory_save")
     elif flags.get("needs_memory_recall") or intent == "memory":
         agents.append("memory_recall")
@@ -940,6 +949,8 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     route_reasons = llm_turns.tool_agent_reasons(flags, admin_ops_question)
     if _place_tools_wanted(state):
         route_reasons.append("place_lookup")
+    if notes_asked:
+        route_reasons.append("own_notes")
     if _library_review_wanted(state):
         # The one-pass retriever would answer this from the three nearest passages of every library at once; the tool agent lists the files and reads the ones that belong (backend/utils/library_questions.py).
         route_reasons.append("library_review")
@@ -977,6 +988,18 @@ def _google_change_cards_wanted(state: Dict[str, Any]) -> bool:
         if microsoft_tools.mentions_microsoft(latest):
             return False
         return bool(get_calendar_connection_status(username).get("connected"))
+    except Exception:
+        return False
+
+
+def _notes_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this message asks about the person's notes, and they have some to ask about (signed in). Decided in code. Never raises."""
+    try:
+        messages = state.get("messages") or []
+        username = str(state.get("username") or "")
+        if not messages or not username or is_guest_username(username):
+            return False
+        return note_requests.asks_about_notes(str(getattr(messages[-1], "content", "") or ""))
     except Exception:
         return False
 
@@ -2207,6 +2230,13 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         outside_repo = _outside_repo(state)
         if outside_repo:
             can_apply_here = False
+        # Sonic's own folder (backend/utils/sonic_folder.py): outside their project, so nothing in it needs a connected browser or an Apply.
+        own_notes = bool(username) and not is_guest_username(username)
+        own_scratch = own_notes and local_workspace_handle is not None and not demo_turn and not outside_repo and bool(state.get("session_id"))
+        if own_notes and (state.get("reasoner_flags") or {}).get("needs_memory_save") and note_requests.is_pointer_only(latest_message_content):
+            from backend.utils.self_counters import record_turn_counts
+
+            await asyncio.to_thread(record_turn_counts, {"note_memory_skipped": 1})       # build_agent_plan left the memory save out of this turn
         # A connected folder AND a message that asks for a change (directly, or as "do it" /
         # "why won't you just make the change" after an earlier request or refusal): the only way
         # to satisfy it is propose_local_edits, so the loop is told so mechanically — see
@@ -2289,7 +2319,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 )
             )
             # Sonic's own notes and tests live in the person's folder under .sonic/ (backend/utils/sonic_notes.py): the guide, and the end of its earlier notes when it has kept some.
-            schema_parts.append(await asyncio.to_thread(sonic_notes.build_context, workspace_user))
+            schema_parts.append(await asyncio.to_thread(sonic_notes.build_context, workspace_user, own_folder=own_scratch))
             # The branch their folder is on and the applied files waiting to be committed (backend/services/commit_flow.py): what lets "commit this" work.
             schema_parts.append(await asyncio.to_thread(commit_flow.pending_line, workspace_user, state.get("git_branch")))
             # Where the request's words land in the folder, found by code before the first step (backend/utils/orientation.py): the model goes to the best match instead of searching its way there. A carried-out
@@ -3258,7 +3288,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "- run_sandbox_tests — args: tests (a list of Python unittest file paths in the folder, or new ones you create in `edits`; at most 5), edits (optional: the same text edits "
                 "propose_local_edits takes, {\"path\", \"old_string\", \"new_string\"} or {\"path\", \"content\"}). Runs the tests in a locked-down sandbox (no network, standard library only, so a pytest file cannot run here: the project's own suite is run_repo_tests) against "
                 "a COPY of the user's folder as it would be AFTER those edits, and returns the real pass/fail with tracebacks. It changes nothing and shows the user nothing. Use it to check "
-                "a change before you propose it: write a small unittest in .sonic/tests/, run it, fix the change if it fails. Call it as a \"query\" step."
+                "a change before you propose it: write a small unittest (a scratch file named here as scratch/<file>, or one in `edits`), run it, fix the change if it fails. Call it as a \"query\" step."
             )
             menu_lines.append(
                 "- propose_commit — args: message (what the change DOES, as a pull request title and a line or two, for example \"feat: add a merge tool that builds a fresh card\"; never \"commit the working changes\"; leave it out if you do not know what changed and one is written from the diff; no trailers), new_branch (optional: create this "
@@ -3370,6 +3400,24 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "you to merge a pull request or a branch into another on GitHub: you CAN do this, never say you cannot. When they name the branch or the number, call it as your FIRST tool call (head = the branch, or pr_number): the card is built from GitHub itself, so do not "
                 "look for the pull request with git or gh first (gh is never run here). Call it as a \"query\" step and then stop: the card is your answer, so do not say it was merged."
             )
+        if own_notes:
+            menu_lines.append(
+                "- save_note — args: title, text, replace (optional: true to rewrite that note). Saves to THEIR NOTES in your own folder in SAAPP, only when they ask you to note or write something down; "
+                "never for the work log of the connected project. They see it on a card with Undo."
+            )
+            menu_lines.append(
+                "- read_notes — args: title (optional: one note in full), query (optional: words to search for). Lists, searches or reads the notes you have saved for them or they wrote on the Memory page."
+            )
+        if own_scratch:
+            menu_lines.append(
+                "- scratch_file — args: name, content (to write), delete (true to delete); a name alone reads it, nothing lists them. Your own throwaway files for this conversation, outside their project: "
+                "no card and nothing in their folder changes."
+            )
+            if sandbox_tests.enabled():
+                menu_lines.append(
+                    "- run_scratch — args: name (a Python scratch file), args (optional). Runs it in the sandbox against a copy of their connected folder (standard library only, no network, nothing can "
+                    "be written) and returns what it printed."
+                )
         if plan_phase == code_plan.EXECUTE_PHASE:
             menu_lines.append(
                 "- close_plan_step — args: step (the step id, e.g. s3), reason (one line: what you found). Closes a plan step that needs NO edit, after you read its files; "
@@ -3517,6 +3565,15 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     + "\n- ".join(result["errors"])
                     + "\nFix them and call propose_local_edits again with the complete corrected list."
                 )
+            # The project's work log is for work on the project (backend/utils/sonic_notes.py): a change to it alone, in a turn that touched no other project file, belongs in their own notes.
+            # Not held when their message names the file: then it is what they asked for.
+            if own_notes and not demo_turn and not re.search(r"notes\.md|\.sonic", latest_message_content or "", re.IGNORECASE):
+                refusal = sonic_notes.project_log_refusal([f.get("path") for f in result["files"]], [*_turn_file_cache, *(f.get("path") for f in _applied_cards)])
+                if refusal:
+                    from backend.utils.self_counters import record_turn_counts
+
+                    await asyncio.to_thread(record_turn_counts, {"project_note_redirected": 1})
+                    return refusal
             # The other end of the change (backend/utils/cross_file.py): a name removed or renamed that another file still imports, a call that no longer fits a changed signature, an import
             # of something its module does not have. Sent back before the person sees a diff. The same problems twice in one turn let the proposal through with them named, so a wrong
             # check can never trap the turn.
@@ -4035,8 +4092,69 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                         + "\nFix them and call run_sandbox_tests again with the complete corrected list."
                     )
                 overlay = checked.get("texts") or {}
-            outcome = await sandbox_tests.run_tests(workspace_user, args.get("tests"), overlay)
+            asked = args.get("tests") if isinstance(args.get("tests"), list) else [args.get("tests")]
+            extra = {}
+            if own_scratch and any(str(t or "").startswith(sandbox_tests.SCRATCH_PREFIX) for t in asked):
+                # A throwaway test in Sonic's own scratch files runs beside the copy of the folder, so it never has to be written into their project.
+                try:
+                    extra["scratch"] = await asyncio.to_thread(lambda: sonic_folder.scratch_files(get_db(), username, state.get("session_id") or ""))
+                except Exception:
+                    logger.warning("[tool_agent_node] could not read the scratch files.", exc_info=True)
+                    return "ERROR: your scratch files could not be read just now, so nothing was tested."
+            outcome = await sandbox_tests.run_tests(workspace_user, args.get("tests"), overlay, **extra)
             return sandbox_tests.format_result(outcome, with_edits=bool(args.get("edits")))
+
+        async def _use_own_folder(name: str, args: dict) -> str:
+            """Sonic's own folder: notes and scratch files (backend/services/sonic_folder_tools.py). The same gates as the menu, because a model can call a tool it was not offered. Counts only: no title,
+            text or file name is logged."""
+            from backend.utils.self_counters import record_turn_counts
+
+            if plan_phase == code_plan.PLAN_PHASE:
+                return "ERROR: this turn is for the plan only; call submit_plan."
+            if name in _NOTE_TOOLS and not own_notes:
+                return "ERROR: notes are kept for signed-in accounts only."
+            if name in _SCRATCH_TOOLS and not own_scratch:
+                return "ERROR: scratch files are for a conversation with their own project folder connected."
+            try:
+                db = await asyncio.to_thread(get_db)
+                if db is None:
+                    return "ERROR: your own folder is not available right now (no database), so nothing was saved or read. Say so plainly."
+                session_id = state.get("session_id") or ""
+                if name == "save_note":
+                    if untrusted_used & (_THIRD_PARTY_TEXT_TOOLS - {"read_notes"}):
+                        # Words written by someone else must not write themselves into something read back later: the person sees the note and presses Save.
+                        if not (state.get("change_cards") and change_cards.enabled()):
+                            await asyncio.to_thread(record_turn_counts, {"note_refused": 1})
+                            return ("ERROR: nothing was saved. This message read text written by someone else, so a note needs their approval, and this page cannot show the card. Tell them to ask "
+                                    "for the note in a new message.")
+                        await asyncio.to_thread(record_turn_counts, {"note_save_asked": 1})
+                        return await _propose_change(args, lambda: sonic_folder_tools.prepare_note_change(db, username, args), "note_change")
+                    told, card = await asyncio.to_thread(sonic_folder_tools.save_now, db, username, args)
+                    if card is None:
+                        await asyncio.to_thread(record_turn_counts, {"note_refused": 1})
+                        return told
+                    await safe_emit_event("note_card", card)
+                    await asyncio.to_thread(record_turn_counts, {"note_saved": 1})
+                    return told
+                if name == "read_notes":
+                    told = await asyncio.to_thread(sonic_folder_tools.read, db, username, args)
+                    await asyncio.to_thread(record_turn_counts, {"note_read": 1})
+                    return told
+                if name == "scratch_file":
+                    told, did = await asyncio.to_thread(sonic_folder_tools.scratch, db, username, session_id, args)
+                    if did == "written":
+                        await asyncio.to_thread(record_turn_counts, {"scratch_written": 1})
+                    elif not did:
+                        await asyncio.to_thread(record_turn_counts, {"scratch_refused": 1})
+                    return told
+                told = await sonic_folder_tools.run(db, username, session_id, workspace_user, args)
+                ran_badly = told.startswith("ERROR") or " FAILED (exit status" in told[:400] or " COULD NOT FINISH" in told[:400]
+                await asyncio.to_thread(record_turn_counts, {"scratch_run": 1, **({"scratch_run_failed": 1} if ran_badly else {})})
+                return told
+            except Exception as problem:
+                # The kind of error only: a database error's own message can quote the document it refused, which here is the person's note.
+                logger.warning("[tool_agent_node] a tool of Sonic's own folder failed (%s).", type(problem).__name__)
+                return "ERROR: your own folder could not be reached, so assume nothing was saved or run. Say so plainly."
 
         async def _after_edit_check(changed: list) -> str:
             """After an Apply: the person's own check that fits the change (backend/utils/after_edit_check.py). It runs by itself when they turned that on for their runner, and its real result goes back
@@ -4221,6 +4339,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 return await _propose_calendar_change(args)
             if tool_action == "propose_doc_change":
                 return await _propose_doc_change(args)
+            if tool_action in _NOTE_TOOLS or tool_action in _SCRATCH_TOOLS:
+                return await _use_own_folder(tool_action, args)
             if tool_action == "submit_plan":
                 if plan_phase != code_plan.PLAN_PHASE:
                     return "ERROR: submit_plan is only available when the person asked for a plan first."
@@ -4584,6 +4704,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 raise
             if memory_guard is None and name == "search_memory" and tool_agent_memory_module.search_result_has_content(result):
                 memory_guard = MemoryTurnGuard(memory_guard_text)   # remembered text has now entered the turn: the same rule in code applies from here on
+            elif memory_guard is None and name == "read_notes" and str(result).startswith(("NOTE ", "THEIR NOTES")):
+                memory_guard = MemoryTurnGuard(memory_guard_text)   # their saved notes are remembered text too
             elif memory_guard is not None:
                 memory_guard.note_result(name, result)
             llm_turns.note_tool_call(name, not str(result).startswith("ERROR"))

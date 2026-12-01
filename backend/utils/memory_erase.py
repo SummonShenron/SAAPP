@@ -12,6 +12,7 @@ this is the one place that knows all of them, and a test pins the list:
 - the dates of the times they came to Sonic upset about one of their people (`user_recurring_struggles`, backend/utils/recurring_struggles.py)
 - the moments from their history with Sonic it may bring up (`shared_moments`, backend/utils/shared_moments.py)
 - the views Sonic told them it holds (`sonic_said_views`, backend/utils/own_views.py) and the numbers on what tends to land with them (`what_lands`, backend/utils/what_lands.py)
+- their notes and Sonic's scratch files (`sonic_folder`, backend/utils/sonic_folder.py)
 
 Upcoming-item reminders (open loops) are forgotten by their own module, called next to this by the endpoint. Not touched, on purpose: the
 user's conversations (deleted from the chat list) and the feedback they rated.
@@ -27,12 +28,14 @@ from backend.utils.recurring_struggles import COLLECTION as STRUGGLES_COLLECTION
 from backend.utils.shared_moments import COLLECTION as MOMENTS_COLLECTION
 from backend.utils.own_views import COLLECTION as OWN_VIEWS_COLLECTION
 from backend.utils.what_lands import COLLECTION as WHAT_LANDS_COLLECTION
+from backend.utils.sonic_folder import COLLECTION as SONIC_FOLDER_COLLECTION
 
 logger = logging.getLogger("SASS Logger")
 
 COMPACTION_EVENTS_COLLECTION = "memory_compaction_events"
 # Every collection erased by username, in the order they are emptied: the live notes first, then the copies kept of them.
-ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, COMPACTION_EVENTS_COLLECTION, DOMAIN_BACKUP_COLLECTION, STRUGGLES_COLLECTION, MOMENTS_COLLECTION, OWN_VIEWS_COLLECTION, WHAT_LANDS_COLLECTION)
+ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, COMPACTION_EVENTS_COLLECTION, DOMAIN_BACKUP_COLLECTION, STRUGGLES_COLLECTION, MOMENTS_COLLECTION, OWN_VIEWS_COLLECTION, WHAT_LANDS_COLLECTION,
+                      SONIC_FOLDER_COLLECTION)
 
 
 def stored_counts(db: Any, username: str) -> Dict[str, int]:

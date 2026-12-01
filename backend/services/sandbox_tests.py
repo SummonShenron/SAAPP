@@ -19,6 +19,9 @@ WHAT RUNS. The same genuine CPython-on-WASI interpreter the `run_python` tool us
 PROPOSED EDITS. `overlay` is {path: final text} for the files the proposed edits would create or change (backend/services/local_edits.py validate_edit_proposal returns it), written over
 the copy, so the tests run against the result of the change. Nothing is written to the person's folder or to the server's snapshot.
 
+SCRATCH FILES (2026-11-30). Sonic's throwaway files for this conversation (backend/utils/sonic_folder.py) are written into the same temporary copy, under SCRATCH_MOUNT, so a test or a
+script there can import the project and is gone with the copy. A test is named "scratch/<file>"; a script is run with run_script.
+
 NO FILE TEXT IS LOGGED: only counts.
 """
 import asyncio
@@ -44,6 +47,10 @@ MAX_OUTPUT_CHARS = 6000
 MAX_COPY_FILES = 3000
 MAX_COPY_BYTES = 40 * 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024
+SCRATCH_MOUNT = ".sonic/scratch/"      # where scratch files sit inside the temporary copy (never in the person's folder)
+SCRATCH_PREFIX = "scratch/"            # how Sonic names one
+MAX_SCRIPT_ARGS = 12
+MAX_ARG_CHARS = 200
 COPIED_SUFFIXES = (".py", ".json", ".txt", ".md", ".csv", ".yaml", ".yml", ".toml", ".cfg", ".ini")
 
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
@@ -75,6 +82,30 @@ print()
 print("::RESULT::" + json.dumps(summary))
 '''
 _RESULT_MARK = "::RESULT::"
+
+# Runs inside the guest. argv[1] is the script's path relative to /work; the rest are the script's own arguments. Ends with one machine-readable line holding the exit status.
+SCRIPT_RUNNER = '''
+import runpy, sys, traceback
+target = "/work/" + sys.argv[1]
+sys.path[:0] = [target.rsplit("/", 1)[0], "/work"]
+sys.argv = [target] + sys.argv[2:]
+status = 0
+try:
+    runpy.run_path(target, run_name="__main__")
+except SystemExit as stop:
+    status = stop.code if isinstance(stop.code, int) else (0 if stop.code is None else 1)
+    if stop.code is not None and not isinstance(stop.code, int):
+        print(stop.code)
+except BaseException as problem:
+    where = problem.__traceback__
+    while where is not None and where.tb_frame.f_code.co_filename != target:
+        where = where.tb_next                                      # start at the script's own first line, not at the lines that launched it
+    traceback.print_exception(type(problem), problem, where or problem.__traceback__, file=sys.stdout)
+    status = 1
+print()
+print("::EXIT::" + str(status))
+'''
+_EXIT_MARK = "::EXIT::"
 
 
 class SandboxError(Exception):
@@ -349,12 +380,24 @@ def format_result(result: Dict[str, Any], *, with_edits: bool = False) -> str:
     return "\n".join(lines)
 
 
-async def run_tests(username: str, tests: Any, overlay: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """Runs the named test files against a copy of the person's folder (with `overlay` written over it). Returns the parsed result, or {"error": text}. Never raises."""
+def with_scratch(overlay: Optional[Dict[str, str]], scratch: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """The overlay with the scratch files added under SCRATCH_MOUNT. Pure."""
+    return {**(overlay or {}), **{SCRATCH_MOUNT + name: text for name, text in (scratch or {}).items()}}
+
+
+def scratch_paths(paths: List[str], scratch: Optional[Dict[str, str]]) -> List[str]:
+    """"scratch/x.py" becomes its place in the copy when there is a scratch file of that name; a project's own scratch/ folder is left alone. Pure."""
+    names = set(scratch or {})
+    return [SCRATCH_MOUNT + p[len(SCRATCH_PREFIX):] if p.startswith(SCRATCH_PREFIX) and p[len(SCRATCH_PREFIX):] in names else p for p in paths]
+
+
+async def run_tests(username: str, tests: Any, overlay: Optional[Dict[str, str]] = None, scratch: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Runs the named test files against a copy of the person's folder (with `overlay` written over it, and the conversation's `scratch` files beside it). Returns the parsed result, or
+    {"error": text}. Never raises."""
     if not enabled():
         return {"error": "Running tests in the sandbox is switched off on this server right now."}
     try:
-        paths = clean_test_paths(tests)
+        paths = scratch_paths(clean_test_paths(tests), scratch)
     except SandboxError as problem:
         return {"error": str(problem)}
     if not _slots.acquire(blocking=False):
@@ -363,7 +406,7 @@ async def run_tests(username: str, tests: Any, overlay: Optional[Dict[str, str]]
     def work() -> Dict[str, Any]:
         try:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
-                files = _build_tree(username, root, overlay or {})
+                files = _build_tree(username, root, with_scratch(overlay, scratch))
                 missing = [p for p in paths if not (Path(root) / p).is_file()]
                 if missing:
                     return {"error": f"No such test file in the folder (or in your proposed edits): {', '.join(missing)}. Create it in the same `edits`, or check the path."}
@@ -388,3 +431,101 @@ async def run_tests(username: str, tests: Any, overlay: Optional[Dict[str, str]]
     except Exception:
         logger.warning("[sandbox_tests] the run failed.", exc_info=True)
         return {"error": "The sandbox could not run the tests."}
+
+
+def clean_script_args(args: Any) -> List[str]:
+    """A script's own arguments: a short list of short strings. Raises SandboxError in words."""
+    if args is None or args == "":
+        return []
+    if not isinstance(args, list) or len(args) > MAX_SCRIPT_ARGS or not all(isinstance(a, (str, int, float)) and len(str(a)) <= MAX_ARG_CHARS and "\x00" not in str(a) for a in args):
+        raise SandboxError(f"`args` is a list of at most {MAX_SCRIPT_ARGS} short strings.")
+    return [str(a) for a in args]
+
+
+def parse_script_output(stdout: str, stderr: str, out_of_fuel: bool) -> Dict[str, Any]:
+    """The structured result out of what a script run printed. Pure."""
+    status = None
+    shown = stdout
+    if _EXIT_MARK in stdout:
+        head, _, tail = stdout.rpartition(_EXIT_MARK)
+        try:
+            status = int(tail.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            status = None
+        shown = head
+    text = shown.strip()
+    if len(text) > MAX_OUTPUT_CHARS:
+        text = "... (earlier output cut)\n" + text[-MAX_OUTPUT_CHARS:]
+    return {"exit": status, "output": text, "guest_stderr": (stderr or "").strip()[-1500:], "out_of_fuel": bool(out_of_fuel)}
+
+
+def format_script_result(name: str, result: Dict[str, Any]) -> str:
+    """What the model is told about a script run. Pure."""
+    if result.get("error"):
+        return f"ERROR: {result['error']}"
+    if result["out_of_fuel"] or result["exit"] is None:
+        status = "COULD NOT FINISH"
+    elif result["exit"] == 0:
+        status = "FINISHED"
+    else:
+        status = f"FAILED (exit status {result['exit']})"
+    lines = [f"SCRATCH SCRIPT {name} {status}. It ran in the sandbox against a copy of the folder; nothing in their folder changed."]
+    if result["out_of_fuel"]:
+        lines.append("The run used up its compute budget and was stopped (an infinite loop, or too much work for a quick script).")
+    if result["output"]:
+        lines.append(result["output"])
+    if result["guest_stderr"]:
+        lines.append(result["guest_stderr"])
+    if not result["output"] and not result["guest_stderr"]:
+        lines.append("(it printed nothing: print what you want to see)")
+    seen = result["output"] + "\n" + result["guest_stderr"]
+    if "ModuleNotFoundError" in seen or "ImportError" in seen:
+        lines.append("The sandbox has only Python's standard library: no installed packages and no network.")
+    return "\n".join(lines)
+
+
+async def run_script(username: str, name: str, args: Any, scratch: Dict[str, str]) -> Dict[str, Any]:
+    """Runs one scratch script against a copy of the person's folder, with the conversation's scratch files beside it. Returns the parsed result, or {"error": text}. Never raises."""
+    if not enabled():
+        return {"error": "Running code in the sandbox is switched off on this server right now."}
+    if name not in scratch:
+        return {"error": f"There is no scratch file called {name} in this conversation. Write it first with scratch_file."}
+    if not name.lower().endswith(".py"):
+        return {"error": "Only a Python (.py) scratch file can be run."}
+    try:
+        extra = clean_script_args(args)
+    except SandboxError as problem:
+        return {"error": str(problem)}
+    if not _slots.acquire(blocking=False):
+        return {"error": "The sandbox is busy with other runs right now. Try again in a moment."}
+
+    def work() -> Dict[str, Any]:
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+                files = _build_tree(username, root, with_scratch(None, scratch))
+                path = SCRATCH_MOUNT + name
+                if not (Path(root) / path).is_file():
+                    return {"error": f"{name} could not be placed in the sandbox copy."}
+                modules = unavailable_imports((Path(root) / path).read_text(encoding="utf-8", errors="replace"), root, path)
+                if modules:
+                    return {"error": f"{name} imports {', '.join(modules)}, which the sandbox does not have (only Python's standard library), so it can never run here. Do not retry it as written."}
+                logger.info("[sandbox_tests] running a scratch script against a copy of %d file(s).", files)
+                raw = run_worker({"root": root, "argv": ["python", "-c", SCRIPT_RUNNER, path, *extra], "fuel": TEST_FUEL}, max(WALL_SECONDS - 3, 5),
+                                 short_of_memory="The server is short of memory right now, so the script was not started. Nothing ran; try again in a moment.",
+                                 timed_out=f"The script did not finish within {int(WALL_SECONDS)} seconds and was stopped, so the result is unknown.",
+                                 stopped="The sandbox process stopped unexpectedly (most likely it ran out of memory), so the script's result is unknown. The server itself is unaffected.")
+                return parse_script_output(raw["stdout"], raw["stderr"], raw["out_of_fuel"])
+        except SandboxError as problem:
+            return {"error": str(problem)}
+        except FileNotFoundError as problem:
+            return {"error": str(problem)}
+        finally:
+            _slots.release()
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(work), timeout=WALL_SECONDS)
+    except asyncio.TimeoutError:
+        return {"error": f"The script did not finish within {int(WALL_SECONDS)} seconds, so the result is unknown."}
+    except Exception:
+        logger.warning("[sandbox_tests] a scratch script run failed.", exc_info=True)
+        return {"error": "The sandbox could not run the script."}

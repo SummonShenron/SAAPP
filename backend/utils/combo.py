@@ -8,6 +8,7 @@ The rules (all pure, no model call, nothing logged but counts):
 - A HIT is an action that really did something: an edit that was APPLIED, a check or command that RAN and came back with a result (passed or failed), or another action tool that did not error. A hit
   earns HIT_STEPS (4) steps back.
 - A WHIFF (an error, a declined edit, a refused command, no answer) earns the plain one step, as before.
+- SCRATCH WORK (native_loop.FREE_STEP_TOOLS: writing or running a throwaway file) is neither: a step in which some of it worked hands that one step back, once, and does not count as a hit.
 - DAMAGE SCALING: a check or command that comes back the same way again earns half (2), then one, then nothing, however it was worded; an applied edit in between makes the same output news again. A check that fails
   the same way twice with no change in between cannot be farmed.
 - A FAILED CHECK that is new (not the same failure as before) is the counter-hit: the loop tells the model it has room to read what the fix needs, and a turn carrying out a plan gets a few more steps
@@ -64,8 +65,9 @@ def is_hit(name: str, result: Any) -> bool:
 class Combo:
     """One turn's combo. `action_tools` is the loop's set of tools that are actions (native_loop.ACTION_TOOLS)."""
 
-    def __init__(self, action_tools: Iterable[str], cap: int = CAP):
+    def __init__(self, action_tools: Iterable[str], cap: int = CAP, free_tools: Iterable[str] = ()):
         self.action_tools: FrozenSet[str] = frozenset(action_tools)
+        self.free_tools: FrozenSet[str] = frozenset(free_tools)
         self.cap = cap
         self.refunded = 0
         self.hits = 0
@@ -85,8 +87,11 @@ class Combo:
         hit_here = False
         failed_new = False
         changed = False
+        scratch_worked = False
         for call, result in zip(calls, results):
             name = str(call.get("name") or "")
+            if name in self.free_tools:
+                scratch_worked = scratch_worked or not str(result or "").startswith("ERROR")
             if name not in self.action_tools:
                 continue
             text = str(result or "")
@@ -111,6 +116,8 @@ class Combo:
             if name in _RAN_TOOLS and repeats == 0 and _failed(name, text):
                 failed_new = True
                 self.failed_new += 1
+        if scratch_worked and not wanted:
+            wanted = 1                                                  # one step back for a step of scratch work, whatever it held; an action in the same step already accounts for it
         if changed:
             self._seen.clear()                                          # something changed: the same output afterwards is news again
         if hit_here:

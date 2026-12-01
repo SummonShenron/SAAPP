@@ -2402,6 +2402,69 @@ export async function clearMemoryFacts(): Promise<any> {
   return res.json();
 }
 
+/** One thing in Sonic's own folder (backend/utils/sonic_folder.py): a note of theirs, or a scratch file of one conversation. */
+export interface SonicFolderItem {
+  id: string;
+  kind: 'note' | 'scratch';
+  title: string;
+  text: string;
+  rev: number;
+  session_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SonicFolder {
+  notes: SonicFolderItem[];
+  scratch: SonicFolderItem[];
+  limits: { max_title: number; max_note: number; max_notes: number; scratch_days: number };
+}
+
+/** The server's own reason when it refused (a 400), else the plain line. */
+async function sonicFolderError(res: Response, fallback: string): Promise<Error> {
+  try {
+    const body = await res.json();
+    if (res.status === 400 && typeof body?.detail === 'string') return new Error(body.detail);
+  } catch { /* keep the plain line */ }
+  return new Error(fallback);
+}
+
+export async function getSonicFolder(): Promise<SonicFolder> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/sonic-folder`, { headers: { ...authHeaders } });
+  if (!res.ok) throw await sonicFolderError(res, 'Failed to load your notes.');
+  return res.json();
+}
+
+export async function editSonicNote(id: string, title: string, text: string): Promise<SonicFolderItem> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/sonic-folder/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify({ title, text })
+  });
+  if (!res.ok) throw await sonicFolderError(res, 'Failed to save that note.');
+  return res.json();
+}
+
+export async function deleteSonicItem(id: string): Promise<void> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/sonic-folder/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { ...authHeaders } });
+  if (!res.ok) throw await sonicFolderError(res, 'Failed to delete that.');
+}
+
+/** Takes back the save a note card shows. "changed": the note was changed again since, so nothing was done. */
+export async function undoSonicNote(id: string, rev: number): Promise<{ status: 'removed' | 'restored' | 'changed' | 'missing' }> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/sonic-folder/${encodeURIComponent(id)}/undo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify({ rev })
+  });
+  if (!res.ok) throw await sonicFolderError(res, 'Failed to undo that.');
+  return res.json();
+}
+
 /**
  * Connected local folder: a read-only server-side snapshot of the folder the user picked, which
  * Sonic reads instead of GitHub's copy (see localWorkspace.ts for the browser side).
@@ -2842,6 +2905,10 @@ export const api = {
   deleteMemoryLink,
   clearMemoryFacts,
   getMemoryStored,
+  getSonicFolder,
+  editSonicNote,
+  deleteSonicItem,
+  undoSonicNote,
   listOpenLoops,
   deleteOpenLoop,
   updateOpenLoop,

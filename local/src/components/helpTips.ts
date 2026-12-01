@@ -84,6 +84,8 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'card.steps': { title: 'Steps to run', what: 'A short list of steps Sonic suggests, each with its own Run button. A step that changes things asks you to confirm first.', wont: 'Run a step until you press it.' },
 
   // ---- Memory ----
+  'memory.notes': { title: 'Notes', what: 'What you asked Sonic to note down, kept in its own folder and not in your project. You can read, change or delete each one.', when: 'You want to find or tidy something you had noted.' },
+  'memory.scratch': { title: 'Scratch files', what: 'Throwaway files Sonic wrote while working on your code. Nothing here is in your project, and old ones are removed by themselves.', when: 'You want to see what Sonic ran to check something.' },
   'memory.ourHistory': { title: 'Our history', what: 'Moments from your time with Sonic that it may bring up when something you say calls one up. Only the ones you approve are ever used.', when: 'You want to choose what Sonic may remind you of, or take something back.' },
   'memory.comingUp': { title: 'Coming up', what: 'Things you mentioned that are on the way, with what Sonic knows about each and where it came from. A detail you never gave shows as not known.', when: 'You want to check or correct what Sonic has noted about an event.' },
   'memory.looksRight': { title: 'Looks right', what: 'Marks this upcoming item as checked by you, so Sonic treats its details as right.' },

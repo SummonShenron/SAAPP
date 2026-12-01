@@ -31,9 +31,9 @@ def test_description_carries_the_menu_rules():
 
 
 
-def test_the_query_has_its_own_solo_lane_and_the_page_lane_is_unchanged():
+def test_the_query_has_its_own_solo_lane_and_the_page_tools_stay_in_the_one_at_a_time_lane():
     assert nl._SOLO_TOOLS == frozenset({"run_mongo_query", "run_repo_tests", "run_snippet"})
-    assert nl._SERIAL_TOOLS == nl.PAGE_TOOLS
+    assert nl._SERIAL_TOOLS == nl.PAGE_TOOLS | nl.FOLDER_TOOLS | {"run_sandbox_tests"}      # Sonic's own folder and the sandbox share state too (test_sonic_folder_rules.py)
     assert not (nl._SOLO_TOOLS & nl._SERIAL_TOOLS)
 
 
