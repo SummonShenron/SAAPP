@@ -717,9 +717,9 @@ CHANGELOG = [
         "month": "2026-10",
         "title": "My notes folder and edit approval",
         "line": (
-            "I can keep short notes and tests in a .sonic folder in your project, and in the folder menu you can choose to ask every time, apply changes inside .sonic automatically, or apply everything this session."
+            "I keep a project's work log in a .sonic folder inside it, and in the folder menu you can choose to ask every time, apply changes inside .sonic automatically, or apply everything this session."
         ),
-        "keywords": [".sonic", "notes", "approval", "auto apply", "apply automatically", "edit approval", "scratchpad", "plan", "local folder", "undo"],
+        "keywords": [".sonic", "work log", "approval", "auto apply", "apply automatically", "edit approval", "plan", "local folder"],
         "volunteer": [],
     },
     {
@@ -1716,11 +1716,12 @@ CHANGELOG = [
         "requires": [
             "backend/utils/named_facts.py::def pick",
             "backend/utils/memory_utils.py::named_facts.pick",
+            "backend/utils/recent_facts.py::def carried_ids",
         ],
         "month": "2026-11",
         "title": "When you name something, I bring what I know about it",
         "line": (
-            "When you mention something by name that I have notes about (a place, an employer, a person), I now bring those notes into my reply even if the rest of your message is about something else."
+            "When you mention something by name that I have notes about (a place, an employer, a person), I bring those notes in, and keep them for a short follow-up a message or two later."
         ),
         "keywords": ["forgot", "didn't remember", "nothing saved", "you should know", "remember", "my notes about"],
         "volunteer": [],
@@ -2166,6 +2167,21 @@ CHANGELOG = [
             "With the runner on more than one computer, you can now pick which one my checks go to under Connection, and pair another there. When the one you picked can't take a check, no other computer is used."
         ),
         "keywords": ["runner", "computer", "choose", "switch", "pair"],
+        "volunteer": [],
+    },
+    {
+        "id": "own_folder",
+        "requires": [
+            "backend/utils/sonic_folder.py::def save_note",
+            "backend/services/sandbox_tests.py::async def run_script",
+            "local/src/components/NoteCard.tsx",
+        ],
+        "month": "2026-11",
+        "title": "A folder of my own",
+        "line": (
+            "Ask me to make a note and it goes in your Notes on the Memory page, with Undo, not into your project. While coding I can also write throwaway Python scripts and run them against a copy of your folder."
+        ),
+        "keywords": ["scratchpad", "scratch", "notes", "make a note", "write that down", "throwaway", "temp folder", "temporary folder"],
         "volunteer": [],
     },
 ]

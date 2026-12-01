@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.messages import AIMessage
-from backend.utils import handback_check
+from backend.utils import handback_check, note_requests
 from backend.utils.log_hygiene import describe_tool_result
 
 logger = logging.getLogger("SASS Logger")
@@ -1374,6 +1374,8 @@ def looks_like_edit_request(messages) -> bool:
     last = _message_text(humans[-1]).strip()
     if not last or holds_off(last):
         return False
+    if note_requests.asks_to_save(last):
+        return False      # "make a note that I prefer tabs" is for their own notes (backend/utils/note_requests.py leaves a note in a README or a code comment alone), not a change to their folder
 
     def explicit(text: str) -> bool:
         return _is_explicit_edit(text)

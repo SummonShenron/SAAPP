@@ -156,7 +156,11 @@ _REPO_TOOLS = frozenset({"read_repo_file", "search_code", "search_literal", "fin
 # forever; the refunds are capped per turn so one turn cannot run away with the person's money.
 PAGE_TOOLS = frozenset({"browser_navigate", "browser_read_text", "browser_click", "browser_type", "browser_screenshot"})   # share one stateful page session per turn: a step runs them one at a time, in the model's order
 # The admin datastore query also runs one at a time, in the model's order, never beside another call in its step.
-_SERIAL_TOOLS = PAGE_TOOLS
+# Sonic's own folder (backend/utils/sonic_folder.py) is shared state too: a script is written and then run, and two saves to one note must not cross.
+FOLDER_TOOLS = frozenset({"save_note", "read_notes", "scratch_file", "run_scratch"})
+_SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | frozenset({"run_sandbox_tests"})
+# Scratch work is how a change gets checked, not looking around: a step of it hands its one step back (backend/utils/combo.py), never the bonus an edit or a real check earns.
+FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
 _SOLO_TOOLS = frozenset({"run_mongo_query", "run_repo_tests", "run_snippet"})      # starts only after every other call of its step has finished; several run one at a time, in the model's order
 ACTION_TOOLS = frozenset({"propose_local_edits", "run_local_check", "run_local_command", "run_sandbox_tests", "propose_commit", "propose_git_commit", "propose_merge", "start_local_server", "look_at_local_page", "stop_local_server", "propose_steps"})
 ACTION_REFUND_CAP = int(os.getenv("TOOL_AGENT_ACTION_REFUND_CAP", "30"))
@@ -167,6 +171,15 @@ EDIT_PROMPT = """
 
 - A local folder is connected, so you CAN change the person's files, by proposal: when they ask you to make, apply, add, fix or change something in it, read what you need, then call propose_local_edits. They see a diff with Apply and Decline buttons, which is their confirmation, and the call returns what they decided: APPLIED (the files now contain the change: you can read them to check it, propose a follow-up, or finish), DECLINED (nothing changed: adjust to their reason or ask what they would prefer, and do not propose the same change again), or NO DECISION (nothing changed: say so and stop). On an older page it returns only that the diff was shown. Never paste code for them to apply themselves, never ask "would you like me to apply this?" in chat, and say a change was applied only when a result says APPLIED. This replaces the earlier line saying you cannot change anything, and the one about giving code in your answer.
 - ACT, DO NOT DESCRIBE. When you know the change, call propose_local_edits: never write pseudocode, a list of changes or the code itself into your answer, and never end a turn with "I would change...". Making an edit, running a check and proposing a commit do NOT use up your tool steps; reading does. So read only what the edit needs, then edit; do not take one more look first, and do not re-read what you already read. After an edit is applied, run the check. An edit that is applied or a check that runs also earns you extra reading steps, so after a failed check you can read what the fix needs; a call that errors or repeats the same result earns almost nothing."""
+
+# Added when save_note is among the tools: the base prompt says nothing can be changed, and a note is something Sonic can save (backend/utils/sonic_folder.py).
+NOTES_PROMPT = """
+
+- You have a folder of your own, outside the person's project. When they ask you to make, take or add to a note, call save_note. That is a change you CAN make, whatever is said here about changing nothing; write the note yourself from the conversation, and say it was saved only when the result says SAVED or APPLIED."""
+# Added when run_scratch is among them: a coding turn can try things without touching their files.
+SCRATCH_PROMPT = """
+
+- To check something while working on their code (try a function, count across files, reproduce a bug), you may write a throwaway script with scratch_file and run it with run_scratch. It runs against a copy and changes nothing of theirs."""
 
 STEERING_NOTICE = (
     "USER STEERING: the user sent the following while you were already working on this. It updates the task. Where it conflicts with "
@@ -313,7 +326,7 @@ async def run(
     budget = max(1, min(max_steps or MAX_STEPS, MAX_STEPS))
     offered = {tool["name"] for tool in tools}
     can_edit = "propose_local_edits" in offered
-    system_prompt = SYSTEM_PROMPT + (EDIT_PROMPT if can_edit else "")
+    system_prompt = SYSTEM_PROMPT + (EDIT_PROMPT if can_edit else "") + (NOTES_PROMPT if "save_note" in offered else "") + (SCRATCH_PROMPT if "run_scratch" in offered else "")
     # With a folder connected the change IS the proposal, so a separate draft would only compete with it.
     if offered & _REPO_TOOLS and "save_draft" not in offered and not can_edit:
         tools = list(tools) + [SAVE_DRAFT_TOOL]
@@ -508,7 +521,7 @@ async def run(
 
     required_rejections = 0
     act_rejections = 0                                        # an answer that wrote code out instead of editing is sent back (backend/utils/act_not_suggest.py), at most twice
-    combo = combo_rules.Combo(ACTION_TOOLS, ACTION_REFUND_CAP)   # what the actions of this turn earn back (backend/utils/combo.py): a landed action earns reading room, up to ACTION_REFUND_CAP steps
+    combo = combo_rules.Combo(ACTION_TOOLS, ACTION_REFUND_CAP, free_tools=FREE_STEP_TOOLS)   # what the actions of this turn earn back (backend/utils/combo.py): a landed action earns reading room, up to ACTION_REFUND_CAP steps
     claim_rejections = 0                                      # an answer that claimed a pass no run backed is sent back once (backend/utils/claim_check.py)
     streak_notices = 0                                        # reading-streak notices shown this turn: the second one asks the advisor (backend/utils/advisor.py)
     failed_checks = 0                                         # checks that failed in a new way this turn: the second asks the advisor

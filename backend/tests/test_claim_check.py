@@ -233,7 +233,8 @@ def test_the_reply_is_given_a_plain_line_in_code_when_it_claims_an_edit_nothing_
 
     assert "no edit was proposed or applied" in cc.NO_EDIT_NOTE and cc.NO_EDIT_NOTE.startswith("_") and cc.NO_EDIT_NOTE.endswith("_")
     source = (pathlib.Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
-    block = source[source.index("if claim_check.claims_edit(full_response)"): source.index("if claim_check.claims_edit(full_response)") + 400]
-    assert "not claim_check.edit_made(llm_turn.tools)" in block and "claim_check.NO_EDIT_NOTE" in block and 'tally(turn_counts, "claim_edit_unbacked")' in block
-    assert source.index("claim_check.unproven(full_response, llm_turn.checks)") < source.index("if claim_check.claims_edit(full_response)")       # inside the coding-turn block, after the pass-claim line
+    start = source.index("if claim_check.unbacked_edit_claim(full_response, llm_turn.tools):")      # the edit it claims, against what the turn did (its own note or scratch file does not count against it)
+    block = source[start: start + 400]
+    assert "claim_check.NO_EDIT_NOTE" in block and 'tally(turn_counts, "claim_edit_unbacked")' in block
+    assert source.index("claim_check.unproven(full_response, llm_turn.checks)") < start       # inside the coding-turn block, after the pass-claim line
     assert "claim_edit_unbacked" in self_counters.KEYS

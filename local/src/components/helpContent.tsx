@@ -332,6 +332,8 @@ export const EVERYDAY: Record<string, Content> = {
         <li>Notes that belong together are linked ("Goes with"), like where you work and a project there, so when one comes up the other tags along. Remove a link if two notes don't belong together.</li>
         <li><strong>Coming up:</strong> if you mention something ahead, like an interview or a trip, Sonic may ask how it went once the day has passed. They're listed on the Memory page, and you can remove any.</li>
         <li>Notes you never mention again slowly fade, so old information doesn't stick forever.</li>
+        <li><strong>Notes you ask for:</strong> say "make a note of that" and Sonic saves it under Notes on the Memory page, not in your project, with Undo under its reply. You can edit or delete any of them, they don't fade, and Sonic looks at them when you ask.</li>
+        <li><strong>Scratch files:</strong> while working on code, Sonic may write throwaway Python scripts and run them against a copy of your folder. They're listed on the Memory page and removed with the conversation, or a week after their last change.</li>
       </ul>
       <p><HelpLink go={ctx.go} path="/memory">Open Memory</HelpLink></p>
     </>

@@ -116,6 +116,27 @@ def claims_edit(text: str) -> bool:
     return bool(_EDIT_CLAIM_RE.search(str(text or "")[:4000]))
 
 
+# What Sonic may truthfully say it wrote in its own folder (backend/utils/sonic_folder.py), when that tool worked this turn: a sentence about it is not a claim about their files.
+_OWN_FOLDER_CLAIMS = (
+    ("save_note", re.compile(r"\bnotes?\b", re.IGNORECASE)),
+    ("scratch_file", re.compile(r"\b(?:scratch|script|throwaway)\b", re.IGNORECASE)),
+)
+
+
+def unbacked_edit_claim(text: str, tools: Dict[str, Dict[str, int]]) -> bool:
+    """Whether a reply says it changed something that nothing in this turn did: no edit was proposed, and the sentence is not about its own note or scratch file that was written. Pure."""
+    if edit_made(tools):
+        return False
+    mine = []
+    for name, words in _OWN_FOLDER_CLAIMS:
+        used = (tools or {}).get(name) or {}
+        if int(used.get("calls", 0) or 0) - int(used.get("errors", 0) or 0) > 0:
+            mine.append(words)
+    if mine:
+        text = " ".join(sentence for sentence in _SENTENCES.split(str(text or "")) if not any(words.search(sentence) for words in mine))
+    return claims_edit(text)
+
+
 def edit_made(tools: Dict[str, Dict[str, int]]) -> bool:
     """Whether this turn proposed at least one edit that did not come back as an error (`tools` is the turn's {name: {"calls", "errors"}}). Pure."""
     used = (tools or {}).get("propose_local_edits") or {}

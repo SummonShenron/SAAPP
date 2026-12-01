@@ -10,6 +10,8 @@ import ChoiceCard from '../components/ChoiceCard';
 import ChangeCard from '../components/ChangeCard';
 import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
 import { parseChoiceCard, type ChoiceCardData } from '../components/choiceCardLogic';
+import NoteCard from '../components/NoteCard';
+import { parseNoteCard, withNoteCard, type NoteCardData } from '../components/noteCardLogic';
 import CommandStepsCard from '../components/CommandStepsCard';
 import type { CommandStep } from '../stepsLogic';
 import ApprovalButtons from '../components/ApprovalButtons';
@@ -111,6 +113,7 @@ interface Message {
   editProposals?: EditProposal[]; // diff cards for edits proposed to the connected local folder: one per proposal, in the order they came (a reply can carry several)
   runnerCheck?: { job: RunnerJob; runner?: { name?: string | null; root_name?: string | null } }; // a check Sonic asked to run on the person's own machine (Run / Cancel card)
   changeCard?: ChangeCardData; // one change to the person's Google Calendar (its propose_calendar_change tool): Apply / Decline, the turn is waiting for the press
+  noteCards?: NoteCardData[]; // what Sonic saved to their notes in this reply (its save_note tool), each with Undo; already saved, nothing waits on them
   choiceCard?: ChoiceCardData; // one question from Sonic with a few options (its ask_choice tool): the card answers it straight back to the turn that is waiting
   commandSteps?: { steps: CommandStep[]; runner: { id: string; name?: string | null; root_name?: string | null; project_id?: string | null } }; // a list of steps Sonic proposed, run one click at a time (components/CommandStepsCard.tsx)
   // A message sent while Sonic was already working, meant to change what it does next.
@@ -416,6 +419,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
               )}
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
+              {msg.noteCards?.map(card => <NoteCard key={`${card.note_id}-${card.rev}`} card={card} />)}
               {msg.runnerCheck && <RunnerCheckCard key={msg.runnerCheck.job.id} job={msg.runnerCheck.job} runner={msg.runnerCheck.runner} />}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
               {msg.editProposals?.map(proposal => (
@@ -2060,6 +2064,20 @@ useEffect(() => {
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
                       updated[lastIndex] = { ...updated[lastIndex], changeCard: card };
+                    }
+                    return updated;
+                  });
+                }
+              }
+              if (payload.event === 'note_card') {
+                // Sonic saved something to their notes: what was saved, with Undo, on the in-progress AI bubble.
+                const card = parseNoteCard(payload);
+                if (card) {
+                  setMessages(prev => {
+                    const updated = [...prev];
+                    const lastIndex = updated.length - 1;
+                    if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
+                      updated[lastIndex] = { ...updated[lastIndex], noteCards: withNoteCard(updated[lastIndex].noteCards, card) };
                     }
                     return updated;
                   });

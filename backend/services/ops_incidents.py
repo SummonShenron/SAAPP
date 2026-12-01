@@ -361,4 +361,5 @@ BATCHABLE_ACTIONS = frozenset(OPS_ACTIONS)
 BLOCKED_AFTER_INCIDENT_DATA = frozenset({
     "web_search", "read_url", "browser_navigate", "browser_read_text", "browser_click", "browser_type", "browser_screenshot",
     "run_snippet", "run_repo_tests", "run_mongo_query",
+    "save_note", "scratch_file", "run_scratch",      # Sonic's own folder: nothing from an incident is kept there or run from there
 })

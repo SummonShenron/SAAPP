@@ -59,7 +59,7 @@ def _get_conversations_file_path(username: str) -> str:
 SAVED_MARKS = (
     "relatable_offered", "encouragement_offered", "callback_offered", "step_back_asked", "low_move", "shared_moment", "emotion_checkin", "curiosity_offered", "shelf_offered",
     "code_turn", "leanings_used", "untrusted_content", "experience_cited", "joke_told", "clarify_offered", "self_history_offered",
-    "view_stated", "volunteered", "move_kinds",
+    "view_stated", "volunteered", "move_kinds", "facts_shown",
 )
 _MARK_TEXT_MAX = 120
 _MARK_LIST_MAX = 12

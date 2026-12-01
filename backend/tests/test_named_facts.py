@@ -137,5 +137,5 @@ def test_the_reply_passes_its_turn_counters_and_the_counter_is_known():
     from backend.utils import self_counters
 
     app_source = (Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
-    assert "messages=chat_sessions[history_key], counts=turn_counts))" in app_source
+    assert "messages=chat_sessions[history_key], counts=turn_counts, shown=facts_shown))" in app_source and "ai_message.additional_kwargs[recent_facts.MARK] = facts_shown[:recent_facts.MARK_MAX]" in app_source
     assert "memory_mentioned_facts" in self_counters._PLAIN_KEYS
