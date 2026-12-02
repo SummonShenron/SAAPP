@@ -230,12 +230,13 @@ test('a yes earns one hop with an arm up, as long in the stylesheet as in the sc
 
 // ---- joined up ----
 
-test('the chat page says when the turn starts waiting: for a change that awaits a decision, a question, a calendar change and a check that needs its Run', () => {
+test('the chat page says when the turn starts waiting: for a change that awaits a decision (to their project or to memory.md), a question, a calendar change and a check that needs its Run', () => {
   assert.match(chat, /if \(proposal\.awaiting\) turnAsked\(proposal\.proposal_id, decision\.auto\);/);
   assert.match(chat, /if \(card\.mode === 'answer' && !card\.fallback\) turnAsked\(card\.choice_id\);/, 'never for the support card');
   assert.match(chat, /const card = parseChangeCard\(payload\);\s+if \(card\) \{\s+turnAsked\(card\.proposal_id\);/);
   assert.match(chat, /if \(\(payload\.job as RunnerJob\)\.status === 'awaiting_approval'\) turnAsked\(\(payload\.job as RunnerJob\)\.id\);/);
-  assert.equal((chat.match(/turnAsked\(/g) ?? []).length, 4);
+  assert.match(chat, /turnAsked\(proposal\.proposal_id, decision\.auto\);\s+\/\/ Mini Patchy watches this card/, 'a change to memory.md too');
+  assert.equal((chat.match(/turnAsked\(/g) ?? []).length, 5);
   // a command list waits on nothing: each step is run by hand, after the turn
   assert.doesNotMatch(chat.slice(chat.indexOf("payload.event === 'command_steps'"), chat.indexOf("payload.event === 'runner_check'")), /turnAsked/);
 });

@@ -79,6 +79,7 @@ from backend.utils.app_utils import (
 from backend.utils.attachment_utils import attachments_earlier_in, delete_session_attachments, earlier_attachments_block, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
+from backend.utils import memory_milestones
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
 from backend.utils.docx_writer import DOCX_MIME, render_docx, validate_document
 from backend.utils.docx_edit import DocxEditError, apply_edits as apply_docx_edits
@@ -2511,6 +2512,16 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 plan_change_task = spawn_background_task(plan_changes_utils.apply_plan_changes(
                     username, question, chat_sessions[history_key], user_tz, invoke=plan_change_llm.ainvoke,
                 ))
+            # Something done or reached that memory.md should hold (backend/utils/memory_milestones.py): a turn with tools has save_note for that; after a plain reply one small call looks, by the model
+            # that already reads their messages. Code gates first; the reply is already on its way.
+            memory_update_task = None
+            if get_db() is not None and budget_guard.allows("memory.md updates", budget_state) and memory_milestones.worth_a_look(
+                    question, guest=is_guest_username(username), risk_active=risk_level != RISK_NONE or safety_plan.active, mood=final_state.get("emotional_state"),
+                    plain_turn=source_type == "conversational" and not llm_turn.tools, attachments=bool(request.attachments)):
+                memory_update_task = spawn_background_task(memory_milestones.propose_update(
+                    username=username, key=history_key, message=question, previous_reply=previous_reply, messages_now=len(chat_sessions[history_key]),
+                    untrusted=bool(previous_marks.get(experience_capture.UNTRUSTED_MARK)), user_tz=user_tz, llm=reasoner_llm_for(reply_choice)[0], get_db=get_db,
+                ))
             # Getting-to-know-you questions (backend/utils/clarifications.py): what they said after being asked is the answer (saved as a fact and linked to what it
             # belongs under), and anything new about their own life is noted for one later question. Both off the response path, and only for someone who wants them.
             if clarify_utils.clarify_enabled() and not is_guest_username(username) and get_db() is not None:
@@ -2567,6 +2578,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     changed = {}
                 for line in (changed or {}).get("noted", []):
                     yield f"data: {json.dumps({'event': 'noted', 'text': line})}\n\n"
+            if memory_update_task is not None:
+                try:
+                    memory_card = await asyncio.wait_for(asyncio.shield(memory_update_task), timeout=memory_milestones.WAIT_SECONDS)
+                except Exception:
+                    memory_card = None
+                if memory_card:
+                    yield f"data: {json.dumps({'event': 'memory_proposal', **memory_card})}\n\n"
             if nudge_feature:
                 yield f"data: {json.dumps({'event': 'account_nudge', 'feature': nudge_feature})}\n\n"
             if request.folder_expected and not folder_connected and code_summary:
@@ -3873,6 +3891,12 @@ async def save_sonic_memory(payload: SonicMemorySave, current_user = Depends(get
         raise HTTPException(status_code=400, detail=str(problem))
     await asyncio.to_thread(record_turn_counts, {sonic_folder_utils.SAVE_COUNTERS.get(payload.source, "memory_edited_by_hand"): 1})
     return saved
+
+
+@app.post("/api/sonic-folder/proposals/{proposal_id}/decision")
+async def report_sonic_memory_decision(proposal_id: str, payload: EditDecisionRequest, current_user = Depends(get_member_user)):
+    """The memory.md card's Save or Decline, reported to the turn that is waiting on it. Saving is the PUT above; nothing is changed or counted here (a note is not a change to a project)."""
+    return {"status": local_edit_decisions.decide(current_user.get("sub"), proposal_id, payload.outcome, payload.reason)}
 
 
 @app.delete("/api/sonic-folder/{item_id}")

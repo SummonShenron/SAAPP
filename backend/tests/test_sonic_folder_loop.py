@@ -8,11 +8,13 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from backend.services import agent_workflow as aw
+from backend.services import local_edit_decisions as led
+from backend.services import sonic_folder_tools
 from backend.services import local_workspace as lw
 from backend.services import repo_checkout as rc
 from backend.services import sandbox_tests
 from backend.tests.fake_runner_db import FakeDB
-from backend.utils import self_counters
+from backend.utils import memory_milestones, self_counters
 from backend.utils import sonic_folder as sf
 from backend.utils import sonic_notes
 
@@ -34,7 +36,7 @@ def call(tool_action, **args):
     return {"tool_action": tool_action, "args": args}
 
 
-async def _drive(monkeypatch, calls, *, username="jack", connect=True, session_id="s1", question="can you make a note of that?", state_extra=None):
+async def _drive(monkeypatch, calls, *, username="jack", connect=True, session_id="s1", question="can you make a note of that?", state_extra=None, on_event=None):
     from backend.tests.test_tool_agent_node import _setup_github_repo, _state
 
     if connect:
@@ -42,7 +44,7 @@ async def _drive(monkeypatch, calls, *, username="jack", connect=True, session_i
     monkeypatch.setenv("TOOL_AGENT_ENGINE", "native")
     monkeypatch.setattr(aw, "fetch_and_extract_checkout", lambda *a, **k: (_ for _ in ()).throw(rc.RepoCheckoutError("x")))
     _setup_github_repo(monkeypatch)
-    emit = AsyncMock()
+    emit = AsyncMock(side_effect=on_event)
     monkeypatch.setattr(aw, "safe_emit_event", emit)
     recorded = []
     monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, *a, **k: recorded.append(dict(counts)))
@@ -141,6 +143,91 @@ def test_a_change_that_cannot_be_made_shows_no_card_and_is_counted(monkeypatch, 
 def test_a_refused_call_does_not_use_up_the_turns_one_proposal(monkeypatch, db):
     seen = drive(monkeypatch, [call("save_note", text=""), call("save_note", **SAVE)])
     assert len(events(seen, "memory_proposal")) == 1
+
+
+# ---- the turn waits for Save or Decline, as it does for a change to their project --------------------------------------------------------
+
+def answering(*answers, username="jack"):
+    """An event hook: each memory card shown gets the next answer, pressed the way the page reports it."""
+    left = list(answers)
+
+    def hook(name, data=None, *a, **k):
+        if name == "memory_proposal" and left:
+            outcome, reason = left.pop(0)
+            if outcome:
+                assert led.decide(username, data["proposal_id"], outcome, reason) == "recorded"          # registered before the card went out
+
+    return hook
+
+
+WAITS = {"edit_decisions": True}
+
+
+@pytest.mark.parametrize("answer, starts, holds", [
+    (("applied", ""), "APPLIED: they saved it", "memory.md now holds that change"),
+    (("declined", "too long"), "DECLINED: they did not save it", "Their reason: too long"),
+])
+def test_the_turn_waits_for_the_press_and_is_told_what_happened(monkeypatch, db, answer, starts, holds):
+    seen = drive(monkeypatch, [call("save_note", **SAVE)], state_extra=WAITS, on_event=answering(answer))
+    [card] = events(seen, "memory_proposal")
+    assert card["awaiting_decision"] is True
+    assert seen["observations"][0].startswith(starts) and holds in seen["observations"][0]
+    assert db["sonic_folder"].docs == {} and led.waiting_count() == 0          # the page saves, not this wait
+
+
+def test_a_page_that_cannot_report_is_not_waited_on(monkeypatch, db):
+    seen = drive(monkeypatch, [call("save_note", **SAVE)])
+    assert events(seen, "memory_proposal")[0]["awaiting_decision"] is False and seen["observations"][0].startswith("PROPOSED")
+    monkeypatch.setenv("LOCAL_EDIT_WAIT", "off")
+    off = drive(monkeypatch, [call("save_note", **SAVE)], state_extra=WAITS)
+    assert events(off, "memory_proposal")[0]["awaiting_decision"] is False and off["observations"][0].startswith("PROPOSED")
+
+
+def test_with_no_answer_nothing_is_saved_and_no_second_card_is_made(monkeypatch, db):
+    monkeypatch.setattr(led, "WAIT_SECONDS", 0.05)
+    seen = drive(monkeypatch, [call("save_note", **SAVE), call("save_note", **SAVE)], state_extra=WAITS)
+    first, second = seen["observations"]
+    assert first.startswith("NO DECISION") and "nothing is saved" in first
+    assert second.startswith("ERROR: a change to memory.md is already shown") and len(events(seen, "memory_proposal")) == 1 and led.waiting_count() == 0
+
+
+def test_after_an_answer_another_can_be_proposed_but_only_a_few(monkeypatch, db):
+    no = ("declined", "")
+    seen = drive(monkeypatch, [call("save_note", **SAVE)] * 4, state_extra=WAITS, on_event=answering(no, no, no, no))
+    assert [o.split(":")[0] for o in seen["observations"]] == ["DECLINED", "DECLINED", "DECLINED", "ERROR"]
+    assert "enough times" in seen["observations"][3] and len(events(seen, "memory_proposal")) == 3
+
+
+def test_one_they_did_not_ask_for_never_holds_up_their_answer(monkeypatch, db):
+    seen = drive(monkeypatch, [call("save_note", **SAVE)], state_extra=WAITS, question="the setup is done, can you look at mathy.py now?")
+    [card] = events(seen, "memory_proposal")
+    assert card["awaiting_decision"] is False and card["summary"] == memory_milestones.SUMMARY and led.waiting_count() == 0
+    assert seen["observations"][0].startswith("PROPOSED") and seen["observations"][0].endswith(sonic_folder_tools.UNASKED_NOTE)
+    assert counted(seen, "memory_proposed") == 1 and counted(seen, "memory_proposed_unasked") == 1
+
+
+def test_one_they_asked_for_keeps_its_own_summary_and_is_not_counted_as_unasked(monkeypatch, db):
+    seen = drive(monkeypatch, [call("save_note", **SAVE)], question="update my memory.md with that")
+    assert events(seen, "memory_proposal")[0]["summary"] == "A change to memory.md" and counted(seen, "memory_proposed_unasked") == 0
+    assert not seen["observations"][0].endswith(sonic_folder_tools.UNASKED_NOTE)
+
+
+def test_a_message_typed_instead_of_a_press_is_not_a_save():
+    told = sonic_folder_tools.decided({"outcome": "typed", "reason": ""}, 600)
+    assert told.startswith("NOT DECIDED YET") and "nothing is saved" in told
+
+
+def test_the_press_is_reported_to_its_own_address_for_that_person_only():
+    from backend.tests.import_app import import_app
+
+    app = import_app()
+    led.register("jack", "p-memory")
+    try:
+        report = lambda who: asyncio.run(app.report_sonic_memory_decision("p-memory", app.EditDecisionRequest(outcome="applied"), {"sub": who}))
+        assert report("sam") == {"status": "no_waiter"} and report("jack") == {"status": "recorded"}
+    finally:
+        led.forget("p-memory")
+    assert any(getattr(r, "path", "") == "/api/sonic-folder/proposals/{proposal_id}/decision" for r in app.app.routes)
 
 
 # After text written by someone else was read (here an app log, which only an admin can read: the name counts as read either way), the card always waits for the person's press.
@@ -302,6 +389,7 @@ def test_every_counter_is_declared_and_recorded_somewhere():
     assert set(self_counters.FOLDER_KEYS) <= set(self_counters.KEYS)
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8") + (ROOT / "app.py").read_text(encoding="utf-8")
     source += (ROOT / "backend" / "utils" / "sonic_folder.py").read_text(encoding="utf-8")
+    source += (ROOT / "backend" / "utils" / "memory_milestones.py").read_text(encoding="utf-8")
     for key in self_counters.FOLDER_KEYS:
         assert f'"{key}"' in source, key
     assert not [key for key in self_counters.KEYS if key.startswith("note_") and key != "note_memory_skipped"]

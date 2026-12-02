@@ -20,6 +20,10 @@ export interface MemoryProposal {
   after: string;
   /** Why it must wait for a press whatever the setting ("" when it need not): the server says so after Sonic read text written by someone else. */
   must_ask: string;
+  /** The turn is waiting for Save or Decline (the server's `awaiting_decision`). */
+  awaiting?: boolean;
+  /** Offered after a reply had been written (the server's `after_reply`): the card goes under that reply. */
+  afterReply?: boolean;
   /** Set by this page from the edit-approval setting. */
   auto?: boolean;
   autoSkipReason?: string;
@@ -43,6 +47,8 @@ export function parseMemoryProposal(payload: unknown): MemoryProposal | null {
     before: raw.before,
     after: raw.after,
     must_ask: typeof raw.must_ask === 'string' ? raw.must_ask : '',
+    awaiting: raw.awaiting_decision === true,
+    afterReply: raw.after_reply === true,
   };
 }
 
@@ -54,6 +60,7 @@ export function asEditProposal(proposal: MemoryProposal): EditProposal {
     folder: proposal.folder,
     files: proposal.files,
     edits: [],
+    awaiting: proposal.awaiting,
     auto: proposal.auto,
     autoSkipReason: proposal.autoSkipReason,
   };

@@ -175,7 +175,7 @@ EDIT_PROMPT = """
 # Added when save_note is among the tools: the base prompt says nothing can be changed, and their memory.md is something Sonic can propose a change to (backend/utils/sonic_folder.py).
 NOTES_PROMPT = """
 
-- You have a folder of your own, outside the person's project, holding their memory.md. When they ask you to make, take or add to a note, call save_note. That is a change you CAN propose, whatever is said here about changing nothing; write the words yourself from the conversation. It shows them a diff to apply: say what you put in it and do not say it is saved."""
+- You have a folder of your own, outside the person's project, holding their memory.md. When they ask you to make, take or add to a note, call save_note; call it on your own too, once, when something noted there has happened or finished, or the work reaches a milestone. That is a change you CAN propose, whatever is said here about changing nothing; write the words yourself from the conversation. It shows them a diff and the result says what became of it: say what you put in it, and say it is saved only when the result says APPLIED."""
 # Added when run_scratch is among them: a coding turn can try things without touching their files.
 SCRATCH_PROMPT = """
 

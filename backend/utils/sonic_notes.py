@@ -43,7 +43,8 @@ GUIDE = (
 # Added when the turn has the folder tools of Sonic's own (a signed-in person with their own folder connected).
 OWN_FOLDER_GUIDE = (
     " YOUR OWN FOLDER, outside their project: when they ask you to note something that is not the work log of this project, use save_note (their memory.md). Throwaway scripts and tests you write only to check "
-    "your work go in scratch files (scratch_file, then run_scratch or run_sandbox_tests), never into their project."
+    "your work go in scratch files (scratch_file, then run_scratch or run_sandbox_tests), never into their project. A milestone of theirs that is not this project's work log goes in memory.md too, "
+    "without waiting to be asked."
 )
 PROJECT_LOG_REFUSAL = (
     "ERROR: nothing was proposed. .sonic/notes.md is the work log of THIS project, and this turn has not read or changed any other file of it. If they asked you to note something, save it to their "

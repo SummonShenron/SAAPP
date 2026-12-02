@@ -35,6 +35,32 @@ test('the card carries no folder edits, so nothing can be written to the connect
   assert.equal(drawn.proposal_id, 'p1');
 });
 
+test('a card the turn waits on says so, and is answered to its own address', () => {
+  const held = parseMemoryProposal({ ...event, awaiting_decision: true });
+  assert.equal(held.awaiting, true);
+  assert.equal(asEditProposal(held).awaiting, true);
+  assert.equal(parseMemoryProposal(event).awaiting, false);
+  const chat = read('../pages/Chat.tsx');
+  // The turn waiting is what Mini Patchy watches (turnWaiting.ts), quietly when the setting applies it.
+  assert.match(chat, /payload\.event === 'memory_proposal'[\s\S]{0,900}if \(proposal\.awaiting\) \{\s+awaitedProposalRef\.current = proposal\.proposal_id;\s+turnAsked\(proposal\.proposal_id, decision\.auto\);/);
+  assert.match(chat, /onDecision=\{\(proposalId, outcome, reason\) => localEditActionsRef\.current\.decideMemory\(proposalId, outcome, reason\)\}/);
+  assert.match(chat, /if \(outcome !== 'undone'\) decideOnProposal\(proposalId, outcome, reason, api\.reportMemoryDecision\);/);
+  assert.match(chat, /decide: decideOnProposal, decideMemory: decideOnMemory,[\s\S]*decide: decideOnProposal, decideMemory: decideOnMemory,/);
+  assert.match(read('../api.ts'), /\/api\/sonic-folder\/proposals\/\$\{encodeURIComponent\(proposalId\)\}\/decision/);
+  assert.match(read('../../../app.py'), /@app\.post\("\/api\/sonic-folder\/proposals\/\{proposal_id\}\/decision"\)/);
+  assert.match(read('./LocalEditCard.tsx'), /onClick=\{declinable && !proposal\.awaiting \? decline : \(\) => setDeclining\(true\)\}/);          // a waiting turn can be told why
+});
+
+test('a change offered after a reply goes under it, and the turn is not waiting on it', () => {
+  const offered = parseMemoryProposal({ ...event, awaiting_decision: false, after_reply: true });
+  assert.equal(offered.afterReply, true);
+  assert.equal(offered.awaiting, false);
+  assert.equal(parseMemoryProposal(event).afterReply, false);
+  const chat = read('../pages/Chat.tsx');
+  assert.match(chat, /filter\(proposal => !!proposal\.afterReply === afterReply\)/);
+  assert.match(chat, /\{memoryCards\(false\)\}[\s\S]*<div className="message-text">[\s\S]{0,200}<\/div>\s+\{memoryCards\(true\)\}/);          // one asked for above the answer, one offered under it
+});
+
 test('the edit-approval setting counts, except after text written by someone else', () => {
   const card = parseMemoryProposal(event);
   assert.equal(decideMemoryAuto('ask', card, [], 1000).auto, false);
@@ -96,7 +122,7 @@ test('the chat draws a diff card for the event the server sends, with its own wo
   assert.match(app, /'event': 'memory_proposal'/);
   assert.match(chat, /payload\.event === 'memory_proposal'/);
   assert.match(chat, /decideMemoryAuto\(approvalLevelRef\.current, proposal, autoAppliedAtRef\.current, Date\.now\(\)\)/);
-  assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}\s+proposal=\{asEditProposal\(proposal\)\}\s+canApply\s+declinable\s+wording=\{MEMORY_CARD_WORDING\}\s+onApply=\{\(\) => memoryActions\.apply\(proposal\)\}\s+onUndo=\{proposalId => memoryActions\.undo\(proposalId\)\}\s+\/>/);
+  assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}\s+proposal=\{asEditProposal\(proposal\)\}\s+canApply\s+declinable\s+wording=\{MEMORY_CARD_WORDING\}\s+onApply=\{\(\) => memoryActions\.apply\(proposal\)\}\s+onUndo=\{proposalId => memoryActions\.undo\(proposalId\)\}\s+onDecision=\{[^\n]+\}\s+\/>/);
   assert.match(chat, /\(\) => window\.dispatchEvent\(new Event\(MEMORY_SAVED_EVENT\)\)/);
   const card = read('./LocalEditCard.tsx');
   assert.match(card, /\(proposal\.awaiting \|\| declinable\) && phase === 'pending'/);

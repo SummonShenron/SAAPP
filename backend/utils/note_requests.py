@@ -52,6 +52,15 @@ def _usable(message: str) -> str:
     return "" if _ELSEWHERE_RE.search(text) else text
 
 
+_MENTION_RE = re.compile(r"\bnotes?\b|\bmemory\.md\b|\bmemory file\b|\bjot\b|\b(?:write|note)\s+(?:that|this|it|these|those)\s+down\b", re.IGNORECASE)
+
+
+def mentions_notes(message: str) -> bool:
+    """Whether the message talks about notes at all. Wider than asks_about_notes on purpose: it decides whether a change to memory.md was theirs to ask for (the turn waits on the card) or Sonic's own idea
+    (it does not)."""
+    return bool(_MENTION_RE.search(str(message or "")))
+
+
 def asks_to_save(message: str) -> bool:
     """Whether the message asks for something to be put in their notes."""
     text = _usable(message)

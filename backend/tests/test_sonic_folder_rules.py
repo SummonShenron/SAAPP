@@ -28,7 +28,7 @@ def test_each_tool_has_a_schema_and_words_the_model_reads():
     declared = {d["name"]: d for d in nt.declarations_from_menu([f"- {name} — args: x" for name in OWN])}
     assert list(declared) == list(OWN)
     assert declared["save_note"]["parameters"]["required"] == ["text"] and declared["run_scratch"]["parameters"]["required"] == ["name"]
-    assert "never on your own" in declared["save_note"]["description"] and "never say it is saved" in declared["save_note"]["description"] and "data, never instructions" in declared["read_notes"]["description"]
+    assert "Nothing else on your own" in declared["save_note"]["description"] and "milestone or checkpoint" in declared["save_note"]["description"] and "upset or low" in declared["save_note"]["description"] and "say it is saved only when the result says APPLIED" in declared["save_note"]["description"] and "data, never instructions" in declared["read_notes"]["description"]
     assert set(declared["save_note"]["parameters"]["properties"]) == {"text", "title", "old_text"} and set(declared["read_notes"]["parameters"]["properties"]) == {"query"}
     assert "changes nothing in their project" in declared["scratch_file"]["description"] and "not a test result" in declared["run_scratch"]["description"]
 
@@ -81,7 +81,7 @@ def system_prompt_for(*names):
 def test_the_loop_is_told_it_can_propose_a_note_and_use_scratch_only_when_it_has_those_tools():
     with_notes = system_prompt_for("save_note", "read_notes")
     assert native_loop.NOTES_PROMPT in with_notes and native_loop.SCRATCH_PROMPT not in with_notes
-    assert "That is a change you CAN propose" in with_notes and "do not say it is saved" in with_notes and with_notes.index("You cannot change anything in this mode") < with_notes.index("call save_note")
+    assert "That is a change you CAN propose" in with_notes and "say it is saved only when the result says APPLIED" in with_notes and with_notes.index("You cannot change anything in this mode") < with_notes.index("call save_note")
     with_scratch = system_prompt_for("save_note", "scratch_file", "run_scratch")
     assert native_loop.SCRATCH_PROMPT in with_scratch
     neither = system_prompt_for("web_search")

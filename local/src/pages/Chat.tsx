@@ -267,6 +267,8 @@ interface ChatMessageListProps {
     undo: (proposalId: string) => Promise<UndoResult>;
     getFolderHandle: () => FsDirectoryHandle | null;
     decide: (proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason: string) => void;
+    /** The same for a change to Sonic's memory.md, reported to its own address. */
+    decideMemory: (proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason: string) => void;
     /** Opens the folder picker (a signed-in person on the demo project connects their own project from its diff card); false where this browser has no picker. */
     connect: () => Promise<void>;
     canConnect: boolean;
@@ -391,6 +393,20 @@ const ChatMessageList = React.memo(function ChatMessageList({
           const isNewestReply = msg.id === lastMessage?.id;
           const replySteps = msg.steps ?? (isNewestReply ? finishedSteps(liveSteps) : undefined);
 
+          // Sonic's changes to memory.md: one asked for during the turn sits above the answer, as a change to their project does; one offered afterwards sits under it.
+          const memoryCards = (afterReply: boolean) => msg.memoryProposals?.filter(proposal => !!proposal.afterReply === afterReply).map(proposal => (
+            <LocalEditCard
+              key={proposal.proposal_id}
+              proposal={asEditProposal(proposal)}
+              canApply
+              declinable
+              wording={MEMORY_CARD_WORDING}
+              onApply={() => memoryActions.apply(proposal)}
+              onUndo={proposalId => memoryActions.undo(proposalId)}
+              onDecision={(proposalId, outcome, reason) => localEditActionsRef.current.decideMemory(proposalId, outcome, reason)}
+            />
+          ));
+
           const bubble = (
             <div className={`message-bubble ${msg.sender}`}>
               <div className="message-sender">
@@ -427,17 +443,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
               )}
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
-              {msg.memoryProposals?.map(proposal => (
-                <LocalEditCard
-                  key={proposal.proposal_id}
-                  proposal={asEditProposal(proposal)}
-                  canApply
-                  declinable
-                  wording={MEMORY_CARD_WORDING}
-                  onApply={() => memoryActions.apply(proposal)}
-                  onUndo={proposalId => memoryActions.undo(proposalId)}
-                />
-              ))}
+              {memoryCards(false)}
               {msg.runnerCheck && <RunnerCheckCard key={msg.runnerCheck.job.id} job={msg.runnerCheck.job} runner={msg.runnerCheck.runner} />}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
               {msg.editProposals?.map(proposal => (
@@ -458,6 +464,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
               <div className="message-text">
                 <MessageMarkdown content={cleanContent} streaming={!!msg.streaming} messageId={msg.id} onOpenMemory={openMemory} getTokenRef={getTokenRef} CodeBlock={CodeBlock} />
               </div>
+              {memoryCards(true)}
 
               {msg.sender === 'user' && formatMessageTime(msg.sentAt) && (
                 <span className="feedback-time" title={fullMessageTime(msg.sentAt)}>{formatMessageTime(msg.sentAt)}</span>
@@ -2095,6 +2102,10 @@ useEffect(() => {
                   proposal.auto = decision.auto;
                   proposal.autoSkipReason = decision.auto ? undefined : decision.reason;
                   if (decision.auto) autoAppliedAtRef.current = [...autoAppliedAtRef.current.filter(t => Date.now() - t < 60_000), Date.now()];
+                  if (proposal.awaiting) {
+                    awaitedProposalRef.current = proposal.proposal_id;
+                    turnAsked(proposal.proposal_id, decision.auto);          // Mini Patchy watches this card as he does a change to their project
+                  }
                   setMessages(prev => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
@@ -2439,18 +2450,22 @@ const handleFeedbackRef = useRef(handleFeedback);
 const getTokenRef = useRef(getToken);
 // The person's Apply or Decline, reported to the turn that waits on it. Only the FIRST report for the proposal this turn waits on can say the turn is gone: the server answers "no_waiter" when nobody is
 // waiting any more (the server restarted under the turn, or the wait timed out), and then the page ends the turn instead of staying busy until a reload. Undo is never a reason to end a turn.
-const decideOnProposal = (proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason: string) => {
+const decideOnProposal = (proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason: string, report = api.reportEditDecision) => {
   if (outcome !== 'undone') theyAnswered(proposalId, outcome === 'applied' ? 'approved' : 'noted');
   const awaited = outcome !== 'undone' && awaitedProposalRef.current === proposalId;
   if (awaited) awaitedProposalRef.current = null;
-  void api.reportEditDecision(proposalId, outcome, reason).then(result => {
+  void report(proposalId, outcome, reason).then(result => {
     if (awaited && result === 'no_waiter') {
       lostTurnRef.current = true;
       abortControllerRef.current?.abort();
     }
   });
 };
-const localEditActionsRef = useRef({ apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, connect: workspace.connect, canConnect: workspace.supported });
+// The memory.md card's answer: the same handling, reported to its own address. An Undo is not an answer to anything.
+const decideOnMemory = (proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason: string) => {
+  if (outcome !== 'undone') decideOnProposal(proposalId, outcome, reason, api.reportMemoryDecision);
+};
+const localEditActionsRef = useRef({ apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, decideMemory: decideOnMemory, connect: workspace.connect, canConnect: workspace.supported });
 useEffect(() => {
   // Pressing Start office hours is the person saying "let's begin": the first line goes in for them, and Sonic opens the meeting.
   meetingStartedRef.current = (name: string) => { void handleSendMessageRef.current(`Let's start our ${name}.`, []); };
@@ -2458,7 +2473,7 @@ useEffect(() => {
   sendFromCardRef.current = sendFromCard;
   handleFeedbackRef.current = handleFeedback;
   getTokenRef.current = getToken;
-  localEditActionsRef.current = { apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, connect: workspace.connect, canConnect: workspace.supported };
+  localEditActionsRef.current = { apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, decideMemory: decideOnMemory, connect: workspace.connect, canConnect: workspace.supported };
 });
 
 // Re-sends deferred steers one at a time, only once the previous turn has fully finished. Declared

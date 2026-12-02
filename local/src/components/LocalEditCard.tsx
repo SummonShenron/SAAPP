@@ -169,7 +169,7 @@ export default function LocalEditCard({ proposal, canApply, onApply, onUndo, onD
             </button>
             {(proposal.awaiting || declinable) && phase === 'pending' && !declining && (
               // With no turn waiting there is nobody to tell why, so it declines at once.
-              <button type="button" className="led-btn" data-help={declinable ? HELP_DECLINE.memory : HELP_DECLINE.folder} onClick={declinable ? decline : () => setDeclining(true)}>Decline</button>
+              <button type="button" className="led-btn" data-help={declinable ? HELP_DECLINE.memory : HELP_DECLINE.folder} onClick={declinable && !proposal.awaiting ? decline : () => setDeclining(true)}>Decline</button>
             )}
             {!canApply && <span className="led-note">Connect your local folder (… menu) to apply these.</span>}
             {proposal.autoSkipReason && <span className="led-note">Asking because {proposal.autoSkipReason}.</span>}
