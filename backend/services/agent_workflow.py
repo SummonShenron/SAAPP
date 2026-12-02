@@ -56,7 +56,7 @@ from backend.utils.change_error import ChangeError
 from backend.services import local_edit_decisions
 from backend.services import sandbox_tests, sonic_folder_tools
 from backend.services import ci_status, commit_flow, git_commit, pr_read
-from backend.utils import note_requests, sonic_folder, sonic_notes
+from backend.utils import memory_milestones, note_requests, sonic_folder, sonic_notes
 from backend.utils import read_log
 from backend.utils import cross_file, symbol_refs
 from backend.utils import multi_read
@@ -3680,7 +3680,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             return choice_cards.result_text(card, given)
 
         change_proposals = {"n": 0}
-        memory_proposals = {"n": 0}          # one change to memory.md waits at a time: a second would be made from the same revision and could not be saved
+        memory_proposals = {"n": 0, "open": False}          # one change to memory.md is undecided at a time (a second would be made from the same revision and could not be saved), and only a few in a turn
 
         async def _propose_change(args: dict, prepare, prefix: str) -> str:
             """Prepares one change to the person's own calendar or a document against the real thing as Google has it, shows it as a card with Apply and Decline, and WAITS for the press, returning what really happened to
@@ -4132,8 +4132,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     return "ERROR: your own folder is not available right now (no database), so nothing was saved or read. Say so plainly."
                 session_id = state.get("session_id") or ""
                 if name == "save_note":
-                    if memory_proposals["n"]:
+                    if memory_proposals["open"]:
                         return "ERROR: a change to memory.md is already shown to them in this turn. Say so; do not propose another."
+                    if memory_proposals["n"] >= sonic_folder_tools.MAX_PROPOSALS_PER_TURN:
+                        return "ERROR: you have proposed changes to memory.md enough times this turn. Say where it stands; do not propose another."
                     # Words written by someone else must not write themselves into something read back later: after any, the card waits for their press whatever their setting.
                     outside = bool(untrusted_used & (_THIRD_PARTY_TEXT_TOOLS - {"read_notes"}))
                     told, card = await asyncio.to_thread(lambda: sonic_folder_tools.propose(db, username, args, must_ask=outside))
@@ -4141,9 +4143,30 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                         await asyncio.to_thread(record_turn_counts, {"memory_refused": 1})
                         return told
                     memory_proposals["n"] += 1
-                    await safe_emit_event("memory_proposal", card)
-                    await asyncio.to_thread(record_turn_counts, {"memory_proposed": 1, **({"memory_proposed_asked": 1} if outside else {})})
-                    return told
+                    memory_proposals["open"] = True
+                    # One they asked for is held as a change to a file of theirs is: the turn waits for Save or Decline, so what is said afterwards is what happened (and Mini Patchy watches the card).
+                    # One that is Sonic's own idea (a milestone) never holds up their answer.
+                    asked = note_requests.mentions_notes(latest_message_content)
+                    waiting = asked and bool(state.get("edit_decisions")) and local_edit_decisions.enabled()
+                    if waiting:
+                        local_edit_decisions.register(username, card["proposal_id"])          # before the card is streamed, so a very quick press cannot arrive first
+                    if not asked:
+                        card = {**card, "summary": memory_milestones.SUMMARY}
+                    await safe_emit_event("memory_proposal", {**card, "awaiting_decision": waiting})
+                    await asyncio.to_thread(record_turn_counts, {"memory_proposed": 1, **({"memory_proposed_asked": 1} if outside else {}), **({} if asked else {"memory_proposed_unasked": 1})})
+                    if not waiting:
+                        return told if asked else told + sonic_folder_tools.UNASKED_NOTE
+
+                    async def _still_waiting(seconds: int) -> None:
+                        await safe_emit_event("trace_detail", {"node": "tool_agent_node", "title": "Waiting for your decision on the note...",
+                                                               "detail": f"{seconds // 60}m {seconds % 60:02d}s so far. Nothing is saved until you apply it."})
+
+                    try:
+                        decision = await local_edit_decisions.wait_for(card["proposal_id"], on_tick=_still_waiting)
+                    finally:
+                        local_edit_decisions.forget(card["proposal_id"])
+                    memory_proposals["open"] = decision is None          # with no answer the card is still undecided, so no second one
+                    return sonic_folder_tools.decided(decision, local_edit_decisions.WAIT_SECONDS)
                 if name == "read_notes":
                     told = await asyncio.to_thread(sonic_folder_tools.read, db, username, args)
                     await asyncio.to_thread(record_turn_counts, {"memory_read": 1})

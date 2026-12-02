@@ -219,7 +219,9 @@ STRUGGLE_KEYS = ("struggle_turns", "struggle_episodes", "struggle_recurring", "s
 # their own edits; the file read, and its start shown with a turn; scratch files written, refused and run (and runs that failed); a project-log change sent to memory.md instead; and a note
 # request that saved no memory fact. Counts only.
 FOLDER_KEYS = ("memory_proposed", "memory_proposed_asked", "memory_refused", "memory_read", "memory_top_shown", "memory_applied", "memory_undone", "memory_edited_by_hand", "memory_save_stale",
-               "scratch_written", "scratch_refused", "scratch_run", "scratch_run_failed", "project_note_redirected", "note_memory_skipped")
+               "scratch_written", "scratch_refused", "scratch_run", "scratch_run_failed", "project_note_redirected", "note_memory_skipped",
+               # Changes Sonic offered without being asked: in a tool turn, and from the look after a plain reply (backend/utils/memory_milestones.py: looks made, cards shown, answers refused).
+               "memory_proposed_unasked", "memory_check_run", "memory_check_proposed", "memory_check_refused")
 # A short answer where the person usually says more (backend/utils/flat_answer.py): answers to a question about them that were judged, and those found far shorter than their usual. Counts only.
 FLAT_KEYS = ("flat_answer_seen", "flat_answer_noted")
 _PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS

@@ -490,7 +490,9 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
     ),
     "save_note": (
         "Propose a change to THEIR memory.md, one markdown file in your own folder in SAAPP (not in any project): add to it, or replace part of it. Use it when they ask you to make, take, save or "
-        "add a note, to write something down, or to correct or remove something there. Only when they ask: never on your own. They see a diff and it is saved when applied, so never say it is saved. "
+        "add a note, to write something down, or to correct or remove something there. Also without being asked, once, when something noted there has now happened, been finished or changed, or the work here "
+        "reached a milestone or checkpoint worth keeping: never when they are upset or low, and not again after they decline. Nothing else on your own. They see a diff and it is saved only if they "
+        "apply it, so say it is saved only when the result says APPLIED. "
         "Write the words yourself, complete enough to read later without this conversation. It is not for the work log of the connected project."
     ),
     "read_notes": (

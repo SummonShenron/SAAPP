@@ -17,6 +17,8 @@ from backend.utils.sonic_folder import FolderError
 
 FOLDER_NAME = "Sonic's .sonic folder"
 ASK_REASON = "Sonic read text written by someone else in this message"
+MAX_PROPOSALS_PER_TURN = 3          # a second or third only after the one before was answered (they asked for it worded differently)
+UNASKED_NOTE = " They did not ask for this one: say in one short sentence that you suggest it, and give your answer to what they did ask."
 
 
 def _proposed_text(current: str, args: Dict[str, Any]) -> str:
@@ -59,10 +61,26 @@ def propose(db: Any, username: str, args: Dict[str, Any], *, must_ask: bool = Fa
         "must_ask": ASK_REASON if must_ask else "",
     }
     told = (
-        "PROPOSED a change to their memory.md. They see it as a diff: it is saved when they press Apply, or at once if their edit setting applies .sonic changes. Say in one short sentence what you "
+        "PROPOSED a change to their memory.md. They see it as a diff: it is saved when they press Save to memory.md, or at once if their edit setting applies .sonic changes. Say in one short sentence what you "
         "put in it, without claiming it is saved. Do not repeat the note, do not propose it again, and do not also write it into their project."
     )
     return told, card
+
+
+def decided(decision: Optional[Dict[str, str]], waited_seconds: float) -> str:
+    """What the model is told once the person has answered a card it was waiting on (backend/services/local_edit_decisions.py), or has not within the wait. The page saves first and reports
+    afterwards, so "applied" means it is saved."""
+    if decision is None:
+        return (f"NO DECISION: there was no answer within {int(waited_seconds // 60)} minutes, so nothing is saved; the card is still on their screen. "
+                "Say that plainly in a short answer; do not propose it again.")
+    if decision["outcome"] == "applied":
+        return "APPLIED: they saved it, so memory.md now holds that change. Say in one short sentence what is in it now. Do not repeat the note."
+    if decision["outcome"] == "typed":
+        return ("NOT DECIDED YET: they sent a message instead of pressing, so nothing is saved and the card is still on their screen. Their message follows: read it and act on it. "
+                "Do not say it is saved.")
+    reason = decision.get("reason") or ""
+    why = f" Their reason: {reason}" if reason else ""
+    return f"DECLINED: they did not save it, so memory.md is unchanged.{why} Say so briefly. Propose it differently only if their reason asks for that."
 
 
 def read(db: Any, username: str, args: Dict[str, Any]) -> str:
