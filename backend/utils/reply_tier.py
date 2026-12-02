@@ -3,7 +3,9 @@
 THE CHOICE. A person's base-model setting is "gemini" (the standard voice, the default), "gpt", "lite" (Gemini flash-lite for every turn it is safe to use it on), "haiku" (Claude Haiku, likewise) or "auto" (a hybrid:
 Claude Haiku, or flash-lite where Haiku is not offered, for plain turns; the standard voice for the turns where the voice is the point). Pure: this module only decides; app.py runs the model it names.
 
-WHERE LITE IS NEVER USED, whatever the setting. A safety context (the support ladder, the listening mode, the checks around them) was built and measured on the standard voice, so it always gets it.
+WHERE LITE IS NEVER USED, whatever the setting. A safety context (the support ladder, the listening mode, the checks around them) was built and measured on the standard voice, so it gets it. ONE
+EXCEPTION, OFF unless the server sets REPLY_SAFETY_HAIKU=on (safety_on_haiku): the lowest safety level, for a signed-in person who chose Claude Haiku, is written by Haiku (blind comparisons and repeated
+runs of the app's safety checks, 2026-12-02). Acute and imminent, the watch that follows them, every other setting and guests stay on the standard voice.
 
 WHAT "AUTO" KEEPS ON THE STANDARD VOICE. The same evals that found the cheaper model level with the standard voice on the voice-critical scenarios (92% against 90%) found it clearly weaker on everyday turns that carry
 a companion block (87% against 94%: a self-history or recent-changes block, a curiosity question, a time that is not known, a frustrated person). So a turn that carries any of those blocks, an emotional
@@ -14,8 +16,11 @@ the prompt is the one place all of them are in. The same function judges the voi
 
 Each decision has a reason that is counted (backend/utils/self_counters.py `reply_tier`), never the words of the message.
 """
+import os
 import re
 from typing import Optional, Tuple
+
+from backend.utils.safety_utils import RISK_ELEVATED
 
 STANDARD = "standard"
 LITE = "lite"          # Gemini flash-lite
@@ -28,12 +33,13 @@ R_HAIKU_SETTING = "haiku_setting"            # they chose Claude Haiku
 R_AUTO_PLAIN = "auto_plain"                  # Auto, and the turn is a plain one
 R_NOT_OFFERED = "not_offered"                # Lite, Haiku or Auto, but this server does not offer that model (no price, or no key)
 R_SAFETY = "safety"
+R_SAFETY_HAIKU = "safety_haiku"              # a safety context at the lowest level, written by Claude Haiku (switched on: safety_on_haiku)
 R_EMOTIONAL = "emotional"
 R_CHECKIN = "checkin"
 R_COMPANION = "companion"
 R_IDENTITY = "identity"
 R_FRUSTRATION = "frustration"
-REASONS = (R_STANDARD_SETTING, R_LITE_SETTING, R_HAIKU_SETTING, R_AUTO_PLAIN, R_NOT_OFFERED, R_SAFETY, R_EMOTIONAL, R_CHECKIN, R_COMPANION, R_IDENTITY, R_FRUSTRATION)
+REASONS = (R_STANDARD_SETTING, R_LITE_SETTING, R_HAIKU_SETTING, R_AUTO_PLAIN, R_NOT_OFFERED, R_SAFETY, R_SAFETY_HAIKU, R_EMOTIONAL, R_CHECKIN, R_COMPANION, R_IDENTITY, R_FRUSTRATION)
 # HOW MUCH THE TURN MATTERS, apart from which model was chosen: the reasons a turn would stay on the standard voice under Auto. A person on the Haiku setting is never routed (every turn is "haiku_setting"), so without this
 # the turns that carry a hurting person or a bond question were invisible inside that setting's count. Counted on every turn (self_counters.py `reply_stakes`), and stamped on the reply (reply_stamp.py).
 STAKES = (R_SAFETY, R_EMOTIONAL, R_CHECKIN, R_COMPANION, R_IDENTITY, R_FRUSTRATION)
@@ -118,6 +124,23 @@ def _message_of(prompt: str) -> str:
         return ""
     end = prompt.find("ASSISTANT RESPONSE:", start)
     return prompt[start + len("CURRENT USER INPUT:"): end if end > 0 else None].strip()
+
+
+SAFETY_SWITCH = "REPLY_SAFETY_HAIKU"
+
+
+def safety_on_haiku(choice: Optional[str], level: str, state: Optional[dict], *, haiku_ready: bool, guest: bool) -> bool:
+    """Whether Claude Haiku writes this safety turn instead of the standard voice. `level` is the level in force now and `state` the carried safety state: both must be at the lowest level and the
+    stretch must not have been acute or imminent (state["after_crisis"], safety_utils.merge_safety_state), so everything that follows such a moment stays on the standard voice. False unless the switch is on."""
+    return (
+        os.getenv(SAFETY_SWITCH, "off").strip().lower() in ("1", "true", "yes", "on")
+        and choice == "haiku"
+        and level == RISK_ELEVATED
+        and (state or {}).get("level") == RISK_ELEVATED
+        and not (state or {}).get("after_crisis")
+        and haiku_ready
+        and not guest
+    )
 
 
 def stakes_of(prompt: object, *, risk_active: bool = False, question: object = "") -> str:

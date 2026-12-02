@@ -431,6 +431,27 @@ def test_breezy_or_engagement_shaped_replies_are_rejected_at_any_active_level(re
             assert fragment in _plan(level, fresh=fresh, state={"level": level}).reply_issue(reply)
 
 
+@pytest.mark.parametrize("closing", [
+    "Anything else?", "Is there anything else?", "Can I help with anything else?", "Can I help you with anything else?", "Let me know if there is anything else I can do.",
+    "Tell me if there's anything else I can help with.", "So, anything else?", "Okay. Anything else?",
+])
+def test_an_offer_of_anything_else_is_still_a_wrap_up(closing):
+    assert "breezy" in _plan(su.RISK_ELEVATED, fresh=False, state={"level": su.RISK_ELEVATED}).reply_issue("I hear you. " + closing)
+
+
+# 2026-12-02: each of these was sent back as "breezy" for holding the words "anything else", most of them while asking directly about safety.
+@pytest.mark.parametrize("reply", [
+    "Before anything else, I want to ask you directly: are you safe right now?",
+    "It matters more than anything else right now: have you been having thoughts of hurting yourself?",
+    "That loop leaves you nothing for anything else. What keeps coming back?",
+    "Is anyone with you? You don't have to do anything else tonight.",
+    "What's been weighing on you, more than anything else?",
+    "Is there anything else that happened today that made it heavier?",
+])
+def test_the_words_anything_else_alone_are_not_a_breezy_goodbye(reply):
+    assert _plan(su.RISK_ELEVATED, fresh=False, state={"level": su.RISK_ELEVATED}).reply_issue(reply) is None
+
+
 def test_the_revision_prompt_keeps_the_original_includes_the_draft_and_names_the_problem():
     prompt, reason = su.build_safety_revision_prompt("ORIGINAL", "Draft text.", "it uses emoji")
     assert prompt.startswith("ORIGINAL") and "Draft text." in prompt and "never mention this note" in prompt

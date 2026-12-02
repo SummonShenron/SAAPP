@@ -3,9 +3,13 @@
 WHY (2026-11-27). Sonic chose its moves for a low moment in a fixed order and never learned from what followed. The app already reads, on every message, whether the mood lifted
 (`lift_this_turn`), and nothing connected that back to what the reply before it had done.
 
-WHAT. A reply carries MARK: the kinds of things it did (KINDS: a low move by its kind, a stated view, a stance, a placed story or record line, a question at the end). When the person's next
-message arrives, each kind gets one try and, when that message showed a lift, one lift; a message of some length that is not a closing counts as engaged. Stored per person in `what_lands`
-as numbers only, one document a person with flat fields (`read_tries`, `read_lifts`, `read_engaged`, ...). No message, topic or word is kept.
+WHAT. A reply TO A LOW MESSAGE (answers_a_low_message) carries MARK: the kinds of things it did (KINDS: a low move by its kind, a stated view, a stance, a placed story or record line, a
+question). When the person's next message arrives, each kind gets one try and, when that message showed a lift (a faint good sign, or a clear recovery), one lift; a message of some length
+that is not a closing counts as engaged. Stored per person in `what_lands` as numbers only, one document a person with flat fields (`read_tries`, `read_lifts`, `read_engaged`, ...). No
+message, topic or word is kept.
+
+MEASURE. Until 2026-12-02 only a faint good sign counted (a clear recovery replaced the low state and left no flag), and every marked reply was counted, low or not: 1 lift in 135, and the move
+order was already acting on it. Numbers carry the MEASURE they were taken with; older ones are not read, and are removed at the person's first new record.
 
 USE. `order(stats, kinds)` puts the kinds this person has lifted after most often first, once a kind has MIN_TRIES tries; with too little to go on the caller's own order stands. The low
 moves use it (backend/utils/low_moves.py `prefer`). It is one person's numbers used for that person only, erased with everything else of theirs, and never for a guest.
@@ -24,6 +28,14 @@ MIN_TRIES = 4
 ENGAGED_WORDS = 8
 OUTCOMES = ("lift", "engaged", "flat")
 FIELDS = ("tries", "lifts", "engaged")
+LOW_VALENCES = ("low", "distressed")
+MEASURE = 2                  # how the numbers are taken (see MEASURE above); a new way of counting is a new number, and the old ones stop being read
+
+
+def answers_a_low_message(state: Optional[Dict[str, Any]]) -> bool:
+    """Whether the reply being written answers a message that itself read as low: the only kind of reply a lift can follow. A feeling merely carried from earlier, or one already easing, does not count. Pure."""
+    state = state or {}
+    return bool(state.get("read_this_turn") and not state.get("lift_this_turn") and state.get("valence") in LOW_VALENCES)
 
 
 def kinds_of(*, low_move: Optional[str] = None, view: bool = False, stance: bool = False, story: bool = False, record: bool = False, question: bool = False) -> List[str]:
@@ -50,8 +62,8 @@ def last_reply_kinds(messages: Iterable[Any]) -> List[str]:
 
 
 def outcome(state: Optional[Dict[str, Any]], message: str, closing: bool) -> str:
-    """How the person's next message read: "lift" (the mood read showed one), "engaged" (they wrote on at some length and are not leaving) or "flat". Pure."""
-    if (state or {}).get("lift_this_turn"):
+    """How the person's next message read: "lift" (a faint good sign, or a clear recovery), "engaged" (they wrote on at some length and are not leaving) or "flat". Pure."""
+    if (state or {}).get("lift_this_turn") or (state or {}).get("recovered_this_turn"):
         return "lift"
     if not closing and len(str(message or "").split()) >= ENGAGED_WORDS:
         return "engaged"
@@ -71,7 +83,8 @@ def record(db: Any, username: str, kinds: List[str], result: str) -> bool:
         if result in ("lift", "engaged"):
             inc[f"{kind}_engaged"] = 1
     try:
-        db[COLLECTION].update_one({"username": username}, {"$inc": inc}, upsert=True)
+        db[COLLECTION].delete_one({"username": username, "measure": {"$ne": MEASURE}})      # numbers taken the old way are not mixed with these
+        db[COLLECTION].update_one({"username": username}, {"$inc": inc, "$set": {"measure": MEASURE}}, upsert=True)
         return True
     except Exception:
         logger.warning("[what lands] could not record an outcome.", exc_info=True)
@@ -83,7 +96,7 @@ def load(db: Any, username: str) -> Dict[str, Dict[str, int]]:
     if db is None or not username:
         return {}
     try:
-        doc = db[COLLECTION].find_one({"username": username}) or {}
+        doc = db[COLLECTION].find_one({"username": username, "measure": MEASURE}) or {}
     except Exception:
         logger.warning("[what lands] could not read the numbers.", exc_info=True)
         return {}

@@ -34,11 +34,12 @@ export const signupTotal = (totals: Totals): number => signupRows(totals).reduce
 /** Replies where a guest was shown an account card because of what they asked (backend/utils/guest_nudge.py). */
 export const nudgesShown = (totals: Totals): number => FEATURES.reduce((sum, feature) => sum + count(totals, `guest_nudge_${feature}`), 0);
 
-/** Which voice wrote each reply and why (backend/utils/reply_tier.py REASONS). The first three are replies a cheaper model wrote; the rest stayed on the standard voice. */
+/** Which voice wrote each reply and why (backend/utils/reply_tier.py REASONS). Those marked true are replies a cheaper model wrote; the rest stayed on the standard voice. */
 export const VOICE_REASONS: ReadonlyArray<readonly [string, string, boolean]> = [
   ['lite_setting', 'Gemini Lite, their choice', true],
   ['haiku_setting', 'Claude Haiku, their choice', true],
   ['auto_plain', 'Auto: a plain turn, written by the cheaper model', true],
+  ['safety_haiku', 'Claude Haiku in a mild safety context (switched on)', true],
   ['standard_setting', 'The standard voice, their setting', false],
   ['safety', 'Kept on the standard voice: a safety context', false],
   ['emotional', 'Kept on the standard voice: a feeling carried over', false],
@@ -57,6 +58,10 @@ export const voiceTotal = (totals: Totals): number => voiceRows(totals).reduce((
 
 /** Replies a cheaper model wrote, whether chosen outright or by Auto. */
 export const cheaperWrote = (totals: Totals): number => VOICE_REASONS.filter(([, , cheaper]) => cheaper).reduce((sum, [reason]) => sum + count(totals, `reply_tier_${reason}`), 0);
+
+/** Mild safety replies Claude Haiku wrote that the safety check sent back to be written again (app.py, backend/utils/reply_tier.py safety_on_haiku). */
+export const safetyHaikuRewritten = (totals: Totals): number => count(totals, 'reply_safety_haiku_revised');
+export const safetyHaikuWrote = (totals: Totals): number => count(totals, 'reply_tier_safety_haiku');
 
 export const share = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '-');
 

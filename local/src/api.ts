@@ -472,7 +472,7 @@ export interface ToolModelSetting {
 
 /**
  * The BASE model: which model writes the reply the person reads. Gemini unless they chose GPT (GPT-5.4 mini) and the server offers it (`available`/`gpt_available`: a key and a price are configured, and the person is
- * not a guest). Inside a safety context the server always uses Gemini, whatever this says.
+ * not a guest). Inside a safety context the server uses Gemini, whatever this says, apart from the mildest ones for a Haiku choice where the server is switched on.
  */
 export type ReplyModel = 'gemini' | 'gpt' | 'lite' | 'haiku' | 'auto';
 export interface ReplyModelSetting {

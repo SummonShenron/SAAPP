@@ -16,6 +16,7 @@ from backend.services.memory_compaction import maybe_trigger_compaction
 from backend.utils.db_utils import get_db, resolve_service_registry_repo
 from backend.utils.embedding_utils import embed_text, cosine_similarity
 from backend.utils import correction_kinds, date_resolve, memory_grounding, reply_stamp
+from backend.utils.emotion_utils import MOOD_KEY, VALID_VALENCES
 from backend.utils.time_utils import SENT_AT_KEY, history_gap_marker
 from fastapi import HTTPException
 import subprocess
@@ -59,7 +60,7 @@ def _get_conversations_file_path(username: str) -> str:
 SAVED_MARKS = (
     "relatable_offered", "encouragement_offered", "callback_offered", "step_back_asked", "low_move", "shared_moment", "emotion_checkin", "curiosity_offered", "shelf_offered",
     "code_turn", "leanings_used", "untrusted_content", "experience_cited", "joke_told", "clarify_offered", "self_history_offered",
-    "view_stated", "volunteered", "move_kinds", "facts_shown",
+    "view_stated", "volunteered", "move_kinds", "facts_shown", "ladder_move",
 )
 _MARK_TEXT_MAX = 120
 _MARK_LIST_MAX = 12
@@ -103,6 +104,8 @@ def _serialize_messages(messages: list) -> list:
                 entry["memory_sources"] = additional_kwargs["memory_sources"]      # what the "Source: Memory" citation opens (backend/utils/memory_sources.py)
             if additional_kwargs.get(SENT_AT_KEY):
                 entry[SENT_AT_KEY] = additional_kwargs[SENT_AT_KEY]
+            if additional_kwargs.get(MOOD_KEY) in VALID_VALENCES:
+                entry[MOOD_KEY] = additional_kwargs[MOOD_KEY]      # what their message read as, one word (backend/utils/emotion_utils.py MOOD_KEY)
             stamp = reply_stamp.clean(additional_kwargs.get(reply_stamp.KEY))
             if stamp:
                 entry[reply_stamp.KEY] = stamp      # which voice wrote this reply and which examples and notes it was shown (ids and labels only: backend/utils/reply_stamp.py)
@@ -249,6 +252,8 @@ def _deserialize_messages(raw_messages: list) -> list:
         m_type = msg.get("type")
         content = msg.get("content", "")
         extra = {SENT_AT_KEY: msg[SENT_AT_KEY]} if msg.get(SENT_AT_KEY) else {}
+        if msg.get(MOOD_KEY) in VALID_VALENCES:
+            extra[MOOD_KEY] = msg[MOOD_KEY]
         for mark in ("support_mode", "support_card"):
             if msg.get(mark):
                 extra[mark] = msg[mark]

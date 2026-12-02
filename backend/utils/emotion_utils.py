@@ -73,6 +73,23 @@ def normalize_reading(raw: Any) -> Tuple[str, float]:
     return valence, intensity
 
 
+MOOD_KEY = "mood"       # on the person's own saved message: what that one message read as, one word (VALID_VALENCES)
+
+
+def message_mood(reading_raw: Any) -> Optional[str]:
+    """What THIS message read as, one word, or None when it was not read (the classification failed or said nothing about it). Not the carried state, which can stay low long after the message that
+    set it. Kept on the person's saved message so that a pattern in how they write can be checked against how they were (Jack, 2026-12-02). Pure."""
+    if not isinstance(reading_raw, dict) or str(reading_raw.get("valence", "")).strip().lower() not in VALID_VALENCES:
+        return None
+    return normalize_reading(reading_raw)[0]
+
+
+def note_mood(message: Any, mood: Any) -> None:
+    """Puts a message's one-word reading on it, to be saved with the conversation. Anything else is not written."""
+    if mood in VALID_VALENCES:
+        message.additional_kwargs[MOOD_KEY] = mood
+
+
 def normalize_gist(raw: Any) -> str:
     """A short note of WHAT the person is going through, as read off their own words ("a breakup;
     Tina ended things tonight"). The prompt only ever sees the last few messages, so without this
@@ -137,6 +154,7 @@ def merge_emotional_state(
             "need": need,
             "lift_this_turn": lift > 0.0,
         }
+        carried.pop("recovered_this_turn", None)      # true for the one turn that recovered, never carried on
         # The highest positive the user has shown since the negative feeling began: the ceiling on
         # the assistant's own energy (see EMOTION_LIFT_FLOOR).
         if lift > 0.0 or prior.get("positive_peak"):
@@ -165,6 +183,10 @@ def merge_emotional_state(
         replace["gist"] = str(prior.get("gist") or "")
     if _polarity(valence) != prior_polarity and prior_polarity != 0:
         if intensity >= EMOTION_OPPOSITE_OVERRIDE_MIN:
+            if prior_polarity < 0 and _polarity(valence) > 0:
+                # A clear recovery ends the carried feeling, so no "lift" is left on the state to say it happened: said here, for this turn only (what_lands.outcome). Without it only a faint
+                # good sign ever counted as a lift (1 in 135 outcomes, 2026-12-02).
+                replace["recovered_this_turn"] = True
             return replace
         # A weak opposite reading doesn't end the carried feeling; against a negative prior, a weak
         # positive is the user's first sign of a lift, recorded as the ceiling on our own energy.
