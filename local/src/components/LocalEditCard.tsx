@@ -3,6 +3,10 @@ import type { ApplyResult, UndoResult } from '../localEdits';
 import type { EditProposal } from '../localEditsCore';
 import './__styles__/LocalEditCard.css';
 
+// What Help Mode says for the buttons: a card for the connected folder, and one for Sonic's memory.md, which writes somewhere else.
+const HELP_APPLY = { folder: 'card.apply', memory: 'card.memoryApply' };
+const HELP_DECLINE = { folder: 'card.decline', memory: 'card.memoryDecline' };
+
 type Phase = 'pending' | 'applying' | 'applied' | 'undoing' | 'undone' | 'declined';
 
 interface LocalEditCardProps {
@@ -18,6 +22,10 @@ interface LocalEditCardProps {
   /** The demo project's card only: the button's words where they are not the guest's "Sign up to apply this to your own project", and whether it can be pressed here. */
   demoLabel?: string;
   demoDisabled?: boolean;
+  /** A card that is not about the connected folder (Sonic's memory.md): its own words for the button and for what happened. */
+  wording?: { apply: string; applied: string; autoApplied: string; undone: string; declined: string };
+  /** Offers Decline although no turn is waiting for the answer; pressing it just closes the card. */
+  declinable?: boolean;
 }
 
 function diffLineClass(line: string): string {
@@ -32,7 +40,7 @@ function diffLineClass(line: string): string {
  * A change Sonic proposes to the user's connected local folder, shown as a diff. Nothing is
  * written until Apply is pressed, and an applied change can be undone in one click.
  */
-export default function LocalEditCard({ proposal, canApply, onApply, onUndo, onDecision, onSignUp, demoLabel, demoDisabled }: LocalEditCardProps) {
+export default function LocalEditCard({ proposal, canApply, onApply, onUndo, onDecision, onSignUp, demoLabel, demoDisabled, wording, declinable }: LocalEditCardProps) {
   const [phase, setPhase] = useState<Phase>('pending');
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
@@ -156,11 +164,12 @@ export default function LocalEditCard({ proposal, canApply, onApply, onUndo, onD
         )}
         {!proposal.demo && (phase === 'pending' || phase === 'applying') && (
           <>
-            <button type="button" className="led-btn led-btn-primary" data-help="card.apply" onClick={apply} disabled={phase === 'applying' || !canApply}>
-              {phase === 'applying' ? 'Applying…' : 'Apply changes'}
+            <button type="button" className="led-btn led-btn-primary" data-help={wording ? HELP_APPLY.memory : HELP_APPLY.folder} onClick={apply} disabled={phase === 'applying' || !canApply}>
+              {phase === 'applying' ? 'Applying…' : wording?.apply ?? 'Apply changes'}
             </button>
-            {proposal.awaiting && phase === 'pending' && !declining && (
-              <button type="button" className="led-btn" data-help="card.decline" onClick={() => setDeclining(true)}>Decline</button>
+            {(proposal.awaiting || declinable) && phase === 'pending' && !declining && (
+              // With no turn waiting there is nobody to tell why, so it declines at once.
+              <button type="button" className="led-btn" data-help={declinable ? HELP_DECLINE.memory : HELP_DECLINE.folder} onClick={declinable ? decline : () => setDeclining(true)}>Decline</button>
             )}
             {!canApply && <span className="led-note">Connect your local folder (… menu) to apply these.</span>}
             {proposal.autoSkipReason && <span className="led-note">Asking because {proposal.autoSkipReason}.</span>}
@@ -175,16 +184,16 @@ export default function LocalEditCard({ proposal, canApply, onApply, onUndo, onD
             <button type="button" className="led-btn" onClick={() => setDeclining(false)}>Back</button>
           </>
         )}
-        {phase === 'declined' && <span className="led-note">Declined. Nothing was changed{proposal.awaiting ? '; Sonic will carry on from that.' : '.'}</span>}
+        {phase === 'declined' && <span className="led-note">{wording?.declined ?? `Declined. Nothing was changed${proposal.awaiting ? '; Sonic will carry on from that.' : '.'}`}</span>}
         {(phase === 'applied' || phase === 'undoing') && (
           <>
-            <span className="led-note led-ok">{proposal.auto ? 'Applied to your folder automatically (your edit-approval setting).' : 'Applied to your folder.'}</span>
+            <span className="led-note led-ok">{proposal.auto ? wording?.autoApplied ?? 'Applied to your folder automatically (your edit-approval setting).' : wording?.applied ?? 'Applied to your folder.'}</span>
             <button type="button" className="led-btn" data-help="card.undo" onClick={undo} disabled={phase === 'undoing'}>
               {phase === 'undoing' ? 'Undoing…' : 'Undo'}
             </button>
           </>
         )}
-        {phase === 'undone' && <span className="led-note">Undone — your files are back as they were.</span>}
+        {phase === 'undone' && <span className="led-note">{wording?.undone ?? 'Undone — your files are back as they were.'}</span>}
       </div>
     </div>
   );

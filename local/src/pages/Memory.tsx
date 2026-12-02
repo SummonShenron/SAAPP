@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { api, type UserFact, type OpenLoop, type OpenLoopChanges, type MemoryStored, type MemoryDomain, type SharedMoment, type SonicFolder, type SonicFolderItem } from '../api';
-import SonicFolderPanel from '../components/SonicFolderPanel';
+import { api, type UserFact, type OpenLoop, type OpenLoopChanges, type MemoryStored, type MemoryDomain, type SharedMoment, type SonicFolder } from '../api';
 import './__styles__/SelfService.css';
 import './__styles__/Memory.css';
-import { ALL_TOPIC, COMING_UP, NOTES, OUR_HISTORY, SCRATCH, activeTopicOf, isFolderTopic, topicFromQuery, topicLabel } from './memoryTopics';
+import { ALL_TOPIC, COMING_UP, OUR_HISTORY, activeTopicOf, topicLabel } from './memoryTopics';
 
 const CATEGORY_COLORS: Record<string, string> = {
   identity: 'cat-identity',
@@ -114,10 +112,7 @@ export const MemoryPage: React.FC = () => {
   const [draftCategory, setDraftCategory] = useState<string>('preference');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string>('');
-  const [folder, setFolder] = useState<SonicFolder>({ notes: [], scratch: [], limits: { max_title: 80, max_note: 20000, max_notes: 200, scratch_days: 7 } });        // Sonic's own folder: notes and scratch files
-  const [searchParams] = useSearchParams();
-  const askedTopic = searchParams.get('topic');
-
+  const [hasFolderFiles, setHasFolderFiles] = useState<boolean>(false);          // something in Sonic's .sonic folder (opened from the top bar): "forget everything" erases it too
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -139,20 +134,10 @@ export const MemoryPage: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     api.getSonicFolder()
-      .then((data: SonicFolder) => { if (!cancelled) setFolder(data); })
-      .catch((err: unknown) => { console.error('Failed to load your notes:', err); });
+      .then((data: SonicFolder) => { if (!cancelled) setHasFolderFiles(data.memory.text.trim() !== '' || data.scratch.length > 0); })
+      .catch((err: unknown) => { console.error('Failed to check the .sonic folder:', err); });
     return () => { cancelled = true; };
   }, []);
-
-  // A link can ask for a topic (the note card's "Open your notes" goes to /memory?topic=notes). It shows once there is something in it. Taken during render, React's own way to follow a changed value.
-  const [seenAsk, setSeenAsk] = useState<string | null>(null);
-  if (askedTopic !== seenAsk) {
-    setSeenAsk(askedTopic);
-    if (topicFromQuery(askedTopic) !== ALL_TOPIC) setTopic(topicFromQuery(askedTopic));
-  }
-
-  const replaceItem = (item: SonicFolderItem) => setFolder(prev => ({ ...prev, notes: prev.notes.map(n => (n.id === item.id ? item : n)) }));
-  const dropItem = (id: string) => setFolder(prev => ({ ...prev, notes: prev.notes.filter(n => n.id !== id), scratch: prev.scratch.filter(f => f.id !== id) }));
 
   useEffect(() => {
     let cancelled = false;
@@ -314,14 +299,14 @@ export const MemoryPage: React.FC = () => {
   };
 
   const handleClearAll = async () => {
-    if (!window.confirm("Forget everything Sonic remembers about you? This permanently deletes your saved memories, the notes from your past conversations, any archived copies of them, the tasks you set up for Sonic along with what they found, your meetings with Sonic and their notes, and the notes you asked Sonic to keep along with its scratch files. Your chats and the feedback you've rated aren't affected. This cannot be undone.")) return;
+    if (!window.confirm("Forget everything Sonic remembers about you? This permanently deletes your saved memories, the notes from your past conversations, any archived copies of them, the tasks you set up for Sonic along with what they found, your meetings with Sonic and their notes, and your .sonic folder (memory.md and Sonic's scratch files). Your chats and the feedback you've rated aren't affected. This cannot be undone.")) return;
     setClearing(true);
     try {
       await api.clearMemoryFacts();
       setFacts([]);
       setLoops([]);
       setStored({ notes: 0, archived: 0 });
-      setFolder(prev => ({ ...prev, notes: [], scratch: [] }));
+      setHasFolderFiles(false);
     } catch (err) {
       console.error('Failed to clear memory:', err);
       alert('Failed to clear memory. Please try again.');
@@ -331,7 +316,7 @@ export const MemoryPage: React.FC = () => {
   };
 
   const categories = Array.from(new Set(facts.map(f => f.category))).sort();
-  const activeTopic = activeTopicOf(topic, categories, loops.length, moments.length, folder.notes.length, folder.scratch.length);          // a topic with nothing left in it falls back to everything
+  const activeTopic = activeTopicOf(topic, categories, loops.length, moments.length);          // a topic with nothing left in it falls back to everything
   const comingUpCount = loops.filter(l => l.status !== 'cancelled').length;
 
   const filteredFacts = facts
@@ -354,8 +339,6 @@ export const MemoryPage: React.FC = () => {
       <div className="memory-layout">
         <nav className="memory-topics" aria-label="Topics" data-help="memory.category">
           <div className="memory-topics-title">Topics</div>
-          {folder.notes.length > 0 && <TopicButton active={activeTopic === NOTES} label="Notes" count={folder.notes.length} onSelect={() => setTopic(NOTES)} />}
-          {folder.scratch.length > 0 && <TopicButton active={activeTopic === SCRATCH} label="Scratch files" count={folder.scratch.length} onSelect={() => setTopic(SCRATCH)} />}
           {loops.length > 0 && <TopicButton active={activeTopic === COMING_UP} label="Coming up" count={comingUpCount} onSelect={() => setTopic(COMING_UP)} />}
           {moments.length > 0 && <TopicButton active={activeTopic === OUR_HISTORY} label="Our history" count={moments.length} onSelect={() => setTopic(OUR_HISTORY)} />}
           <TopicButton active={activeTopic === ALL_TOPIC} label="All memories" count={facts.length} onSelect={() => setTopic(ALL_TOPIC)} />
@@ -493,11 +476,7 @@ export const MemoryPage: React.FC = () => {
             </div>
           </section>
         )}
-        {isFolderTopic(activeTopic) && (
-          <SonicFolderPanel key={activeTopic} kind={activeTopic === NOTES ? 'notes' : 'scratch'} items={activeTopic === NOTES ? folder.notes : folder.scratch}
-            scratchDays={folder.limits.scratch_days} onChanged={replaceItem} onDeleted={dropItem} />
-        )}
-        {activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && !isFolderTopic(activeTopic) && (
+        {activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && (
         <section className="service-card memory-card" data-help="memory.saved">
           <div className="card-badge">{activeTopic === ALL_TOPIC ? `${facts.length} SAVED` : `${filteredFacts.length} OF ${facts.length}`}</div>
           <h2>{activeTopic === ALL_TOPIC ? 'Saved Memories' : topicLabel(activeTopic)}</h2>
@@ -535,7 +514,7 @@ export const MemoryPage: React.FC = () => {
               type="button"
               className="delete-row-btn memory-clear-all-btn" data-help="memory.clearAll"
               onClick={handleClearAll}
-              disabled={clearing || (facts.length === 0 && loops.length === 0 && stored.notes === 0 && stored.archived === 0 && folder.notes.length === 0 && folder.scratch.length === 0)}
+              disabled={clearing || (facts.length === 0 && loops.length === 0 && stored.notes === 0 && stored.archived === 0 && !hasFolderFiles)}
             >
               {clearing ? 'Clearing...' : 'Clear All'}
             </button>

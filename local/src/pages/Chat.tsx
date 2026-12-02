@@ -10,8 +10,7 @@ import ChoiceCard from '../components/ChoiceCard';
 import ChangeCard from '../components/ChangeCard';
 import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
 import { parseChoiceCard, type ChoiceCardData } from '../components/choiceCardLogic';
-import NoteCard from '../components/NoteCard';
-import { parseNoteCard, withNoteCard, type NoteCardData } from '../components/noteCardLogic';
+import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions, parseMemoryProposal, withMemoryProposal, type MemoryProposal } from '../components/sonicFolderCore';
 import CommandStepsCard from '../components/CommandStepsCard';
 import type { CommandStep } from '../stepsLogic';
 import ApprovalButtons from '../components/ApprovalButtons';
@@ -90,6 +89,15 @@ function guestReplyModelChoice(): ReplyModel {
 }
 
 /** How long a message waits for the folder sync and the git branch before it is sent anyway. */
+// Apply and Undo for Sonic's changes to memory.md (components/sonicFolderCore.ts). One for the page's life: Undo needs the revision its Apply made.
+const memoryActions = memoryCardActions(
+  (text, baseRev, source) => api.saveSonicMemory(text, baseRev, source),
+  () => window.dispatchEvent(new Event(MEMORY_SAVED_EVENT)),
+);
+const MEMORY_CARD_WORDING = {
+  applied: 'Saved to memory.md.', autoApplied: 'Saved to memory.md automatically (your edit-approval setting).', undone: 'Undone. memory.md is as it was before.',
+  declined: 'Declined. memory.md was not changed.', apply: 'Save to memory.md',
+};
 const COMPACTION_RECHECK_MS = 6_000;      // the compaction meter is read again this long after a reply: compaction runs in the background just after a note is written
 const PRE_SEND_SYNC_MS = 20_000;
 const PRE_SEND_BRANCH_MS = 5_000;
@@ -113,7 +121,7 @@ interface Message {
   editProposals?: EditProposal[]; // diff cards for edits proposed to the connected local folder: one per proposal, in the order they came (a reply can carry several)
   runnerCheck?: { job: RunnerJob; runner?: { name?: string | null; root_name?: string | null } }; // a check Sonic asked to run on the person's own machine (Run / Cancel card)
   changeCard?: ChangeCardData; // one change to the person's Google Calendar (its propose_calendar_change tool): Apply / Decline, the turn is waiting for the press
-  noteCards?: NoteCardData[]; // what Sonic saved to their notes in this reply (its save_note tool), each with Undo; already saved, nothing waits on them
+  memoryProposals?: MemoryProposal[]; // changes Sonic proposes to their .sonic/memory.md (its save_note tool): a diff card each, saved only on Apply (or their edit-approval setting)
   choiceCard?: ChoiceCardData; // one question from Sonic with a few options (its ask_choice tool): the card answers it straight back to the turn that is waiting
   commandSteps?: { steps: CommandStep[]; runner: { id: string; name?: string | null; root_name?: string | null; project_id?: string | null } }; // a list of steps Sonic proposed, run one click at a time (components/CommandStepsCard.tsx)
   // A message sent while Sonic was already working, meant to change what it does next.
@@ -419,7 +427,17 @@ const ChatMessageList = React.memo(function ChatMessageList({
               )}
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
-              {msg.noteCards?.map(card => <NoteCard key={`${card.note_id}-${card.rev}`} card={card} />)}
+              {msg.memoryProposals?.map(proposal => (
+                <LocalEditCard
+                  key={proposal.proposal_id}
+                  proposal={asEditProposal(proposal)}
+                  canApply
+                  declinable
+                  wording={MEMORY_CARD_WORDING}
+                  onApply={() => memoryActions.apply(proposal)}
+                  onUndo={proposalId => memoryActions.undo(proposalId)}
+                />
+              ))}
               {msg.runnerCheck && <RunnerCheckCard key={msg.runnerCheck.job.id} job={msg.runnerCheck.job} runner={msg.runnerCheck.runner} />}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
               {msg.editProposals?.map(proposal => (
@@ -2069,15 +2087,19 @@ useEffect(() => {
                   });
                 }
               }
-              if (payload.event === 'note_card') {
-                // Sonic saved something to their notes: what was saved, with Undo, on the in-progress AI bubble.
-                const card = parseNoteCard(payload);
-                if (card) {
+              if (payload.event === 'memory_proposal') {
+                // A change Sonic proposes to their .sonic/memory.md: a diff card on the in-progress AI bubble. Nothing is saved until it is applied.
+                const proposal = parseMemoryProposal(payload);
+                if (proposal) {
+                  const decision = decideMemoryAuto(approvalLevelRef.current, proposal, autoAppliedAtRef.current, Date.now());
+                  proposal.auto = decision.auto;
+                  proposal.autoSkipReason = decision.auto ? undefined : decision.reason;
+                  if (decision.auto) autoAppliedAtRef.current = [...autoAppliedAtRef.current.filter(t => Date.now() - t < 60_000), Date.now()];
                   setMessages(prev => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                      updated[lastIndex] = { ...updated[lastIndex], noteCards: withNoteCard(updated[lastIndex].noteCards, card) };
+                      updated[lastIndex] = { ...updated[lastIndex], memoryProposals: withMemoryProposal(updated[lastIndex].memoryProposals, proposal) };
                     }
                     return updated;
                   });

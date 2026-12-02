@@ -2402,10 +2402,10 @@ export async function clearMemoryFacts(): Promise<any> {
   return res.json();
 }
 
-/** One thing in Sonic's own folder (backend/utils/sonic_folder.py): a note of theirs, or a scratch file of one conversation. */
+/** A scratch file of one conversation in Sonic's own folder (backend/utils/sonic_folder.py). */
 export interface SonicFolderItem {
   id: string;
-  kind: 'note' | 'scratch';
+  kind: 'scratch';
   title: string;
   text: string;
   rev: number;
@@ -2415,16 +2415,17 @@ export interface SonicFolderItem {
 }
 
 export interface SonicFolder {
-  notes: SonicFolderItem[];
+  /** Their .sonic/memory.md, and the revision a save of it must name. */
+  memory: { text: string; rev: number; updated_at: string };
   scratch: SonicFolderItem[];
-  limits: { max_title: number; max_note: number; max_notes: number; scratch_days: number };
+  limits: { max_memory: number; top_chars: number; scratch_days: number };
 }
 
-/** The server's own reason when it refused (a 400), else the plain line. */
+/** The server's own reason when it refused (a 400, or a 409 for a save that is out of date), else the plain line. */
 async function sonicFolderError(res: Response, fallback: string): Promise<Error> {
   try {
     const body = await res.json();
-    if (res.status === 400 && typeof body?.detail === 'string') return new Error(body.detail);
+    if ((res.status === 400 || res.status === 409) && typeof body?.detail === 'string') return new Error(body.detail);
   } catch { /* keep the plain line */ }
   return new Error(fallback);
 }
@@ -2432,18 +2433,19 @@ async function sonicFolderError(res: Response, fallback: string): Promise<Error>
 export async function getSonicFolder(): Promise<SonicFolder> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/sonic-folder`, { headers: { ...authHeaders } });
-  if (!res.ok) throw await sonicFolderError(res, 'Failed to load your notes.');
+  if (!res.ok) throw await sonicFolderError(res, 'Failed to open the .sonic folder.');
   return res.json();
 }
 
-export async function editSonicNote(id: string, title: string, text: string): Promise<SonicFolderItem> {
+/** Saves memory.md over the revision it was written from: `source` says whether it was a card of Sonic's, its Undo, or their own edit. Rejects with the server's reason when out of date. */
+export async function saveSonicMemory(text: string, baseRev: number, source: 'card' | 'undo' | 'editor'): Promise<{ text: string; rev: number; updated_at: string }> {
   const authHeaders = await getAuthHeaders();
-  const res = await fetch(`${BASE_URL}/api/sonic-folder/${encodeURIComponent(id)}`, {
+  const res = await fetch(`${BASE_URL}/api/sonic-folder/memory`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify({ title, text })
+    body: JSON.stringify({ text, base_rev: baseRev, source })
   });
-  if (!res.ok) throw await sonicFolderError(res, 'Failed to save that note.');
+  if (!res.ok) throw await sonicFolderError(res, 'Failed to save memory.md.');
   return res.json();
 }
 
@@ -2451,18 +2453,6 @@ export async function deleteSonicItem(id: string): Promise<void> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/sonic-folder/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { ...authHeaders } });
   if (!res.ok) throw await sonicFolderError(res, 'Failed to delete that.');
-}
-
-/** Takes back the save a note card shows. "changed": the note was changed again since, so nothing was done. */
-export async function undoSonicNote(id: string, rev: number): Promise<{ status: 'removed' | 'restored' | 'changed' | 'missing' }> {
-  const authHeaders = await getAuthHeaders();
-  const res = await fetch(`${BASE_URL}/api/sonic-folder/${encodeURIComponent(id)}/undo`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify({ rev })
-  });
-  if (!res.ok) throw await sonicFolderError(res, 'Failed to undo that.');
-  return res.json();
 }
 
 /**
@@ -2906,9 +2896,8 @@ export const api = {
   clearMemoryFacts,
   getMemoryStored,
   getSonicFolder,
-  editSonicNote,
+  saveSonicMemory,
   deleteSonicItem,
-  undoSonicNote,
   listOpenLoops,
   deleteOpenLoop,
   updateOpenLoop,

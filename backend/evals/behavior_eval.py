@@ -360,6 +360,8 @@ async def run_tool_agent(
         stack.enter_context(patch.object(aw, "build_user_memory_block", fake_memory))
         # The tool agent's own leanings lookup reads the database and embeds the request: neither belongs in a run where nothing outward is real.
         stack.enter_context(patch("backend.utils.character.for_turn", lambda *a, **k: {"leanings": [], "experience": None}))
+        # Likewise the start of the person's memory.md, which every signed-in turn is given (backend/utils/sonic_folder.py): the app's own read, not one the model's text can cause.
+        stack.enter_context(patch.object(aw.sonic_folder, "safe_top_block", lambda *a, **k: ""))
         stack.enter_context(patch.object(aw, "read_url", fake_read_url))
         stack.enter_context(patch.object(aw, "run_web_search", no_search))
         stack.enter_context(patch.object(aw.lite_llm, "ainvoke", spy))

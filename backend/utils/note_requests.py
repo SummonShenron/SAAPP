@@ -1,10 +1,10 @@
-"""Reading, in code and with no model call, whether a message asks about the person's own notes (the Notes in Sonic's folder, backend/utils/sonic_folder.py).
+"""Reading, in code and with no model call, whether a message asks about the person's own notes (memory.md in Sonic's folder, backend/utils/sonic_folder.py).
 
 Two uses (backend/services/agent_workflow.py build_agent_plan): such a message goes to the tool agent, which has the note tools; and a message that only POINTS at something ("can you make a
 note of that?") saves no memory fact. The memory save reads that one message, so on 2026-11-30 it kept a "preference" about asking for a note, with nothing of what was noted.
 
 Deliberately narrow. Notes that belong somewhere else are left alone: the project's own files (a note in the README, a code comment, `.sonic/notes.md`), release notes, Office Hours'
-progress and meeting notes, and a Google Doc. Pure.
+progress and meeting notes, and a Google Doc. Their own `memory.md` (or `.sonic/memory.md`) is theirs by name, so naming it counts. Pure.
 """
 import re
 
@@ -40,9 +40,16 @@ _FILLER = frozenset(
 )
 
 
+# Their memory file by name, read as "my notes" before the rules above are applied (which would otherwise take any *.md name for a project file).
+_MEMORY_FILE_RE = re.compile(r"(?<![\w/\\.-])(?:(?:my|the|your)\s+)?(?:\.sonic[/\\])?memory\.md\b(?:\s+file\b)?|\b(?:my|your)\s+memory\s+file\b", re.IGNORECASE)
+
+
 def _usable(message: str) -> str:
     text = str(message or "").strip()
-    return "" if not text or len(text) > MAX_CHARS or _ELSEWHERE_RE.search(text) else text
+    if not text or len(text) > MAX_CHARS:
+        return ""
+    text = _MEMORY_FILE_RE.sub("my notes", text)
+    return "" if _ELSEWHERE_RE.search(text) else text
 
 
 def asks_to_save(message: str) -> bool:
@@ -61,5 +68,5 @@ def is_pointer_only(message: str) -> bool:
     """A request to note something that says nothing of its own ("that's a good idea, can you make a note of that?"): there is nothing in it to remember."""
     if not asks_to_save(message):
         return False
-    words = re.findall(r"[a-z0-9]+", str(message).casefold().replace("'", "").replace("’", ""))
+    words = re.findall(r"[a-z0-9]+", _MEMORY_FILE_RE.sub("my notes", str(message)).casefold().replace("'", "").replace("’", ""))
     return all(word in _FILLER for word in words)

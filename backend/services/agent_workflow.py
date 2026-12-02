@@ -2330,6 +2330,14 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 where_block = await asyncio.to_thread(orientation.where_to_look, local_workspace_handle.root, snapshot_paths(workspace_user), [latest_message_content, *previous_human_texts(state.get("messages", []))])
                 schema_parts.append(where_block)
                 llm_turns.note_orientation(orientation.block_paths(where_block))      # kept on the turn, in memory, so the loop can say whether the file it edited was one the block listed
+        if own_notes:
+            # The start of their memory.md, in front of Sonic on every turn (backend/utils/sonic_folder.py top_block): bounded, and data, like the project's own notes above.
+            memory_top = await asyncio.to_thread(sonic_folder.safe_top_block, get_db, username)
+            if memory_top:
+                from backend.utils.self_counters import record_turn_counts
+
+                schema_parts.append(memory_top)
+                await asyncio.to_thread(record_turn_counts, {"memory_top_shown": 1})
         if state.get("conversation_summary"):
             # The older part of this conversation, folded into a few quoted items (backend/utils/conversation_summary.py): data, so the agent still knows what was said before its recent messages.
             schema_parts.append(state["conversation_summary"])
@@ -3404,11 +3412,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             )
         if own_notes:
             menu_lines.append(
-                "- save_note — args: title, text, replace (optional: true to rewrite that note). Saves to THEIR NOTES in your own folder in SAAPP, only when they ask you to note or write something down; "
-                "never for the work log of the connected project. They see it on a card with Undo."
+                "- save_note — args: text, title (optional: the section heading), old_text (optional: exact text to replace). Proposes a change to THEIR memory.md in your own folder in SAAPP, only when they ask you "
+                "to note, remember in writing or write something down; never for the work log of the connected project. They see a diff and apply it."
             )
             menu_lines.append(
-                "- read_notes — args: title (optional: one note in full), query (optional: words to search for). Lists, searches or reads the notes you have saved for them or they wrote on the Memory page."
+                "- read_notes — args: query (optional: words, to get only the sections holding them). Reads their memory.md, which you propose changes to and they can edit."
             )
         if own_scratch:
             menu_lines.append(
@@ -3672,6 +3680,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             return choice_cards.result_text(card, given)
 
         change_proposals = {"n": 0}
+        memory_proposals = {"n": 0}          # one change to memory.md waits at a time: a second would be made from the same revision and could not be saved
 
         async def _propose_change(args: dict, prepare, prefix: str) -> str:
             """Prepares one change to the person's own calendar or a document against the real thing as Google has it, shows it as a card with Apply and Decline, and WAITS for the press, returning what really happened to
@@ -4123,24 +4132,21 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     return "ERROR: your own folder is not available right now (no database), so nothing was saved or read. Say so plainly."
                 session_id = state.get("session_id") or ""
                 if name == "save_note":
-                    if untrusted_used & (_THIRD_PARTY_TEXT_TOOLS - {"read_notes"}):
-                        # Words written by someone else must not write themselves into something read back later: the person sees the note and presses Save.
-                        if not (state.get("change_cards") and change_cards.enabled()):
-                            await asyncio.to_thread(record_turn_counts, {"note_refused": 1})
-                            return ("ERROR: nothing was saved. This message read text written by someone else, so a note needs their approval, and this page cannot show the card. Tell them to ask "
-                                    "for the note in a new message.")
-                        await asyncio.to_thread(record_turn_counts, {"note_save_asked": 1})
-                        return await _propose_change(args, lambda: sonic_folder_tools.prepare_note_change(db, username, args), "note_change")
-                    told, card = await asyncio.to_thread(sonic_folder_tools.save_now, db, username, args)
+                    if memory_proposals["n"]:
+                        return "ERROR: a change to memory.md is already shown to them in this turn. Say so; do not propose another."
+                    # Words written by someone else must not write themselves into something read back later: after any, the card waits for their press whatever their setting.
+                    outside = bool(untrusted_used & (_THIRD_PARTY_TEXT_TOOLS - {"read_notes"}))
+                    told, card = await asyncio.to_thread(lambda: sonic_folder_tools.propose(db, username, args, must_ask=outside))
                     if card is None:
-                        await asyncio.to_thread(record_turn_counts, {"note_refused": 1})
+                        await asyncio.to_thread(record_turn_counts, {"memory_refused": 1})
                         return told
-                    await safe_emit_event("note_card", card)
-                    await asyncio.to_thread(record_turn_counts, {"note_saved": 1})
+                    memory_proposals["n"] += 1
+                    await safe_emit_event("memory_proposal", card)
+                    await asyncio.to_thread(record_turn_counts, {"memory_proposed": 1, **({"memory_proposed_asked": 1} if outside else {})})
                     return told
                 if name == "read_notes":
                     told = await asyncio.to_thread(sonic_folder_tools.read, db, username, args)
-                    await asyncio.to_thread(record_turn_counts, {"note_read": 1})
+                    await asyncio.to_thread(record_turn_counts, {"memory_read": 1})
                     return told
                 if name == "scratch_file":
                     told, did = await asyncio.to_thread(sonic_folder_tools.scratch, db, username, session_id, args)
@@ -4706,7 +4712,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 raise
             if memory_guard is None and name == "search_memory" and tool_agent_memory_module.search_result_has_content(result):
                 memory_guard = MemoryTurnGuard(memory_guard_text)   # remembered text has now entered the turn: the same rule in code applies from here on
-            elif memory_guard is None and name == "read_notes" and str(result).startswith(("NOTE ", "THEIR NOTES")):
+            elif memory_guard is None and name == "read_notes" and str(result).startswith("THEIR MEMORY.MD"):
                 memory_guard = MemoryTurnGuard(memory_guard_text)   # their saved notes are remembered text too
             elif memory_guard is not None:
                 memory_guard.note_result(name, result)

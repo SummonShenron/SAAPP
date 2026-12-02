@@ -36,15 +36,16 @@ test('a topic with nothing left in it falls back to everything, so the page neve
 });
 
 test('the page draws the panel and one list at a time, filters the saved memories by the topic, and the old category dropdown is gone', () => {
-  assert.match(page, /import \{ ALL_TOPIC, COMING_UP, NOTES, OUR_HISTORY, SCRATCH, activeTopicOf, isFolderTopic, topicFromQuery, topicLabel \} from '\.\/memoryTopics';/);
+  assert.match(page, /import \{ ALL_TOPIC, COMING_UP, OUR_HISTORY, activeTopicOf, topicLabel \} from '\.\/memoryTopics';/);
   assert.match(page, /const \[topic, setTopic\] = useState<string>\(ALL_TOPIC\);/);
-  assert.match(page, /const activeTopic = activeTopicOf\(topic, categories, loops\.length, moments\.length, folder\.notes\.length, folder\.scratch\.length\);/);
+  assert.match(page, /const activeTopic = activeTopicOf\(topic, categories, loops\.length, moments\.length\);/);
+  assert.doesNotMatch(page, /SonicFolderPanel/);          // Sonic's folder is opened from the top bar now (components/SonicFolderDrawer.tsx)
   assert.match(page, /\.filter\(f => activeTopic === ALL_TOPIC \|\| f\.category === activeTopic\)/);
   assert.match(page, /<nav className="memory-topics" aria-label="Topics" data-help="memory\.category">/);          // the Help Mode tip for categories now sits on the panel
   assert.match(page, /\{loops\.length > 0 && <TopicButton active=\{activeTopic === COMING_UP\} label="Coming up"/);
   assert.match(page, /\{categories\.map\(cat => \(\s+<TopicButton key=\{cat\} active=\{activeTopic === cat\} label=\{topicLabel\(cat\)\}/);
   assert.match(page, /\{activeTopic === COMING_UP && \(\s+<section className="service-card memory-card" data-help="memory\.comingUp">/);
-  assert.match(page, /\{activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && !isFolderTopic\(activeTopic\) && \(\s+<section className="service-card memory-card" data-help="memory\.saved">/);
+  assert.match(page, /\{activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && \(\s+<section className="service-card memory-card" data-help="memory\.saved">/);
   // Our history (backend/utils/shared_moments.py): the moments the person approves, removes, or turns down
   assert.match(page, /\{moments\.length > 0 && <TopicButton active=\{activeTopic === OUR_HISTORY\} label="Our history"/);
   assert.match(page, /\{activeTopic === OUR_HISTORY && \(\s+<section className="service-card memory-card" data-help="memory\.ourHistory">/);

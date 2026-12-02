@@ -215,10 +215,11 @@ CACHE_KEYS = ("native_stable_tools", "native_narrow_fallback")
 # Recurring struggles (backend/utils/recurring_struggles.py): messages read as upset about one of the person's saved people, the ones that started a new episode (a new sitting), and the ones
 # about a person who has become recurring (where a step-back question could later be considered). Counts only: no person, no name, no text.
 STRUGGLE_KEYS = ("struggle_turns", "struggle_episodes", "struggle_recurring", "step_back_offered", "step_back_asked", "step_back_pressed", "step_back_deflected", "step_back_engaged")
-# Sonic's own folder (backend/utils/sonic_folder.py): notes saved at once, read, refused or undone; the Apply / Decline card a note gets after outside text was read (note_change_*, the same
-# endings as the other cards); scratch files written, refused and run (and runs that failed); a project-log change sent to their notes instead; and a note request that saved no memory fact. Counts only.
-FOLDER_KEYS = ("note_saved", "note_save_asked", "note_read", "note_refused", "note_undone", "note_change_shown", "note_change_applied", "note_change_declined", "note_change_failed", "note_change_timeout",
-               "note_change_refused", "note_change_typed", "scratch_written", "scratch_refused", "scratch_run", "scratch_run_failed", "project_note_redirected", "note_memory_skipped")
+# Sonic's own folder (backend/utils/sonic_folder.py): changes to memory.md proposed (and those that had to ask because outside text was read), refused, applied, undone, refused as out of date;
+# their own edits; the file read, and its start shown with a turn; scratch files written, refused and run (and runs that failed); a project-log change sent to memory.md instead; and a note
+# request that saved no memory fact. Counts only.
+FOLDER_KEYS = ("memory_proposed", "memory_proposed_asked", "memory_refused", "memory_read", "memory_top_shown", "memory_applied", "memory_undone", "memory_edited_by_hand", "memory_save_stale",
+               "scratch_written", "scratch_refused", "scratch_run", "scratch_run_failed", "project_note_redirected", "note_memory_skipped")
 # A short answer where the person usually says more (backend/utils/flat_answer.py): answers to a question about them that were judged, and those found far shorter than their usual. Counts only.
 FLAT_KEYS = ("flat_answer_seen", "flat_answer_noted")
 _PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS

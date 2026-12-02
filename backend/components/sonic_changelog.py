@@ -2214,16 +2214,16 @@ CHANGELOG = [
     {
         "id": "own_folder",
         "requires": [
-            "backend/utils/sonic_folder.py::def save_note",
+            "backend/utils/sonic_folder.py::def write_memory",
             "backend/services/sandbox_tests.py::async def run_script",
-            "local/src/components/NoteCard.tsx",
+            "local/src/components/SonicFolderDrawer.tsx",
         ],
-        "month": "2026-11",
+        "month": "2026-12",
         "title": "A folder of my own",
         "line": (
-            "Ask me to make a note and it goes in your Notes on the Memory page, with Undo, not into your project. While coding I can also write throwaway Python scripts and run them against a copy of your folder."
+            "Ask me to note something and I show a diff to my memory.md; open or edit it from the folder icon up top. I see its first part each time. Coding, I can write throwaway Python and run it on a copy."
         ),
-        "keywords": ["scratchpad", "scratch", "notes", "make a note", "write that down", "throwaway", "temp folder", "temporary folder"],
+        "keywords": ["scratchpad", "scratch", "notes", "make a note", "write that down", "memory.md", ".sonic folder", "memory file", "throwaway", "temp folder", "temporary folder"],
         "volunteer": [],
     },
 ]

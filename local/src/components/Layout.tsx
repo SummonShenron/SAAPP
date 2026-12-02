@@ -1,6 +1,6 @@
 // src/components/Layout.tsx
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Suspense, useState, useEffect } from "react";
+import { Suspense, lazy, useState, useEffect } from "react";
 import { api, getEffectivePrincipal, isGuestPrincipal } from "../api";
 import { useIsGlobalAdmin } from "../hooks/useIsGlobalAdmin";
 import { useSelfServiceAccess } from "../hooks/useSelfServiceAccess";
@@ -18,6 +18,8 @@ import { useShell } from "./shellStore";
 import { ChatPage } from "../pages/Chat";
 import { useAuth } from '@clerk/clerk-react';
 import "./__styles__/AppShell.css";
+
+const SonicFolderDrawer = lazy(() => import("./SonicFolderDrawer"));          // fetched the first time the folder is opened
 
 interface LayoutProps {
   theme: "sonic" | "shadow";
@@ -49,6 +51,7 @@ export function Layout({ theme, toggleTheme }: LayoutProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [showHelp, setShowHelp] = useState(false);
+  const [folderOpen, setFolderOpen] = useState(false);          // Sonic's .sonic folder, opened from the top bar
   const [closing, setClosing] = useState(false);
   // The drawer remembers which page it was opened on, so it is open only there: going to another page (or the browser's back button) closes it.
   const [drawerOpenAt, setDrawerOpenAt] = useState<string | null>(null);
@@ -234,8 +237,14 @@ export function Layout({ theme, toggleTheme }: LayoutProps) {
         }}
       />
 
+      {folderOpen && !guest && (
+        <Suspense fallback={null}>
+          <SonicFolderDrawer onClose={() => setFolderOpen(false)} />
+        </Suspense>
+      )}
+
       <div className="app-main">
-        <TopBar title={title} isMobile={isMobile} onOpenMenu={() => setDrawerOpen(true)} actions={onChat ? topBarActions : null} />
+        <TopBar title={title} isMobile={isMobile} onOpenMenu={() => setDrawerOpen(true)} actions={onChat ? topBarActions : null} onOpenFolder={authReady && !guest ? () => setFolderOpen(true) : undefined} />
         <ProviderAlert enabled={isAdmin && authReady} />
         <div className="app-content">
           {/* Main page content: only once the person is fully signed in */}

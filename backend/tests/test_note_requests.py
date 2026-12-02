@@ -9,14 +9,15 @@ from backend.utils.agent_utils import looks_like_edit_request
 
 # the exchange of 2026-11-30 that started this, and its neighbours
 POINTERS = [
-    "thats a good idea. can you make a note of that?", "that's a good idea, can you make a note of that?", "can you note that down?", "save that as a note", "jot that down",
+    "thats a good idea. can you make a note of that?", "that's a good idea, can you make a note of that?", "can you note that down?", "save that as a note", "jot that down", "add that to memory.md", "save that in my memory file",
     "add that to my notes", "put this in my notes for later", "take notes of this", "ok perfect, write that down please",
 ]
-WITH_CONTENT = ["make a note that I prefer tabs", "make a note: call the shop on friday", "add the ibanez strings to my guitar note", "take a note of the shop hours: nine to five"]
-READS = ["what's in my notes?", "show me my notes", "what did i note about the guitar", "do I have a note about strings", "find my note about the tuner", "what did I jot down about the tuner?"]
+WITH_CONTENT = ["make a note that I prefer tabs", "make a note: call the shop on friday", "add the ibanez strings to my guitar note", "take a note of the shop hours: nine to five",
+                "add the shop hours to memory.md", "put the tuner in my .sonic/memory.md file: korg"]
+READS = ["what's in my notes?", "show me my notes", "what did i note about the guitar", "do I have a note about strings", "find my note about the tuner", "what did I jot down about the tuner?", "what's in memory.md?", "show me my memory file"]
 NOT_OURS = [
     "add a note to the README", "add a note in the docstring", "update the release notes", "show my progress notes", "add that to my google doc", "note that this breaks on mobile", "i noticed that",
-    "fix the notes page component", "log: finished the resume", "add that to the notes.md file", "save that in .sonic please", "remember that I prefer dark mode", "what did I note this week?",
+    "fix the notes page component", "log: finished the resume", "add that to the notes.md file", "save that in .sonic please", "add that to src/memory.md", "add that to old_memory.md", "fix the memory leak in app.py", "remember that I prefer dark mode", "what did I note this week?",
     "add that to the meeting notes", "put a note on the calendar event", "write that down in a comment in Chat.tsx", "",
 ]
 

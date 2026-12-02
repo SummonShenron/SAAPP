@@ -1,75 +1,76 @@
 """What Sonic's folder tools do (save_note, read_notes, scratch_file, run_scratch): the tool agent's gate and counting are in backend/services/agent_workflow.py, the folder itself is
 backend/utils/sonic_folder.py, and a script runs in backend/services/sandbox_tests.py.
 
-A NOTE IS SAVED AT ONCE and shown on a card with Undo: the person asked for it, and it goes only into their own folder. THE EXCEPTION: when the message has already read text written by
-someone else (a web page, an email, a shared document, logs), the same words are put on the shared Apply / Decline card (backend/services/change_cards.py) and nothing is saved before the press,
-so an instruction hidden in that text cannot write itself into something Sonic reads back later. SCRATCH files are written without asking: they are throwaway, belong to one conversation, and
-only ever run in the sandbox, against a copy.
+save_note PROPOSES A CHANGE TO memory.md, the way a change to a file of their project is proposed: the page shows the diff with Apply (their edit-approval setting counts), and Apply saves exactly
+what was shown over the revision it was made from. NOTHING IS SAVED HERE. When the message has already read text written by someone else (a web page, an email, a shared document, logs) the card
+always waits for the press, whatever their setting, so an instruction hidden in that text cannot write itself into something Sonic reads back later. SCRATCH files are written without asking: they
+are throwaway, belong to one conversation, and only ever run in the sandbox, against a copy.
 
 No title, text or file name is logged.
 """
 import uuid
 from typing import Any, Dict, Optional, Tuple
 
-from backend.services import sandbox_tests
+from backend.services import local_edits, sandbox_tests
 from backend.utils import sonic_folder
-from backend.utils.change_error import ChangeError
 from backend.utils.sonic_folder import FolderError
 
-CARD_TEXT_CHARS = 1500
-ASK_REASON = "Sonic read text written by someone else in this message, so it asks before saving."
-_DONE_WORDS = {"created": "a new note", "added": "added to the note", "replaced": "the note was rewritten"}
+FOLDER_NAME = "Sonic's .sonic folder"
+ASK_REASON = "Sonic read text written by someone else in this message"
+
+
+def _proposed_text(current: str, args: Dict[str, Any]) -> str:
+    """The file as this call would leave it. Raises FolderError."""
+    text = sonic_folder.clean_text(args.get("text"))
+    old = sonic_folder.clean_text(args.get("old_text"))
+    if old.strip():
+        if old == text:
+            return current          # nothing to change: said as such by propose()
+        changed, problem = local_edits.apply_replace(current, old, text)
+        if problem:
+            problem = problem.replace("old_string", "old_text").replace("the file", "memory.md")          # worded for this tool's own arguments
+            raise FolderError(f"memory.md was not changed: {problem} Read it with read_notes and give old_text exactly as it is written there.")
+        return sonic_folder._tidy(changed)
+    if not text.strip():
+        raise FolderError("There is nothing to add: give the words in text.")
+    return sonic_folder.with_addition(current, text, args.get("title"))
+
+
+def propose(db: Any, username: str, args: Dict[str, Any], *, must_ask: bool = False) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """One save_note call. Returns (what the model is told, the card to show), or (an ERROR line, None). Changes nothing."""
+    current = sonic_folder.memory_file(db, username)
+    before = current["text"]
+    try:
+        after = _proposed_text(before, args)
+    except FolderError as problem:
+        return f"ERROR: nothing was proposed. {problem}", None
+    if after == before:
+        return "ERROR: nothing was proposed: memory.md already says exactly that.", None
+    if len(after) > sonic_folder.MAX_MEMORY_CHARS:
+        return f"ERROR: nothing was proposed. memory.md can hold at most {sonic_folder.MAX_MEMORY_CHARS} characters. Shorten what is there first (old_text).", None
+    card = {
+        "proposal_id": uuid.uuid4().hex,
+        "summary": "A change to memory.md",
+        "folder": FOLDER_NAME,
+        "files": [local_edits._diff_for(sonic_folder.MEMORY_PATH, before or None, after)],
+        "base_rev": current["rev"],
+        "before": before,
+        "after": after,
+        "must_ask": ASK_REASON if must_ask else "",
+    }
+    told = (
+        "PROPOSED a change to their memory.md. They see it as a diff: it is saved when they press Apply, or at once if their edit setting applies .sonic changes. Say in one short sentence what you "
+        "put in it, without claiming it is saved. Do not repeat the note, do not propose it again, and do not also write it into their project."
+    )
+    return told, card
+
+
+def read(db: Any, username: str, args: Dict[str, Any]) -> str:
+    return sonic_folder.memory_text(db, username, args.get("query"))
 
 
 def _flag(value: Any) -> bool:
     return value is True or str(value).strip().lower() == "true"
-
-
-def note_card(note: Dict[str, Any], mode: str, added: str) -> Dict[str, Any]:
-    """What the page draws for a saved note: only what this save put there, and the revision Undo takes back. Pure."""
-    shown = added if len(added) <= CARD_TEXT_CHARS else added[:CARD_TEXT_CHARS].rstrip() + "..."
-    return {"note_id": note["id"], "rev": int(note.get("rev") or 1), "title": note["title"], "text": shown, "mode": mode}
-
-
-def save_now(db: Any, username: str, args: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
-    """Saves the note. Returns (what the model is told, the card to show), or (an ERROR line, None) having changed nothing."""
-    try:
-        note, mode = sonic_folder.save_note(db, username, args.get("title"), args.get("text"), replace=_flag(args.get("replace")))
-    except FolderError as problem:
-        return f"ERROR: nothing was saved. {problem}", None
-    told = (f"SAVED to their notes: \"{note['title']}\" ({_DONE_WORDS[mode]}). They see it on a card with Undo, and on the Memory page under Notes. Say so in one short sentence. Do not repeat the note, "
-            "do not save it again, and do not also write it into their project.")
-    return told, note_card(note, mode, sonic_folder.clean_text(args.get("text")).strip())
-
-
-def prepare_note_change(db: Any, username: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    """The same save as a proposal for the Apply / Decline card. Changes nothing; raises ChangeError with the reason when it could not be saved as asked."""
-    title = sonic_folder.clean_title(args.get("title"))
-    text = sonic_folder.clean_text(args.get("text")).strip()
-    replace = _flag(args.get("replace"))
-    if not title or not text:
-        raise ChangeError("the note needs a short title and some text.")
-    if len(text) > sonic_folder.MAX_NOTE_CHARS:
-        raise ChangeError(f"it is too long for one note (the limit is {sonic_folder.MAX_NOTE_CHARS} characters).")
-    existing = sonic_folder.find_note(db, username, title)
-    action = "create" if existing is None else "replace" if replace else "append"
-    heading = {"create": "Save a new note", "append": "Add to a note", "replace": "Rewrite a note"}[action]
-
-    def apply(proposal: Dict[str, Any]) -> str:
-        try:
-            note, _ = sonic_folder.save_note(db, username, title, text, replace=replace)
-        except FolderError as problem:
-            raise ChangeError(str(problem)) from None
-        return f"Saved to your notes as \"{note['title']}\"."
-
-    return {
-        "proposal_id": uuid.uuid4().hex, "username": username, "subject": "notes", "title": title, "apply": apply,
-        "card": {"action": action, "heading": heading, "apply_label": "Save", "title": title, "rows": [{"label": "Text", "value": text}], "notice": ASK_REASON, "destructive": action == "replace"},
-    }
-
-
-def read(db: Any, username: str, args: Dict[str, Any]) -> str:
-    return sonic_folder.notes_text(db, username, args.get("title"), args.get("query"))
 
 
 def scratch(db: Any, username: str, session_id: str, args: Dict[str, Any]) -> Tuple[str, str]:

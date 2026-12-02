@@ -8,6 +8,10 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   // ---- the top bar ----
   'topbar.menu': { title: 'Menu', what: 'Opens the navigation: your chats, and the pages (Memory, Activities, Integrations and the rest).', when: 'You are on a phone, where the navigation is hidden until you ask for it.' },
   'topbar.title': { title: 'Page title', what: 'The page you are on. In Chat it is the name of the open conversation.' },
+  'topbar.folder': { title: '.sonic folder', what: 'Opens Sonic\'s own folder: memory.md, which you can read and edit, and the throwaway files it wrote while working. Nothing in it is in your project.' },
+  'folder.drawer': { title: '.sonic folder', what: 'Sonic\'s own folder, kept in SAAPP. memory.md is the note file it can propose changes to; scratch files are throwaway.' },
+  'folder.files': { title: 'Files', what: 'The files in the folder. Press one to see it.' },
+  'folder.memory': { title: 'memory.md', what: 'Your note file with Sonic. Type and press Save. Sonic sees the start of it with your messages, so keep what matters at the top.', wont: 'Save until you press Save.' },
   'topbar.tagline': { title: 'Sonic', what: 'The name and one line about what this is.' },
 
   // ---- the navigation ----
@@ -76,6 +80,8 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   // ---- cards in the conversation ----
   'card.apply': { title: 'Apply', what: 'Writes the proposed changes into your connected folder. This is the moment your files change, and you can Undo it from the same card.', when: 'You have read the changes and want them.', wont: 'Touch any file that is not shown on the card.' },
   'card.decline': { title: 'Decline', what: 'Says no to the proposed changes. You can add why, and Sonic adjusts.', wont: 'Change anything.' },
+  'card.memoryApply': { title: 'Save to memory.md', what: 'Saves exactly the change shown to your .sonic/memory.md in SAAPP. You can Undo it from the same card.', when: 'You have read the change and want it kept.', wont: 'Touch your project or any other file.' },
+  'card.memoryDecline': { title: 'Decline', what: 'Says no to this change to memory.md.', wont: 'Change anything.' },
   'card.undo': { title: 'Undo', what: 'Puts the files back as they were before you applied the change.' },
   'card.diffFile': { title: 'A changed file', what: 'Opens or closes the lines that would change in this file: red is removed, green is added.' },
   'card.plan': { title: 'Plan', what: 'The plan Sonic proposed before changing anything: the files and the ordered steps. You can edit or remove a step, approve it, or cancel it.', wont: 'Edit your files until you approve it, and then each change still shows for your Apply.' },
@@ -84,8 +90,6 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'card.steps': { title: 'Steps to run', what: 'A short list of steps Sonic suggests, each with its own Run button. A step that changes things asks you to confirm first.', wont: 'Run a step until you press it.' },
 
   // ---- Memory ----
-  'memory.notes': { title: 'Notes', what: 'What you asked Sonic to note down, kept in its own folder and not in your project. You can read, change or delete each one.', when: 'You want to find or tidy something you had noted.' },
-  'memory.scratch': { title: 'Scratch files', what: 'Throwaway files Sonic wrote while working on your code. Nothing here is in your project, and old ones are removed by themselves.', when: 'You want to see what Sonic ran to check something.' },
   'memory.ourHistory': { title: 'Our history', what: 'Moments from your time with Sonic that it may bring up when something you say calls one up. Only the ones you approve are ever used.', when: 'You want to choose what Sonic may remind you of, or take something back.' },
   'memory.comingUp': { title: 'Coming up', what: 'Things you mentioned that are on the way, with what Sonic knows about each and where it came from. A detail you never gave shows as not known.', when: 'You want to check or correct what Sonic has noted about an event.' },
   'memory.looksRight': { title: 'Looks right', what: 'Marks this upcoming item as checked by you, so Sonic treats its details as right.' },
