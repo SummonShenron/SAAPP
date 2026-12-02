@@ -160,7 +160,7 @@ def test_the_feedback_page_summary_counts_a_persons_thumbs_only_and_asks_for_the
 
 def test_the_app_stamps_every_streamed_reply_with_the_tier_that_actually_wrote_it_and_looks_the_stamp_up_when_a_reply_is_rated():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert "written_tier = reply_tier.STANDARD if (turn_llm is response_llm or risk_level != RISK_NONE) else tier" in source
+    assert "written_tier = reply_tier.STANDARD if (turn_llm is response_llm or (risk_level != RISK_NONE and tier_reason != reply_tier.R_SAFETY_HAIKU)) else tier" in source
     assert source.index("written_tier = reply_tier.STANDARD") < source.index("token_stream = turn_llm.astream(prompt)")        # set once the fallback is known
     assert "ai_message.additional_kwargs[reply_stamp.KEY] = reply_stamp.build(" in source
     assert "written_tier, tier_reason, reply_choice, [e[\"id\"] for e in voice_example_entries], [n[\"id\"] for n in people_note_entries]," in source

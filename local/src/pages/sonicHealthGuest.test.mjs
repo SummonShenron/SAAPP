@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ACTIVATION_STEPS, KB_ROWS, SIGNUP_AFTER, SIGNUP_SOURCES, VOICE_REASONS, WELCOME_KINDS, activationRows, activationTotal, cheaperWrote, nudgesShown, share, signupAfterRows, signupRows, signupTotal, voiceRows, voiceTotal, welcomeRows, welcomeTotal, kbRows, kbTotal } from './sonicHealthGuest.ts';
+import { ACTIVATION_STEPS, KB_ROWS, SIGNUP_AFTER, SIGNUP_SOURCES, VOICE_REASONS, WELCOME_KINDS, activationRows, activationTotal, cheaperWrote, nudgesShown, safetyHaikuRewritten, safetyHaikuWrote, share, signupAfterRows, signupRows, signupTotal, voiceRows, voiceTotal, welcomeRows, welcomeTotal, kbRows, kbTotal } from './sonicHealthGuest.ts';
 
 const counters = readFileSync(new URL('../../../backend/utils/self_counters.py', import.meta.url), 'utf8');
 const group = name => {
@@ -41,6 +41,17 @@ test('the voice rows say which replies a cheaper model wrote and the share, and 
   assert.equal(share(0, 0), '-');
   assert.deepEqual(voiceRows(totals).filter(row => row.count).map(row => row.key), ['lite_setting', 'haiku_setting', 'auto_plain', 'standard_setting', 'emotional', 'checkin']);
   assert.ok(voiceRows(totals).find(row => row.key === 'checkin').label.startsWith('Kept on the standard voice'));
+});
+
+test('mild safety replies Claude Haiku wrote count as the cheaper model, with how many were written again', () => {
+  const totals = { reply_tier_safety_haiku: 4, reply_tier_safety: 6, reply_safety_haiku_revised: 1 };
+  assert.equal(cheaperWrote(totals), 4);
+  assert.equal(voiceTotal(totals), 10);
+  assert.equal(safetyHaikuWrote(totals), 4);
+  assert.equal(safetyHaikuRewritten(totals), 1);
+  assert.equal(safetyHaikuWrote({}), 0);
+  const page = readFileSync(new URL('./SonicHealth.tsx', import.meta.url), 'utf8');
+  assert.match(page, /safetyHaikuWrote\(totals\) > 0 && <tr>.*safetyHaikuRewritten\(totals\)/);
 });
 
 test('the Turns tab shows both cards from the raw totals, and each shows nothing until something was counted', () => {

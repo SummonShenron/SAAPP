@@ -199,5 +199,5 @@ def test_the_app_and_the_workflow_use_them():
     root = pathlib.Path(__file__).resolve().parents[2]
     app = (root / "app.py").read_text(encoding="utf-8")
     workflow = (root / "backend/services/agent_workflow.py").read_text(encoding="utf-8")
-    assert "interests=await asyncio.to_thread(remembered_interests, username) if risk_level != RISK_NONE else []" in app
+    assert "safety_interests = await asyncio.to_thread(remembered_interests, username) if risk_level != RISK_NONE else []" in app
     assert "quiet=is_acknowledgement(msg)" in workflow

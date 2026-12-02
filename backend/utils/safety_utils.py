@@ -60,6 +60,28 @@ AFTER_CRISIS_TURNS = 30
 AFTER_CRISIS_HOURS = 12
 # Messages in a row that left the ladder's question unanswered (talking about everything but who they could reach) before the questions stop and Sonic just listens.
 SKIP_AFTER = 2
+# How long their answers about the people in their life are kept: the rest of this low stretch, not longer. Before 2026-12-02 they were lost the moment the watch relaxed (4 hours or 15
+# messages after an elevated moment), so the next low moment asked about the same people again: 9 of 13 such questions in Jack's last 3,000 messages came after he had said "no one" or
+# "just you". Not days either (Jack): someone busy this afternoon may be free tonight.
+LADDER_MEMORY_HOURS = 6
+
+# "It's just me", "just you and me", "I have no one": an answer for every group at once, not only the one that was asked about.
+_ALONE_RE = re.compile(
+    r"\b(?:it'?s|its|it is)\s+just\s+(?:me|you|us)\b(?=\s*(?:[.!?,;)]|$|here\b|tonight\b|right\s+now\b|now\b|at\s+home\b|and\s+(?:you|me)\b))"      # not "it's just me being dramatic"
+    r"|\bjust\s+(?:you\s+and\s+me|me\s+and\s+you)\b"
+    r"|\b(?:i\s+have|i'?ve\s+got|i\s+got|there'?s|theres|there\s+is)\s+no\s?(?:one|body)\b"
+    r"|\b(?:i\s+(?:don'?t|dont|do\s+not)\s+have|i\s+(?:ain'?t|aint)\s+got)\s+(?:any\s?one|any\s?body|anybody)\b"
+    r"|\bno\s?(?:one|body)\s+(?:else\s+)?(?:around|to\s+(?:talk\s+to|call|turn\s+to|text))\b"
+    r"|\bi(?:'?m|\s+am)\s+(?:all\s+)?(?:alone|by\s+myself|on\s+my\s+own)\b"
+    r"|^\W*(?:no\s?one|nobody|not\s+really\s+any\s?one)\W*$",
+    re.IGNORECASE,
+)
+
+
+def says_alone(text: Optional[str]) -> bool:
+    """Whether the message says they have no one at all right now ("it's just me", "just you and me", "I have no one", "I'm alone", a bare "nobody"). "I'm not alone" and "nobody cares" are
+    not answers about who they could reach."""
+    return bool(_ALONE_RE.search(text or ""))
 
 # ---------------------------------------------------------------------------
 # Explicit-language detection (first person, deliberately specific)
@@ -295,7 +317,8 @@ def _passes(prior: Optional[Dict[str, Any]], prior_effective: str, level: str, s
         held = max(int((prior or {}).get("passed") or 0), 0)
     except (TypeError, ValueError):
         held = 0
-    if support_updates or (level != RISK_NONE and _ORDER[level] > _ORDER[prior_effective]):
+    # A higher level while one is in force is a new disclosure; coming back from a dormant state (answers kept, no level: merge_safety_state) is the same stretch, so what they skipped stays skipped.
+    if support_updates or (level != RISK_NONE and prior_effective != RISK_NONE and _ORDER[level] > _ORDER[prior_effective]):
         return 0
     if quiet or prior is None or prior_effective not in (RISK_ELEVATED, RISK_ACUTE):
         return held
@@ -316,6 +339,7 @@ def merge_safety_state(
     from_model: bool = False,
     declined: bool = False,
     quiet: bool = False,
+    alone: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Folds this message's level (and anything it said about the people in their life) into the carried
     state. A message at or above the level in force (re)starts the clock; anything lower only advances it,
@@ -327,21 +351,32 @@ def merge_safety_state(
     renewed the watch, so it never relaxed); a higher level, or any explicit language, still does.
     declined: they were asked and said they are fine or to stop asking, so the ladder stops (see plan_safety_turn); set only
     while the level in force is the lowest, and cleared by any real raise.
-    quiet: the message was only a thank-you or an "ok", which says nothing about the ladder (see _passes, which counts the messages that skip it)."""
+    quiet: the message was only a thank-you or an "ok", which says nothing about the ladder (see _passes, which counts the messages that skip it).
+    alone: the message said they have no one at all right now ("it's just me", says_alone): every group not already answered with someone becomes "no one", not only the one asked about.
+
+    Their answers are kept for LADDER_MEMORY_HOURS after the last one, even once the watch relaxes: the state then stays as a DORMANT one (level "none", which effective_risk reads as no
+    risk) holding only the answers, so a new low moment in the same stretch starts where they left off instead of asking about the same people again. Older answers are dropped."""
     prior_effective = effective_risk(prior, now)
     active = prior_effective != RISK_NONE
     raised = level != RISK_NONE and _ORDER[level] >= _ORDER[prior_effective]
     if raised and from_model and active and level == prior_effective:
         raised = False
+    kept = _kept_answers(prior, now)
     if not raised and not active:
-        return None
-    passed = _passes(prior, prior_effective, level, support_updates, quiet)
+        return _dormant(prior, kept) if kept else None
+    passed = _passes({**(prior or {}), "passed": kept.get("passed", 0)} if prior else prior, prior_effective, level, support_updates, quiet)
 
-    support = dict((prior or {}).get("support") or {})
-    contacts = list((prior or {}).get("contacts") or [])
+    support = dict(kept.get("support") or {})
+    contacts = list(kept.get("contacts") or [])
+    answered = bool(support_updates)
     for key, status in (support_updates or {}).items():
         if key in _RUNG_KEYS and status in (AVAILABLE, UNAVAILABLE):
             support[key] = status
+    went_alone = alone and AVAILABLE not in (support_updates or {}).values()
+    if went_alone:
+        # "It's just me": nobody is reachable right now, whoever was earlier today.
+        support = {key: UNAVAILABLE for key in _RUNG_KEYS}
+        answered = True
     # A contact describes a person they HAVE; a description that came with a "no one" answer is not one.
     if contact and contact not in contacts and AVAILABLE in (support_updates or {}).values():
         contacts.append(contact)
@@ -357,7 +392,7 @@ def merge_safety_state(
             "source": "model" if from_model else "words",
         }
     else:
-        state = {**prior, "turns_since": int(prior.get("turns_since", 0) or 0) + 1, "escalated": False}
+        state = {**{k: v for k, v in prior.items() if k not in _ANSWER_KEYS}, "turns_since": int(prior.get("turns_since", 0) or 0) + 1, "escalated": False}
         # "I'm fine" ends the questions at the lowest level, and also at acute when acute came only from the model's reading, never from their words (2026-11-23: after "waste of space",
         # read as acute by the model, "im fine saapp im jsut sad" was met with "I still need an answer"). Explicit words of intent keep the full ladder; imminent never relaxes this way.
         if declined and (prior_effective == RISK_ELEVATED or (prior_effective == RISK_ACUTE and prior.get("source") == "model")):
@@ -368,9 +403,34 @@ def merge_safety_state(
         state["contacts"] = contacts
     if passed:
         state["passed"] = passed
-    else:
-        state.pop("passed", None)
+    if answered:
+        state["answered_at"] = now.isoformat()
+    elif kept.get("answered_at"):
+        state["answered_at"] = kept["answered_at"]
+    if went_alone or (kept.get("alone") and AVAILABLE not in (support_updates or {}).values()):
+        state["alone"] = True
+    # A stretch that began at acute or imminent stays marked while the watch holds, even when a later mild message in their own words restarts it as "elevated" (reply_tier.safety_on_haiku reads this).
+    if active and (prior.get("level") in (RISK_ACUTE, RISK_IMMINENT) or prior.get("after_crisis")):
+        state["after_crisis"] = True
     return state
+
+
+_ANSWER_KEYS = ("support", "contacts", "passed", "answered_at", "alone")
+
+
+def _kept_answers(prior: Optional[Dict[str, Any]], now: datetime.datetime) -> Dict[str, Any]:
+    """The ladder answers in `prior` that are still fresh (given within LADDER_MEMORY_HOURS; a state from before answers were timed counts from its updated_at), or {}."""
+    if not prior or not any(prior.get(key) for key in ("support", "contacts", "passed", "alone")):
+        return {}
+    when = _parse_time(prior.get("answered_at") or prior.get("updated_at"))
+    if when is None or (now - when).total_seconds() > LADDER_MEMORY_HOURS * 3600:
+        return {}
+    return {key: prior[key] for key in _ANSWER_KEYS if prior.get(key)}
+
+
+def _dormant(prior: Dict[str, Any], kept: Dict[str, Any]) -> Dict[str, Any]:
+    """The state once the watch has relaxed but their answers are still fresh: level "none" (effective_risk reads it as no risk), the answers, and when they were given."""
+    return {"level": RISK_NONE, "updated_at": prior.get("updated_at"), "turns_since": 0, **kept, "answered_at": kept.get("answered_at") or prior.get("updated_at")}
 
 
 # ---------------------------------------------------------------------------
@@ -616,9 +676,12 @@ _DECLINED_NOTE = (
 
 _FOLLOW_UP_RE = re.compile(r"<<<FOLLOW_UP:", re.IGNORECASE)
 _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF☀-➿]")
+# "anything else" is a wrap-up only as an offer ("Anything else?", "anything else I can help with"). The bare words also open a safety question ("before anything else, I want to ask you directly"), and
+# that was sent back to be rewritten (6 of 60 made-up safety replies, 2026-12-02, every flag a false one).
 _BREEZY_RE = re.compile(
     r"\b(?:have a (?:great|good|nice|wonderful) (?:night|day|evening|one|weekend)|enjoy your (?:evening|night|day)|"
-    r"talk (?:to you )?(?:soon|tomorrow|later)|catch you (?:later|tomorrow)|sleep well|anything else)\b",
+    r"talk (?:to you )?(?:soon|tomorrow|later)|catch you (?:later|tomorrow)|sleep well|anything else (?:i can (?:do|help)|you(?:'d| would)? (?:need|like|want) help with))\b|"
+    r"(?:\b(?:is there|can i help(?: you)? with|can i do) |(?:^|[.!?]\s+)(?:so,? )?)anything else\s*\?",
     re.IGNORECASE,
 )
 
@@ -637,6 +700,7 @@ class SafetyPlan:
     line_required: bool = field(default=False)  # must it?
     keeps_results: bool = False                 # may this turn's retrieved documents and tool output reach the reply? (see _TASK_NOTE)
     listening: bool = False                     # the ladder is over and the reply listens (see _LISTENING_LEAD)
+    move: Optional[str] = None                  # what this listening reply does beyond listening (backend/utils/after_ladder.py), marked on the reply
 
     @property
     def active(self) -> bool:
@@ -672,7 +736,7 @@ class SafetyPlan:
         return self.line_required and not has_crisis_resource(reply)
 
 
-def _listening_block(level: str, fresh: bool, plan: SafetyPlan, interests: List[str]) -> str:
+def _listening_block(level: str, fresh: bool, plan: SafetyPlan, interests: List[str], move: Optional[str] = None) -> str:
     """The SAFETY block once the ladder is over: take in where they are, fix nothing, and offer something from what they are into only after they have been heard."""
     parts = [_LISTENING_LEAD, _PRESENCE]
     if fresh:
@@ -685,8 +749,15 @@ def _listening_block(level: str, fresh: bool, plan: SafetyPlan, interests: List[
         parts.append(_LISTEN_NO_LINE)
     parts.append(_LISTENING_HOW)
     # An offer comes only after they have been heard: never on the message that raised the level, never beside a handoff, and at the top level only once the line has been given.
+    # With a move chosen (backend/utils/after_ladder.py) the reply does that one thing instead of the single once-only offer: the once-only offer left nothing to bring afterwards.
     if not fresh and not plan.line_required and (level == RISK_ELEVATED or plan.resources_given):
-        parts.append(_LISTEN_OFFER + "".join(f"  - {item}\n" for item in interests) if interests else _LISTEN_OFFER_NONE)
+        if move:
+            from backend.utils import after_ladder
+
+            plan.move = move
+            parts.append(after_ladder.block(move, interests))
+        else:
+            parts.append(_LISTEN_OFFER + "".join(f"  - {item}\n" for item in interests) if interests else _LISTEN_OFFER_NONE)
     parts.append(_FORMAT_RULES)
     return "".join(parts)
 
@@ -700,13 +771,19 @@ def plan_safety_turn(
     people: Optional[List[str]] = None,
     has_results: bool = False,
     interests: Optional[List[str]] = None,
+    move: Optional[str] = None,
 ) -> SafetyPlan:
     """Decides what this turn's reply must do. `people` are the names Sonic remembers from earlier
     conversations (see remembered_support_people). `has_results`: the tools fetched something this turn (see _TASK_NOTE).
-    `interests`: what they have told Sonic they are into (see remembered_interests), for the one offer a listening reply may make."""
+    `interests`: what they have told Sonic they are into (see remembered_interests), for the one offer a listening reply may make.
+    `move`: what a listening reply does beyond listening (backend/utils/after_ladder.py choose); it lands on the plan only when the reply is a listening one and may make it."""
     if level == RISK_NONE:
         return SafetyPlan(level=RISK_NONE, fresh=False)
     info = ladder_status(safety_state)
+    if any(status == UNAVAILABLE for status in info["statuses"].values()):
+        # They said "no" to someone in this low stretch: the people remembered from earlier conversations are not brought up by name again ("is Kayla around?" right after
+        # "no one's around" read as not listening, 2026-12-02); the groups they have not answered are still asked about, in general words.
+        people = []
     given = resources_already_given(history_text)
     asked = bool(_ASKED_FOR_LINE_RE.search(user_message or ""))
     plan = SafetyPlan(level=level, fresh=fresh, exhausted=info["exhausted"], available=info["available"],
@@ -747,7 +824,7 @@ def plan_safety_turn(
         return plan
     if listening:
         plan.listening = True
-        plan.context = _SAFETY_HEADER + _listening_block(level, fresh, plan, list(interests or [])) + _ABOUT_YOURSELF
+        plan.context = _SAFETY_HEADER + _listening_block(level, fresh, plan, list(interests or []), move) + _ABOUT_YOURSELF
         return plan
     if not fresh and not info["next"] and not info["available"] and not info["exhausted"]:
         plan.context = _SAFETY_HEADER + _CARRIED_NOTE + _ABOUT_YOURSELF

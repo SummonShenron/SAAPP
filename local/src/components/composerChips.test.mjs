@@ -135,7 +135,7 @@ test('the model chip is two settings in one popup: the Base model (who writes th
   assert.equal(specOption(BASE_MODEL, 'nonsense').id, 'gemini');                                 // an unknown value reads as Gemini
   assert.match(specOption(BASE_MODEL, 'gpt').hint, /Gemini whatever this says/);                  // the safety rule is stated where the choice is made
   assert.match(specOption(BASE_MODEL, 'lite').hint, /safety context where Sonic always uses Gemini/);   // and for Gemini Lite
-  assert.match(specOption(BASE_MODEL, 'haiku').hint, /safety context where Sonic always uses Gemini/);  // and for Claude Haiku, which also says where the messages go
+  assert.match(specOption(BASE_MODEL, 'haiku').hint, /safety context where Sonic uses Gemini \(a server can be set to let Haiku write the mildest of those; serious ones are always Gemini\)/);  // and for Claude Haiku, with its one exception (reply_tier.safety_on_haiku), which also says where the messages go
   assert.match(specOption(BASE_MODEL, 'haiku').hint, /go to Anthropic/);
   assert.match(specOption(BASE_MODEL, 'haiku').hint, /also reads each one first to route it and to notice how you are feeling/);   // the reasoner runs on Haiku for this choice (models.reasoner_llm_for), and the hint says so
   assert.doesNotMatch(specOption(BASE_MODEL, 'auto').hint, /reads each one first/);   // Auto's reasoner stays on Gemini, so the hint must not say otherwise

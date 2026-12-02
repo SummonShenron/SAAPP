@@ -31,7 +31,7 @@ CHANGELOG = [
         "month": "2026-11",
         "title": "A cheaper voice: Auto, Gemini Lite and Claude Haiku",
         "line": (
-            "In the model menu you can now pick Auto (Claude Haiku writes plain turns like code, the standard voice keeps the rest), Gemini Lite, or Claude Haiku for every turn. Haiku replies go to Anthropic. A hard moment always gets the standard voice."
+            "In the model menu you can now pick Auto (Claude Haiku writes plain turns like code, the standard voice keeps the rest), Gemini Lite, or Claude Haiku for every turn. Haiku replies go to Anthropic. Serious moments always get the standard voice."
         ),
         "keywords": ["lite", "auto", "haiku", "cheaper", "cheap model", "base model", "model menu", "which model", "voice"],
         "volunteer": [],
@@ -1712,6 +1712,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "after_the_ladder",
+        "requires": [
+            "backend/utils/after_ladder.py::def choose",
+            "backend/utils/safety_utils.py::def says_alone",
+            "backend/utils/safety_utils.py::LADDER_MEMORY_HOURS",
+        ],
+        "month": "2026-12",
+        "title": "When it's just us, I stay instead of asking again",
+        "line": (
+            "When you tell me it's just you, or no one's around, I stop asking for the rest of that low stretch. I stay with you, help with the next hour, or do something with you."
+        ),
+        "keywords": ["keeps asking", "anyone around", "no one", "just you and me", "stop asking", "alone", "reach out"],
+        "volunteer": [],
+    },
+    {
         "id": "named_things_recalled",
         "requires": [
             "backend/utils/named_facts.py::def pick",
@@ -2122,7 +2137,7 @@ CHANGELOG = [
         "month": "2026-11",
         "title": "Leaning on what has helped",
         "line": (
-            "I now count which kinds of reply were followed by you sounding a bit better, and lean on those first when you're low. Numbers only, kept for you, erased with your memory."
+            "When you're low, I count which kinds of reply were followed by you sounding better, whether a little or a lot, and lean on those first. Numbers only, kept for you, erased with your memory."
         ),
         "keywords": ["what helps", "what works", "learn", "feel better", "adapt"],
         "volunteer": [],
@@ -2167,6 +2182,33 @@ CHANGELOG = [
             "With the runner on more than one computer, you can now pick which one my checks go to under Connection, and pair another there. When the one you picked can't take a check, no other computer is used."
         ),
         "keywords": ["runner", "computer", "choose", "switch", "pair"],
+        "volunteer": [],
+    },
+    {
+        "id": "fuller_when_low",
+        "requires": [
+            "backend/utils/claude_voice.py::def low_reminder_for",
+        ],
+        "month": "2026-12",
+        "title": "More room when you're hurting",
+        "line": (
+            "On the Claude Haiku model, when you're hurting I now try to name what's happening plainly, take more room over it, and thank you for telling me when you've said something honest."
+        ),
+        "keywords": ["when i'm low", "hurting", "fuller replies", "thank you for telling me", "name it directly"],
+        "volunteer": [],
+    },
+    {
+        "id": "short_answers",
+        "requires": [
+            "backend/utils/flat_answer.py::def is_flat",
+            "app.py::flat_answer.check",
+        ],
+        "month": "2026-12",
+        "title": "Noticing a short answer",
+        "line": (
+            "If I ask how you are and you answer much shorter than you usually do, I now take care not to go short back, and leave you an easy way in. I keep only word counts, erased with your memory."
+        ),
+        "keywords": ["short answer", "fine", "one word", "notice how i reply", "reply length", "pattern"],
         "volunteer": [],
     },
     {

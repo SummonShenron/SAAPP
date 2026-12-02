@@ -42,10 +42,10 @@ from backend.components.constraints import (
     MEMORY_EXTRACTION_PROMPT
 )
 from backend.utils.memory_utils import save_user_fact, load_user_facts, fetch_coding_preferences, fact_for_state
-from backend.utils.emotion_utils import energy_tier, merge_emotional_state
+from backend.utils.emotion_utils import energy_tier, merge_emotional_state, message_mood
 from backend.utils.log_hygiene import emotion_summary
 from backend.utils.safety_utils import (
-    detect_risk_language, detect_denial, normalize_risk, normalize_support, merge_safety_state, effective_risk, log_safety_event,
+    detect_risk_language, detect_denial, normalize_risk, normalize_support, merge_safety_state, effective_risk, log_safety_event, says_alone,
     remember_support, is_acknowledgement, RISK_NONE, KIND_LADDER_ANSWER, _ORDER as _RISK_ORDER,
 )
 from backend.services import choice_cards
@@ -1142,6 +1142,7 @@ async def reasoner_node(state: GraphState) -> GraphState:
         # carried, decayed prior — a classification failure or missing key reads as neutral, which
         # leaves a still-significant prior in place rather than erasing it.
         emotion_reading = flags.pop("emotional_state", None) if isinstance(flags, dict) else None
+        state["message_mood"] = message_mood(emotion_reading)       # this message's own word, saved with it (app.py); None when it was not read
         state["emotional_state"] = merge_emotional_state(
             state.get("emotional_state"), emotion_reading, datetime.now(timezone.utc)
         )
@@ -1164,6 +1165,7 @@ async def reasoner_node(state: GraphState) -> GraphState:
         state["safety_state"] = merge_safety_state(
             _prior_safety, _level, _now, _support_updates, _contact, from_model=_level != _regex_level, declined=_declined,
             quiet=is_acknowledgement(msg),      # a bare thank-you neither answers the ladder nor skips it (the messages that skip it end the questions)
+            alone=says_alone(msg),              # "it's just me" answers every group at once
         )
         if _level != RISK_NONE and _RISK_ORDER[_level] >= _RISK_ORDER[_before]:
             log_safety_event(state.get("username"), _level, "language" if _level == _regex_level else "reasoner")

@@ -107,6 +107,7 @@ from backend.utils.agent_utils import is_stale_capability_denial, scrub_stale_ca
 from backend.utils.embedding_utils import embed_text
 from backend.utils import relevant_findings
 from backend.utils import recent_facts
+from backend.utils import after_ladder
 from backend.utils import citation_media
 from backend.utils import applied_changes
 from backend.utils import process_info
@@ -116,11 +117,11 @@ from backend.utils import material_use
 from backend.utils import corrections as corrections_utils
 from backend.utils import goal_guard
 from backend.utils import timeline as timeline_utils
-from backend.utils import low_moves, reply_bans
+from backend.utils import flat_answer, low_moves, reply_bans
 from backend.utils import support_choice as support_choice_utils
 from backend.utils import credits
 from backend.services import payments
-from backend.utils.emotion_utils import HEAR_YOU_GAP, build_emotional_context, effective_intensity, energy_tier, own_material_tier
+from backend.utils.emotion_utils import HEAR_YOU_GAP, build_emotional_context, effective_intensity, energy_tier, note_mood, own_material_tier
 from backend.utils.encouragement_utils import (
     ENCOURAGEMENT_MARK, build_encouragement_block, build_encouragement_revision_prompt, encouragement_reply_issue,
     select_encouragement,
@@ -965,6 +966,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         "conversation_summary": conversation_summary or None,
         "history_max": convo_turn["history_max"],
         "working_notes": working_notes or None,
+        "message_mood": None,        # set by the reasoner for THIS message; cleared here so a turn that skips it never carries the last one's
         "code_plan_phase": plan_turn["phase"],
         "code_plan_context": plan_turn["context"] or None,
         "username": username,
@@ -1230,6 +1232,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 final_state = await workflow.ainvoke(initial_state, config=graph_config)
 
             t_graph_end = time.perf_counter()
+            # What their message read as, one word, kept with it in the saved conversation (backend/utils/emotion_utils.py MOOD_KEY). Never for a guest; before any save below.
+            if not is_guest_username(username):
+                note_mood(turn_message, final_state.get("message_mood"))
             # The message after a coding reply: did it read as pushback (backend/utils/code_outcomes.py)? The reasoner has just read its feeling, so this costs nothing; counts only, no text.
             pushback = code_outcomes.pushback_counts(code_followup, final_state.get("emotional_state"))
             if pushback:
@@ -1295,11 +1300,14 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 spawn_background_task(asyncio.to_thread(initiation_utils.risk_escalated, username, risk_level))
             # What this turn's reply must do (work through the people in their life first; a human line only
             # when due), and the people Sonic remembers from earlier conversations to ask about by name.
+            safety_interests = await asyncio.to_thread(remembered_interests, username) if risk_level != RISK_NONE else []
             safety_plan = plan_safety_turn(
                 risk_level, risk_fresh, safety_state, format_history_as_text(messages_state), final_state.get("original_question", question),
                 people=await asyncio.to_thread(remembered_support_people, username) if risk_level != RISK_NONE else [],
                 has_results=bool(payload.get("data") or documents),
-                interests=await asyncio.to_thread(remembered_interests, username) if risk_level != RISK_NONE else [],
+                interests=safety_interests,
+                # Once it is just them and Sonic, each listening reply does one thing a friend would, not the same thing twice running (backend/utils/after_ladder.py).
+                move=after_ladder.choose(messages_state, fresh=risk_fresh, need=str((final_state.get("emotional_state") or {}).get("need") or ""), has_interests=bool(safety_interests)),
             )
             drops_results = risk_level != RISK_NONE and not safety_plan.keeps_results     # a practical request below the top level keeps what the tools fetched
             if drops_results:
@@ -1384,6 +1392,16 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if low_move:
                     emotional_context += low_moves.build_block(low_move)
                     tally(turn_counts, f"low_move_{low_move['kind']}")
+            # Asked how they were, and answered far shorter than they usually do (backend/utils/flat_answer.py): conversation only, never in a safety context, never a goodbye, a card pick or an
+            # attachment. A private line changes how the reply is written; only word counts are kept.
+            if (not is_guest_username(username) and source_type == "conversational" and risk_level == RISK_NONE and not safety_plan.active and not is_closing_message(question)
+                    and support_pick is None and not request.attachments and not previous_marks.get(code_outcomes.CODE_MARK)):
+                _short = await asyncio.to_thread(flat_answer.check, get_db(), username, previous_reply, question)
+                if _short is not None:
+                    tally(turn_counts, "flat_answer_seen")
+                if _short:
+                    emotional_context += _short
+                    tally(turn_counts, "flat_answer_noted")
             # A later, spaced-out check-in on a feeling that is still being carried, with no lift shown (backend/utils/emotion_checkin.py). Never inside a safety context: that layer has its own.
             if answers_checkin:
                 tally(turn_counts, "emotion_checkin_still_low" if energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)) == "subdued" else "emotion_checkin_eased")
@@ -1979,10 +1997,12 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 prompt = prompt + CLOSING_DIRECTIVE
             # 3. STREAM RESPONSE TOKENS FROM LLM
             # The model the person chose writes the reply, EXCEPT inside a safety context: that path (the support ladder, the listening mode, the checks around it) was built and evaluated on Gemini, so it
-            # always gets Gemini whatever the base-model setting says.
+            # gets Gemini whatever the base-model setting says, apart from the one off-by-default case in reply_tier.safety_on_haiku.
             turn_llm = response_llm if risk_level == RISK_NONE else get_stream_llm(username)
             # Lite and Auto (backend/utils/reply_tier.py): a cheaper model writes the turns it is safe to hand it, never inside a safety context. The decision reads the finished prompt, and only its reason is counted.
             tier, tier_reason = reply_tier.pick(reply_choice, lite_ready=lite_reply_available(), haiku_ready=haiku_reply_available(), risk_active=risk_level != RISK_NONE, prompt=prompt, question=question)
+            if reply_tier.safety_on_haiku(reply_choice, risk_level, safety_state, haiku_ready=haiku_reply_available(), guest=is_guest_username(username)):
+                tier, tier_reason = reply_tier.HAIKU, reply_tier.R_SAFETY_HAIKU
             # How much the turn matters, whatever the setting (Haiku and Lite are never routed, so their count above cannot say): counted, and stamped on the reply below. Backend/utils/reply_tier.py STAKES.
             reply_stakes = reply_tier.stakes_of(prompt, risk_active=risk_level != RISK_NONE, question=question)
             tally(turn_counts, "reply_stakes", reply_stakes)
@@ -2003,7 +2023,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     turn_llm = lite_voice
                     prompt = lite_prompt(prompt, lite_voice)
             tally(turn_counts, "reply_tier", tier_reason)
-            written_tier = reply_tier.STANDARD if (turn_llm is response_llm or risk_level != RISK_NONE) else tier         # the tier that actually writes it: a lite or Haiku voice that was not offered falls back to the standard one
+            written_tier = reply_tier.STANDARD if (turn_llm is response_llm or (risk_level != RISK_NONE and tier_reason != reply_tier.R_SAFETY_HAIKU)) else tier         # the tier that actually writes it: a lite or Haiku voice that was not offered falls back to the standard one
             token_stream = turn_llm.astream(prompt)
             async for chunk in token_stream:
                 # Same Stop check as the graph phase above — a person cutting off a response that's clearly going the wrong way shouldn't leave the LLM
@@ -2162,6 +2182,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         await asyncio.sleep(0)
                     logger.info("Reply-fit revision (%s) — rejected draft %d chars, revised %d chars.", revision_tag, len(rejected_draft), len(full_response))
                     safety_revised = revision_tag == "safety"
+                    if safety_revised and tier_reason == reply_tier.R_SAFETY_HAIKU:
+                        tally(turn_counts, "reply_safety_haiku_revised")      # read against reply_tier_safety_haiku: how often a Haiku safety draft had to be written again
                 # The one element that must not depend on the model getting it right: when a human line is due
                 # (imminent danger, the people in their life exhausted, or they asked) the reply always names a
                 # real one, added in code if the rewrite still left it out.
@@ -2298,6 +2320,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 logger.warning("[reply_stamp] could not stamp the reply.", exc_info=True)
             if facts_shown:
                 ai_message.additional_kwargs[recent_facts.MARK] = facts_shown[:recent_facts.MARK_MAX]
+            if safety_plan.move:
+                ai_message.additional_kwargs[after_ladder.MARK] = safety_plan.move          # not the same move twice running (backend/utils/after_ladder.py)
+                tally(turn_counts, f"after_ladder_{safety_plan.move}")
             if relatable_entry:
                 ai_message.additional_kwargs[RELATABLE_MARK] = True  # the rate limit reads this on later turns
             if encouragement_entry:
@@ -2329,7 +2354,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if people_note_entries and people_notes_utils.used(full_response, people_note_entries):
                 tally(turn_counts, "people_notes_used")
             # What this reply did, for the count of what lands with this person (backend/utils/what_lands.py): read against their next message.
-            if risk_level == RISK_NONE and source_type == "conversational" and not is_guest_username(username):
+            if risk_level == RISK_NONE and source_type == "conversational" and not is_guest_username(username) and what_lands.answers_a_low_message(final_state.get("emotional_state")):
                 _kinds = what_lands.kinds_of(
                     low_move=(low_move or {}).get("kind"), view=_view_stated, stance=bool(stance_entry and stances_utils.used(full_response, stance_entry)),
                     story=bool(llm_turn.shape_offered), record=bool(llm_turn.experience_item), question=curiosity_utils.asked_a_question(full_response))

@@ -92,5 +92,6 @@ def test_the_privacy_page_says_replies_go_to_anthropic_only_if_claude_haiku_is_c
     assert "if you choose Claude Haiku as your Base model (or Auto, for its plain turns)" in page and "go to Anthropic instead of Google to write the reply" in page
     assert "If you choose Auto, the plain turns" in page and "are written by Claude Haiku where the server offers it, so those go to Anthropic too" in page
     assert "Choose Gemini or Gemini Lite and nothing goes to Anthropic for replies." in page
-    assert "Inside a safety context Sonic always uses Gemini" in page
+    assert "Inside a safety context Sonic uses Gemini, whatever this says, with one exception a server can switch on" in page          # reply_tier.safety_on_haiku
+    assert "if you are signed in and chose Claude Haiku, Haiku may write the replies in the mildest safety moments" in page and "goes to Anthropic. More serious moments always use Gemini." in page
     assert "Sonic's replies are still written by Gemini." not in page             # it stopped being true the day Haiku became a choice

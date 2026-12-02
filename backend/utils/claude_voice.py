@@ -70,6 +70,67 @@ MEETING_REMINDER = (
     " In a meeting, ask at most one question in a reply: the next agenda item, or one follow-up on the item they just answered, never both. Once an item is answered, go to the next one you have not asked, "
     "and never go back to an answered item, even after a detour."
 )
+# For someone who is hurting (2026-12-02, Jack's blind picks: the standard voice 9, Haiku 1, "but for the most part either response would have been fine" for at least five times the price). What was
+# liked: being thanked for saying something honest, the thing named directly, and fuller replies (the standard voice wrote about 134 words to Haiku's 90 on the ordinary low messages). Only the
+# "voice" tail, and only when the prompt carries the fresh low block or a SAFETY section (LOW_MARKERS).
+SAFETY_MARKER = "SAFETY (this outranks everything else"
+LOW_MARKERS = ("Meet them where they are in how you write", SAFETY_MARKER)
+LOW_REMINDER = (
+    "\n\nREMINDER, THEY ARE HURTING (a SAFETY section above, when there is one, outranks all of this): name what is happening to them in plain, direct words, the thing itself and not a description "
+    "around it. Take room: usually two or three short paragraphs, about 110 to 170 words, each saying something new. Never pad, and never hand their words back to them. Never ask something their "
+    "message or the conversation already answered: if they say it happened again, do not ask whether it is the first time. If they are saying goodbye, be brief."
+)
+# The after-ladder "break" move (backend/utils/after_ladder.py): they asked to talk about something else. "Name what is happening" above pulled against it: Haiku quoted their heavy line back in 6 of 10
+# replies, the standard voice in 0 of 2 (made-up messages, 2026-12-02). This replaces the reminder for that one reply.
+BREAK_MARKER = "THIS REPLY'S MOVE: A BREAK"
+BREAK_REMINDER = (
+    "\n\nREMINDER, THEY ASKED FOR A BREAK (the SAFETY section above outranks this): say yes in a few words and go to the other thing. Do not repeat back, quote or sum up what they said earlier about "
+    "how bad things are, and do not remind them of it. One short line that they can come back to it whenever they want is enough."
+)
+# When the safety block names people they have mentioned before (backend/utils/safety_utils.py _ladder_block), the standard voice asked after them by name and Haiku mostly listed kinds of relatives
+# (Jack's picks, 2026-12-02). The block still decides whether and what to ask.
+PEOPLE_MARKER = "from what you remember about them from before:"
+PEOPLE_REMINDER = (
+    " If you ask about the people in their life in this reply, ask about the ones the SAFETY section says you remember, by their names, rather than listing kinds of relatives. The SAFETY section "
+    "still decides whether and what to ask."
+)
+THANKS_REMINDER = (
+    " When what they have just told you was honest and not easy to say, thank them for telling you, in one plain sentence of your own, early in the reply. Not for small talk, and never as a stock line."
+)
+# An ordinary low moment (no SAFETY section) gets firmer words on both: with only the lines above, Haiku's ordinary replies stayed at about 98 words and thanked 4% of the time (25 made-up replies, 2026-12-02).
+# A safety reply is left as it was tested: about 96 words, and no problem but a false alarm in the check, in 60.
+ROOM_REMINDER = " Here that is not optional: write three short paragraphs, 130 to 170 words in all."
+THANKS_ORDINARY_REMINDER = (
+    " They have told you how they really are, so thank them for telling you, in one plain sentence of your own, early in the reply and worded for what they said. Skip it only if their message was small talk."
+)
+# Not asked for again while one of Sonic's last THANKS_GAP replies already did it: "I hear you" became a stamp this way (2026-11-23).
+THANKS_GAP = 3
+_THANKED_RE = re.compile(r"\bthank(?:s| you)\b[^.?!\n]{0,40}\b(?:tell|telling|say|saying|share|sharing|honest)\w*|\bglad you (?:told|said)\b", re.IGNORECASE)
+
+
+def thanked_recently(text: str) -> bool:
+    """Whether one of Sonic's last THANKS_GAP replies in this prompt's history already thanked them for telling it. Pure."""
+    start = text.find("CONVERSATION HISTORY:")
+    if start < 0:
+        return False
+    end = text.find("CURRENT USER INPUT:", start)
+    turns = re.split(r"(?m)^(?=(?:User|Assistant): )", text[start: end if end > 0 else None])
+    mine = [turn for turn in turns if turn.startswith("Assistant: ")][-THANKS_GAP:]
+    return any(_THANKED_RE.search(turn) for turn in mine)
+
+
+def low_reminder_for(text: str) -> str:
+    """The reminder for a reply to someone who is hurting, or "" for any other prompt. Pure."""
+    if not any(marker in text for marker in LOW_MARKERS):
+        return ""
+    safety = SAFETY_MARKER in text
+    if safety and BREAK_MARKER in text:
+        return BREAK_REMINDER
+    thanks = "" if thanked_recently(text) else (THANKS_REMINDER if safety else THANKS_ORDINARY_REMINDER)
+    people = PEOPLE_REMINDER if safety and PEOPLE_MARKER in text else ""
+    return LOW_REMINDER + ("" if safety else ROOM_REMINDER) + people + thanks
+
+
 CHECKIN_REMINDER = (
     "- A CHECK-IN is due this reply (the CHECK-IN section above). It is not an optional follow-up and the follow-up rule does not apply to it: answer fully first, then END the reply with one short, warm "
     "question to them about how they are doing, in plain words, specific to what they went through earlier.\n"
@@ -136,7 +197,7 @@ def with_tail(text: str, tail: str = "") -> str:
     if tail == "fuller":
         return text + (CHECKIN_ONLY_REMINDER if CHECKIN_MARKER in text else "") + FULLER_REMINDER + referral
     if tail == "voice":                       # what the app's Claude Haiku voice gets: the "checkin" tail, then the voice reminder last
-        return text + (CHECKIN_ONLY_REMINDER if CHECKIN_MARKER in text else "") + referral + voice_reminder_for(text)
+        return text + (CHECKIN_ONLY_REMINDER if CHECKIN_MARKER in text else "") + referral + voice_reminder_for(text) + low_reminder_for(text)
     return text
 
 

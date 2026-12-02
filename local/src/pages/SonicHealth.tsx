@@ -32,7 +32,7 @@ import { WhoSpentTable } from './SonicHealthWhoSpent';
 import { BarRow, BudgetBars, StatTile } from './sonicHealthParts';
 import { budgetAmount, pct, shortDate, tokens, usd } from './sonicHealthFormat';
 import { loopTraceRows } from './sonicHealthLoopTrace';
-import { activationRows, activationTotal, cheaperWrote, kbRows, kbTotal, nudgesShown, share, signupAfterRows, signupRows, signupTotal, voiceRows, voiceTotal, welcomeRows, welcomeTotal } from './sonicHealthGuest';
+import { activationRows, activationTotal, cheaperWrote, kbRows, kbTotal, nudgesShown, safetyHaikuRewritten, safetyHaikuWrote, share, signupAfterRows, signupRows, signupTotal, voiceRows, voiceTotal, welcomeRows, welcomeTotal } from './sonicHealthGuest';
 import CounterCharts from '../components/CounterCharts';
 import './__styles__/SelfService.css';
 import './__styles__/SonicHealth.css';
@@ -655,11 +655,13 @@ const ReplyVoicesCard: React.FC<{ totals: Record<string, number>; previous: Reco
       <h2>Which voice wrote the replies</h2>
       <p className="card-description">
         A cheaper model wrote {cheaperWrote(totals)} of {total} replies ({share(cheaperWrote(totals), total)}); it was {share(cheaperWrote(previous), before)} in the period before. Auto keeps a turn on the standard voice
-        when a feeling is carried over, a check-in is due, the person asks about Sonic itself, or they are frustrated; a safety context always does. Counts only, never any text.
+        when a feeling is carried over, a check-in is due, the person asks about Sonic itself, or they are frustrated. A safety context stays on the standard voice too, unless the server is switched to let Claude Haiku
+        write the mildest ones for people who chose it. Counts only, never any text.
       </p>
       <table className="sh-table">
         <tbody>
           {rows.map(row => (<tr key={row.key}><td>{row.label}</td><td>{row.count} ({share(row.count, total)})</td></tr>))}
+          {safetyHaikuWrote(totals) > 0 && <tr><td><strong>Of Haiku's safety replies, written again by the safety check</strong></td><td>{safetyHaikuRewritten(totals)}</td></tr>}
         </tbody>
       </table>
     </section>

@@ -92,6 +92,7 @@ class GraphState(TypedDict):
     # session-scoped, decaying read of the user's emotional state (see backend/utils/
     # emotion_utils.py); deliberately exempt from reset_transient_state so it survives across
     # topic changes via the checkpointer, which is keyed by session.
+    message_mood: Optional[str]                 # what THIS message read as, one word, or None (backend/utils/emotion_utils.py message_mood): saved with their message
     safety_state: Optional[Dict[str, Any]]  # {"level": "acute"|"elevated", "updated_at", "turns_since"} — the crisis/
     # safety level carried through the conversation (backend/utils/safety_utils.py); same deliberate
     # reset_transient_state exemption as emotional_state, so a risky message is not forgotten the next turn.
