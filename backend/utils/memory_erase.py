@@ -12,7 +12,7 @@ this is the one place that knows all of them, and a test pins the list:
 - the dates of the times they came to Sonic upset about one of their people (`user_recurring_struggles`, backend/utils/recurring_struggles.py)
 - the moments from their history with Sonic it may bring up (`shared_moments`, backend/utils/shared_moments.py)
 - the views Sonic told them it holds (`sonic_said_views`, backend/utils/own_views.py) and the numbers on what tends to land with them (`what_lands`, backend/utils/what_lands.py)
-- their notes and Sonic's scratch files (`sonic_folder`, backend/utils/sonic_folder.py)
+- their memory.md and Sonic's scratch files (`sonic_folder`, backend/utils/sonic_folder.py)
 - how long their answers to questions about them usually are (`answer_lengths`: numbers only, backend/utils/flat_answer.py)
 
 Upcoming-item reminders (open loops) are forgotten by their own module, called next to this by the endpoint. Not touched, on purpose: the

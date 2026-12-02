@@ -118,7 +118,7 @@ def claims_edit(text: str) -> bool:
 
 # What Sonic may truthfully say it wrote in its own folder (backend/utils/sonic_folder.py), when that tool worked this turn: a sentence about it is not a claim about their files.
 _OWN_FOLDER_CLAIMS = (
-    ("save_note", re.compile(r"\bnotes?\b", re.IGNORECASE)),
+    ("save_note", re.compile(r"\bnotes?\b|\bmemory\.md\b|\bmemory file\b", re.IGNORECASE)),
     ("scratch_file", re.compile(r"\b(?:scratch|script|throwaway)\b", re.IGNORECASE)),
 )
 

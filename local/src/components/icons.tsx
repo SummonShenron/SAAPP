@@ -17,6 +17,7 @@ const SHAPES = {
       <path d="M18 9a9 9 0 0 1-9 9" />
     </>
   ),
+  files: <><path d="M15 2H9a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7z" /><path d="M15 2v5h5" /><path d="M3 8v12a2 2 0 0 0 2 2h9" /></>,
   folder: <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />,
   github: (
     <>

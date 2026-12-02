@@ -1208,9 +1208,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         yield f"data: {json.dumps({'event': 'change_card', **event.get('data', {})})}\n\n"
                         await asyncio.sleep(0.01)
 
-                    # Sonic saved something to the person's notes (backend/utils/sonic_folder.py): the page shows what was saved, with Undo.
-                    if kind == "on_custom_event" and event.get("name") == "note_card":
-                        yield f"data: {json.dumps({'event': 'note_card', **event.get('data', {})})}\n\n"
+                    # Sonic proposes a change to their memory.md (backend/utils/sonic_folder.py): the page shows the diff with Apply. Nothing is saved until it is applied.
+                    if kind == "on_custom_event" and event.get("name") == "memory_proposal":
+                        yield f"data: {json.dumps({'event': 'memory_proposal', **event.get('data', {})})}\n\n"
                         await asyncio.sleep(0.01)
 
                     # A check Sonic asks to run on the person's own machine (backend/utils/runner_jobs.py): the page shows a card with the exact command and Run / Cancel buttons.
@@ -1695,6 +1695,12 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             profile_block = profile_utils.build_profile_block(user_profile)
             if profile_block:
                 prompt = prompt + profile_block
+            # The start of their memory.md (backend/utils/sonic_folder.py top_block), bounded and marked as data. Left out in a safety context, and for guests, who have none.
+            if not is_guest_username(username) and risk_level == RISK_NONE and not safety_plan.active:
+                memory_top = await asyncio.to_thread(sonic_folder_utils.safe_top_block, get_db, username)
+                if memory_top:
+                    tally(turn_counts, "memory_top_shown")
+                    prompt = prompt + memory_top
             if memory_context:
                 prompt = prompt + memory_context
                 yield f"data: {json.dumps({'event': 'node_progress', 'node': 'user_memory', 'title': 'Applying known user context', 'detail': 'Injected saved preferences/facts into context prompt.'})}\n\n"
@@ -3480,13 +3486,10 @@ async def edit_local_docx(payload: DocxEditRequest, current_user = Depends(get_c
     return Response(content=data, media_type=DOCX_MIME)
 
 
-class SonicNoteEdit(BaseModel):
-    title: Optional[str] = None
-    text: Optional[str] = None
-
-
-class SonicNoteUndo(BaseModel):
-    rev: int          # the revision the card was drawn for: Undo does nothing if the note has changed since
+class SonicMemorySave(BaseModel):
+    text: str
+    base_rev: int               # the revision it was written from: a save made from an older one is refused
+    source: str = "editor"      # "card" (Apply on Sonic's diff) | "undo" | "editor" (their own edit in the folder panel): only chooses which counter is counted
 
 
 class MemoryEdit(BaseModel):
@@ -3848,26 +3851,28 @@ async def delete_progress_note(note_id: str, current_user = Depends(get_member_u
 
 @app.get("/api/sonic-folder")
 async def get_sonic_folder(current_user = Depends(get_member_user)):
-    """Sonic's own folder for this person (backend/utils/sonic_folder.py): their notes, and the scratch files of their conversations."""
+    """Sonic's own folder for this person (backend/utils/sonic_folder.py): their memory.md, and the scratch files of their conversations."""
     db = get_db()
     if db is None:
-        raise HTTPException(status_code=503, detail="Your notes are not available right now.")
+        raise HTTPException(status_code=503, detail="Your .sonic folder is not available right now.")
     return await asyncio.to_thread(sonic_folder_utils.page_listing, db, current_user.get("sub"))
 
 
-@app.put("/api/sonic-folder/{item_id}")
-async def edit_sonic_note(item_id: str, payload: SonicNoteEdit, current_user = Depends(get_member_user)):
-    """The person's own edit of one of their notes."""
+@app.put("/api/sonic-folder/memory")
+async def save_sonic_memory(payload: SonicMemorySave, current_user = Depends(get_member_user)):
+    """Saves their memory.md: a change of Sonic's they applied or undid, or their own edit. 409 when the file has changed since the revision this was written from."""
     db = get_db()
     if db is None:
-        raise HTTPException(status_code=503, detail="Your notes are not available right now.")
+        raise HTTPException(status_code=503, detail="Your .sonic folder is not available right now.")
     try:
-        note = await asyncio.to_thread(sonic_folder_utils.edit_note, db, current_user.get("sub"), item_id, payload.title, payload.text)
+        saved = await asyncio.to_thread(sonic_folder_utils.write_memory, db, current_user.get("sub"), payload.text, payload.base_rev)
+    except sonic_folder_utils.MemoryChanged as problem:
+        await asyncio.to_thread(record_turn_counts, {"memory_save_stale": 1})
+        raise HTTPException(status_code=409, detail=str(problem))
     except sonic_folder_utils.FolderError as problem:
         raise HTTPException(status_code=400, detail=str(problem))
-    if note is None:
-        raise HTTPException(status_code=404, detail="That note was not found.")
-    return sonic_folder_utils.public(note)
+    await asyncio.to_thread(record_turn_counts, {sonic_folder_utils.SAVE_COUNTERS.get(payload.source, "memory_edited_by_hand"): 1})
+    return saved
 
 
 @app.delete("/api/sonic-folder/{item_id}")
@@ -3878,18 +3883,6 @@ async def delete_sonic_folder_item(item_id: str, current_user = Depends(get_memb
     if not await asyncio.to_thread(sonic_folder_utils.delete_item, db, current_user.get("sub"), item_id):
         raise HTTPException(status_code=404, detail="That item was not found.")
     return {"status": "deleted"}
-
-
-@app.post("/api/sonic-folder/{item_id}/undo")
-async def undo_sonic_note(item_id: str, payload: SonicNoteUndo, current_user = Depends(get_member_user)):
-    """Takes back one save, from the card under Sonic's reply. "changed" means the note was changed again since, so nothing was done."""
-    db = get_db()
-    if db is None:
-        raise HTTPException(status_code=503, detail="Your notes are not available right now.")
-    outcome = await asyncio.to_thread(sonic_folder_utils.undo_note, db, current_user.get("sub"), item_id, payload.rev)
-    if outcome in ("removed", "restored"):
-        await asyncio.to_thread(record_turn_counts, {"note_undone": 1})
-    return {"status": outcome}
 
 
 @app.post("/api/meetings/{meeting_id}/start")

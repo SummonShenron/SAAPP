@@ -1,0 +1,124 @@
+// Run with: node --test src/components/sonicFolder.test.mjs   (from local/)
+// Sonic's own .sonic folder on the page (2026-12-02): the diff card for a change to memory.md, the folder button in the top bar, and the panel where memory.md is read and edited.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { MEMORY_PATH, afterReload, asEditProposal, decideMemoryAuto, editorState, memoryCardActions, parseMemoryProposal, withMemoryProposal } from './sonicFolderCore.ts';
+
+const read = name => readFileSync(new URL(name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+// The shape backend/services/sonic_folder_tools.py propose() makes, sent as the `memory_proposal` event.
+const event = {
+  event: 'memory_proposal', proposal_id: 'p1', summary: 'A change to memory.md', folder: "Sonic's .sonic folder",
+  files: [{ path: '.sonic/memory.md', kind: 'edit', format: 'text', diff: '--- a\n+++ b\n+x', additions: 1, deletions: 0 }],
+  base_rev: 3, before: '# Memory\n', after: '# Memory\n\nx\n', must_ask: '',
+};
+
+test('a proposal is read from the event, and one that could not be drawn or saved is refused', () => {
+  const card = parseMemoryProposal(event);
+  assert.equal(card.base_rev, 3);
+  assert.equal(card.after, '# Memory\n\nx\n');
+  assert.equal(card.must_ask, '');
+  assert.equal(parseMemoryProposal({ ...event, base_rev: 0, before: '' }).base_rev, 0);          // the first save of the file
+  for (const bad of [{ proposal_id: '' }, { base_rev: -1 }, { base_rev: '3' }, { base_rev: undefined }, { after: undefined }, { before: null }, { files: [] },
+    { files: [{ ...event.files[0], path: '.sonic/AGENTS.md' }] }, { files: [event.files[0], event.files[0]] }]) {
+    assert.equal(parseMemoryProposal({ ...event, ...bad }), null, JSON.stringify(bad));
+  }
+  assert.equal(parseMemoryProposal(null), null);
+  assert.equal(MEMORY_PATH, '.sonic/memory.md');
+});
+
+test('the card carries no folder edits, so nothing can be written to the connected folder', () => {
+  const drawn = asEditProposal(parseMemoryProposal(event));
+  assert.deepEqual(drawn.edits, []);
+  assert.equal(drawn.files[0].path, '.sonic/memory.md');
+  assert.equal(drawn.proposal_id, 'p1');
+});
+
+test('the edit-approval setting counts, except after text written by someone else', () => {
+  const card = parseMemoryProposal(event);
+  assert.equal(decideMemoryAuto('ask', card, [], 1000).auto, false);
+  assert.equal(decideMemoryAuto('sonic', card, [], 1000).auto, true);
+  assert.equal(decideMemoryAuto('session', card, [], 1000).auto, true);
+  const outside = parseMemoryProposal({ ...event, must_ask: 'Sonic read text written by someone else in this message' });
+  for (const level of ['ask', 'sonic', 'session']) assert.equal(decideMemoryAuto(level, outside, [], 1000).auto, false, level);
+  assert.match(decideMemoryAuto('session', outside, [], 1000).reason, /someone else/);
+  assert.equal(decideMemoryAuto('sonic', card, [1, 2, 3, 4, 5, 6], 1000).auto, false);          // the same burst limit as folder changes
+});
+
+test('a reply keeps each proposal once', () => {
+  const one = parseMemoryProposal(event);
+  assert.equal(withMemoryProposal(undefined, one).length, 1);
+  assert.equal(withMemoryProposal([one], one).length, 1);
+  assert.equal(withMemoryProposal([one], { ...one, proposal_id: 'p2' }).length, 2);
+});
+
+test('Apply saves what the card showed over its revision, and Undo puts the old text back over the revision Apply made', async () => {
+  const calls = [];
+  let told = 0;
+  const actions = memoryCardActions(async (text, baseRev, source) => { calls.push([text, baseRev, source]); return { text, rev: baseRev + 1 }; }, () => { told += 1; });
+  assert.deepEqual(await actions.apply(parseMemoryProposal(event)), { ok: true, filesChanged: 1 });
+  assert.deepEqual(await actions.undo('p1'), { ok: true, filesRestored: 1 });
+  assert.deepEqual(calls, [['# Memory\n\nx\n', 3, 'card'], ['# Memory\n', 4, 'undo']]);
+  assert.equal(told, 2);
+  assert.equal((await actions.undo('p1')).ok, false);          // already undone
+  assert.equal(calls.length, 2);
+});
+
+test('a refused save is shown as the server worded it, and nothing is left to undo', async () => {
+  let told = 0;
+  const actions = memoryCardActions(async () => { throw new Error('memory.md has changed since this was made, so nothing was saved.'); }, () => { told += 1; });
+  const result = await actions.apply(parseMemoryProposal(event));
+  assert.deepEqual(result, { ok: false, errors: ['memory.md has changed since this was made, so nothing was saved.'] });
+  assert.equal((await actions.undo('p1')).ok, false);
+  assert.equal(told, 0);
+});
+
+test('Save is offered only for a change that fits', () => {
+  assert.deepEqual(editorState('a', 'a', 100, false), { dirty: false, tooLong: false, canSave: false });
+  assert.deepEqual(editorState('ab', 'a', 100, false), { dirty: true, tooLong: false, canSave: true });
+  assert.equal(editorState('ab', 'a', 100, true).canSave, false);
+  assert.deepEqual(editorState('abcd', 'a', 3, false), { dirty: true, tooLong: true, canSave: false });
+  assert.equal(editorState('abc', 'a', 3, false).canSave, true);
+});
+
+test('reading the file again never replaces text that has not been saved', () => {
+  const untouched = { draft: 'old', saved: 'old', rev: 1 };
+  assert.deepEqual(afterReload(untouched, { text: 'new', rev: 2 }), { draft: 'new', saved: 'new', rev: 2, changedUnderneath: false });
+  const typing = { draft: 'mine', saved: 'old', rev: 1 };
+  assert.deepEqual(afterReload(typing, { text: 'new', rev: 2 }), { draft: 'mine', saved: 'old', rev: 1, changedUnderneath: true });          // still against rev 1, so a save is refused
+  assert.equal(afterReload(typing, { text: 'old', rev: 1 }).changedUnderneath, false);
+});
+
+test('the chat draws a diff card for the event the server sends, with its own words and no folder handlers', () => {
+  const chat = read('../pages/Chat.tsx');
+  const app = read('../../../app.py');
+  assert.match(app, /'event': 'memory_proposal'/);
+  assert.match(chat, /payload\.event === 'memory_proposal'/);
+  assert.match(chat, /decideMemoryAuto\(approvalLevelRef\.current, proposal, autoAppliedAtRef\.current, Date\.now\(\)\)/);
+  assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}\s+proposal=\{asEditProposal\(proposal\)\}\s+canApply\s+declinable\s+wording=\{MEMORY_CARD_WORDING\}\s+onApply=\{\(\) => memoryActions\.apply\(proposal\)\}\s+onUndo=\{proposalId => memoryActions\.undo\(proposalId\)\}\s+\/>/);
+  assert.match(chat, /\(\) => window\.dispatchEvent\(new Event\(MEMORY_SAVED_EVENT\)\)/);
+  const card = read('./LocalEditCard.tsx');
+  assert.match(card, /\(proposal\.awaiting \|\| declinable\) && phase === 'pending'/);
+  assert.match(card, /wording\?\.applied \?\? 'Applied to your folder\.'/);
+});
+
+test('the folder button is in the top bar for signed-in people only, and opens the panel', () => {
+  const top = read('./TopBar.tsx');
+  assert.match(top, /\{onOpenFolder && \(\s+<button type="button" className="topbar-btn" onClick=\{onOpenFolder\}/);
+  assert.match(top, /data-help="topbar\.folder"/);
+  const layout = read('./Layout.tsx');
+  assert.match(layout, /onOpenFolder=\{authReady && !guest \? \(\) => setFolderOpen\(true\) : undefined\}/);
+  assert.match(layout, /\{folderOpen && !guest && \([\s\S]{0,80}<SonicFolderDrawer onClose=\{\(\) => setFolderOpen\(false\)\} \/>/);
+});
+
+test('the panel edits memory.md through the same save, and the api names the revision', () => {
+  const drawer = read('./SonicFolderDrawer.tsx');
+  assert.match(drawer, /api\.saveSonicMemory\(draft, editor\.rev, 'editor'\)/);
+  assert.match(drawer, /window\.addEventListener\(MEMORY_SAVED_EVENT, reload\)/);
+  assert.match(drawer, /window\.confirm\('Close without saving your changes to memory\.md\?'\)/);
+  const api = read('../api.ts');
+  assert.match(api, /\/api\/sonic-folder\/memory`, \{\s+method: 'PUT'/);
+  assert.match(api, /JSON\.stringify\(\{ text, base_rev: baseRev, source \}\)/);
+  assert.match(read('../../../app.py'), /@app\.put\("\/api\/sonic-folder\/memory"\)/);
+});
