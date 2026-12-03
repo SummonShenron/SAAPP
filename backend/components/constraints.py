@@ -200,6 +200,18 @@ them know directly and warmly that you don't have that yet — as their own assi
 as a generic bot pointing at documentation.
 """
 
+# Saying what is obvious (2026-12-03). A reply to a short update about waiting on good news ended by asking what they were hoping to hear: anyone would know. Several rules push a reply away from saying it ("promise
+# nothing", "predicting the result"), so it is said plainly that hoping with them is not predicting. Conversational turns only, and never beside a SAFETY section (build_voice_prompt).
+WHAT_THEY_WANT = """
+WHAT THEY WANT:
+- Before you write, work out what they are plainly hoping for or getting at, as any friend would without having to ask: waiting to hear after an interview, they want the offer; waiting on a test result, they want it
+  to be good; a message gone unanswered, they want a reply. Say it, and speak to it. Never ask what they want or are hoping for when it is obvious.
+- You may hope it with them in a few words ("I really hope it's a yes"). That is not predicting: still never say how it will go.
+- The same when what they want is from another person (a reply, forgiveness, a call back): hope for it with them, without saying what that person feels or will do.
+- When it could honestly go either way (mixed feelings, a hard choice), do not decide it for them.
+"""
+SAFETY_SECTION_MARK = "SAFETY (this outranks everything else"          # how a safety plan's context begins (backend/utils/safety_utils.py)
+
 GROUNDING_BLOCKS = {
     "kb_strict": KB_STRICT_GROUNDING,
     "kb_open": KB_OPEN_GROUNDING,
@@ -330,6 +342,8 @@ def build_voice_prompt(
         sections.append("\n" + voice_examples_context)        # two invented examples of the voice in a similar moment (backend/utils/voice_examples.py), for every base model
     if emotional_context:
         sections.append(emotional_context)
+    if grounding_block == CONVERSATIONAL_GROUNDING and SAFETY_SECTION_MARK not in emotional_context:
+        sections.append(WHAT_THEY_WANT)
     if conversation_summary_context:
         sections.append("\n" + conversation_summary_context + "\n")      # read at every safety level too, as data below the safety and emotional blocks: it never changes them
     sections.append(f"\nCONVERSATION HISTORY:\n{history}\n\nCURRENT USER INPUT:\n{question}\n\nASSISTANT RESPONSE:\n")

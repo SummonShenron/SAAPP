@@ -1960,6 +1960,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "says_what_you_want",
+        "requires": [
+            "backend/components/constraints.py::WHAT_THEY_WANT",
+            "backend/utils/emotion_utils.py::def quick_update",
+        ],
+        "month": "2026-12",
+        "title": "Saying the obvious",
+        "line": (
+            "I can tell what you're hoping for when it's plain, and say it with you instead of asking. A short update in a chat we're already having gets a short answer."
+        ),
+        "keywords": ["infer", "what i want", "hoping", "obvious", "short reply", "too long"],
+        "volunteer": [],
+    },
+    {
         "id": "getting_to_know_you_picture",
         "requires": [
             "backend/utils/life_picture.py::def turn_entry",

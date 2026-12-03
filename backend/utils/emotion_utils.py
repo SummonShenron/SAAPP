@@ -272,10 +272,22 @@ SUBSTANCE_RULE = (
     "passed shows, or something they told you earlier that points the other way. It is a fact and not advice. Say only what you are sure of or what they told you: never guess what caused something or a pattern in their life "
     "they did not describe, and never \"people often\" or \"most people\". If you are not sure of anything useful, leave it out.\n"
 )
+# A SHORT UPDATE (2026-12-03): an eleven-word follow-up got three paragraphs, a thank-you, a stock fact about how such waits work and an offer to hear more. The fuller reply stays for a first telling or a longer
+# message (their blind picks, 2026-12-02); a short line in a talk already under way is answered at its size (the Claude voice's own reminder), and no note or fact is stacked onto it (app.py).
+QUICK_MAX_WORDS = 15
+_ASKS_FOR_RE = re.compile(r"^\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you|help|give|tell|show|explain|write|make|find)\b", re.IGNORECASE)
+
+
+def quick_update(message: Optional[str], history: Optional[str]) -> bool:
+    """Whether this is a short line in a talk already under way: at most QUICK_MAX_WORDS words, Sonic has already replied, and it neither asks a question nor asks for something. Pure."""
+    text = (message or "").strip()
+    return bool(text) and len(text.split()) <= QUICK_MAX_WORDS and "?" not in text and not _ASKS_FOR_RE.search(text) and "Assistant: " in (history or "")
+
+
 _LOW_NEED = {
     "venting": (
         "- They mainly want to be heard right now. Stay with what they're feeling and don't jump "
-        "to fixes or advice unless they ask; it's fine to end by inviting them to say more.\n"
+        "to fixes or advice unless they ask; end on something about their own situation, not a stock invitation to say more.\n"
     ),
     "solving": (
         "- They also want real help with something concrete. Acknowledge how they're feeling "

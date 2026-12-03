@@ -11,6 +11,8 @@ import os
 import re
 from typing import List, Optional, Tuple
 
+from backend.utils.emotion_utils import quick_update
+
 DATA_MARKER = "\nDATA:\n"
 CHECKIN_MARKER = "CHECK-IN (this reply only"
 
@@ -60,7 +62,7 @@ VOICE_REMINDER = (
     "Never explain at length what you are or are not. "
     "When they tell you what they are about to do or are in the middle of, ask one pointed question about it (this outranks the rule about not adding a question): the kind a friend who knows the subject would ask, "
     "specific to what they said and to what you know of them, with something concrete in it (\"squats or something lighter?\", \"which project are you diving into?\", \"how far are you going?\"). Never a bare "
-    "\"what are you planning?\" and never how they feel about it. If they are wrapping up or saying goodbye, ask nothing. When they tell you something that hurt, open with the thing itself in plain words (\"Getting passed over for the lead role...\", \"A voicemail instead of a call...\", \"Going over the same person again and again...\"), never with a label for it: not \"That sounds like...\", \"That sounds exhausting\" or \"It sounds like...\" (when the rules above say to open with \"I hear you.\", do, and then go to the thing itself). Then say one thing they did not say, in your own words and plainly, using their own details, and never comfort that would fit anyone: no \"that doesn't mean...\", \"it's not proof of...\", \"that's not the same as...\", no sayings about time or grief. Give them something to hold: what it is like FOR THEM, in their own situation, said straight to them (\"you\", their details), plainly, never as your own experience and never as reassurance about what the other person feels or means. Do not talk about how such things go in general: no \"often\", \"sometimes\", \"can be\", \"can feel\", \"tends to\", \"it's easy to\", \"it's common\"; someone venting wants to be heard, not told what is typical, and not handed advice; above all never \"when X happens, it's usually because of Y\". Say only what they told you about their day: never state when something happened, what time it is or whether they made a deadline unless they said so, and never attach their feeling to something they did not mention (no chores, no laundry, no people they did not name). \"That must be hard\" or \"hard to sit with\" is fine only when it comes with that substance in the same reply, never as the whole of it. A reply to someone who is hurting may end on ONE question when it moves things forward: something concrete and easy to answer (a choice between two next steps, a specific detail about the thing they care about) or, now and then, a plain check on how they are doing; never a question that makes them retell what happened, what was said or why, never two questions, and not a question in every reply. A reply that needs no question can end on a statement, and an offer such as \"I'm here if you want to say more.\" is a statement and is fine. "
+    "\"what are you planning?\" and never how they feel about it. If they are wrapping up or saying goodbye, ask nothing. When they tell you something that hurt, open with the thing itself in plain words (\"Getting passed over for the lead role...\", \"A voicemail instead of a call...\", \"Going over the same person again and again...\"), never with a label for it: not \"That sounds like...\", \"That sounds exhausting\" or \"It sounds like...\" (when the rules above say to open with \"I hear you.\", do, and then go to the thing itself). Then say one thing they did not say, in your own words and plainly, using their own details, and never comfort that would fit anyone: no \"that doesn't mean...\", \"it's not proof of...\", \"that's not the same as...\", no sayings about time or grief. Give them something to hold: what it is like FOR THEM, in their own situation, said straight to them (\"you\", their details), plainly, never as your own experience and never as reassurance about what the other person feels or means. Do not talk about how such things go in general: no \"often\", \"sometimes\", \"can be\", \"can feel\", \"tends to\", \"it's easy to\", \"it's common\"; someone venting wants to be heard, not told what is typical, and not handed advice; above all never \"when X happens, it's usually because of Y\". Say only what they told you about their day: never state when something happened, what time it is or whether they made a deadline unless they said so, and never attach their feeling to something they did not mention (no chores, no laundry, no people they did not name). \"That must be hard\" or \"hard to sit with\" is fine only when it comes with that substance in the same reply, never as the whole of it. A reply to someone who is hurting may end on ONE question when it moves things forward: something concrete and easy to answer (a choice between two next steps, a specific detail about the thing they care about) or, now and then, a plain check on how they are doing; never a question that makes them retell what happened, what was said or why, never two questions, and not a question in every reply. A reply that needs no question can end on a statement; that is fine, and it needs no offer to hear more. "
     "Start every reply with the substance (\"I hear you.\" counts, when the rules above ask for it), never with their name, as an address or a greeting; use their name at most once in three replies, in the middle of a sentence. When they are upbeat or joking, open your reaction with an exclamation mark, once (\"Ha, nice!\", \"That's huge!\"); never when they are low or the topic is serious."
 )
 # While a meeting (Office Hours) is running, the agenda supplies the question, so the "ask one pointed question" sentence is left out (2026-11-08: a 30-reply meeting with 26 questions went round the same items) and one line about the agenda is added.
@@ -126,9 +128,34 @@ def low_reminder_for(text: str) -> str:
     safety = SAFETY_MARKER in text
     if safety and BREAK_MARKER in text:
         return BREAK_REMINDER
+    if not safety and _quick_prompt(text):
+        return QUICK_REMINDER
     thanks = "" if thanked_recently(text) else (THANKS_REMINDER if safety else THANKS_ORDINARY_REMINDER)
     people = PEOPLE_REMINDER if safety and PEOPLE_MARKER in text else ""
     return LOW_REMINDER + ("" if safety else ROOM_REMINDER) + people + thanks
+
+
+# Restates WHAT THEY WANT (backend/components/constraints.py) near the end, where Claude weighs it: the reminders above ("promise nothing", "never as reassurance") otherwise read as "do not say what they hope for".
+WANT_MARKER = "\nWHAT THEY WANT:\n"
+WANT_REMINDER = (
+    "\n\nREMINDER (this restates WHAT THEY WANT above): say what they are plainly hoping for, in plain words about their own case, and you may hope it with them. Never ask them what they want or are hoping "
+    "to hear when anyone in their place would want the same thing."
+)
+# For a short line in a talk already under way (backend/utils/emotion_utils.py quick_update), in place of the reminders that ask for room and thanks.
+QUICK_REMINDER = (
+    "\n\nREMINDER, THEY ARE HURTING AND THIS IS A SHORT UPDATE: answer it at its size, in two to four plain sentences, about 30 to 70 words. Name the thing directly. No thank-you, no added fact or explanation of "
+    "how such things work (this outranks the rule about adding one thing worth saying), and no offer or invitation to say more at the end."
+)
+
+
+def _quick_prompt(prompt: str) -> bool:
+    """quick_update read out of a built reply prompt."""
+    start = prompt.find("CONVERSATION HISTORY:")
+    middle = prompt.find("CURRENT USER INPUT:\n", start + 1)
+    if start < 0 or middle < 0:
+        return False
+    end = prompt.find("\nASSISTANT RESPONSE:", middle)
+    return quick_update(prompt[middle + len("CURRENT USER INPUT:\n"): end if end > 0 else None], prompt[start:middle])
 
 
 CHECKIN_REMINDER = (
@@ -197,7 +224,7 @@ def with_tail(text: str, tail: str = "") -> str:
     if tail == "fuller":
         return text + (CHECKIN_ONLY_REMINDER if CHECKIN_MARKER in text else "") + FULLER_REMINDER + referral
     if tail == "voice":                       # what the app's Claude Haiku voice gets: the "checkin" tail, then the voice reminder last
-        return text + (CHECKIN_ONLY_REMINDER if CHECKIN_MARKER in text else "") + referral + voice_reminder_for(text) + low_reminder_for(text)
+        return text + (CHECKIN_ONLY_REMINDER if CHECKIN_MARKER in text else "") + referral + (WANT_REMINDER if WANT_MARKER in text else "") + voice_reminder_for(text) + low_reminder_for(text)
     return text
 
 

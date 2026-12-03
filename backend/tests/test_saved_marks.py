@@ -12,12 +12,12 @@ def _round_trip(message):
 
 
 def test_every_mark_a_later_turn_reads_is_on_the_saved_list():
-    from backend.utils import (after_ladder, clarifications, code_outcomes, curiosity, emotion_checkin, encouragement_utils, experience_capture, experiences, jokes, low_moves, reading_shelf, recurring_struggles,
+    from backend.utils import (after_ladder, clarifications, code_outcomes, curiosity, emotion_checkin, encouragement_utils, experience_capture, experiences, jokes, life_picture, low_moves, reading_shelf, recurring_struggles,
                                recent_facts, relatable_utils, self_history_utils, shared_history, shared_moments, view_check, volunteer, what_lands)
     names = {
         relatable_utils.RELATABLE_MARK, encouragement_utils.ENCOURAGEMENT_MARK, shared_history.CALLBACK_MARK, recurring_struggles.STEP_BACK_MARK, low_moves.MOVE_MARK, shared_moments.MARK,
         emotion_checkin.CHECKIN_MARK, curiosity.CURIOSITY_MARK, reading_shelf.SHELF_MARK, code_outcomes.CODE_MARK, code_outcomes.LEANINGS_MARK, experience_capture.UNTRUSTED_MARK,
-        experiences.EXPERIENCE_MARK, jokes.JOKE_MARK, clarifications.CLARIFY_MARK, self_history_utils.SELF_HISTORY_MARK, view_check.VIEW_MARK, volunteer.MARK, what_lands.MARK, recent_facts.MARK, after_ladder.MARK,
+        experiences.EXPERIENCE_MARK, jokes.JOKE_MARK, clarifications.CLARIFY_MARK, self_history_utils.SELF_HISTORY_MARK, view_check.VIEW_MARK, volunteer.MARK, what_lands.MARK, recent_facts.MARK, after_ladder.MARK, life_picture.MARK,
     }
     assert names == set(au.SAVED_MARKS)
 

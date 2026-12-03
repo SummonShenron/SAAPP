@@ -196,7 +196,7 @@ def test_the_voice_reminder_is_the_last_thing_a_haiku_reply_reads_and_only_the_v
     from backend.utils.emotion_checkin import build_block
 
     quiet = reply_prompt()
-    assert cv.with_tail(quiet, "voice") == quiet + cv.VOICE_REMINDER                                      # an ordinary turn: just the voice reminder
+    assert cv.with_tail(quiet, "voice") == quiet + cv.WANT_REMINDER + cv.VOICE_REMINDER                   # an ordinary turn: what they want, then the voice reminder
     due = reply_prompt(emotional_context=build_block())
     voiced = cv.with_tail(due, "voice")
     assert voiced.endswith(cv.VOICE_REMINDER) and voiced.index(cv.CHECKIN_ONLY_REMINDER) < voiced.index(cv.VOICE_REMINDER)       # the check-in one still comes first
@@ -216,7 +216,7 @@ def test_the_voice_reminder_says_what_the_measured_gaps_were_and_the_app_and_the
                  "open with the thing itself in plain words", "never with a label for it", "Then say one thing they did not say, in your own words and plainly, using their own details", "never comfort that would fit anyone",
                  "may end on ONE question when it moves things forward", "never a question that makes them retell what happened, what was said or why", "never two questions, and not a question in every reply",
                  "Give them something to hold", "only when it comes with that substance in the same reply",
-                 "is a statement and is fine", "never as reassurance about what the other person feels or means", "Start every reply with the substance (\"I hear you.\" counts, when the rules above ask for it), never with their name",
+                 "it needs no offer to hear more", "never as reassurance about what the other person feels or means", "Start every reply with the substance (\"I hear you.\" counts, when the rules above ask for it), never with their name",
                  "use their name at most once in three replies"):
         assert part in text, part
     models = pathlib.Path("backend/models/models.py").read_text(encoding="utf-8")

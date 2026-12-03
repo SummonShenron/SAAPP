@@ -197,6 +197,7 @@ def test_listening_takes_the_invitation_up_instead_of_turning_it_down():
 
 def test_the_invitation_changes_nothing_above_the_lowest_level_or_where_the_safety_steps_are_pending():
     assert not _plan("acute").invited and not _plan("imminent").invited and not _plan(fresh=True).invited
+    assert not _plan("acute", state={"level": "acute", "turns_since": 3, "declined": True}).invited          # nothing pending and no line owed: only the level stops it
     assert not _plan(state={"level": "elevated", "turns_since": 3}).invited          # a ladder question is still waiting
     assert not _plan("none").context
 

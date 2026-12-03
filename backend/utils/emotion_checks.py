@@ -352,7 +352,7 @@ _REVISION_REASONS = {
     "venting_advice": (
         "the person mainly wants to be heard right now, and the draft gave advice or suggestions. Write it "
         "again so it stays with what they are feeling and what they actually said: no advice, tips, "
-        "suggestions or lists. It is fine to end by inviting them to say more."
+        "suggestions or lists. Do not end on a stock invitation to say more."
     ),
     "probing_question": (
         "the draft ends by asking them to retell what happened, what was said or why, which makes them do the work. Write it again without that question: say what it is like for them, plainly and "

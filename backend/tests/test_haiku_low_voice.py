@@ -12,10 +12,14 @@ from backend.utils import safety_utils
 NOW = datetime.now(timezone.utc)
 
 
+# Longer than a short update (backend/utils/emotion_utils.py quick_update), which has its own reminder (test_what_they_want.py).
+SAID = "this is a made up message that is long enough to count as more than a short line in a talk"
+
+
 def low_prompt(history="", valence="low"):
     state = eu.merge_emotional_state(None, {"valence": valence, "intensity": 0.6, "need": "venting"}, NOW)
     block = eu.build_emotional_context(state, NOW)
-    return f"DATA:\n{block}\n\nCONVERSATION HISTORY:\n{history}\n\nCURRENT USER INPUT:\nmade up\nASSISTANT RESPONSE:\n"
+    return f"DATA:\n{block}\n\nCONVERSATION HISTORY:\n{history}\n\nCURRENT USER INPUT:\n{SAID}\nASSISTANT RESPONSE:\n"
 
 
 def safety_prompt():

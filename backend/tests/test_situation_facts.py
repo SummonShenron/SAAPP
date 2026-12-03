@@ -134,8 +134,8 @@ def test_the_counters_are_registered_for_every_fact_and_tallied_per_turn():
 
 def test_the_app_selects_facts_for_a_hurting_person_only_and_puts_them_in_the_emotional_context():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
-    call = source[source.index("situation_fact_entries = await asyncio.to_thread("):]
+    call = source[source.index("situation_fact_entries = [] if quick_line else await asyncio.to_thread("):]
     call = call[:call.index("emotional_context += situation_facts_utils.build_block(situation_fact_entries)")]
     assert "emotional_active=bool(emotional_context)" in call and "risk_active=risk_level != RISK_NONE" in call and "source_type=source_type" in call
     assert "situation_facts_utils.tally_turn(turn_counts, situation_fact_entries, tally)" in call
-    assert source.index("situation_fact_entries = await") < source.index("emotional_context=emotional_context")           # before the prompt is built
+    assert source.index("situation_fact_entries = [] if quick_line else await") < source.index("emotional_context=emotional_context")           # before the prompt is built

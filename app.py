@@ -123,7 +123,7 @@ from backend.utils import flat_answer, low_moves, reply_bans
 from backend.utils import support_choice as support_choice_utils
 from backend.utils import credits
 from backend.services import payments
-from backend.utils.emotion_utils import HEAR_YOU_GAP, NEGATIVE_VALENCES, build_emotional_context, effective_intensity, energy_tier, note_mood, own_material_tier
+from backend.utils.emotion_utils import HEAR_YOU_GAP, NEGATIVE_VALENCES, build_emotional_context, effective_intensity, energy_tier, note_mood, own_material_tier, quick_update
 from backend.utils.encouragement_utils import (
     ENCOURAGEMENT_MARK, build_encouragement_block, build_encouragement_revision_prompt, encouragement_reply_issue,
     select_encouragement,
@@ -1516,7 +1516,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     tally(turn_counts, "relatable_by_meaning")
             # What people commonly go through in the situation they just described, from the approved people notes (backend/utils/people_notes.py): found by meaning with the embedding computed above, for every base model.
             # Silent under a safety plan and on a closing message; an emotional context does not turn it off (those are the turns it is for).
-            people_note_entries = await asyncio.to_thread(
+            # A short update in a talk already under way is answered at its size: no note and no fact stacked onto it (backend/utils/emotion_utils.py quick_update).
+            quick_line = quick_update(final_state.get("original_question", question), format_history_as_text(messages_state))
+            people_note_entries = [] if quick_line else await asyncio.to_thread(
                 people_notes_utils.select, final_state.get("original_question", question), get_db(), embed_text,
                 source_type=source_type, risk_active=risk_level != RISK_NONE, closing=is_closing_message(question), vector=question_embedding,
             )
@@ -1529,7 +1531,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             )
             voice_examples_utils.tally_turn(turn_counts, voice_example_entries, tally)
             # Reviewed facts about how this kind of situation works (backend/utils/situation_facts.py), for a hurting person only; none is used until a person approves it. They ride in the emotional context.
-            situation_fact_entries = await asyncio.to_thread(
+            situation_fact_entries = [] if quick_line else await asyncio.to_thread(
                 situation_facts_utils.select, final_state.get("original_question", question), get_db(), embed_text,
                 source_type=source_type, risk_active=risk_level != RISK_NONE, emotional_active=bool(emotional_context), vector=question_embedding,
             )
