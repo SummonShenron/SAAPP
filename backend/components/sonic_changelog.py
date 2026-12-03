@@ -1960,6 +1960,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "heavy_is_not_an_emergency",
+        "requires": [
+            "backend/utils/safety_utils.py::def cap_model_risk",
+            "backend/utils/safety_utils.py::_HELD_BACK_NOTE",
+        ],
+        "month": "2026-12",
+        "title": "Heavy isn't the same as an emergency",
+        "line": (
+            "My own reading of a message can no longer put a talk at my highest safety level unless your words show it. If I do set something aside there to be with you, I won't claim I can't open it."
+        ),
+        "keywords": ["breakup", "emergency", "overreacting", "crisis", "safety level", "language"],
+        "volunteer": [],
+    },
+    {
         "id": "your_answer_counts",
         "requires": [
             "backend/utils/safety_utils.py::def merge_safety_state",

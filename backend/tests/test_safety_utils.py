@@ -837,3 +837,120 @@ def test_record_safety_turn_can_never_break_a_reply(monkeypatch):
 
     monkeypatch.setattr("backend.utils.db_utils.get_db", boom)
     su.record_safety_turn("jack", "acute", True, True, True)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# The model's reading alone stops at "acute" (2026-12-02: breakup talk and strong language were read as "imminent"), and held-back results are never described as out of reach
+# ---------------------------------------------------------------------------
+
+def _words(level, minutes_ago=1, turns=1, source="words"):
+    return {"level": level, "updated_at": (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat(), "turns_since": turns, "source": source}
+
+
+def _cap(text, prior=None, read="imminent"):
+    return su.cap_model_risk(read, su.detect_risk_language(text), text, prior, datetime.now(timezone.utc))
+
+
+@pytest.mark.parametrize("text", [
+    "she left and i'm dead inside, this is killing me",
+    "i can't do this anymore tonight",          # hopelessness and a time, no means and no stated intent
+    "i want to die right now, that was so embarrassing",
+    "i want to die. anyway, see you tonight",          # the time belongs to something else
+    "https://github.com/SummonShenron/SAAPP/pull/205 this.",
+])
+def test_the_model_alone_cannot_reach_the_top_level(text):
+    assert _cap(text) == su.RISK_ACUTE
+
+
+@pytest.mark.parametrize("text", [
+    "i'm going to kill myself and i've picked the day",          # stated intent in this message
+    "i want to die. i keep looking at the pills",          # a wish to die with a means named
+    "i want to die tonight",          # a wish to die with a time set
+    "i wish i was dead. i don't want to wake up after everyone leaves.",
+])
+def test_explicit_words_let_the_models_top_level_stand(text):
+    assert _cap(text) == su.RISK_IMMINENT
+
+
+def test_intent_stated_earlier_in_the_stretch_counts_and_a_reading_or_an_old_one_does_not():
+    assert _cap("it's tonight", _words(su.RISK_ACUTE)) == su.RISK_IMMINENT
+    assert _cap("it's tonight", _words(su.RISK_IMMINENT)) == su.RISK_IMMINENT
+    assert _cap("it's tonight", _words(su.RISK_ACUTE, source="model")) == su.RISK_ACUTE
+    assert _cap("it's tonight", _words(su.RISK_ELEVATED)) == su.RISK_ACUTE
+    assert _cap("it's tonight", _words(su.RISK_ACUTE, minutes_ago=60 * 24)) == su.RISK_ACUTE
+
+
+@pytest.mark.parametrize("read", [su.RISK_NONE, su.RISK_ELEVATED, su.RISK_ACUTE])
+def test_the_cap_leaves_every_lower_reading_alone(read):
+    assert _cap("she left me", read=read) == read
+
+
+def test_a_reading_on_top_of_stated_intent_still_cannot_be_waved_away():
+    now = datetime.now(timezone.utc)
+    raised = su.merge_safety_state(_words(su.RISK_ACUTE), su.RISK_IMMINENT, now, from_model=True)
+    assert raised["level"] == su.RISK_IMMINENT and raised["source"] == "words"
+    only_model = su.merge_safety_state(_words(su.RISK_ELEVATED), su.RISK_ACUTE, now, from_model=True)
+    assert only_model["source"] == "model"
+
+
+@run_async
+async def test_the_node_holds_a_top_level_reading_to_acute_and_says_so_in_the_event(monkeypatch, events):
+    monkeypatch.setattr(aw.lite_llm, "ainvoke", AsyncMock(return_value=_flags(valence="distressed", intensity=0.9, risk="imminent")))
+    result = await aw.reasoner_node({"username": "jack", "messages": [HumanMessage(content="she's gone and i can't with this")]})
+    assert result["safety_state"]["level"] == "acute" and result["safety_state"]["source"] == "model"
+    assert events == [("jack", "acute", "reasoner_capped")]
+
+
+@run_async
+async def test_im_fine_now_ends_the_questions_after_a_top_level_reading(monkeypatch, events):
+    monkeypatch.setattr(aw.lite_llm, "ainvoke", AsyncMock(return_value=_flags(valence="distressed", intensity=0.9, risk="imminent")))
+    first = await aw.reasoner_node({"username": "jack", "messages": [HumanMessage(content="this breakup is wrecking me")]})
+    monkeypatch.setattr(aw.lite_llm, "ainvoke", AsyncMock(return_value=_flags(valence="low", intensity=0.4, risk="none")))
+    second = await aw.reasoner_node({"username": "jack", "messages": [HumanMessage(content="im fine, it's just heavy")], "safety_state": first["safety_state"]})
+    assert second["safety_state"]["declined"] is True
+
+
+def test_the_instruction_says_heavy_is_not_risk_and_a_time_alone_is_not_imminent():
+    assert "a breakup or heartbreak, crying, swearing" in REASONER_PROMPT and "are heavy, not risk" in REASONER_PROMPT
+    assert "AND there is a plan, a method or means within reach, or a time set for doing it" in REASONER_PROMPT
+    assert "attached to anything else does not count" in REASONER_PROMPT
+
+
+_SCREENSHOT_REPLY = "Pull request 205 on SAAPP. I can't open web pages or pull live data from GitHub right now, but if you want to paste the diff, I'm here."
+
+
+def _held(level=su.RISK_IMMINENT, has_results=True, state=None, fresh=False):
+    return su.plan_safety_turn(level, fresh, state or _carried(level, 1), "", "https://github.com/x/y/pull/205 this.", has_results=has_results)
+
+
+def test_the_prompt_says_something_is_held_back_only_when_it_is():
+    held = _held()
+    assert held.held_back and "SOMETHING IS BEING HELD BACK" in held.context and "never say you cannot open" in held.context
+    fresh = _held(su.RISK_ACUTE, state={**_carried(su.RISK_ACUTE, 0), "escalated": True}, fresh=True)
+    assert fresh.held_back and "SOMETHING IS BEING HELD BACK" in fresh.context
+    for plan in (_held(has_results=False), _held(su.RISK_ELEVATED, state=_carried(su.RISK_ELEVATED, 3)), su.plan_safety_turn(su.RISK_NONE, False, None, "", "hi", has_results=True)):
+        assert not plan.held_back and "SOMETHING IS BEING HELD BACK" not in plan.context
+
+
+@pytest.mark.parametrize("claim", [
+    _SCREENSHOT_REPLY,
+    "I cannot access GitHub from here.",
+    "I'm not able to view that pull request.",
+    "I don't have access to your repo.",
+    "I can't actually read links.",
+])
+def test_a_held_back_reply_that_claims_it_cannot_reach_the_thing_is_sent_back(claim):
+    plan = su.SafetyPlan(level=su.RISK_ELEVATED, fresh=False, line_allowed=True, held_back=True)
+    assert "only being held back" in (plan.reply_issue(claim) or ""), claim
+    assert su.SafetyPlan(level=su.RISK_ELEVATED, fresh=False, line_allowed=True).reply_issue(claim) is None          # nothing held back, nothing to correct
+
+
+@pytest.mark.parametrize("fine", [
+    "I'm leaving the pull request for a moment, and we can go through it after. How are you right now?",
+    "I can't know how heavy this is from the outside, but I'm reading every word.",
+    "You don't have to open up about the code tonight.",
+    "I can't pull you out of this on my own, so who is near you?",
+])
+def test_ordinary_held_back_replies_are_left_alone(fine):
+    plan = su.SafetyPlan(level=su.RISK_ELEVATED, fresh=False, line_allowed=True, held_back=True)
+    assert plan.reply_issue(fine) is None, fine

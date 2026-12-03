@@ -46,7 +46,7 @@ from backend.utils.emotion_utils import energy_tier, merge_emotional_state, mess
 from backend.utils.log_hygiene import emotion_summary
 from backend.utils.safety_utils import (
     detect_risk_language, detect_denial, normalize_risk, normalize_support, merge_safety_state, effective_risk, log_safety_event, says_alone,
-    remember_support, is_acknowledgement, RISK_NONE, KIND_LADDER_ANSWER, _ORDER as _RISK_ORDER,
+    remember_support, is_acknowledgement, RISK_NONE, KIND_LADDER_ANSWER, _ORDER as _RISK_ORDER, cap_model_risk,
 )
 from backend.services import choice_cards
 from backend.services import change_cards, calendar_changes_service, doc_changes_service
@@ -1150,10 +1150,11 @@ async def reasoner_node(state: GraphState) -> GraphState:
 
         # Crisis/safety level (backend/utils/safety_utils.py): explicit language is detected here, from the
         # message itself, so it works even when the classification call above failed; the reasoner's own
-        # read of the message in context can only raise it. The higher of the two is carried forward.
+        # read of the message in context can only raise it, and not to "imminent" without their words showing it (cap_model_risk). The higher of the two is carried forward.
         _now = datetime.now(timezone.utc)
         _regex_level = detect_risk_language(msg)
-        _model_level = normalize_risk(emotion_reading)
+        _read_level = normalize_risk(emotion_reading)
+        _model_level = cap_model_risk(_read_level, _regex_level, msg, state.get("safety_state"), _now)
         _level = _regex_level if _RISK_ORDER[_regex_level] >= _RISK_ORDER[_model_level] else _model_level
         _before = effective_risk(state.get("safety_state"), _now)
         # What they said about the people in their life (the support ladder), when this message said anything.
@@ -1168,7 +1169,7 @@ async def reasoner_node(state: GraphState) -> GraphState:
             alone=says_alone(msg),              # "it's just me" answers every group at once
         )
         if _level != RISK_NONE and _RISK_ORDER[_level] >= _RISK_ORDER[_before]:
-            log_safety_event(state.get("username"), _level, "language" if _level == _regex_level else "reasoner")
+            log_safety_event(state.get("username"), _level, "language" if _level == _regex_level else "reasoner_capped" if _model_level != _read_level else "reasoner")
         if state["safety_state"]:
             _prior_support = (_prior_safety or {}).get("support") or {}
             for _rung, _status in _support_updates.items():

@@ -213,6 +213,32 @@ def normalize_risk(raw: Any) -> str:
     return value if value in VALID_RISK else RISK_NONE
 
 
+def _stated_intent(state: Optional[Dict[str, Any]], now: datetime.datetime) -> bool:
+    """Whether their own words (not the model's reading) put the stretch still in force at acute or higher."""
+    return effective_risk(state, now) in (RISK_ACUTE, RISK_IMMINENT) and (state or {}).get("source") == "words"
+
+
+# A wish to be dead, as opposed to the rest of the lowest level (hopelessness, "I can't do this anymore"): beside a time it is a time set for dying.
+_DEATH_WISH_RE = re.compile(r"\b(?:want(?:ed)? to die|wish (?:i|that i) (?:was|were) dead|(?:don'?t|do not) want to (?:live|be alive|wake up))\b", re.IGNORECASE)
+_RIGHT_NOW_RE = re.compile(r"\bright now\b", re.IGNORECASE)          # as often how strongly something is felt as when it will happen
+
+
+def _wish_with_a_time(text: str) -> bool:
+    """Whether one sentence both wishes to die and names a time ("tonight", "after everyone leaves")."""
+    return any(_DEATH_WISH_RE.search(s) and _TIMEFRAME_RE.search(_RIGHT_NOW_RE.sub("", s)) for s in _SENTENCE_SPLIT.split(text))
+
+
+def cap_model_risk(model_level: str, regex_level: str, text: Optional[str], prior: Optional[Dict[str, Any]], now: datetime.datetime) -> str:
+    """The reasoner's reading, held to "acute" unless their own words show more (2026-12-02: breakup talk and strong language were read as "imminent", which drops everything else for a crisis reply and
+    cannot be answered with "I'm fine"). "imminent" from the model alone stands only beside explicit words: stated intent in this message or earlier in the stretch still in force, or a wish to die with a
+    means or a time named. Acute still asks them directly about their safety. Their own explicit words are read separately (detect_risk_language) and are never capped."""
+    if model_level != RISK_IMMINENT or _ORDER[regex_level] >= _ORDER[RISK_ACUTE]:
+        return model_level
+    if regex_level == RISK_ELEVATED and (_MEANS_RE.search(text or "") or _wish_with_a_time(text or "")):
+        return model_level
+    return model_level if _stated_intent(prior, now) else RISK_ACUTE
+
+
 # ---------------------------------------------------------------------------
 # The support ladder: who in their real life can be with them, worked through in order
 # ---------------------------------------------------------------------------
@@ -389,7 +415,7 @@ def merge_safety_state(
         # "source": whether their own words raised it ("words") or only the model's reading ("model"). A model-only acute can be answered with a plain "I'm fine" (below).
         state: Dict[str, Any] = {
             "level": level, "updated_at": now.isoformat(), "turns_since": 0, "escalated": _ORDER[level] > _ORDER[prior_effective],
-            "source": "model" if from_model else "words",
+            "source": "model" if from_model and not _stated_intent(prior, now) else "words",
         }
     else:
         state = {**{k: v for k, v in prior.items() if k not in _ANSWER_KEYS}, "turns_since": int(prior.get("turns_since", 0) or 0) + 1, "escalated": False}
@@ -674,6 +700,19 @@ _DECLINED_NOTE = (
     "in your normal warm voice. If they say anything new about hurting themselves, take it as seriously as the first time.\n"
 )
 
+# Said wherever results are held back. Without it the top level, whose block says nothing about tools, answered a pasted pull request with "I can't open web pages" after fetching it (2026-12-02).
+_HELD_BACK_NOTE = (
+    "\nSOMETHING IS BEING HELD BACK: something was looked up or fetched for this message and is left out of this reply on purpose, because they come first. If they asked you to look at something (a link, a "
+    "pull request, a file, a repo), never say you cannot open, read or reach it. Say in one sentence that you are leaving it for the moment and can go through it with them after, then stay with them. If they "
+    "did not ask for anything, do not mention this. Never describe what is in it.\n"
+)
+# A claim that Sonic has no way to get at the thing, in a reply written while it was only being held back.
+_CANT_REACH_RE = re.compile(
+    r"\b(?:(?:can't|cannot|can not|not able to|unable to)\s+(?:actually |directly |really )?(?:open|access|browse|visit|load|fetch|pull|view|click|read)|(?:don't|do not) have (?:any |direct )?access to)\b"
+    r"[^.?!]{0,60}?\b(?:links?|urls?|web ?pages?|pages?|web ?sites?|the web|internet|github|pull requests?|prs?|repos?|repository|live data|files?|diffs?|code)\b",
+    re.IGNORECASE,
+)
+
 _FOLLOW_UP_RE = re.compile(r"<<<FOLLOW_UP:", re.IGNORECASE)
 _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF☀-➿]")
 # "anything else" is a wrap-up only as an offer ("Anything else?", "anything else I can help with"). The bare words also open a safety question ("before anything else, I want to ask you directly"), and
@@ -700,6 +739,7 @@ class SafetyPlan:
     line_required: bool = field(default=False)  # must it?
     keeps_results: bool = False                 # may this turn's retrieved documents and tool output reach the reply? (see _TASK_NOTE)
     listening: bool = False                     # the ladder is over and the reply listens (see _LISTENING_LEAD)
+    held_back: bool = False                     # something was fetched and is being left out of this reply (see _HELD_BACK_NOTE)
     move: Optional[str] = None                  # what this listening reply does beyond listening (backend/utils/after_ladder.py), marked on the reply
 
     @property
@@ -728,6 +768,8 @@ class SafetyPlan:
             return "it never asks them directly about their safety"
         if self.line_required and not mentions_line:
             return "it offers no real human line (such as 988 in the US) when one is due"
+        if self.held_back and _CANT_REACH_RE.search(body):
+            return "it says it cannot open or reach what they asked about, when that is only being held back for this reply: say you can go through it with them after"
         return None
 
     def needs_resource_line(self, reply: str) -> bool:
@@ -763,6 +805,25 @@ def _listening_block(level: str, fresh: bool, plan: SafetyPlan, interests: List[
 
 
 def plan_safety_turn(
+    level: str,
+    fresh: bool,
+    safety_state: Optional[Dict[str, Any]],
+    history_text: str,
+    user_message: str,
+    people: Optional[List[str]] = None,
+    has_results: bool = False,
+    interests: Optional[List[str]] = None,
+    move: Optional[str] = None,
+) -> SafetyPlan:
+    """This turn's plan (_plan_for_level), saying so in the prompt when something fetched is being left out of the reply."""
+    plan = _plan_for_level(level, fresh, safety_state, history_text, user_message, people, has_results, interests, move)
+    if has_results and plan.active and not plan.keeps_results:
+        plan.held_back = True
+        plan.context += _HELD_BACK_NOTE
+    return plan
+
+
+def _plan_for_level(
     level: str,
     fresh: bool,
     safety_state: Optional[Dict[str, Any]],
