@@ -40,6 +40,9 @@
 .rail-dot-ok { background: #22a06b; }
 .rail-dot-warn { background: #f59e0b; }
 .rail-dot-rec { background: var(--accent-danger); }
+/* The Tokens button: its icon over the conversation's tokens in and out; it grows to fit them. */
+.rail-tokens { flex-direction: column; gap: 1px; height: auto; min-height: 34px; padding: 3px 0; }
+.rail-count { font-size: 9px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* The card that opens beside a button, toward the conversation. */
 .rail-pop {

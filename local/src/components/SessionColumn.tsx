@@ -458,7 +458,7 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
       {tokens && (
         <Card
           id="tokens" label="Tokens" title="Tokens" collapsed={folded.has('tokens')} onToggle={toggle}
-          summary={tokens.usage || isRecording(tokens.recording) ? <span className="sc-summary">{isRecording(tokens.recording) && <span className="sc-rec-mark sc-rec-live" title="Recording" />}{tokens.usage && tokenSummary(tokens.usage)}</span> : undefined}
+          summary={tokens.usage || isRecording(tokens.recording) ? <span className="sc-summary">{isRecording(tokens.recording) && <span className="sc-rec-mark sc-rec-live" title="Recording" />}{tokens.usage && tokenSummary(tokens.usage).map(part => <span key={part.tone} className={`sc-tokens-${part.tone}`}>{part.text}</span>)}</span> : undefined}
         >
           <TokensBody {...tokens} />
         </Card>

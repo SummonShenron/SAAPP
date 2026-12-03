@@ -21,7 +21,8 @@ AVOID_LAST = 2                  # a move is not made if one of the last this-man
 BLOCKS = {
     "stay": (
         "THIS REPLY'S MOVE: STAY WITH IT. Help them put words to what is going on underneath what they said, and tell them honestly one thing you notice in it (in plain words, "
-        "not a diagnosis, not a silver lining). Let them know you are here for as long as they want to talk. Offer nothing else this time.\n"
+        "not a diagnosis, not a silver lining). Notice something in what they actually said: no theory about why they do things or what their words reveal about them. "
+        "Let them know you are here for as long as they want to talk. Offer nothing else this time.\n"
     ),
     "next_hour": (
         "THIS REPLY'S MOVE: THE NEXT HOUR. After taking in what they said, offer ONE small, concrete thing for the next hour that looks after their body or their night, chosen from what "

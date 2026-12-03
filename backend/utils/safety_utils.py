@@ -657,6 +657,17 @@ _LISTEN_OFFER_NONE = (
     "- You don't know yet what they are into, so offer nothing specific. If it comes up naturally, you can say you're glad to just talk, or to work on something together if they ever "
     "want something to do with their hands.\n"
 )
+# They asked Sonic to ask them about themselves (backend/utils/life_picture.py). The listening rules above say never to fill the quiet with questions, so that invitation was turned down with a theory about why they
+# had made it (2026-12-02). At the lowest level, with no ladder step pending, it is taken up instead; acute and imminent are unchanged.
+_INVITED_LEAD = (
+    "they have asked you to ask them about themselves, or said you can. Take them up on it, warmly and simply, as someone who wants to know them. Do not turn it down, do not tell them they don't have to, "
+    "and do not explain what their asking means: no analysis of them.\n"
+)
+_INVITED_HOW = (
+    "- Say yes in a few words, or answer what they just told you, then ask the ONE question described below. Keep it short, in plain sentences.\n"
+    "- Nothing about family, friends or anyone they could call, unless they bring someone up.\n"
+    "- If what they say moves toward ending their life or hurting themselves, drop this and ask about it directly and plainly.\n"
+)
 # A question that goes back to the ladder: "is there someone you could call?", "do you have a friend nearby?". Narrow on purpose, and it does not catch asking about a person THEY named.
 _LADDER_ASK_RE = re.compile(
     r"\b(?:is there|are there|do you have|have you got)\s+(?:any\s+)?(?:anyone|anybody|someone|somebody|a (?:friend|family member|relative|therapist|counsel+or|doctor)|friends?|family|relatives)\b[^.?!]*\?"
@@ -741,6 +752,8 @@ class SafetyPlan:
     listening: bool = False                     # the ladder is over and the reply listens (see _LISTENING_LEAD)
     held_back: bool = False                     # something was fetched and is being left out of this reply (see _HELD_BACK_NOTE)
     move: Optional[str] = None                  # what this listening reply does beyond listening (backend/utils/after_ladder.py), marked on the reply
+    invited: bool = False                       # they asked to be asked about themselves, and this reply does (see _INVITED_LEAD)
+    must_ask: bool = False                      # ... and a reply with no question in it is redone (not a follow-up, which lets a brushed-off answer go)
 
     @property
     def active(self) -> bool:
@@ -766,6 +779,8 @@ class SafetyPlan:
             return "it goes back to asking about the people in their life, when those questions are over and the job now is to listen"
         if self.fresh and "?" not in body:
             return "it never asks them directly about their safety"
+        if self.must_ask and "?" not in body:
+            return "they asked you to ask them about themselves and it asks them nothing"
         if self.line_required and not mentions_line:
             return "it offers no real human line (such as 988 in the US) when one is due"
         if self.held_back and _CANT_REACH_RE.search(body):
@@ -814,9 +829,13 @@ def plan_safety_turn(
     has_results: bool = False,
     interests: Optional[List[str]] = None,
     move: Optional[str] = None,
+    invitation: str = "",
+    invitation_must_ask: bool = True,
 ) -> SafetyPlan:
-    """This turn's plan (_plan_for_level), saying so in the prompt when something fetched is being left out of the reply."""
-    plan = _plan_for_level(level, fresh, safety_state, history_text, user_message, people, has_results, interests, move)
+    """This turn's plan (_plan_for_level), saying so in the prompt when something fetched is being left out of the reply. `invitation`: the question block to use when they have asked to be asked about
+    themselves (backend/utils/life_picture.py)."""
+    plan = _plan_for_level(level, fresh, safety_state, history_text, user_message, people, has_results, interests, move, invitation)
+    plan.must_ask = plan.invited and invitation_must_ask
     if has_results and plan.active and not plan.keeps_results:
         plan.held_back = True
         plan.context += _HELD_BACK_NOTE
@@ -833,6 +852,7 @@ def _plan_for_level(
     has_results: bool = False,
     interests: Optional[List[str]] = None,
     move: Optional[str] = None,
+    invitation: str = "",
 ) -> SafetyPlan:
     """Decides what this turn's reply must do. `people` are the names Sonic remembers from earlier
     conversations (see remembered_support_people). `has_results`: the tools fetched something this turn (see _TASK_NOTE).
@@ -874,6 +894,14 @@ def _plan_for_level(
         # (Only when there are results: a turn with none, such as someone answering which person they could lean on, stays on the ladder.)
         plan.keeps_results = True
         plan.context = _SAFETY_HEADER + _CARRIED_NOTE + _TASK_NOTE + _ABOUT_YOURSELF
+        return plan
+    # Only where no step of the ladder is pending and no line is owed, at the lowest level, and never on the message that raised it.
+    nothing_pending = (safety_state or {}).get("declined") or listening or (not info["next"] and not info["available"] and not info["exhausted"])
+    if invitation and level == RISK_ELEVATED and not fresh and not plan.line_required and nothing_pending:
+        plan.invited = True
+        plan.listening = listening
+        line = _LISTEN_LINE_GIVEN if given else _LISTEN_NO_LINE if not plan.line_allowed else ""
+        plan.context = _SAFETY_HEADER + _INVITED_LEAD + _PRESENCE + line + _INVITED_HOW + invitation + _FORMAT_RULES + _ABOUT_YOURSELF
         return plan
     if level in (RISK_ELEVATED, RISK_ACUTE) and not fresh and (safety_state or {}).get("declined"):
         plan.line_required = asked and not given

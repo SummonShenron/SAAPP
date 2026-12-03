@@ -224,7 +224,9 @@ FOLDER_KEYS = ("memory_proposed", "memory_proposed_asked", "memory_refused", "me
                "memory_proposed_unasked", "memory_check_run", "memory_check_proposed", "memory_check_refused")
 # A short answer where the person usually says more (backend/utils/flat_answer.py): answers to a question about them that were judged, and those found far shorter than their usual. Counts only.
 FLAT_KEYS = ("flat_answer_seen", "flat_answer_noted")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS
+# Getting to know them (backend/utils/life_picture.py): weekly looks at their notes, questions Sonic asked by itself, because they invited it, and as a follow-up, answers that picked one up, and passes. Counts only.
+PICTURE_KEYS = ("picture_refreshed", "picture_asked", "picture_invited", "picture_followup", "picture_answered", "picture_declined")
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

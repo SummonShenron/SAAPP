@@ -139,10 +139,12 @@ const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMete
       {tokens && (
         <div className="rail-item">
           <button
-            type="button" className={`rail-btn${open === 'tokens' ? ' is-open' : ''}`} aria-expanded={open === 'tokens'}
-            aria-label={tokens.usage ? `Tokens: ${tokenSummary(tokens.usage)} in this conversation` : 'Tokens'} title="Tokens used in this conversation" onClick={() => toggle('tokens')}
+            type="button" className={`rail-btn rail-tokens${open === 'tokens' ? ' is-open' : ''}`} aria-expanded={open === 'tokens'}
+            aria-label={tokens.usage ? `Tokens in this conversation: ${tokenSummary(tokens.usage).map(part => part.text).join(', ')}` : 'Tokens'} title="Tokens used in this conversation" onClick={() => toggle('tokens')}
           >
-            <Icon name="activity" size={18} />
+            <Icon name="activity" size={tokens.usage ? 13 : 18} />
+            {/* The conversation's in (green) over out (red), readable without opening the card (the folded column card shows them in its header). */}
+            {tokens.usage && tokenSummary(tokens.usage, false).map(part => <span key={part.tone} className={`rail-count sc-tokens-${part.tone}`} aria-hidden="true">{part.text}</span>)}
             {isRecording(tokens.recording) && <span className="rail-dot rail-dot-rec" aria-hidden="true" />}
           </button>
           {open === 'tokens' && <div className="rail-pop" role="dialog" aria-label="Tokens"><TokensBody {...tokens} /></div>}

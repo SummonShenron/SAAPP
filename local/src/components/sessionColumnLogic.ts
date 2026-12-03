@@ -216,9 +216,10 @@ export function tokenRows(usage: TokenUsage): TokenRow[] {
   return rows;
 }
 
-/** The folded card's header: every token of the conversation, in and out. */
-export function tokenSummary(usage: TokenUsage): string {
-  return formatTokens(usage.conversation.in + usage.conversation.out);
+/** What shows with the card collapsed: the conversation's tokens in (green) and out (red). `words` false is for the narrow strip, which has room for the numbers only (its label says which is which). */
+export function tokenSummary(usage: TokenUsage, words = true): TokenPart[] {
+  const parts = inAndOut(usage.conversation);
+  return words ? parts : parts.map(part => ({ ...part, text: formatTokens(part.tone === 'in' ? usage.conversation.in : usage.conversation.out) }));
 }
 
 /** What the number covers, said under it: older replies and background work are not in it. */

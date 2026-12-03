@@ -123,7 +123,7 @@ from backend.utils import flat_answer, low_moves, reply_bans
 from backend.utils import support_choice as support_choice_utils
 from backend.utils import credits
 from backend.services import payments
-from backend.utils.emotion_utils import HEAR_YOU_GAP, build_emotional_context, effective_intensity, energy_tier, note_mood, own_material_tier
+from backend.utils.emotion_utils import HEAR_YOU_GAP, NEGATIVE_VALENCES, build_emotional_context, effective_intensity, energy_tier, note_mood, own_material_tier
 from backend.utils.encouragement_utils import (
     ENCOURAGEMENT_MARK, build_encouragement_block, build_encouragement_revision_prompt, encouragement_reply_issue,
     select_encouragement,
@@ -183,6 +183,7 @@ from backend.utils import self_model
 from backend.utils import runner_jobs, runner_files
 from backend.utils import runner_scripts
 from backend.utils import clarifications as clarify_utils
+from backend.utils import life_picture
 from backend.utils import emotion_checkin
 from backend.utils.text_plain import plain_quotes
 from backend.utils import initiation as initiation_utils
@@ -922,6 +923,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         await asyncio.to_thread(offer_response.record, get_db(), username, offer_outcome == "taken")
     clarify_reply_to = previous_marks.get(clarify_utils.CLARIFY_MARK)  # Sonic's last reply asked how a thing fits into their life: this message is the answer (or not)
     previous_reply = open_loops_utils.previous_reply(chat_sessions[history_key])  # so "Friday at 2" can be tied to what Sonic just asked about
+    picture_before = life_picture.asked_before(previous_marks)  # Sonic's last reply asked about a part of their life (backend/utils/life_picture.py)
     support_pick = request.support_choice if request.support_choice in support_choice_utils.KEYS else None
     turn_message = stamp(HumanMessage(content=question, additional_kwargs={support_choice_utils.MODE_MARK: support_pick} if support_pick else {}))     # this turn's own message
     chat_sessions[history_key].append(turn_message)
@@ -1303,6 +1305,20 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # What this turn's reply must do (work through the people in their life first; a human line only
             # when due), and the people Sonic remembers from earlier conversations to ask about by name.
             safety_interests = await asyncio.to_thread(remembered_interests, username) if risk_level != RISK_NONE else []
+            # Getting to know them (backend/utils/life_picture.py): when they have asked to be asked about themselves. Counted once the reply has really asked.
+            picture_on = life_picture.enabled() and not is_guest_username(username) and get_db() is not None
+            picture_entry = None
+            picture_taken = not is_closing_message(question) and not curiosity_utils.is_lull(question)          # more than an "ok" or a goodbye
+            if picture_on and picture_before:
+                if life_picture.passes(question):
+                    tally(turn_counts, "picture_declined")
+                    await asyncio.to_thread(life_picture.decline, get_db(), username, picture_before[1])
+                elif picture_taken and life_picture.answers(question):
+                    tally(turn_counts, "picture_answered")
+            picture_invited = picture_on and not is_closing_message(question) and life_picture.invitation_live(chat_sessions[history_key], previous_marks, question)
+            # In a safety context an answer that reads as low is listened to, not followed by another question; the invitation itself is always taken up.
+            if picture_invited and risk_level != RISK_NONE and not risk_fresh and (life_picture.invites(question) or final_state.get("message_mood") not in NEGATIVE_VALENCES):
+                picture_entry = await asyncio.to_thread(life_picture.invited_entry, get_db(), username, previous_marks, question, safety=True)
             safety_plan = plan_safety_turn(
                 risk_level, risk_fresh, safety_state, format_history_as_text(messages_state), final_state.get("original_question", question),
                 people=await asyncio.to_thread(remembered_support_people, username) if risk_level != RISK_NONE else [],
@@ -1310,7 +1326,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 interests=safety_interests,
                 # Once it is just them and Sonic, each listening reply does one thing a friend would, not the same thing twice running (backend/utils/after_ladder.py).
                 move=after_ladder.choose(messages_state, fresh=risk_fresh, need=str((final_state.get("emotional_state") or {}).get("need") or ""), has_interests=bool(safety_interests)),
+                invitation=picture_entry["block"] if picture_entry else "",
+                invitation_must_ask=bool(picture_entry) and picture_entry["kind"] != life_picture.FOLLOW,
             )
+            if picture_entry and not safety_plan.invited:
+                picture_entry = None          # this turn has something more important to do
             drops_results = risk_level != RISK_NONE and not safety_plan.keeps_results     # a practical request below the top level keeps what the tools fetched
             if drops_results:
                 source_type = "conversational"
@@ -1817,12 +1837,23 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 clarify_level = clarify_utils.level_of(user_profile)
                 if (clarify_utils.clarify_enabled() and clarify_level != clarify_utils.LESS and not slot["proactive_taken"] and slot["energy_tier"] == "open"
                         and not is_closing_message(question) and not curiosity_utils.last_reply_asked(chat_sessions[history_key]) and get_db() is not None
-                        and not reading_asked):
+                        and not reading_asked and not picture_invited):
                     clarify_entry = await asyncio.to_thread(clarify_utils.select_question, get_db(), username, clarify_level, datetime.now(timezone.utc))
                     if clarify_entry:
                         parent_text = await asyncio.to_thread(
                             lambda: clarify_utils.parent_text_for(load_user_facts(username), clarify_entry.get("parent_fact_id")))
                         prompt = prompt + clarify_utils.build_question_block(clarify_entry, parent_text)
+                        slot["proactive_taken"] = True
+                # A question about a part of their life Sonic does not know well (backend/utils/life_picture.py). Invited or a follow-up on their answer, or at a hello or a relaxed message when the slot is
+                # free. Its own mood gate: a mild or eased low does not stop it.
+                if picture_on and not clarify_entry and not reading_asked and not is_closing_message(question):
+                    picture_entry = await asyncio.to_thread(
+                        life_picture.turn_entry, get_db(), username, clarify_level, previous_marks, question, datetime.now(timezone.utc),
+                        invited=picture_invited, taken=picture_taken, user_turns=curiosity_utils.user_turns(chat_sessions[history_key]),
+                        free=(not slot["proactive_taken"] and own_material_tier(final_state.get("emotional_state"), datetime.now(timezone.utc), work_context=False) == "open"
+                              and not curiosity_utils.last_reply_asked(chat_sessions[history_key])))
+                    if picture_entry:
+                        prompt = prompt + picture_entry["block"]
                         slot["proactive_taken"] = True
                 asked_listing = shelf_utils.shelf_enabled() and (reading_asked or shelf_utils.asks_about_day(question))
                 offers = profile_utils.offers_allowed(user_profile)  # the person's own switch for Sonic bringing something up by itself
@@ -1989,7 +2020,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # on a question about Sonic itself, or right after a reply that already asked something.
             step_back_entry = None
             if (source_type == "conversational" and risk_level == RISK_NONE and not is_closing_message(question) and not is_guest_username(username) and not self_report_kind
-                    and get_db() is not None and not curiosity_utils.last_reply_asked(chat_sessions[history_key])):
+                    and get_db() is not None and not curiosity_utils.last_reply_asked(chat_sessions[history_key]) and not picture_entry):
                 step_back_entry = await asyncio.to_thread(
                     recurring_struggles.step_back_for_turn, get_db(), username, question, list(chat_sessions[history_key]), final_state.get("emotional_state"), load_user_facts, reach_level.level,
                 )
@@ -2294,7 +2325,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     _their_words, chat_sessions[history_key], source_type=source_type, risk_active=risk_level != RISK_NONE,
                     energy_tier=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)), closing=is_closing_message(question),
                     proactive_taken=bool(open_loop_entry or headsup_entry or relatable_entry or encouragement_entry or self_history or callback_offered or goal_nudge_context or finding_offer
-                                         or shelf_offer or curiosity_invited or lean_entry or clarify_entry or task_results_context or meeting_context or low_move or support_offer
+                                         or shelf_offer or curiosity_invited or lean_entry or clarify_entry or picture_entry or task_results_context or meeting_context or low_move or support_offer
                                          or view_asked or stance_entry or llm_turn.experience_item or llm_turn.shape_offered or llm_turn.proposal_files),
                     offers_allowed=profile_utils.offers_allowed(user_profile), reach=reach_level.level)):
                 volunteer_take = volunteer.pick(await asyncio.to_thread(takes_utils.live_takes, get_db()), chat_sessions[history_key])
@@ -2441,7 +2472,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             quiet = proactive_gates.quiet_reason(
                 brought_something_up=bool(
                     open_loop_entry or headsup_entry or relatable_entry or encouragement_entry or self_history or callback_offered or goal_nudge_context or finding_offer
-                    or shelf_offer or curiosity_invited or lean_entry or clarify_entry or task_results_context or meeting_context
+                    or shelf_offer or curiosity_invited or lean_entry or clarify_entry or picture_entry or task_results_context or meeting_context
                     # ... and the things of its own that this count used to miss (2026-11-27), so a turn with a low move, a story, a record line, a view or a take is not called quiet.
                     or low_move or step_back_entry or stance_entry or volunteer_take or view_asked or llm_turn.experience_item or llm_turn.shape_offered
                 ),
@@ -2452,6 +2483,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             )
             if quiet:
                 tally(turn_counts, "proactive_quiet", quiet)
+            if picture_entry and curiosity_utils.asked_a_question(full_response):
+                ai_message.additional_kwargs[life_picture.MARK] = f"{picture_entry['kind']}:{picture_entry['area']}"
+                tally(turn_counts, {life_picture.OPEN: "picture_asked", life_picture.INVITED: "picture_invited", life_picture.FOLLOW: "picture_followup"}[picture_entry["kind"]])
+                await asyncio.to_thread(life_picture.record_asked, get_db(), username, picture_entry["area"], datetime.now(timezone.utc), unprompted=picture_entry["kind"] == life_picture.OPEN)
             if clarify_entry:
                 # A getting-to-know-you question is recorded as asked only if the reply really asked something; otherwise it waits for one more try.
                 if curiosity_utils.asked_a_question(full_response):
@@ -2529,6 +2564,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     username=username, key=history_key, message=question, previous_reply=previous_reply, messages_now=len(chat_sessions[history_key]),
                     untrusted=bool(previous_marks.get(experience_capture.UNTRUSTED_MARK)), user_tz=user_tz, llm=reasoner_llm_for(reply_choice)[0], get_db=get_db,
                 ))
+            # The weekly look at which parts of their life are still unknown (backend/utils/life_picture.py): one small-model call, off the response path.
+            if picture_on and clarify_utils.level_of(user_profile) != clarify_utils.LESS and budget_guard.allows("getting-to-know-you picture", budget_state):
+                spawn_background_task(life_picture.refresh(username))
             # Getting-to-know-you questions (backend/utils/clarifications.py): what they said after being asked is the answer (saved as a fact and linked to what it
             # belongs under), and anything new about their own life is noted for one later question. Both off the response path, and only for someone who wants them.
             if clarify_utils.clarify_enabled() and not is_guest_username(username) and get_db() is not None:
@@ -3580,6 +3618,7 @@ async def clear_memory(current_user = Depends(get_member_user)):
     await asyncio.to_thread(progress_notes_utils.forget_all, username)
     await asyncio.to_thread(headsups_utils.forget_all, username)
     await asyncio.to_thread(clarify_utils.forget_all, username)
+    await asyncio.to_thread(life_picture.forget_all, username)
     await asyncio.to_thread(working_state_utils.clear_all, get_db(), username)
     await asyncio.to_thread(conversation_summary_utils.clear_all, get_db(), username)
     await asyncio.to_thread(read_log_utils.clear_all, get_db(), username)

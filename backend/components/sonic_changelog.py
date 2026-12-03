@@ -1960,6 +1960,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "getting_to_know_you_picture",
+        "requires": [
+            "backend/utils/life_picture.py::def turn_entry",
+            "app.py::life_picture.invitation_live",
+        ],
+        "month": "2026-12",
+        "title": "Getting to know you",
+        "line": (
+            "I can get to know you: I keep track of which parts of your life I don't know well and ask about them, at a hello or whenever you tell me to, with a follow-up when you answer. Painful things are yours to bring up."
+        ),
+        "keywords": ["get to know", "curious", "ask me", "about myself", "questions about me", "my life", "background"],
+        "volunteer": [],
+    },
+    {
         "id": "tokens_card",
         "requires": [
             "backend/utils/turn_tokens.py::def for_conversation",
@@ -1969,7 +1983,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "A Tokens card",
         "line": (
-            "Signed in, the side panel's Tokens card shows what went in and came out for this conversation and my last reply; Record then Stop measures a stretch of replies. It counts from now on, not my background work."
+            "Signed in, the side panel's Tokens card shows what went in and came out for this conversation and my last reply, and shows the totals even when folded; Record then Stop measures a stretch of replies. It counts from now on, not my background work."
         ),
         "keywords": ["tokens", "token count", "usage", "how much", "side panel", "record", "measure"],
         "volunteer": [],

@@ -32,7 +32,8 @@ test('the card shows tokens to everyone and a cost only when the server sent one
   ]);
   assert.deepEqual(lines(readTokenUsage(forAdmin))[3], { label: 'Estimated cost', value: '4.1¢ · last 0.5¢' });
   assert.equal(tokenRows(readTokenUsage({ ...forUser, last: { ...forUser.last, cached: 0 } })).length, 2);
-  assert.equal(tokenSummary(readTokenUsage(forUser)), '51k');
+  assert.deepEqual(tokenSummary(readTokenUsage(forUser)), [{ text: '48k in', tone: 'in' }, { text: '3.1k out', tone: 'out' }]);          // collapsed: in and out, not one total
+  assert.deepEqual(tokenSummary(readTokenUsage(forUser), false), [{ text: '48k', tone: 'in' }, { text: '3.1k', tone: 'out' }]);          // the strip has room for the numbers only
 });
 
 test('what went in is green and what came out is red, and nothing else is coloured', () => {
@@ -64,6 +65,12 @@ test('the column and the phone strip show the card to signed-in people, and the 
   const rail = read('./SessionRail.tsx');
   assert.match(rail, /open === 'tokens' && <div className="rail-pop" role="dialog" aria-label="Tokens"><TokensBody \{\.\.\.tokens\} \/><\/div>/);
   assert.match(rail, /!connection && !tokens\) return null/);
+  // Collapsed, both views show in (green) and out (red) with nothing opened, and only once there are figures.
+  assert.match(rail, /\{tokens\.usage && tokenSummary\(tokens\.usage, false\)\.map\(part => <span key=\{part\.tone\} className=\{`rail-count sc-tokens-\$\{part\.tone\}`\} aria-hidden="true">\{part\.text\}<\/span>\)\}\s+\{isRecording.+\s+<\/button>/);
+  assert.match(rail, /className=\{`rail-btn rail-tokens/);
+  assert.match(rail, /tokenSummary\(tokens\.usage\)\.map\(part => part\.text\)\.join/);          // said in words to a screen reader
+  assert.match(column, /\{tokens\.usage && tokenSummary\(tokens\.usage\)\.map\(part => <span key=\{part\.tone\} className=\{`sc-tokens-\$\{part\.tone\}`\}>\{part\.text\}<\/span>\)\}/);
+  assert.match(read('./__styles__/SessionRail.css'), /\.rail-tokens \{ flex-direction: column;[^}]*height: auto;/);
   const chat = read('../pages/Chat.tsx');
   assert.equal(chat.match(/tokens=\{tokenCard\}/g).length, 2);          // the column and the strip
   assert.match(chat, /const shownTokens = tokenUse && tokenUse\.sessionId === sessionId \? tokenUse\.usage : null;/);
