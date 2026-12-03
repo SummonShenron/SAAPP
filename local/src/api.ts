@@ -1739,6 +1739,8 @@ export interface ConversationPage {
   /** Index (in the full saved transcript) of the first message in this page; 0 means nothing earlier. */
   start: number;
   total: number;
+  /** The Tokens card's figures (components/sessionColumnLogic.ts readTokenUsage), on the newest page of a signed-in person's conversation. */
+  token_usage?: unknown;
 }
 
 /**

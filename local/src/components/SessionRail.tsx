@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import Icon from './icons';
 import type { RingView } from './budgetText';
 import Ring from './Ring';
-import { ConnectionPanel, Gauge, RepoFields, RunnerNudge, ScopeField, type ConnectionProps, type RepoControls, type ScopeControls } from './SessionColumn';
+import { ConnectionPanel, Gauge, RepoFields, RunnerNudge, ScopeField, TokensBody, type ConnectionProps, type RepoControls, type ScopeControls, type TokensView } from './SessionColumn';
 import { ChipChoices, ModelChoices, ModelGlyph, glyph, modelChip, type ChatSettings, type ChipControl } from './ComposerChips';
 import { chipLabel, isChanged, type ChipKey } from './composerChipsLogic';
-import { contextGauge, folderLine, gaugeSummary, runnerLine, type ContextUse } from './sessionColumnLogic';
+import { contextGauge, folderLine, gaugeSummary, isRecording, runnerLine, tokenSummary, type ContextUse } from './sessionColumnLogic';
 import { runnersInUse } from './runnerPick';
 import { useRunnerPick } from '../hooks/useRunnerPick';
 import CompactionMeter from './CompactionMeter';
@@ -24,6 +24,8 @@ interface Props {
   /** "Fold now" beside the Chat reading of the ring (see SessionColumn). */
   onFold?: (() => void) | null;
   folding?: boolean;
+  /** The Tokens card's figures and Record / Stop (see SessionColumn); null for a guest. */
+  tokens?: TokensView | null;
   /** The scope Sonic answers from; null when there are none to pick. */
   scope: ScopeControls | null;
   /** The target GitHub repo; null where it is not offered. */
@@ -34,7 +36,7 @@ interface Props {
   settings?: ChatSettings | null;
 }
 
-type Panel = 'connection' | 'repo' | 'gauges' | 'scope' | ChipKey | 'help';
+type Panel = 'connection' | 'repo' | 'gauges' | 'tokens' | 'scope' | ChipKey | 'help';
 
 const CHIP_ORDER: ChipKey[] = ['model', 'mode', 'thinking', 'answers'];
 
@@ -48,7 +50,7 @@ function MiniRing({ fraction, level }: { fraction: number; level: string }) {
  * edge. Pressing one opens a small card beside it with the same controls the column has (components/SessionColumn.tsx); pressing outside it, or Escape, closes it. The page's top-bar button hides
  * the whole strip. Nothing here is state of its own beyond which card is open.
  */
-const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMeter, onFold, folding, scope, repo, settings, connection }) => {
+const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMeter, onFold, folding, tokens, scope, repo, settings, connection }) => {
   const [open, setOpen] = useState<Panel | null>(null);
   const [runnerPick] = useRunnerPick(connection?.runners ?? null);          // the dot speaks about the computer picked for checks, as the card does
   const rail = useRef<HTMLElement>(null);
@@ -64,7 +66,7 @@ const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMete
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
 
-  if (!repo && !hasGauges && !scope && !settings && !connection) return null;
+  if (!repo && !hasGauges && !scope && !settings && !connection && !tokens) return null;
   const toggle = (panel: Panel) => setOpen(current => (current === panel ? null : panel));
   const scopeName = scope ? (scope.choices.find(choice => choice.value === scope.value)?.label ?? scope.value) : '';
   const summary = gaugesSummary(compaction, usage);
@@ -132,6 +134,18 @@ const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMete
               {usage && <Gauge name="Usage" fraction={usage.fraction} level={usage.level} text={usage.text} />}
             </div>
           )}
+        </div>
+      )}
+      {tokens && (
+        <div className="rail-item">
+          <button
+            type="button" className={`rail-btn${open === 'tokens' ? ' is-open' : ''}`} aria-expanded={open === 'tokens'}
+            aria-label={tokens.usage ? `Tokens: ${tokenSummary(tokens.usage)} in this conversation` : 'Tokens'} title="Tokens used in this conversation" onClick={() => toggle('tokens')}
+          >
+            <Icon name="activity" size={18} />
+            {isRecording(tokens.recording) && <span className="rail-dot rail-dot-rec" aria-hidden="true" />}
+          </button>
+          {open === 'tokens' && <div className="rail-pop" role="dialog" aria-label="Tokens"><TokensBody {...tokens} /></div>}
         </div>
       )}
       {scope && (

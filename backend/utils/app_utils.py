@@ -15,7 +15,7 @@ from backend.services.memory_search import embed_and_store_memory_chunk
 from backend.services.memory_compaction import maybe_trigger_compaction
 from backend.utils.db_utils import get_db, resolve_service_registry_repo
 from backend.utils.embedding_utils import embed_text, cosine_similarity
-from backend.utils import correction_kinds, date_resolve, memory_grounding, reply_stamp
+from backend.utils import correction_kinds, date_resolve, memory_grounding, reply_stamp, turn_tokens
 from backend.utils.emotion_utils import MOOD_KEY, VALID_VALENCES
 from backend.utils.time_utils import SENT_AT_KEY, history_gap_marker
 from fastapi import HTTPException
@@ -109,6 +109,9 @@ def _serialize_messages(messages: list) -> list:
             stamp = reply_stamp.clean(additional_kwargs.get(reply_stamp.KEY))
             if stamp:
                 entry[reply_stamp.KEY] = stamp      # which voice wrote this reply and which examples and notes it was shown (ids and labels only: backend/utils/reply_stamp.py)
+            counts = turn_tokens.clean(additional_kwargs.get(turn_tokens.MARK))
+            if counts:
+                entry[turn_tokens.MARK] = counts      # what the reply used, counts only (backend/utils/turn_tokens.py)
             for mark in ("support_mode", "support_card"):
                 if additional_kwargs.get(mark):
                     entry[mark] = additional_kwargs[mark]      # the support card and the option picked on it (backend/utils/support_choice.py MODE_MARK / CARD_MARK)
@@ -272,6 +275,9 @@ def _deserialize_messages(raw_messages: list) -> list:
         stamp = reply_stamp.clean(msg.get(reply_stamp.KEY))
         if stamp:
             extra[reply_stamp.KEY] = stamp
+        counts = turn_tokens.clean(msg.get(turn_tokens.MARK))
+        if counts:
+            extra[turn_tokens.MARK] = counts
         # The files this message carried. Messages saved before names were kept have only their photos' references, which carry the file name too.
         names = msg.get("attachment_names") or [a.get("filename") for a in (msg.get("attachments") or []) if isinstance(a, dict) and a.get("filename")]
         if names:

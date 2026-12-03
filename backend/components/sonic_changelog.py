@@ -1960,6 +1960,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "tokens_card",
+        "requires": [
+            "backend/utils/turn_tokens.py::def for_conversation",
+            "app.py::turn_tokens.on_page",
+            "local/src/components/sessionColumnLogic.ts::export function pressRecord",
+        ],
+        "month": "2026-12",
+        "title": "A Tokens card",
+        "line": (
+            "Signed in, the side panel's Tokens card shows what went in and came out for this conversation and my last reply; Record then Stop measures a stretch of replies. It counts from now on, not my background work."
+        ),
+        "keywords": ["tokens", "token count", "usage", "how much", "side panel", "record", "measure"],
+        "volunteer": [],
+    },
+    {
         "id": "heavy_is_not_an_emergency",
         "requires": [
             "backend/utils/safety_utils.py::def cap_model_risk",

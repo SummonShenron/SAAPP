@@ -3,8 +3,8 @@ import { api, createRunnerPairing, type CodePlan, type MemorySources, type Runne
 import type { RingView } from './budgetText';
 import Ring from './Ring';
 import {
-  APPROVAL_OPTIONS, GIT_OPTIONS, RUNNER_INSTALL_CMD, RUNNER_INSTALL_POWERSHELL, contextGauge, folderLight, folderLine, folderCard, gaugeSummary, memoryLine, runnerPairingAllowed, parseCollapsed, planProgress, runnerLine, runnerProjectHint, runnerProjectOffer, serializeCollapsed, toggleCollapsed,
-  type ContextUse, type Line, type Option, type RunnerProjectOffer, type RunnerStartPhase, type ScopeChoice, RUNNER_NUDGE_TEXT, RUNNER_NUDGE_TITLE } from './sessionColumnLogic';
+  APPROVAL_OPTIONS, GIT_OPTIONS, RUNNER_INSTALL_CMD, RUNNER_INSTALL_POWERSHELL, TOKENS_EMPTY, contextGauge, isRecording, recordingRows, tokenNote, tokenRows, tokenSummary, folderLight, folderLine, folderCard, gaugeSummary, memoryLine, runnerPairingAllowed, parseCollapsed, planProgress, runnerLine, runnerProjectHint, runnerProjectOffer, serializeCollapsed, toggleCollapsed,
+  type ContextUse, type TokenUsage, type TokenRecording, type TokenRow, type Line, type Option, type RunnerProjectOffer, type RunnerStartPhase, type ScopeChoice, RUNNER_NUDGE_TEXT, RUNNER_NUDGE_TITLE } from './sessionColumnLogic';
 import { useRunnerPick } from '../hooks/useRunnerPick';
 import { runnersInUse } from './runnerPick';
 import { clearPairing, getPairingState, pairingStatus, startPairing, subscribePairing } from './runnerPairing';
@@ -49,6 +49,8 @@ interface Props {
   context: ContextUse | null;
   /** The memory compaction meter's reading (notes waiting to be folded together, and the number at which they are); null before the first reading. */
   compaction: CompactionView | null;
+  /** The Tokens card: what this conversation and its last reply used (`usage` null until a reply is counted), with Record / Stop. null for a guest, who is not shown it. */
+  tokens?: TokensView | null;
   /** Switches the one ring between the memory reading and this conversation's; only given when both exist. */
   onSwitchMeter?: (() => void) | null;
   /** "Fold now" beside the Chat reading of the ring: folds this conversation's older messages into its summary; `folding` while it runs. Only given for a conversation that has something to fold. */
@@ -72,6 +74,34 @@ interface Props {
 }
 
 const COLLAPSED_KEY = 'sessionColumnCollapsed';
+
+/** What the Tokens card is given: the figures, this conversation's recording, and the button's press (`busy` while the totals are being read for it). */
+export interface TokensView { usage: TokenUsage | null; recording: TokenRecording | null; busy: boolean; onRecord: () => void; }
+
+/** The Tokens card's body: the column and the phone strip show the same one. */
+export function TokensBody({ usage, recording, busy, onRecord }: TokensView) {
+  const live = isRecording(recording);
+  const line = (row: TokenRow) => (
+    <div className="sc-tokens-row" key={row.label}>
+      <span className="sc-scope-label">{row.label}</span>
+      <span>{row.parts.map((part, index) => <React.Fragment key={part.text + index}>{index > 0 && ' · '}<span className={part.tone ? `sc-tokens-${part.tone}` : undefined}>{part.text}</span></React.Fragment>)}</span>
+    </div>
+  );
+  return (
+    <>
+      {usage ? tokenRows(usage).map(line) : <p className="sc-tokens-note">{TOKENS_EMPTY}</p>}
+      {usage && <p className="sc-tokens-note">{tokenNote(usage)}</p>}
+      <button
+        type="button" className="sc-tokens-record" onClick={onRecord} disabled={busy} aria-pressed={live}
+        title={live ? 'Stop measuring, after the last reply you want has appeared' : 'Measure the replies from now until you press Stop, in this conversation'}
+      >
+        <span className={`sc-rec-mark${live ? ' sc-rec-live' : ''}`} aria-hidden="true" />
+        {live ? 'Stop' : 'Record'}
+      </button>
+      {recording && recordingRows(recording, usage).map(line)}
+    </>
+  );
+}
 
 /** One ring with its name and what it says. `level` picks the colour, the same way the usage ring's does. The ring itself is components/Ring.tsx, shared with the memory compaction meter. */
 export function Gauge({ name, fraction, level, text }: { name: string; fraction: number; level: string; text: string }) {
@@ -350,7 +380,7 @@ export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, f
  * controls, the gauges, the plan while there is one, and what this conversation is scoped to. It only shows what the page already knows; settings stay in the "..." menu (the scope row
  * opens that menu's own picker). A card with nothing to show is not drawn, and any card can be folded (remembered in this browser).
  */
-const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls }) => {
+const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, tokens, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls }) => {
   // "2s ago" goes stale on its own: redraw the times every few seconds.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -422,6 +452,15 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
             </div>
           )}
           {usage && <Gauge name="Usage" fraction={usage.fraction} level={usage.level} text={usage.text} />}
+        </Card>
+      )}
+
+      {tokens && (
+        <Card
+          id="tokens" label="Tokens" title="Tokens" collapsed={folded.has('tokens')} onToggle={toggle}
+          summary={tokens.usage || isRecording(tokens.recording) ? <span className="sc-summary">{isRecording(tokens.recording) && <span className="sc-rec-mark sc-rec-live" title="Recording" />}{tokens.usage && tokenSummary(tokens.usage)}</span> : undefined}
+        >
+          <TokensBody {...tokens} />
         </Card>
       )}
 

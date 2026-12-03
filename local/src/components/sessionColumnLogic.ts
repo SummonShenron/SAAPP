@@ -176,6 +176,110 @@ export function formatTokens(count: number): string {
   return String(Math.round(count));
 }
 
+/** What a conversation and its last reply used (backend/utils/turn_tokens.py: the `tokens` event, and `token_usage` on a conversation). `costUsd` is null unless the server sent one (admins only). */
+export interface TokenCounts { in: number; cached: number; out: number; costUsd: number | null; }
+export interface TokenUsage { last: TokenCounts; conversation: TokenCounts; replies: number; }
+
+function readCounts(raw: any): TokenCounts | null {
+  const whole = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  if (!raw || !whole(raw.in) || !whole(raw.cached) || !whole(raw.out)) return null;
+  return { in: raw.in, cached: raw.cached, out: raw.out, costUsd: whole(raw.cost_usd) ? raw.cost_usd : null };
+}
+
+/** The server's figures, or null for anything that is not them. */
+export function readTokenUsage(raw: any): TokenUsage | null {
+  const last = readCounts(raw?.last);
+  const conversation = readCounts(raw?.conversation);
+  const replies = raw?.replies;
+  return last && conversation && Number.isInteger(replies) && replies > 0 ? { last, conversation, replies } : null;
+}
+
+/** "<0.1¢", "4.1¢", "$1.23". */
+export function formatCost(usd: number): string {
+  const cents = usd * 100;
+  if (cents < 0.1) return '<0.1¢';
+  return cents < 100 ? `${cents.toFixed(1)}¢` : `$${usd.toFixed(2)}`;
+}
+
+/** One piece of a line; `tone` colours it (green for what went in, red for what came out). The words stay, so the colour is never the only way to tell them apart. */
+export interface TokenPart { text: string; tone?: 'in' | 'out'; }
+export interface TokenRow { label: string; parts: TokenPart[]; }
+
+const inAndOut = (counts: TokenCounts): TokenPart[] => [{ text: `${formatTokens(counts.in)} in`, tone: 'in' }, { text: `${formatTokens(counts.out)} out`, tone: 'out' }];
+
+/** The card's lines; the parts of a line are shown with " · " between them. */
+export function tokenRows(usage: TokenUsage): TokenRow[] {
+  const { last, conversation } = usage;
+  const rows: TokenRow[] = [{ label: 'This conversation', parts: inAndOut(conversation) }, { label: 'Last reply', parts: inAndOut(last) }];
+  if (last.cached > 0) rows.push({ label: 'Last reply from cache', parts: [{ text: formatTokens(last.cached) }] });
+  if (conversation.costUsd !== null) rows.push({ label: 'Estimated cost', parts: [{ text: formatCost(conversation.costUsd) }, ...(last.costUsd !== null ? [{ text: `last ${formatCost(last.costUsd)}` }] : [])] });
+  return rows;
+}
+
+/** The folded card's header: every token of the conversation, in and out. */
+export function tokenSummary(usage: TokenUsage): string {
+  return formatTokens(usage.conversation.in + usage.conversation.out);
+}
+
+/** What the number covers, said under it: older replies and background work are not in it. */
+export function tokenNote(usage: TokenUsage): string {
+  return `Counted over ${usage.replies} ${usage.replies === 1 ? 'reply' : 'replies'}: the model calls that wrote them. Background memory work is not included.`;
+}
+
+export const TOKENS_EMPTY = 'Counted from your next reply.';
+
+/** Record and Stop (the Tokens card): a stretch of one conversation, measured as the difference between its totals at the two presses. `to` is null while it is still recording. */
+export interface TokenMark { in: number; out: number; replies: number; costUsd: number; }
+export interface TokenRecording { from: TokenMark; to: TokenMark | null; }
+
+/** The conversation's totals now; a conversation with nothing counted yet stands at zero. */
+export function tokenMark(usage: TokenUsage | null): TokenMark {
+  return usage
+    ? { in: usage.conversation.in, out: usage.conversation.out, replies: usage.replies, costUsd: usage.conversation.costUsd ?? 0 }
+    : { in: 0, out: 0, replies: 0, costUsd: 0 };
+}
+
+export const isRecording = (recording: TokenRecording | null | undefined): boolean => !!recording && !recording.to;
+
+/** One button: it stops a recording that is running, and otherwise starts a new one (the last result is replaced). */
+export function pressRecord(recording: TokenRecording | null, usage: TokenUsage | null): TokenRecording {
+  return recording && !recording.to ? { from: recording.from, to: tokenMark(usage) } : { from: tokenMark(usage), to: null };
+}
+
+/** The recording's lines, in exact counts since it is for measuring. While it runs, it is measured up to the totals now. A cost shows only when the server sends one (admins only). */
+export function recordingRows(recording: TokenRecording, usage: TokenUsage | null): TokenRow[] {
+  const { from } = recording;
+  const end = recording.to ?? tokenMark(usage);
+  const since = (key: keyof TokenMark) => Math.max(0, end[key] - from[key]);
+  const replies = since('replies');
+  const exact = (count: number) => count.toLocaleString('en-US');
+  const rows: TokenRow[] = [{
+    label: `${recording.to ? 'Recorded' : 'Recording'} (${replies} ${replies === 1 ? 'reply' : 'replies'})`,
+    parts: [{ text: `${exact(since('in'))} in`, tone: 'in' }, { text: `${exact(since('out'))} out`, tone: 'out' }],
+  }];
+  if (since('costUsd') > 0) rows.push({ label: 'Recorded cost', parts: [{ text: formatCost(since('costUsd')) }] });
+  return rows;
+}
+
+const MAX_RECORDINGS = 20;
+
+/** The recordings kept in this browser, by conversation; anything unreadable is none. */
+export function readRecordings(raw: string | null): Record<string, TokenRecording> {
+  const isMark = (mark: any) => !!mark && ['in', 'out', 'replies', 'costUsd'].every(key => typeof mark[key] === 'number' && Number.isFinite(mark[key]) && mark[key] >= 0);
+  try {
+    const parsed = JSON.parse(raw ?? '{}');
+    return Object.fromEntries(Object.entries(parsed ?? {}).filter(([, value]: [string, any]) => isMark(value?.from) && (value.to === null || isMark(value.to)))) as Record<string, TokenRecording>;
+  } catch {
+    return {};
+  }
+}
+
+/** The same recordings with this conversation's one put last; only the newest few are kept. */
+export function withRecording(all: Record<string, TokenRecording>, sessionId: string, recording: TokenRecording): Record<string, TokenRecording> {
+  const others = Object.entries(all).filter(([key]) => key !== sessionId);
+  return Object.fromEntries([...others, [sessionId, recording]].slice(-MAX_RECORDINGS));
+}
+
 /** What the server says about how full the model's context window got on the last turn (counts only: `context` event, backend/utils/context_window.py). */
 export interface ContextUse { used: number; window: number; fraction: number; }
 export type GaugeLevel = 'ok' | 'notice' | 'throttled';

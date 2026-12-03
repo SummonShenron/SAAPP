@@ -77,6 +77,18 @@
 .sc-scope-label { color: var(--text-muted); font-size: 0.78rem; }
 .sc-scope-value { min-width: 0; padding: 1px 8px; border-radius: 999px; background: var(--bg-surface-hover); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sc-memory { margin-top: 8px; color: var(--text-main); }
+/* The Tokens card (and its popover on the phone strip). */
+.sc-tokens-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; font-size: 0.8rem; color: var(--text-main); }
+.sc-tokens-row > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.sc-tokens-in { color: var(--accent-success); }
+.sc-tokens-out { color: var(--accent-danger); }
+.sc-tokens-note { margin: 6px 0 0; font-size: 0.7rem; color: var(--text-muted); }
+.sc-tokens-record { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 8px 0 4px; padding: 2px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; color: var(--text-main); font: inherit; font-size: 0.74rem; cursor: pointer; }
+.sc-tokens-record:hover:not(:disabled) { background-color: color-mix(in srgb, var(--text-muted) 14%, transparent); }
+.sc-tokens-record:disabled { opacity: 0.5; cursor: default; }
+/* A dot before it starts, a square (stop) while it runs; both red. */
+.sc-rec-mark { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-danger); }
+.sc-rec-mark.sc-rec-live { border-radius: 1px; }
 
 /* The folder's and the repo's controls (moved here from the buttons beside the message box). Dark: no borders on the buttons or the field, like the cards. */
 .sc-option-hint { font-size: 0.72rem; line-height: 1.4; color: var(--text-muted); }

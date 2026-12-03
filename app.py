@@ -80,6 +80,7 @@ from backend.utils.attachment_utils import attachments_earlier_in, delete_sessio
 from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import memory_milestones
+from backend.utils import turn_tokens
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
 from backend.utils.docx_writer import DOCX_MIME, render_docx, validate_document
 from backend.utils.docx_edit import DocxEditError, apply_edits as apply_docx_edits
@@ -1112,7 +1113,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     if steering.stop_requested(history_key):
                         logger.info(f"[secure_chat] Stop requested mid-investigation for {history_key}; stopping graph execution.")
                         await event_stream.aclose()
-                        chat_sessions[history_key].append(stamp(AIMessage(content="_[Stopped by user before responding]_")))
+                        chat_sessions[history_key].append(stamp(AIMessage(content="_[Stopped by user before responding]_", additional_kwargs=turn_tokens.marks(llm_turn, is_guest_username(username)))))
                         await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
                         return
                     kind = event["event"]
@@ -1279,7 +1280,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 # depends on finding in the PREVIOUS assistant message) never reaches chat_sessions, so a
                 # later "approve" can never find it and always falls through to a fresh proposal instead
                 # of executing.
-                chat_sessions[history_key].append(stamp(AIMessage(content=card_text)))
+                chat_sessions[history_key].append(stamp(AIMessage(content=card_text, additional_kwargs=turn_tokens.marks(llm_turn, is_guest_username(username)))))
                 await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
                 t_first_token = time.perf_counter()
                 log_timings(relevance_grade, "card")
@@ -1337,7 +1338,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if wait_outcome in (support_choice_utils.MOVED_ON, support_choice_utils.STOPPED):
                     # No reply to this message from this turn. What they said is still saved and remembered; a message they typed instead is sent by the page as the next one and answered in full.
                     if wait_outcome == support_choice_utils.STOPPED:
-                        chat_sessions[history_key].append(stamp(AIMessage(content="_[Stopped by user before responding]_")))
+                        chat_sessions[history_key].append(stamp(AIMessage(content="_[Stopped by user before responding]_", additional_kwargs=turn_tokens.marks(llm_turn, is_guest_username(username)))))
                     await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
                     if budget_guard.allows("memory_summaries", budget_state):
                         spawn_background_task(index_conversation_turn(
@@ -2039,7 +2040,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     logger.info(f"[secure_chat] Stop requested mid-response for {history_key}; stopping token stream.")
                     await token_stream.aclose()
                     stopped_note = f"{full_response}\n\n_[Stopped by user]_" if full_response else "_[Stopped by user before responding]_"
-                    chat_sessions[history_key].append(stamp(AIMessage(content=stopped_note)))
+                    chat_sessions[history_key].append(stamp(AIMessage(content=stopped_note, additional_kwargs=turn_tokens.marks(llm_turn, is_guest_username(username)))))
                     await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
                     return
 
@@ -2468,8 +2469,14 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if memory_source_view:
                 ai_message.additional_kwargs["memory_sources"] = memory_source_view  # so the citation still opens after a reload
             stamp(ai_message)  # the reply's send time, saved with the conversation (no-op if already stamped)
+            used = turn_tokens.marks(llm_turn, is_guest_username(username))          # what the reply used, for the side panel's Tokens card (backend/utils/turn_tokens.py)
+            ai_message.additional_kwargs.update(used)
             chat_sessions[history_key].append(ai_message)
             await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
+            if used:
+                token_figures = await asyncio.to_thread(turn_tokens.for_conversation, get_db(), username, session_id, is_admin_user, load_user_conversation)
+                if token_figures:
+                    yield f"data: {json.dumps({'event': 'tokens', **token_figures})}\n\n"
             # A false "I can't edit files" reply would otherwise be remembered and recalled into
             # later prompts as if it were a fact (a real memory chunk did exactly that).
             if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)):
@@ -3030,7 +3037,8 @@ async def get_conversation(
     page = await asyncio.to_thread(load_user_conversation_page, username, session_id, limit, before)
     if page is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    return page
+    admin = is_global_admin(load_directory(), username)          # the Tokens card's cost is theirs alone (backend/utils/turn_tokens.py)
+    return await asyncio.to_thread(turn_tokens.on_page, page, get_db(), username, session_id, before is None, is_guest_username(username), admin, load_user_conversation)
 
 @app.delete("/api/conversations/{session_id}")
 async def remove_conversation(session_id: str, current_user = Depends(get_current_user)):

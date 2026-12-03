@@ -52,8 +52,9 @@ import { planAnchorId } from '../components/planPlacement';
 import { waitAtMost } from '../streamWatchdog';
 import ComposerChips, { type ChatSettings } from '../components/ComposerChips';
 import { answersId, answersValue, modeId, modeValue, thinkingId, thinkingValue } from '../components/composerChipsLogic';
-import { RUNNER_NUDGE_KEY, RUNNER_START_LINK, RUNNER_START_WAIT_MS, canStartRunnerFromLink, nudgeDismissedUntil, parseNudgeDismissed, runnerNudgeVisible, runnerStartPhase, scopeChoices } from '../components/sessionColumnLogic';
+import { RUNNER_NUDGE_KEY, RUNNER_START_LINK, RUNNER_START_WAIT_MS, canStartRunnerFromLink, nudgeDismissedUntil, parseNudgeDismissed, runnerNudgeVisible, runnerStartPhase, scopeChoices, readTokenUsage, type TokenUsage } from '../components/sessionColumnLogic';
 import { ringView } from '../components/budgetText';
+import { useTokenRecording } from '../hooks/useTokenRecording';
 import { type TraceStep } from '../components/TracePanel';
 import { cleanKind, stepKindOf } from '../components/stepKinds';
 import { cleanLastStep, cleanTurnEnd, type LastStepStatus, type TurnEnd } from '../components/traceFacts';
@@ -787,6 +788,12 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
     : null;
   const [folderBranch, setFolderBranch] = useState<string | null>(null);
   const [contextUse, setContextUse] = useState<{ sessionId: string; used: number; window: number; fraction: number } | null>(null);
+  // The Tokens card: what the conversation and its last reply used, kept with the conversation it belongs to (backend/utils/turn_tokens.py).
+  const [tokenUse, setTokenUse] = useState<{ sessionId: string; usage: TokenUsage } | null>(null);
+  const noteTokens = (forSession: string, raw: unknown) => {
+    const usage = readTokenUsage(raw);
+    if (usage) setTokenUse({ sessionId: forSession, usage });
+  };
   /** The memory compaction meter (it replaced the context ring): notes waiting to be folded together, against the number at which they are. null until the first reading, or where there is none (a guest). */
   const [compactionMeter, setCompactionMeter] = useState<CompactionView | null>(null);
   // The same ring can show this conversation's messages waiting to be folded into its summary (backend/utils/conversation_summary.py); which one it shows is the viewer's own choice, kept in the browser.
@@ -1039,6 +1046,17 @@ useEffect(() => {
   const skipAutoScrollRef = useRef(false);
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+  // Record / Stop reads the totals fresh at the press (one message is the smallest page); if that fails, or the conversation is not saved yet, the page's own figures stand.
+  const tokenRecording = useTokenRecording(sessionId, async (forSession) => {
+    const known = tokenUse && tokenUse.sessionId === forSession ? tokenUse.usage : null;
+    try {
+      const conversation = await api.getConversation(forSession, { limit: 1 });
+      noteTokens(forSession, conversation.token_usage);
+      return readTokenUsage(conversation.token_usage) ?? known;
+    } catch {
+      return known;
+    }
+  });
 
   // Waits for a turn the page lost track of to finish on the server, then shows the conversation as saved (turnCatchUp.ts). One at a time per conversation.
   const catchingUpRef = useRef<string | null>(null);
@@ -1049,6 +1067,7 @@ useEffect(() => {
       await waitForTurn(async () => (await api.getTurnStatus(sid)).running);
       if (sessionIdRef.current !== sid) return;
       const conversation = await api.getConversation(sid, { limit: HISTORY_PAGE_SIZE });
+      noteTokens(sid, conversation.token_usage);
       const saved: Message[] = (conversation.messages || []).filter((m: any) => m.type !== 'system').map(mapServerMessage);
       if (sessionIdRef.current === sid && saved.length > 0) {
         setMessages(saved);
@@ -1067,6 +1086,7 @@ useEffect(() => {
     api.getConversation(sessionId, { limit: HISTORY_PAGE_SIZE })
       .then((conversation) => {
         if (cancelled) return;
+        noteTokens(sessionId, conversation.token_usage);
         const serverMessages: Message[] = (conversation.messages || [])
           .filter((m: any) => m.type !== 'system')
           .map(mapServerMessage);
@@ -1475,6 +1495,7 @@ useEffect(() => {
     }
     try {
       const conversation = await api.getConversation(newSessionId, { limit: HISTORY_PAGE_SIZE });
+      noteTokens(newSessionId, conversation.token_usage);
       const restored: Message[] = (conversation.messages || [])
         .filter((m: any) => m.type !== 'system')
         .map(mapServerMessage);
@@ -1999,6 +2020,7 @@ useEffect(() => {
                 // How full the biggest request of this turn was (counts only; backend/utils/context_window.py): the session column's context ring. Kept with the conversation it belongs to.
                 setContextUse({ sessionId, used: Number(payload.used), window: Number(payload.window), fraction: Number(payload.fraction) });
               }
+              if (payload.event === 'tokens') noteTokens(sessionId, payload);
               if (payload.event === 'budget') {
                 setBudget(prev => ({ ...(payload as BudgetView), increase_request: (payload as BudgetView).can_request_increase ? prev?.increase_request : null }));
               }
@@ -2690,6 +2712,8 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
   const scopeOptions = scopeChoices(allowedAffiliates, isGuestPrincipal(principal));
   // What the newest reply that used memory drew on (the session column says it in a few words).
   const lastMemory = [...messages].reverse().find(m => m.sender === 'ai' && m.memorySources)?.memorySources ?? null;
+  const shownTokens = tokenUse && tokenUse.sessionId === sessionId ? tokenUse.usage : null;
+  const tokenCard = isGuestPrincipal(principal) ? null : { usage: shownTokens, recording: tokenRecording.recording, busy: tokenRecording.busy, onRecord: tokenRecording.press };
   const folderGlyph = settingsGlyph(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />);
   // The local folder and the target repo are controlled from the session column (they used to be buttons at the left of the message box, and before that entries in the "..." menu).
   const folderAvailable = !isEmbedded && workspace.supported;
@@ -3587,6 +3611,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           usage={budget ? ringView(budget) : null}
           context={contextUse && contextUse.sessionId === sessionId ? contextUse : null}
           compaction={shownMeter}
+          tokens={tokenCard}
           onSwitchMeter={switchMeter}
           onFold={foldFromRing}
           folding={foldingFromRing}
@@ -3612,6 +3637,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           usage={budget ? ringView(budget) : null}
           context={contextUse && contextUse.sessionId === sessionId ? contextUse : null}
           compaction={shownMeter}
+          tokens={tokenCard}
           onSwitchMeter={switchMeter}
           onFold={foldFromRing}
           folding={foldingFromRing}
