@@ -48,7 +48,7 @@ from backend.components.constraints import (
 from backend.services.search import discover_workspace_documents
 from local_function_app.function_app import run_ingestion_pipeline, HOT_FOLDER_DIR
 from backend.state.graph_state import GraphState
-from backend.services import steering
+from backend.services import steering, steer_files
 from backend.services import git_import
 from backend.services import git_commit as git_commit_service
 from backend.utils.app_utils import (
@@ -487,6 +487,7 @@ class AdminBillingUnfreezeRequest(BaseModel):
 class SteerRequest(BaseModel):
     session_id: str
     message: str
+    attachments: list[Attachment] | None = None
 
 class LocalWorkspaceFile(BaseModel):
     path: str
@@ -1736,7 +1737,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # The unified voice prompt's {data} slot is populated from voice_payload/documents
             # above, but attachment summaries are appended separately here (unchanged) since
             # they're always relevant to this specific turn regardless of source_type.
-            attachment_docs = [d for d in documents if d.metadata.get("source") == "user_attachment_summary"]
+            attachment_docs = [d for d in documents if d.metadata.get("source") == "user_attachment_summary"] + steer_files.documents(history_key)      # and what they added while it worked
             if attachment_docs:
                 attachment_context = (
                     "\n\nATTACHED FILE CONTENT (from this turn — you have already seen and "
@@ -1749,7 +1750,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # What an attachment from EARLIER in this conversation showed (backend/utils/attachment_utils.py): without it a follow-up said it could not remember the picture. Looked up only when an earlier
             # message carried a file, never for a guest, and not when the knowledge-base route already put the session's documents in.
             if not is_guest_username(username) and attachments_earlier_in(chat_sessions[history_key]) and not any(d.metadata.get("source") == "session_vector_store" for d in documents):
-                earlier_attachment_context = await asyncio.to_thread(earlier_attachments_block, username, session_id, [file.filename for file in (request.attachments or [])])
+                earlier_attachment_context = await asyncio.to_thread(earlier_attachments_block, username, session_id, [file.filename for file in (request.attachments or [])] + steer_files.names(history_key))
                 if earlier_attachment_context:
                     prompt = prompt + earlier_attachment_context
                     yield f"data: {json.dumps({'event': 'node_progress', 'node': 'earlier_attachments', 'title': 'Remembering what you attached earlier', 'detail': 'Added what an earlier attachment in this conversation showed.'})}\n\n"
@@ -2738,7 +2739,8 @@ async def steer_chat(request: SteerRequest, current_user = Depends(get_current_u
     sends it as a normal follow-up message."""
     username = current_user.get("sub")
     session_id = request.session_id.strip()
-    status = steering.submit(f"{username}::{session_id}", request.message)
+    # A guest's file waits for an ordinary message: that is what the guest allowance counts (backend/utils/guest_limits.py), and reading a photo is a model call.
+    status = steering.submit(f"{username}::{session_id}", request.message, files=request.attachments, files_allowed=not is_guest_username(username))
     return {"status": status}
 
 

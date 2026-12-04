@@ -387,7 +387,7 @@ def test_typing_does_not_stop_a_check_they_already_started():
 def test_the_page_stops_treating_a_card_as_awaited_once_something_is_typed():
     chat = (ROOT / "local" / "src" / "pages" / "Chat.tsx").read_text(encoding="utf-8")
     steer = chat[chat.index("const handleSteer = async"):chat.index("const sendFromCard = ")]
-    queued = steer[steer.index("if (status === 'queued') {"):steer.index("if (status !== 'queued') {")]
+    queued = steer[steer.index("if (status === 'queued') {"):steer.index("if (settled.outcome === 'send_after') {")]
     assert "awaitedProposalRef.current = null;" in queued
 
 

@@ -2627,12 +2627,12 @@ export async function uploadAttachment(username: string, sessionId: string, file
  * Anything other than "queued" means it could not be applied (no running turn, the work phase is
  * already over, or the queue is full); the caller then sends it as a normal follow-up instead.
  */
-export async function steerChat(sessionId: string, message: string): Promise<{ status: string }> {
+export async function steerChat(sessionId: string, message: string, attachments: { filename: string; content: string }[] = []): Promise<{ status: string }> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/chat/steer`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders },
-    body: JSON.stringify({ session_id: sessionId, message }),
+    body: JSON.stringify({ session_id: sessionId, message, ...(attachments.length ? { attachments } : {}) }),
   });
   if (!res.ok) {
     throw new Error("Failed to send steering message.");

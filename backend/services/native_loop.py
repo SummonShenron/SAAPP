@@ -29,6 +29,7 @@ WHAT IT DELIBERATELY LEAVES OUT FOR NOW (each is a measured question, not an ass
 redundant-repeat backstop beyond the simple repeat guard here, and every write and browser tool EXCEPT propose_local_edits (a connected folder: it only proposes, and the person applies from a diff; a change request is held to the same "you must propose it" rule as in the old loop). A question for the person is simply the answer: there is no pause and resume.
 """
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -299,7 +300,7 @@ async def run(
     emit_step: Optional[Callable[[str, str, str], Awaitable[None]]] = None,
     emit_facts: Optional[Callable[[str, List[str]], Awaitable[None]]] = None,
     emit_excerpt: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
-    steering_source: Optional[Callable[[], List[str]]] = None,
+    steering_source: Optional[Callable[[], Any]] = None,      # a list of messages, or an awaitable of one
     on_steering_applied: Optional[Callable[[List[str], int], Awaitable[None]]] = None,
     steering_extra_steps: int = 2,
     steering_max_extra_steps: int = 8,
@@ -386,7 +387,11 @@ async def run(
         nonlocal budget, steering_used
         if steering_source is None:
             return False
-        arrived = [str(m) for m in (steering_source() or []) if str(m).strip()]
+        got = steering_source()
+        if inspect.isawaitable(got):      # reading a file that came with a message takes a model call (backend/services/steer_files.py)
+            got = await got
+        items = [m for m in (got or []) if str(m).strip()]
+        arrived = [str(m) for m in items]
         if not arrived:
             return False
         numbered = "\n".join(f"{len(steering_notes) + i}. {note}" for i, note in enumerate(arrived, 1))
@@ -394,7 +399,8 @@ async def run(
         grant = max(min(steering_extra_steps * len(arrived), steering_max_extra_steps - steering_used), 0)
         budget += grant
         steering_used += grant
-        messages.append(HumanMessage(content=f"{STEERING_NOTICE}\n{numbered}"))
+        files = "".join(f"\n\n{m.file_block}" for m in items if getattr(m, "file_block", ""))      # after the numbered list, under their own notice: a file's words are not the person's
+        messages.append(HumanMessage(content=f"{STEERING_NOTICE}\n{numbered}{files}"))
         logger.info("[native_loop] step %s: %d steering message(s) received (+%d step(s), budget now %d).", step_number, len(arrived), grant, budget)
         if on_steering_applied is not None:
             try:

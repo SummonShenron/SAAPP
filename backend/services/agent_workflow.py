@@ -119,7 +119,7 @@ from backend.utils.agent_utils import (
 )
 from backend.utils.library_allowance import LibraryAllowance
 from backend.utils import memory_sources
-from backend.services import steering
+from backend.services import steering, steer_files
 from backend.services import image_gen, knowledge_cards, library_search, native_loop, ops_incidents, photo_cards
 from backend.utils import handback_check, kb_candidates, knowledge_base
 from backend.services import native_tools as native_tools_module
@@ -4681,6 +4681,14 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         # backend/services/steering.py); it is applied at the next step boundary.
         steering_key = f"{username}::{state.get('session_id')}"
 
+        async def _steering_arrivals():
+            """What was sent since the last look, with any files that came along read first (backend/services/steer_files.py)."""
+            arrived = steering.drain(steering_key)
+            if any(getattr(steer, "files", None) for steer in arrived):
+                await safe_emit_event("trace_detail", {"node": "tool_agent_node", "title": "Reading what you added", "detail": "A file came with your message."})
+                await steer_files.read(arrived, steering_key, username, state.get("session_id"))
+            return arrived
+
         async def _on_steering_applied(messages, step_number):
             await safe_emit_event("steer_applied", {"count": len(messages), "messages": messages, "step": step_number})
             await safe_emit_event(
@@ -4843,7 +4851,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     llm=loop_llm,
                     capability_denial_watchlist=TOOL_AGENT_CAPABILITY_DENIAL_WATCHLIST,
                     required_action=_PLAN_REQUIRED_ACTION if plan_phase == code_plan.PLAN_PHASE else (_LOCAL_EDIT_REQUIRED_ACTION if edit_turn else None),
-                    steering_source=lambda: steering.drain(steering_key),
+                    steering_source=_steering_arrivals,
                     on_steering_applied=_on_steering_applied,
                     conversation_text=earlier_conversation_text,
                     library_allowance=library_allowance,

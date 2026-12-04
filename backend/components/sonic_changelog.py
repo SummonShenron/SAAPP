@@ -1334,10 +1334,11 @@ CHANGELOG = [
         "id": "stop_and_steer",
         "requires": [
             "app.py::/api/chat/steer",
+            "backend/services/steer_files.py::async def read",
         ],
         "month": "2026-10",
         "title": "Stopping and steering",
-        "line": "You can stop me mid-answer with the stop button, or send a message to steer me while I'm working. If I'm waiting on a card, typing ends the wait and I read what you wrote.",
+        "line": "Stop me mid-answer with the stop button, or steer me with a message while I'm working, with files or photos too: I read them as I go, or right after if I can't. If I'm waiting on a card, typing ends the wait.",
         "keywords": ["stop", "cancel", "interrupt", "steer", "redirect"],
         "volunteer": ["stop button", "can i interrupt"],
     },

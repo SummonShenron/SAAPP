@@ -1,4 +1,6 @@
 import os
+import re
+import uuid
 import base64
 import logging
 from typing import List, Dict, Optional
@@ -97,6 +99,13 @@ def describe_image_attachment(attachment: Attachment) -> str:
     return description.strip()
 
 
+def working_copy_path(folder: str, filename: str) -> str:
+    """Where a file's working copy goes: a name of the server's own, keeping only a plain ending for the readers that go by it. The sender chooses the file name, so one like
+    "../app.py" or a full path would have been written over and then removed."""
+    ending = os.path.splitext(filename or "")[1]
+    return os.path.join(folder, uuid.uuid4().hex + (ending if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", ending) else ""))
+
+
 def extract_text_from_attachment(attachment: Attachment) -> str:
     """Extract raw text from PDF or DOCX, or a vision-derived description for images, without
     indexing or chunking."""
@@ -116,7 +125,7 @@ def extract_text_from_attachment(attachment: Attachment) -> str:
     # Create temp directory for processing
     temp_dir = "./temp"
     os.makedirs(temp_dir, exist_ok=True)
-    temp_path = os.path.join(temp_dir, attachment.filename)
+    temp_path = working_copy_path(temp_dir, attachment.filename)
     
     with open(temp_path, "wb") as f:
         f.write(raw_bytes)

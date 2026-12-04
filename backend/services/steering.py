@@ -25,6 +25,19 @@ logger = logging.getLogger("SASS Logger")
 
 MAX_PENDING_STEERS = 5
 MAX_STEER_CHARS = 2000
+MAX_STEER_FILES = 5          # files one turn takes in through steering, across all its messages (each photo is a model call)
+
+
+class Steer(str):
+    """One queued message: its words, and the files the person added with it (backend/services/steer_files.py reads them once the turn takes the message in)."""
+    files: tuple = ()
+    record = None            # its copy in the transcript, once drained
+    file_block: str = ""     # what the files showed, once read
+
+    def __new__(cls, text: str, files=()):
+        steer = super().__new__(cls, text)
+        steer.files = tuple(files or ())
+        return steer
 
 
 @dataclass
@@ -41,6 +54,8 @@ class _Run:
     sent: int = 0               # messages taken from the person so far this turn, so a wait can tell one arrived after its card went up
     typed: Optional["asyncio.Event"] = None         # set by each of them, to wake a wait at once
     moved_on: bool = False      # a new message arrived as a new request while this turn waited (abandon_wait): it ends quietly, unlike Stop
+    files_taken: int = 0        # files accepted with steering messages this turn (MAX_STEER_FILES)
+    files_read: list = field(default_factory=list)      # (name, what it showed) for each one read, for the reply writer
 
 
 _runs: dict = {}
@@ -224,12 +239,16 @@ def stop_accepting(key: str) -> None:
             run.accepting = False
 
 
-def submit(key: str, text: str) -> str:
+def submit(key: str, text: str, files=None, files_allowed: bool = True) -> str:
     """Queues a steering message. Returns "queued", or why it wasn't: "empty", "no_active_run",
-    "too_late" (the work phase already finished), or "too_many"."""
+    "too_late" (the work phase already finished), "too_many", "too_many_files", or "files_later" (this person's files are only taken with an ordinary message).
+    A message that is not queued is queued as a whole or not at all: the browser then sends it, files included, as the next ordinary message."""
     text = (text or "").strip()
     if not text:
         return "empty"
+    files = list(files or [])
+    if files and not files_allowed:
+        return "files_later"
     with _lock:
         run = _runs.get(key)
         if run is None:
@@ -238,7 +257,10 @@ def submit(key: str, text: str) -> str:
             return "too_late"
         if len(run.pending) >= MAX_PENDING_STEERS:
             return "too_many"
-        run.pending.append(text[:MAX_STEER_CHARS])
+        if run.files_taken + len(files) > MAX_STEER_FILES:
+            return "too_many_files"
+        run.files_taken += len(files)
+        run.pending.append(Steer(text[:MAX_STEER_CHARS], files))
         run.sent += 1
         if run.typed is not None:
             run.typed.set()
@@ -254,7 +276,26 @@ def drain(key: str) -> list:
         messages = list(run.pending)
         run.pending.clear()
         for message in messages:
-            run.transcript.append(stamp(HumanMessage(content=message)))
+            record = stamp(HumanMessage(content=str(message)))
+            if message.files:
+                record.additional_kwargs["attachment_names"] = [sent.filename for sent in message.files][:10]      # as an ordinary message's are, so a later turn looks the text up
+            run.transcript.append(record)
+            message.record = record
         run.applied += len(messages)
     logger.info("[steering] %s: applying %d steering message(s).", key, len(messages))
     return messages
+
+
+def keep_file(key: str, name: str, text: str) -> None:
+    """Notes a file the running turn has read through steering."""
+    with _lock:
+        run = _runs.get(key)
+        if run:
+            run.files_read.append((name, text))
+
+
+def files_read(key: str) -> list:
+    """[(name, what it showed)] for the files this conversation's running turn has read through steering."""
+    with _lock:
+        run = _runs.get(key)
+        return list(run.files_read) if run else []

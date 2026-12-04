@@ -77,6 +77,7 @@ import { MessageMarkdown } from '../components/MessageMarkdown';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';
 import { StreamFollower } from './streamFollow';
+import { afterReply, endOfTurn, markApplied, oneAtATime, putBack, withoutSent, type Resend, type SentFile, type Steer } from './steerLog';
 
 // A guest's base-model choice, kept in this browser (the shared guest has no settings record of their own). Only the cheaper choices are ever honoured by the server.
 const GUEST_REPLY_MODEL_KEY = 'guest-reply-model';
@@ -811,7 +812,6 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   const [toolSteps, setToolSteps] = useState(0);          // how many tool steps this turn has run: from the second, Patchy's gears turn (patchyLook.ts inToolLoop)
   const [agentTool, setAgentTool] = useState<string>('');          // the tool the newest step is running (Patchy's magnifying glass: components/patchyLook.ts lookForStep)
   const [agentPath, setAgentPath] = useState<string[]>([]);
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachNotice, setAttachNotice] = useState('');   // why a file was not attached (a photo format the browser cannot read)
   const embedVisitorParam = searchParams.get('visitor_id') || searchParams.get('user_id') || searchParams.get('uid');
   const shouldResetEmbedChat = ['1', 'true', 'yes'].includes(
@@ -894,8 +894,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   // Messages sent to steer the turn that is running. `applied` flips when the backend reports it
   // folded them into the agent's work; whatever is still unapplied when the turn ends is re-sent
   // as an ordinary message so a steer is never lost.
-  const steerLogRef = useRef<{ id: string; text: string; applied: boolean }[]>([]);
-  const pendingResendRef = useRef<{ id: string; text: string; supportChoice?: string }[]>([]);
+  const steerLogRef = useRef<Steer[]>([]);          // the rules for these two lists are in pages/steerLog.ts
+  const pendingResendRef = useRef<Resend[]>([]);
+  const steerInOrderRef = useRef(oneAtATime());
   // The server holds a turn open while a proposed change waits for Apply or Decline. If the person's report finds nobody waiting (the server restarted under the turn, for one), the turn is dead and the
   // page must not stay busy until a reload: `awaitedProposalRef` is the proposal this turn waits on, `lostTurnRef` says the turn was ended for that reason.
   const awaitedProposalRef = useRef<string | null>(null);
@@ -1003,7 +1004,6 @@ useEffect(() => {
   }, []);
 
   const genId = () => crypto.randomUUID();
-  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   
   const [messages, setMessages] = useState<Message[]>(() => {
     if (isEmbedded && shouldResetEmbedChat) {
@@ -1170,7 +1170,6 @@ useEffect(() => {
       : 'Ask a question against your isolated data index...';
 
   const handleRemoveAttachment = (idx: number) => {
-    setUploadedFiles(prev => prev.filter((_, i) => i !== idx));
     setAttachments(prev => prev.filter((_, i) => i !== idx));
   };
 
@@ -1457,7 +1456,6 @@ useEffect(() => {
     setHasChatted(false);
     setPatchyEnergy('open');
     setAttachments([]);
-    setAttachedFiles([]);
     setConversationsRefreshKey(k => k + 1);
     try {
       const questions = await getWelcomeCards(
@@ -1484,7 +1482,6 @@ useEffect(() => {
     setHasChatted(false);
     setPatchyEnergy('open');
     setAttachments([]);
-    setAttachedFiles([]);
     setShowConversations(false);
   };
 
@@ -1510,7 +1507,6 @@ useEffect(() => {
       // The carried feeling belongs to the conversation just left; the next message re-reads it.
       setPatchyEnergy('open');
       setAttachments([]);
-      setAttachedFiles([]);
     } catch (e) {
       console.error("Failed to load conversation:", e);
     } finally {
@@ -1633,9 +1629,6 @@ useEffect(() => {
     const reader = new FileReader();
     reader.onload = () => {
       const base64 = (reader.result as string).split(",")[1];
-      // All three together, so the pills and the payload stay in the same order whichever file finishes first.
-      setUploadedFiles(prev => [...prev, file]);
-      setAttachedFiles(prev => [...prev, file]);
       setAttachments(prev => [...prev, { filename: file.name, content: base64 }]);
     };
     reader.readAsDataURL(file);
@@ -1917,6 +1910,16 @@ useEffect(() => {
     }, 700);
   };
 
+  // Instant local preview from the base64 content already in hand — no round-trip needed.
+  // The durable, cross-device version comes back later via mapServerMessage's fileId path.
+  const previewsOf = (files: SentFile[]): MessageImage[] => files
+    .filter(a => isImageFilename(a.filename))
+    .map(a => {
+      const ext = a.filename.toLowerCase().split('.').pop() || '';
+      const mime = IMAGE_EXTENSION_MIME[ext] || 'application/octet-stream';
+      return { filename: a.filename, dataUrl: `data:${mime};base64,${a.content}` };
+    });
+
   const handleSendMessage = async (
     textToSend: string,
     currentAttachments: { filename: string; content: string }[],
@@ -1931,15 +1934,7 @@ useEffect(() => {
     setTraceFacts({});
     setTraceExcerpts({});
 
-    // Instant local preview from the base64 content already in hand — no round-trip needed.
-    // The durable, cross-device version comes back later via mapServerMessage's fileId path.
-    const imageAttachments: MessageImage[] = currentAttachments
-      .filter(a => isImageFilename(a.filename))
-      .map(a => {
-        const ext = a.filename.toLowerCase().split('.').pop() || '';
-        const mime = IMAGE_EXTENSION_MIME[ext] || 'application/octet-stream';
-        return { filename: a.filename, dataUrl: `data:${mime};base64,${a.content}` };
-      });
+    const imageAttachments = previewsOf(currentAttachments);
 
     const userMessageId = genId();
     const aiMessageId = genId();
@@ -1953,6 +1948,8 @@ useEffect(() => {
     setHasChatted(true);
     setInput('');
     setInputEngaged(false);
+    // What is being sent leaves the box now, so anything added while Sonic works is plainly separate. It comes back if the message does not get through (see the finally below).
+    if (currentAttachments.length) setAttachments(prev => withoutSent(prev, currentAttachments));
     setLoading(true);
     setAgentStatus(TURN_SENT_STATUS);
     setAgentTool('');
@@ -1972,6 +1969,7 @@ useEffect(() => {
     let stoppedByUser = false;
     // Set when the turn ends in an error (the stream's own error event, or the request failing), so Patchy shows it instead of cheering.
     let failed = false;
+    let received = false;
 
     try {
       // Pushes only what changed in the connected folder since the last message (a no-op when none is connected). A sync problem must not block the message itself, so this neither throws nor waits
@@ -2029,15 +2027,7 @@ useEffect(() => {
               }
               if (payload.event === 'steer_applied') {
                 // The agent folded this many queued steering messages into its work (oldest first).
-                const count = Number(payload.count) || 0;
-                const appliedIds: string[] = [];
-                for (const entry of steerLogRef.current) {
-                  if (appliedIds.length >= count) break;
-                  if (!entry.applied) {
-                    entry.applied = true;
-                    appliedIds.push(entry.id);
-                  }
-                }
+                const appliedIds = markApplied(steerLogRef.current, Number(payload.count) || 0);
                 if (appliedIds.length) {
                   setMessages(prev => prev.map(m => (appliedIds.includes(m.id) ? { ...m, steer: 'applied' } : m)));
                 }
@@ -2288,14 +2278,7 @@ useEffect(() => {
         runnerPick
       );
 
-      // Attachments are scoped to the turn that sent them (already durably stored server-side
-      // via ingest_doc_to_session) — clear them so they aren't silently re-sent and reprocessed
-      // on every subsequent message in this conversation.
-      if (currentAttachments.length > 0) {
-        setAttachments([]);
-        setAttachedFiles([]);
-        setUploadedFiles([]);
-      }
+      received = true;
     } catch (err) {
       pacer.flush();      // whatever had arrived but was not shown yet is shown now, before a Stop or an error notice is put after it
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -2343,19 +2326,25 @@ useEffect(() => {
     } finally {
       // Steers that were queued but never applied (this turn had no work phase, or it ended first)
       // go out as ordinary messages once the turn is over. A deliberate Stop drops them instead.
-      const unapplied = steerLogRef.current.filter(entry => !entry.applied);
-      steerLogRef.current = [];
-      if (unapplied.length) {
-        if (stoppedByUser) {
-          const droppedIds = unapplied.map(entry => entry.id);
-          setMessages(prev => prev.map(m => (droppedIds.includes(m.id) ? { ...m, steer: 'dropped' } : m)));
-        } else {
-          const ids = unapplied.map(entry => entry.id);
-          setMessages(prev => prev.map(m => (ids.includes(m.id) ? { ...m, steer: 'deferred' } : m)));
-          pendingResendRef.current.push(...unapplied.map(({ id, text }) => ({ id, text })));
-        }
+      const stillHere = sessionIdRef.current === sessionId;          // files never come back into another conversation's box
+      const { dropped, resend, waiting } = endOfTurn(steerLogRef.current, stoppedByUser);
+      steerLogRef.current = waiting;
+      if (dropped.length) {
+        const droppedIds = dropped.map(entry => entry.id);
+        setMessages(prev => prev.map(m => (droppedIds.includes(m.id) ? { ...m, steer: 'dropped' } : m)));
       }
-      if (stoppedByUser) pendingResendRef.current = [];
+      if (resend.length) {
+        const ids = resend.map(entry => entry.id);
+        setMessages(prev => prev.map(m => (ids.includes(m.id) ? { ...m, steer: 'deferred' } : m)));
+        pendingResendRef.current.push(...resend.map(({ id, text, files }) => ({ id, text, files })));
+      }
+      if (stoppedByUser) {
+        // A Stop drops what was waiting to be sent; its files go back in the box.
+        const unsent = [...dropped, ...pendingResendRef.current].flatMap(entry => entry.files ?? []);
+        pendingResendRef.current = [];
+        if (unsent.length && stillHere) setAttachments(prev => putBack(prev, unsent));
+      }
+      if ((!received || failed) && stillHere) setAttachments(prev => putBack(prev, currentAttachments));
       turnMovedOn();
       abortControllerRef.current = null;
       awaitedProposalRef.current = null;
@@ -2382,39 +2371,42 @@ useEffect(() => {
   // Sends a message to the turn that is running instead of waiting for it to finish. It shows up
   // above the in-progress reply (the stream handlers only ever update the LAST message, so it must
   // not go after it) and is applied at the agent's next step.
-  const handleSteer = async (text: string) => {
+  const handleSteer = async (text: string, files: SentFile[] = []) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     const id = genId();
     setInput('');
     setInputEngaged(false);
+    if (files.length) setAttachments(prev => withoutSent(prev, files));
+    const images = previewsOf(files);
     setMessages(prev => {
       const last = prev.length - 1;
-      const bubble: Message = { id, sender: 'user', text: trimmed, steer: 'queued' };
+      const bubble: Message = { id, sender: 'user', text: trimmed, steer: 'queued', images: images.length ? images : undefined };
       return last >= 0 && prev[last].sender === 'ai'
         ? [...prev.slice(0, last), bubble, prev[last]]
         : [...prev, bubble];
     });
-    steerLogRef.current.push({ id, text: trimmed, applied: false });
+    steerLogRef.current.push({ id, text: trimmed, files, applied: false, answered: false });
 
     let status = 'error';
     try {
-      status = (await api.steerChat(sessionId, trimmed)).status;
+      status = (await steerInOrderRef.current(() => api.steerChat(sessionId, trimmed, files))).status;
     } catch (err) {
       console.warn("Steering request failed; it will be sent as a normal message instead.", err);
     }
+    const settled = afterReply(steerLogRef.current, id, status, abortControllerRef.current !== null);
+    steerLogRef.current = settled.log;
     if (status === 'queued') {
       setPatchySteer(c => c + 1);
       // A message typed while a card is up ends that wait (backend/services/steering.py), so this turn no longer waits on a proposal: pressing its card afterwards must not read as a lost turn.
       awaitedProposalRef.current = null;
       turnMovedOn();
     }
-    if (status !== 'queued') {
-      // Nothing could act on it (no running turn, work phase already over, ...): send it as the next
-      // message as soon as the current turn is done.
-      steerLogRef.current = steerLogRef.current.filter(entry => entry.id !== id);
+    if (settled.outcome === 'send_after') {
+      // Nothing could act on it (no running turn, work phase already over, ...): send it, with its files, as
+      // the next message as soon as the current turn is done.
       setMessages(prev => prev.map(m => (m.id === id ? { ...m, steer: 'deferred' } : m)));
-      pendingResendRef.current.push({ id, text: trimmed });
+      pendingResendRef.current.push({ id, text: trimmed, files });
       setResendTick(t => t + 1);
     }
   };
@@ -2436,7 +2428,7 @@ useEffect(() => {
     e.preventDefault();
     if (!input.trim()) return;
     if (loading) {
-      handleSteer(input);
+      handleSteer(input, attachments);
       return;
     }
     handleSendMessage(input, attachmentsRef.current);
@@ -2506,7 +2498,7 @@ useEffect(() => {
   const next = pendingResendRef.current.shift();
   if (!next) return;
   setMessages(prev => prev.filter(m => m.id !== next.id));
-  handleSendMessageRef.current(next.text, [], [], next.supportChoice);
+  handleSendMessageRef.current(next.text, next.files ?? [], [], next.supportChoice);
 }, [loading, resendTick]);
 
 const sendFeedbackPayload = async (
@@ -2961,11 +2953,11 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
             </div>
           )}
 
-          {uploadedFiles.length > 0 && (
+          {attachments.length > 0 && (
             <div className="attached-files-banner">
-              {uploadedFiles.map((file, idx) => (
+              {attachments.map((file, idx) => (
                 <div key={idx} className="attached-file-pill">
-                  📎 {file.name}
+                  📎 {file.filename}
                   <button className="remove-file-btn" onClick={() => handleRemoveAttachment(idx)}>✕</button>
                 </div>
               ))}

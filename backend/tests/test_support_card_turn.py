@@ -217,7 +217,7 @@ def test_the_page_sends_a_late_tap_as_a_message_that_keeps_which_option_it_was()
     send = chat[chat.index("const sendFromCard = (text: string, supportChoice?: string) => {"):chat.index("const onSubmitForm = ")]
     assert "void handleSendMessage(text, attachmentsRef.current, [], supportChoice);" in send and "void handleSteer(text);" in send
     assert "pendingResendRef.current.push({ id: genId(), text, supportChoice });" in send and send.index("if (!loading)") < send.index("else if (!supportChoice)")
-    assert "handleSendMessageRef.current(next.text, [], [], next.supportChoice);" in chat
+    assert "handleSendMessageRef.current(next.text, next.files ?? [], [], next.supportChoice);" in chat
     assert "sendFromCardRef.current = sendFromCard;" in chat and "onSendMessage={(text, key) => sendFromCardRef.current(text, key)}" in chat
 
 

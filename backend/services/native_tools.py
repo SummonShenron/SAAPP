@@ -1,16 +1,14 @@
 """Function declarations for the native tool-calling engine (backend/services/native_loop.py).
 
-The old tool agent describes its tools in a long text menu and asks the model to answer with a JSON "decision". The native engine hands
-the model real function declarations instead. Two decisions keep this from duplicating anything:
+The native engine is the only tool loop. It hands the model real function declarations, built from two things:
 
-- THE DESCRIPTIONS COME FROM THE LIVE MENU. tool_agent_node already builds the menu for this turn (admin-only tools only for admins,
+- THE DESCRIPTIONS COME FROM THE LIVE MENU. tool_agent_node builds the menu for this turn (admin-only tools only for admins,
   the folder tools only with a folder connected), and each line carries guidance learned from real failures ("search_code only matches
-  exact tokens, use find_file for a colloquial name"). That text becomes the function's description, so the two engines can't drift
-  apart and nothing is offered that the menu would not have offered.
-- ONLY THE READ-ONLY SUBSET HAS A SCHEMA HERE, plus ONE write: propose_local_edits (a connected folder). It changes nothing itself: the person sees a diff
-  and presses Apply. A tool with no entry in REGISTRY is simply not offered natively: the other writes, the browser,
-  MongoDB, the test runs and the approval flows stay with the old engine, which keeps all of that machinery. A turn that
-  points at one of those is routed to the old engine (native_loop.eligible), never run here without the tool.
+  exact tokens, use find_file for a colloquial name"). That text becomes the function's description, unless NATIVE_DESCRIPTIONS
+  below has its own wording for the tool, so nothing is offered that the menu would not have offered.
+- THE ARGUMENT SCHEMAS ARE IN REGISTRY, one per tool: the reads, the browser, the runs, and the writes that wait for the person's
+  approval. A menu line with no entry in REGISTRY is not offered at all (declarations_from_menu skips it), so a new tool needs both:
+  the menu line and dispatch branch in agent_workflow.py, and its schema here.
 
 Argument names must match what tool_agent_node's dispatcher (`_act`) reads, because the native engine calls the same dispatcher.
 """
