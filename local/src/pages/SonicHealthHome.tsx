@@ -64,6 +64,7 @@ const TOOL_REASON_SHORT: Record<string, string> = {
   approval_continuation: 'answering an approval',
   clarification_resume: 'answering its own question',
   commit_request: 'commit, push or new branch',
+  accepted_offer: 'a yes to its offer to look',
 };
 
 /** A panel that is also a button: the whole thing opens the tab it summarises. */

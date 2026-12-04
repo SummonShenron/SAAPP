@@ -46,6 +46,7 @@ ROUTE_REASONS = (
     "pr_details",              # a question about a pull request's comments, reviews, approval, checks or one file (backend/utils/pr_questions.py): the agent reads it, not the one-shot overview
     "library_review",          # how the person's own work has gone over a stretch of time, with a library to read (backend/utils/library_questions.py): the agent lists and reads the files, not three nearest passages
     "own_notes",               # asked to save something to their notes, or what is in them (backend/utils/note_requests.py): the note tools are the tool agent's
+    "accepted_offer",          # a yes to Sonic's own offer to open a page or look something up, which the router had not flagged (backend/utils/accepted_offers.py)
 )
 # HOW MANY STEPS the tool agent's loop used, and whether it ran into its limit. A turn that reached the last step it was allowed (the forced final answer) may have wanted more:
 # this is the number that says whether the step budget (TOOL_AGENT_MAX_ITERATIONS and the deep one) is too tight, or whether it never matters. Counts only.
@@ -228,7 +229,9 @@ def tool_agent_reasons(flags: Optional[Dict[str, Any]], admin_ops_question: bool
         reasons.append("admin_ops")
     if flags.get("needs_github_search"):
         reasons.append("follow_up" if flags.get("follow_up_intent") else "repo_question")
-    if flags.get("needs_web_search"):
+    if flags.get("accepted_offer"):
+        reasons.append("accepted_offer")       # in place of "web_search": the code set that flag, not the router
+    elif flags.get("needs_web_search"):
         reasons.append("web_search")
     if flags.get("needs_code_interpreter"):
         reasons.append("code_or_data")

@@ -1278,6 +1278,17 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "yes_to_a_look",
+        "requires": [
+            "backend/utils/accepted_offers.py::def accepted_look_offer",
+        ],
+        "month": "2026-12",
+        "title": "Yes to a page I offered",
+        "line": "I can now open the page, or search, when you say yes to my offer to. Before, a short \"yes please\" could reach a reply with no way to look anything up.",
+        "keywords": ["yes please", "open the page", "offer", "look it up"],
+        "volunteer": [],
+    },
+    {
         "id": "patterns",
         "requires": [
             "backend/services/memory_compaction.py::async def extract_user_patterns",

@@ -124,7 +124,7 @@ from backend.services import image_gen, knowledge_cards, library_search, native_
 from backend.utils import handback_check, kb_candidates, knowledge_base
 from backend.services import native_tools as native_tools_module
 from backend.utils import loop_rhythm
-from backend.utils import diff_review, lesson_proposals, library_questions, place_questions, pr_questions, project_guidance, repo_scope
+from backend.utils import accepted_offers, diff_review, lesson_proposals, library_questions, place_questions, pr_questions, project_guidance, repo_scope
 from backend.services import maps_tools
 from backend.utils import code_plan, budget_guard, date_resolve, llm_turns, memory_grounding, progress_notes, orientation, reading_shelf, routines, runner_commands, runner_jobs, self_report, targeted_read
 from backend.services.repo_checkout import (
@@ -1247,6 +1247,19 @@ async def reasoner_node(state: GraphState) -> GraphState:
         ):
             logger.info("[Reasoner] Edit request with a connected local folder — routing to the tool agent.")
             flags["needs_github_search"] = True
+            flags["follow_up_intent"] = True
+            flags["needs_conversation"] = False
+        # The same kind of backstop for the web: a yes to Sonic's own offer to open a page or look something up names no page, so the classifier had nothing to flag and the turn went to the reply with no tools
+        # (2026-12-03, backend/utils/accepted_offers.py). Left alone when the turn is already going to the tools, and while a safety concern is in force (that reply stays the one that handles it).
+        if (
+            isinstance(flags, dict)
+            and not any(flags.get(k) for k in ("needs_web_search", "needs_github_search", "needs_code_interpreter", *_other_action_flags))
+            and effective_risk(state["safety_state"], _now) == RISK_NONE
+            and accepted_offers.accepted_look_offer(state.get("messages"))
+        ):
+            logger.info("[Reasoner] A yes to an offer to look something up — routing to the tool agent.")
+            flags["accepted_offer"] = True
+            flags["needs_web_search"] = True
             flags["follow_up_intent"] = True
             flags["needs_conversation"] = False
         logger.info(f"[Reasoner] Flags: {flags}")
