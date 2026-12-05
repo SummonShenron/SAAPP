@@ -121,7 +121,8 @@ def test_the_blocks_name_their_goal_and_never_refuse():
 
 
 def test_the_tool_agent_pauses_only_for_care_while_they_are_low():
-    low = {"emotional_state": merge_emotional_state(None, {"valence": "low", "intensity": 0.7}, NOW), "safety_state": None}
+    # Read the clock here, not NOW: a mood fades with age, and a long suite run once left NOW hours old by the time this ran.
+    low = {"emotional_state": merge_emotional_state(None, {"valence": "low", "intensity": 0.7}, datetime.now(timezone.utc)), "safety_state": None}
     calm = {"emotional_state": None, "safety_state": None}
     assert "CARE CHECK" in aw._care_pause_note("cancel all of my therapy appointments", low)
     assert aw._care_pause_note("cancel all of my therapy appointments", calm) == ""
