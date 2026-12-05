@@ -1,6 +1,7 @@
 import pytest
 from langchain_core.messages import HumanMessage, AIMessage
 
+from backend.tests.fake_message_db import Collection as MessagesCollection
 from backend.utils import app_utils
 
 
@@ -122,7 +123,7 @@ class _FakeMongoCollection:
 
 class _FakeMongoDB:
     def __init__(self, docs):
-        self._collections = {"conversations": _FakeMongoCollection(docs)}
+        self._collections = {"conversations": _FakeMongoCollection(docs), "conversation_messages": MessagesCollection()}
 
     def __getitem__(self, name):
         return self._collections[name]
@@ -288,7 +289,7 @@ class _SingleDocMongoCollection:
         messages = list(d.get("messages", []))
         project = pipeline[1]["$project"]
         if "tail" in project:  # the tail load: the total, and the last N messages cut on the server
-            keep = -project["tail"]["$slice"][1]
+            keep = -project["tail"]["$cond"][2]["$slice"][1]
             return [{"total": len(messages), "tail": messages[-keep:]}]
         return [{"n": len(messages)}]
 
@@ -309,9 +310,10 @@ class _SingleDocMongoCollection:
 class _SingleDocMongoDB:
     def __init__(self):
         self.conversations = _SingleDocMongoCollection()
+        self.messages = MessagesCollection()
 
     def __getitem__(self, name):
-        return self.conversations
+        return self.conversations if name == "conversations" else self.messages
 
 
 def test_mongo_save_does_not_load_every_thread_or_write_the_json_mirror(monkeypatch, tmp_path):
@@ -325,7 +327,8 @@ def test_mongo_save_does_not_load_every_thread_or_write_the_json_mirror(monkeypa
     )
 
     assert fake_db.conversations.find_calls == 0  # never fetched all of the user's threads
-    assert all(p == {"_id": 0, "title": 1, "created_at": 1} for p in fake_db.conversations.find_one_projections)
+    # The header's own fields, and one id-only look at whether the move has begun: never the messages.
+    assert all(p in ({"_id": 0, "title": 1, "created_at": 1, "split": 1}, {"_id": 1}) for p in fake_db.conversations.find_one_projections)
     assert list(tmp_path.iterdir()) == []  # no per-turn JSON mirror rewrite
     assert doc["title"] == "First question"
     assert len(fake_db.conversations.docs) == 1 and len(fake_db.conversations.docs[0]["messages"]) == 2

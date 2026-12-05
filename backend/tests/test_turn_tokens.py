@@ -62,7 +62,7 @@ def test_a_cost_of_nothing_priced_is_left_out_rather_than_shown_as_free():
 def test_only_the_counts_are_read_from_the_database_and_a_failure_is_no_figure():
     db = _db(_message())
     assert turn_tokens.for_conversation(db, "jack", "s1", False, None)["conversation"]["in"] == 1000
-    assert db["conversations"].asked == [({"username": "jack", "session_id": "s1"}, {"_id": 0, "messages.tokens": 1})]
+    assert db["conversations"].asked == [({"username": "jack", "session_id": "s1"}, {"_id": 0, "split": 1, "messages.tokens": 1})]
     assert turn_tokens.for_conversation(None, "jack", "s1", False, lambda u, s: {"messages": [_message()]})["replies"] == 1
     assert turn_tokens.for_conversation({}, "jack", "s1", False, None) is None          # no collection: it raises inside, and the reply goes on
 

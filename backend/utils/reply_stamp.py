@@ -14,7 +14,7 @@ The Sonic Health feedback page counts feedback by voice, by example and by note 
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
-from backend.utils import reply_tier
+from backend.utils import message_store, reply_tier
 
 KEY = "voice"
 LABELS = ("flash", "gpt", "haiku", "lite", "sonnet", "other")
@@ -102,9 +102,10 @@ def find_saved(db: Any, username: str, text: str) -> Optional[Dict[str, Any]]:
     if db is None or not wanted or not username:
         return None
     try:
-        rows = db["conversations"].find({"username": username}, {"_id": 0, "updated_at": 1, "messages": {"$slice": -SEARCH_LAST_MESSAGES}}).sort("updated_at", -1).limit(SEARCH_SAVED_CONVERSATIONS)
+        rows = db["conversations"].find({"username": username}, {"_id": 0, "updated_at": 1, "session_id": 1, "split": 1, "messages": {"$slice": -SEARCH_LAST_MESSAGES}}).sort("updated_at", -1).limit(SEARCH_SAVED_CONVERSATIONS)
         for row in rows:
-            for message in reversed(list(row.get("messages") or [])):
+            saved = message_store.last(db, username, row["session_id"], SEARCH_LAST_MESSAGES)[0] if row.get(message_store.SPLIT) else list(row.get("messages") or [])
+            for message in reversed(saved):
                 if message.get("type") == "ai" and message.get(KEY) and _head(message.get("content")) == wanted:
                     return clean(message[KEY])
     except Exception:

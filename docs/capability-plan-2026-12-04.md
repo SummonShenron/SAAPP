@@ -8,6 +8,32 @@ The budget is roughly $30 a month. The last 30 days cost about $28: about $18 re
 
 Rules that apply to every step: no user content in logs; nothing from one person's conversations shapes anything shared; a changelog entry in the same change as any feature a person can see; no eval or live model call without Jack's yes.
 
+## Update (2026-12-04, after checking the plan against the code)
+
+Where this section and the text below disagree, this section is right.
+
+**New first step: message storage.** The largest conversation is 7.2 MB of MongoDB's 16 MB per-document limit, about 100 days from full. Design: [message-storage-plan.md](message-storage-plan.md).
+
+**Order:** B1, then message storage, A3, A2, A1, A5, A4, then B2, B4, B5. A6 in January. A7 is skipped.
+
+**A3 is to be the full feature** (Jack, 2026-12-04): "load html and stuff" the way a coding assistant's browser tab does.
+
+- Interactive pages with scripts, a result and source toggle, download, kept with the conversation, asking for changes, light and dark, phone layout.
+- To settle in its design: whether it also opens HTML files from the connected folder, and whether Sonic looks at its own rendered page (a screenshot and its errors, using the hosted browser it already has).
+- Safety to prove in a browser first: a frame with scripts and no same-origin access, inside a second frame meant to stop the page navigating away with data. A page written on a turn that read outside text waits for a press to run. WebRTC stays an open route.
+- Revising a page needs its full source handed back: long earlier replies are shortened for the tool agent (4,000 characters).
+- "Chart my spend" needs a way for Sonic to read those figures; not checked.
+
+**Other corrections**
+
+- A1: only the last 200 messages are in memory, so saving a shortened list the ordinary way would replace the whole conversation. It needs its own database update, and must also clear the checkpoint and the older-messages summary.
+- A2: a plain word search over the largest conversation took under 0.1s; no text index is needed.
+- A4: there are no reminders today (tasks are research, PR review and code audit). Send task results only at first, to the address the sign-in provider has verified.
+- A5: an iPhone Home Screen app will likely need signing in once inside it (not tried on a device).
+- A6: a mood word is already saved on each message, since 2026-12-02.
+- B3 is dropped: the Flash Lite reasoner calls were before the Haiku reasoner (2026-11-11) and during the expired-key outage (2026-11-18 and 19).
+- B4: recount without the outage days before paying for a comparison.
+
 ## Part A: features, in build order
 
 Each step is its own change, with its own tests and changelog entry.

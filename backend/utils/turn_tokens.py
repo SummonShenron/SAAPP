@@ -5,6 +5,8 @@ Signed-in people see tokens; the cost is for admins only, and is left out HERE o
 import logging
 from typing import Any, Callable, Dict, Iterable, Optional
 
+from backend.utils import message_store
+
 logger = logging.getLogger("SASS Logger")
 
 MARK = "tokens"
@@ -62,7 +64,9 @@ def for_conversation(db: Any, username: str, session_id: str, admin: bool, load_
         if db is None:
             doc = load_local(username, session_id)
         else:
-            doc = db["conversations"].find_one({"username": username, "session_id": session_id}, {"_id": 0, f"messages.{MARK}": 1})
+            doc = db["conversations"].find_one({"username": username, "session_id": session_id}, {"_id": 0, "split": 1, f"messages.{MARK}": 1})
+            if doc and doc.get(message_store.SPLIT):
+                doc = {"messages": message_store.with_field(db, username, session_id, MARK)}
         return summarize((doc or {}).get("messages") or [], admin)
     except Exception:
         logger.warning("[turn_tokens] could not add up a conversation's tokens.", exc_info=True)

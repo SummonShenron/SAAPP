@@ -15,7 +15,7 @@ from backend.services.memory_search import embed_and_store_memory_chunk
 from backend.services.memory_compaction import maybe_trigger_compaction
 from backend.utils.db_utils import get_db, resolve_service_registry_repo
 from backend.utils.embedding_utils import embed_text, cosine_similarity
-from backend.utils import correction_kinds, date_resolve, memory_grounding, reply_stamp, turn_tokens
+from backend.utils import correction_kinds, date_resolve, memory_grounding, message_store, reply_stamp, turn_tokens
 from backend.utils.emotion_utils import MOOD_KEY, VALID_VALENCES
 from backend.utils.time_utils import SENT_AT_KEY, history_gap_marker
 from fastapi import HTTPException
@@ -153,11 +153,20 @@ DEFAULT_CONVERSATION_PAGE_SIZE = 100
 MAX_CONVERSATION_PAGE_SIZE = 500
 
 
+def _whole_thread(db, doc: dict | None) -> dict | None:
+    """A `conversations` document as callers expect it, with its messages, wherever they are kept (backend/utils/message_store.py)."""
+    if not doc or not doc.get(message_store.SPLIT):
+        return doc
+    shown = {key: value for key, value in doc.items() if key not in (message_store.SPLIT, "moved_count")}
+    shown["messages"] = message_store.messages_of(db, doc)
+    return shown
+
+
 def load_user_conversations(username: str) -> list:
     """Loads all of a user's conversation threads from MongoDB, falling back to JSON."""
     db = get_db()
     if db is not None:
-        return list(db["conversations"].find({"username": username}, {"_id": 0}))
+        return [_whole_thread(db, doc) for doc in db["conversations"].find({"username": username}, {"_id": 0})]
 
     path = _get_conversations_file_path(username)
     if not os.path.exists(path):
@@ -174,7 +183,7 @@ def load_user_conversation(username: str, session_id: str) -> dict | None:
     document instead of every thread the user has ever had."""
     db = get_db()
     if db is not None:
-        return db["conversations"].find_one({"username": username, "session_id": session_id}, {"_id": 0})
+        return _whole_thread(db, db["conversations"].find_one({"username": username, "session_id": session_id}, {"_id": 0}))
     return next((c for c in load_user_conversations(username) if c.get("session_id") == session_id), None)
 
 
@@ -237,16 +246,21 @@ def load_user_conversation_page(username: str, session_id: str, limit: int | Non
     match = {"username": username, "session_id": session_id}
     head = next(iter(db["conversations"].aggregate([
         {"$match": match},
-        {"$project": {"_id": 0, "session_id": 1, "title": 1, "total": {"$size": {"$ifNull": ["$messages", []]}}}},
+        {"$project": {"_id": 0, "session_id": 1, "title": 1, "split": 1, "total": {"$size": {"$ifNull": ["$messages", []]}}}},
     ])), None)
     if head is None:
         return None
-    start, end = _page_bounds(head["total"], limit, before)
+    split = bool(head.get(message_store.SPLIT))
+    total = message_store.count(db, username, session_id) if split else head["total"]
+    start, end = _page_bounds(total, limit, before)
     messages = []
     if end > start:
-        doc = db["conversations"].find_one(match, {"_id": 0, "messages": {"$slice": [start, end - start]}}) or {}
-        messages = doc.get("messages", [])
-    return {"session_id": head["session_id"], "title": head.get("title", ""), "messages": messages, "start": start, "total": head["total"]}
+        if split:
+            messages = message_store.read(db, username, session_id, start, end)
+        else:
+            doc = db["conversations"].find_one(match, {"_id": 0, "messages": {"$slice": [start, end - start]}}) or {}
+            messages = doc.get("messages", [])
+    return {"session_id": head["session_id"], "title": head.get("title", ""), "messages": messages, "start": start, "total": total}
 
 
 def _deserialize_messages(raw_messages: list) -> list:
@@ -320,15 +334,19 @@ def load_session_messages(username: str, session_id: str, tail: int | None = Non
         {"$match": {"username": username, "session_id": session_id}},
         {"$project": {
             "_id": 0,
+            "split": 1,
             "total": {"$size": {"$ifNull": ["$messages", []]}},
-            "tail": {"$slice": [{"$ifNull": ["$messages", []]}, -keep]},
+            # A split thread may still hold its old array (until the move is finished): none of it is sent.
+            "tail": {"$cond": [{"$eq": ["$split", True]}, [], {"$slice": [{"$ifNull": ["$messages", []]}, -keep]}]},
         }},
     ])), None)
-    messages = _deserialize_messages((row or {}).get("tail", []))
-    total = int((row or {}).get("total", 0))
-    transcript = TranscriptMessages(messages)
+    if row and row.get(message_store.SPLIT):
+        tail_docs, total = message_store.last(db, username, session_id, keep)
+    else:
+        tail_docs, total = (row or {}).get("tail", []), int((row or {}).get("total", 0))
+    transcript = TranscriptMessages(_deserialize_messages(tail_docs))
     transcript.persisted = total
-    transcript.base = max(total - len(row["tail"]), 0) if row else 0
+    transcript.base = max(total - len(tail_docs), 0)
     return transcript
 
 
@@ -341,20 +359,19 @@ def sync_session_messages(username: str, session_id: str, transcript: "Transcrip
     if db is None or not isinstance(transcript, TranscriptMessages):
         return
     match = {"username": username, "session_id": session_id}
-    sizes = list(db["conversations"].aggregate([
-        {"$match": match},
-        {"$project": {"_id": 0, "n": {"$size": {"$ifNull": ["$messages", []]}}}},
-    ]))
-    remote = sizes[0]["n"] if sizes else 0
+    remote, split = message_store.stored_count(db, username, session_id)
     if remote == transcript.persisted:
         return
     stored_here = transcript.persisted - transcript.base  # how many of this list's own messages are the stored ones
     unsaved = list(transcript[stored_here:])
     if remote > transcript.persisted:
-        doc = db["conversations"].find_one(
-            match, {"_id": 0, "messages": {"$slice": [transcript.persisted, remote - transcript.persisted]}}
-        ) or {}
-        transcript[:] = list(transcript[:stored_here]) + _deserialize_messages(doc.get("messages", [])) + unsaved
+        if split:
+            added = message_store.read(db, username, session_id, transcript.persisted, remote)
+        else:
+            added = (db["conversations"].find_one(
+                match, {"_id": 0, "messages": {"$slice": [transcript.persisted, remote - transcript.persisted]}}
+            ) or {}).get("messages", [])
+        transcript[:] = list(transcript[:stored_here]) + _deserialize_messages(added) + unsaved
         transcript.persisted = remote
         logger.info("Synced %s::%s: picked up messages saved elsewhere (now %d stored).", username, session_id, remote)
         return
@@ -378,7 +395,8 @@ def save_conversation_turn(username: str, session_id: str, messages: list) -> di
     With Mongo as the store and a TranscriptMessages list, only the messages not yet stored are
     appended ($push), never the whole list rewritten: a stale in-memory copy then can't delete what
     another process saved. A plain list (or one shorter than what is stored, i.e. an intentional
-    clear) still replaces the whole transcript, as before."""
+    clear) still replaces the whole transcript, as before. A split thread keeps its messages one
+    document each instead (backend/utils/message_store.py), with the same two rules."""
     serialized_messages = _serialize_messages(messages)
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -389,7 +407,7 @@ def save_conversation_turn(username: str, session_id: str, messages: list) -> di
     if db is not None:
         all_conversations = None
         existing = db["conversations"].find_one(
-            {"username": username, "session_id": session_id}, {"_id": 0, "title": 1, "created_at": 1}
+            {"username": username, "session_id": session_id}, {"_id": 0, "title": 1, "created_at": 1, "split": 1}
         )
     else:
         all_conversations = load_user_conversations(username)
@@ -418,7 +436,10 @@ def save_conversation_turn(username: str, session_id: str, messages: list) -> di
             # delete everything before it. Nothing in the app removes messages from a live thread, so this is a bug if it ever happens; do no harm.
             logger.warning("Not saving %s::%s: the in-memory thread is shorter than what it loaded, and only its tail is held.", username, session_id)
             return doc
-        if append_only:
+        split = bool(existing.get(message_store.SPLIT)) if existing is not None else message_store.new_thread_is_split(db)      # an existing thread keeps its shape
+        if split:
+            _save_split(db, match, doc, serialized_messages[messages.persisted - base:] if append_only else None)
+        elif append_only:
             delta = serialized_messages[messages.persisted - base:]
             update = {
                 "$set": {"updated_at": now},
@@ -430,6 +451,7 @@ def save_conversation_turn(username: str, session_id: str, messages: list) -> di
                 update["$setOnInsert"]["messages"] = []
             db["conversations"].update_one(match, update, upsert=True)
         else:
+            message_store.delete(db, username, session_id)      # any copy a half-finished move left behind must not outlive a clear
             db["conversations"].update_one(match, {"$set": doc}, upsert=True)
         if isinstance(messages, TranscriptMessages):
             messages.persisted = base + len(serialized_messages)
@@ -443,9 +465,26 @@ def save_conversation_turn(username: str, session_id: str, messages: list) -> di
     return doc
 
 
+def _save_split(db, match: dict, doc: dict, delta: list | None) -> None:
+    """Saves a thread whose messages are one document each: `delta` is what to add, or None to replace them all with doc["messages"] (a clear)."""
+    username, session_id = match["username"], match["session_id"]
+    if delta is None:
+        message_store.replace(db, username, session_id, doc["messages"])
+        # The old array, kept as the way back until the move is finished, is emptied too: what was cleared is gone from both places.
+        db["conversations"].update_one(match, {"$set": {**doc, "messages": [], message_store.SPLIT: True, "moved_count": 0}}, upsert=True)
+        return
+    db["conversations"].update_one(
+        match,
+        {"$set": {"updated_at": doc["updated_at"]}, "$setOnInsert": {"title": doc["title"], "created_at": doc["created_at"], message_store.SPLIT: True}},
+        upsert=True,
+    )
+    message_store.append(db, username, session_id, delta)
+
+
 def delete_user_conversation(username: str, session_id: str) -> bool:
     db = get_db()
     if db is not None:
+        message_store.delete(db, username, session_id)      # first, so a failure never leaves messages with no thread to delete them by
         # The delete itself says whether anything was there; reading every thread the user has ever had to find out took minutes.
         return db["conversations"].delete_one({"username": username, "session_id": session_id}).deleted_count > 0
 

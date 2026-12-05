@@ -2,6 +2,7 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from backend.tests.fake_message_db import Collection as MessagesCollection
 from backend.utils import app_utils
 
 
@@ -20,12 +21,12 @@ class Collection:
         messages = list(self.doc["messages"])
         project = pipeline[1]["$project"]
         if "tail" in project:
-            keep = -project["tail"]["$slice"][1]
+            keep = -project["tail"]["$cond"][2]["$slice"][1]
             return [{"total": len(messages), "tail": messages[-keep:]}]
         return [{"n": len(messages)}]
 
     def find_one(self, filt, projection=None):
-        if self.doc is None:
+        if self.doc is None or filt.get("split"):                    # nothing here has been moved
             return None
         spec = (projection or {}).get("messages")
         if isinstance(spec, dict) and "$slice" in spec:
@@ -46,9 +47,10 @@ class Collection:
 class Db:
     def __init__(self):
         self.conversations = Collection()
+        self.messages = MessagesCollection()
 
     def __getitem__(self, name):
-        return self.conversations
+        return self.conversations if name == "conversations" else self.messages
 
 
 def thread(n):

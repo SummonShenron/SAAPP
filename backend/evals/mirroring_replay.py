@@ -67,9 +67,11 @@ def score(reply: str, message: str, move: Optional[Dict[str, Any]]) -> Dict[str,
 
 def pick_messages(db: Any, username: str, count: int, since: str) -> List[Dict[str, Any]]:
     """Their most recent low, non-code, non-risk messages since `since`, each with the three exchanges before it and Sonic's earlier replies. Read only."""
+    from backend.utils import message_store
+
     picked = []
-    for conv in db["conversations"].find({"username": username}, {"messages": 1}):
-        msgs = conv.get("messages") or []
+    for conv in db["conversations"].find({"username": username}, {"username": 1, "session_id": 1, "split": 1, "messages": 1}):
+        msgs = message_store.messages_of(db, conv)
         for i, msg in enumerate(msgs):
             text = str(msg.get("content") or "")
             if msg.get("type") != "human" or str(msg.get("sent_at") or "") < since or len(text) < 20:

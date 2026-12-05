@@ -41,6 +41,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 # The text checks are working notes' own (the same quote, "nothing new" and duplicate rules), shared rather than copied.
 from backend.utils.working_state import _URL_RE, _duplicate, _flat, _norm, _response_text, _specifics, parse_patch
 from backend.utils.time_utils import sent_at
+from backend.utils import message_store
 
 logger = logging.getLogger("SASS Logger")
 
@@ -529,11 +530,7 @@ def stored_total(db, username: str, session_id: str) -> int:
     """How many messages the conversation has in the database (a count, no message data). Blocking."""
     if db is None or not username or not session_id:
         return 0
-    rows = list(db["conversations"].aggregate([
-        {"$match": {"username": username, "session_id": session_id}},
-        {"$project": {"_id": 0, "n": {"$size": {"$ifNull": ["$messages", []]}}}},
-    ]))
-    return int(rows[0]["n"]) if rows else 0
+    return message_store.stored_count(db, username, session_id)[0]
 
 
 def progress(summary: Optional[Dict[str, Any]], total_messages: int) -> Dict[str, int]:
