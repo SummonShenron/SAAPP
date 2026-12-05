@@ -88,25 +88,21 @@ def main(argv=None) -> int:
     from dotenv import load_dotenv
 
     load_dotenv()
-    from unittest.mock import patch
-
     from backend.models.models import lite_llm
-    from backend.utils import llm_usage
 
     expected_total = found_total = made_total = wrong_total = 0
     misses: List[str] = []
-    with patch.object(llm_usage, "record", lambda *a, **k: None):
-        for case in CASES:
-            for _ in range(args.runs):
-                linked = judge(case, lite_llm.invoke)
-                wrong = linked - case._expected - set(case.acceptable)
-                missed = case._expected - linked
-                expected_total += len(case._expected)
-                found_total += len(case._expected & linked)
-                made_total += len(linked - set(case.acceptable))
-                wrong_total += len(wrong)
-                if wrong or missed:
-                    misses.append(f"  [{case.id}] linked {sorted(linked)}; wanted {sorted(case._expected)}" + (f" (also fine: {sorted(case.acceptable)})" if case.acceptable else ""))
+    for case in CASES:
+        for _ in range(args.runs):
+            linked = judge(case, lite_llm.invoke)
+            wrong = linked - case._expected - set(case.acceptable)
+            missed = case._expected - linked
+            expected_total += len(case._expected)
+            found_total += len(case._expected & linked)
+            made_total += len(linked - set(case.acceptable))
+            wrong_total += len(wrong)
+            if wrong or missed:
+                misses.append(f"  [{case.id}] linked {sorted(linked)}; wanted {sorted(case._expected)}" + (f" (also fine: {sorted(case.acceptable)})" if case.acceptable else ""))
     recall = found_total / expected_total if expected_total else 1.0
     precision = (made_total - wrong_total) / made_total if made_total else 1.0
     print(f"cases: {len(CASES)} x {args.runs} runs | recall {found_total}/{expected_total} = {recall:.0%} | precision {made_total - wrong_total}/{made_total} = {precision:.0%}")
@@ -120,4 +116,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from backend.utils import llm_usage
+
+    llm_usage.mark_as_eval()  # a script's spend: counted on the usage page, never toward the budget that can pause chat
     sys.exit(main())

@@ -47,6 +47,9 @@ import { theyAnswered, turnAsked, turnMovedOn } from '../components/turnWaiting'
 import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
+import PagePanel from '../components/PagePanel';
+import { pagePanel, usePagePanel, usePagesAvailable } from '../components/pagePanelStore';
+import { firstPageIn, pageKind, pageTitle } from '../pageSandbox';
 import { terminalChoices, terminalTarget, type TerminalChoice } from '../components/terminalLogic';
 import { planAnchorId } from '../components/planPlacement';
 import { waitAtMost } from '../streamWatchdog';
@@ -284,6 +287,10 @@ const HighlightedCode = lazy(() => import('../components/HighlightedCode'));
 // existing dark slate palette instead of the highlighter's own default background.
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  // An HTML page or a drawing can be shown, not only read (components/PagePanel.tsx); scripts stay off until the person presses Run there.
+  const pagesAvailable = usePagesAvailable();
+  const kind = pagesAvailable ? pageKind(language, code) : null;
+  const buttonStyle: React.CSSProperties = { padding: '2px 8px', borderRadius: '6px', background: 'rgba(51, 65, 85, 0.9)', border: '1px solid #475569', color: '#cbd5e1', fontSize: '0.7rem', cursor: 'pointer' };
 
   const handleCopy = async () => {
     try {
@@ -297,26 +304,16 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 
   return (
     <div style={{ position: 'relative', margin: '0.5rem 0' }}>
-      <button
-        type="button"
-        onClick={handleCopy}
-        data-help="msg.copyCode"
-        style={{
-          position: 'absolute',
-          top: '6px',
-          right: '6px',
-          zIndex: 1,
-          padding: '2px 8px',
-          borderRadius: '6px',
-          background: 'rgba(51, 65, 85, 0.9)',
-          border: '1px solid #475569',
-          color: '#cbd5e1',
-          fontSize: '0.7rem',
-          cursor: 'pointer',
-        }}
-      >
-        {copied ? 'Copied!' : 'Copy'}
-      </button>
+      <div style={{ position: 'absolute', top: '6px', right: '6px', zIndex: 1, display: 'flex', gap: '6px' }}>
+        {kind && (
+          <button type="button" onClick={() => pagePanel.open({ kind, source: code, title: pageTitle(code) })} data-help="msg.openPage" style={buttonStyle}>
+            Open
+          </button>
+        )}
+        <button type="button" onClick={handleCopy} data-help="msg.copyCode" style={buttonStyle}>
+          {copied ? 'Copied!' : 'Copy'}
+        </button>
+      </div>
       {/* The highlighter is a large file, fetched the first time a reply has code in it; the plain code shows at once, in the same box, until it arrives. */}
       <Suspense
         fallback={
@@ -769,6 +766,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
     return { ...(picked ?? choices[0]), choices };
   }, [pickedChoice, runnerList, workspace.folderName, runnerPick]);
   const [showTerminal, setShowTerminal] = useState(false);
+  // The reply that has just finished in front of the person, so that a whole page in it can open by itself.
+  const [replyToOpen, setReplyToOpen] = useState<string | null>(null);
   // "Start runner": opens the link the runner registered with Windows (it starts the runner with no window), then watches for it to connect. Only offered where that link can exist.
   // The button's state (components/sessionColumnLogic.ts runnerStartPhase): Starting... with a spinner while it waits for the runner to connect (the page asks every few seconds), Try again with what to run
   // if the wait runs out, and idle again as soon as the runner has reported.
@@ -2353,6 +2352,8 @@ useEffect(() => {
       // However the turn ended (answered, failed, stopped), the reply is no longer arriving: its words stop fading in.
       // (After the last words are out: a reply that ends with a backlog finishes showing it in a fraction of a second first. Nothing waiting: at once.)
       pacer.finish(() => setMessages(prev => (prev.some(m => m.streaming) ? prev.map(m => (m.streaming ? { ...m, streaming: false } : m)) : prev)));
+      // Once the last words are out, a whole page in this reply opens by itself (see the page panel's effects below).
+      if (!failed && !stoppedByUser) pacer.finish(() => setReplyToOpen(aiMessageId));
       // This turn's steps go onto its reply (see attachTurnSteps): now with what is drawn, once the page has rendered the last of it, and again when the replay of late steps catches up.
       endedTurnRef.current = aiMessageId;
       window.setTimeout(() => attachTurnSteps(!isProcessingQueue.current && nodeQueueRef.current.length === 0), 80);
@@ -2489,6 +2490,22 @@ useEffect(() => {
   getTokenRef.current = getToken;
   localEditActionsRef.current = { apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, decideMemory: decideOnMemory, connect: workspace.connect, canConnect: workspace.supported };
 });
+
+// The page panel (components/PagePanel.tsx): an HTML page or drawing from a reply or the connected folder, shown away from the app (pageSandbox.ts). Not offered in the embedded widget.
+const { content: pageContent } = usePagePanel();
+const getPageFolder = useCallback(() => localEditActionsRef.current.getFolderHandle(), []);
+useEffect(() => { pagePanel.setAvailable(!isEmbedded); return () => pagePanel.setAvailable(false); }, [isEmbedded]);
+useEffect(() => { pagePanel.close(); }, [sessionId]);        // a page belongs to the conversation it was opened in
+useEffect(() => pagePanel.subscribe(() => { if (pagePanel.get().content) setShowTerminal(false); }), []);        // one blade at a time: a page closes the terminal...
+useEffect(() => { if (showTerminal) pagePanel.close(); }, [showTerminal]);        // ...and the terminal closes a page
+// A reply that arrived with a whole page in it opens it by itself (scripts off), except on a phone, where the panel would cover the chat.
+useEffect(() => {
+  const reply = replyToOpen ? messages.find(m => m.id === replyToOpen) : undefined;
+  if (!reply || reply.sender !== 'ai' || window.matchMedia('(max-width: 768px)').matches) return;
+  const page = firstPageIn(parseFollowUp(reply.text).cleanContent);
+  if (page) pagePanel.open(page);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each finished reply, not on every later change to the list
+}, [replyToOpen]);
 
 // Re-sends deferred steers one at a time, only once the previous turn has fully finished. Declared
 // AFTER the effect above on purpose: effects run in declaration order, so by the time this runs the
@@ -2759,7 +2776,8 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
     options: workspace.status === 'connected' ? {
       approval: { value: approvalLevel, onChange: value => applyApprovalLevel(value as ApprovalLevel, approvalLevel) },
       git: { value: localGitMode, onChange: value => { setLocalGitMode(value as LocalGitMode); saveLocalGitMode(value as LocalGitMode); } },
-      actions: folderMenuEntries.slice(2).map(entry => ({ label: entry.item.label, run: entry.run })),       // resync, disconnect and (when there is one) undo the last edit
+      // opening a page from the folder (components/PagePanel.tsx), then resync, disconnect and (when there is one) undo the last edit
+      actions: [{ label: 'Open a page', run: pagePanel.openFiles }, ...folderMenuEntries.slice(2).map(entry => ({ label: entry.item.label, run: entry.run }))],
     } : null,
   } : null;
   const repoControls: RepoControls | null = isEmbedded ? null : {
@@ -3620,6 +3638,12 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           a blade measure itself against the page instead of the window, and it must sit beside the page as a flex item. Not drawn when the runner goes away. */}
       {showTerminal && terminal && createPortal(
         <TerminalBlade runnerId={terminal.runnerId} projectId={terminal.projectId} projectName={terminal.projectName} choices={terminal.choices} onPick={setPickedChoice} onClose={() => setShowTerminal(false)} onSendToChat={putInComposer} />,
+        document.querySelector('.app-shell') ?? document.body,
+      )}
+
+      {/* The page panel sits where the terminal does. The chat page stays mounted when another page is visited, so it is drawn only on the chat. */}
+      {pageContent && routeLocation.pathname.startsWith('/chat') && createPortal(
+        <PagePanel content={pageContent} scheme={theme === 'shadow' ? 'dark' : 'light'} getFolder={getPageFolder} />,
         document.querySelector('.app-shell') ?? document.body,
       )}
 

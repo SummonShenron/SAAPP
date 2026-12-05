@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from motor.motor_asyncio import AsyncIOMotorGridFSBucket
-from backend.models.models import reasoner_llm_for, llm, get_stream_llm, get_lite_stream_llm, get_haiku_stream_llm, get_top_stream_llm, haiku_reply_available, lite_prompt, lite_reply_available, claude_available, sonnet_available, openai_available
+from backend.models.models import reasoner_llm_for, llm, get_stream_llm, get_lite_stream_llm, get_haiku_stream_llm, get_top_stream_llm, haiku_reply_available, lite_prompt, with_page_room, lite_reply_available, claude_available, sonnet_available, openai_available
 from backend.models.attachment import Attachment
 from backend.services.github_service import (
     process_pr_summary, verify_and_store_github_token, GitHubTokenRejected, GitHubUnreachable,
@@ -134,6 +134,7 @@ from backend.components.sonic_profile import INTERESTS as RELATABLE_INTERESTS, R
 from backend.utils import takes as takes_utils
 from backend.utils.emotion_checks import reply_body as identity_checks_body
 from backend.utils import placement
+from backend.utils import page_requests
 from backend.utils.self_observations import asks_about_itself, build_self_knowledge_block, observations_for_turn
 from backend.utils import situation_facts as situation_facts_utils, substance_note, voice_review
 from backend.utils.emotion_checks import RECYCLE_WINDOW, earlier_ai_replies, emotional_reply_issue, build_emotional_revision_prompt, opened_with_hear_you
@@ -2037,6 +2038,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             closing_turn = source_type == "conversational" and risk_level == RISK_NONE and is_closing_message(question)
             if closing_turn:
                 prompt = prompt + CLOSING_DIRECTIVE
+            # A page, chart or the like asked for, or a change to the one just written (backend/utils/page_requests.py): how to write it for the panel beside the chat. Not in a safety context or the embedded view.
+            page_kind_asked = None if (risk_level != RISK_NONE or username == "guest_bty") else page_requests.kind(final_state.get("original_question", question), chat_sessions[history_key], folder=folder_usable_here)
+            if page_kind_asked:
+                prompt = prompt + page_requests.block(page_kind_asked)
+                tally(turn_counts, "page_asked")
             # 3. STREAM RESPONSE TOKENS FROM LLM
             # The model the person chose writes the reply, EXCEPT inside a safety context: that path (the support ladder, the listening mode, the checks around it) was built and evaluated on Gemini, so it
             # gets Gemini whatever the base-model setting says, apart from the one off-by-default case in reply_tier.safety_on_haiku.
@@ -2066,6 +2072,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     prompt = lite_prompt(prompt, lite_voice)
             tally(turn_counts, "reply_tier", tier_reason)
             written_tier = reply_tier.STANDARD if (turn_llm is response_llm or (risk_level != RISK_NONE and tier_reason != reply_tier.R_SAFETY_HAIKU)) else tier         # the tier that actually writes it: a lite or Haiku voice that was not offered falls back to the standard one
+            if page_kind_asked:
+                turn_llm = with_page_room(turn_llm)      # a short-reply voice would cut a page off half way
             token_stream = turn_llm.astream(prompt)
             async for chunk in token_stream:
                 # Same Stop check as the graph phase above — a person cutting off a response that's clearly going the wrong way shouldn't leave the LLM
@@ -2243,7 +2251,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # documents) and regenerates once, with feedback, if it fails. Capped at one retry;
             # whatever comes out is what gets shown, and the failure is logged as a correction
             # either way so future similar questions get a guardrail via fetch_relevant_corrections.
-            if source_type in REWARD_EVAL_SOURCE_TYPES and budget_guard.allows("answer_recheck", budget_state):
+            # Not on a reply that is a page written to order: the checker would judge its code as an answer, and a rewrite would be the whole page again.
+            if source_type in REWARD_EVAL_SOURCE_TYPES and not (page_kind_asked and page_requests.has_page(full_response)) and budget_guard.allows("answer_recheck", budget_state):
                 verdict = await evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools))
                 tally(turn_counts, "reward_evaluated")
                 if verdict["verdict"] == "fail":
@@ -2295,9 +2304,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     tally(turn_counts, "claim_unproven")
                 if llm_turn.claim_sent_back:
                     tally(turn_counts, "claim_sent_back")
-                if claim_check.unbacked_edit_claim(full_response, llm_turn.tools):
-                    full_response = f"{full_response}\n\n{claim_check.NO_EDIT_NOTE}"                    # it says it changed something and nothing was proposed this turn: said plainly, in code
-                    tally(turn_counts, "claim_edit_unbacked")
+                if not (page_kind_asked and page_requests.has_page(full_response)):      # "I've made the bars blue" is true of a page written in the reply itself
+                    if claim_check.unbacked_edit_claim(full_response, llm_turn.tools):
+                        full_response = f"{full_response}\n\n{claim_check.NO_EDIT_NOTE}"                    # it says it changed something and nothing was proposed this turn: said plainly, in code
+                        tally(turn_counts, "claim_edit_unbacked")
             if int((getattr(llm_turn, "rhythm", None) or {}).get("applies", 0) or 0) > 0:
                 # The person applied an edit this turn: a sentence saying nothing was written is false, and is taken out by code (backend/utils/claim_check.py drop_write_denials).
                 full_response, denials_dropped = claim_check.drop_write_denials(full_response)
@@ -2350,6 +2360,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             context_view = context_window.view(llm_turn.peak_input, llm_turn.peak_model)      # how full the biggest request of this turn was (counts only): the session column's context ring
             if context_view:
                 yield f"data: {json.dumps({'event': 'context', **context_view})}\n\n"
+            if page_kind_asked and page_requests.has_page(full_response):
+                tally(turn_counts, "page_written")
             yield f"data: {json.dumps({'event': 'final_generation', 'text': full_response})}\n\n"
             ai_message = stamp(AIMessage(content=full_response))
             try:

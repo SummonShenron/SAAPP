@@ -92,7 +92,7 @@ export function isLocalWorkspaceSupported(): boolean {
   return typeof window !== 'undefined' && typeof (window as DirectoryPickerWindow).showDirectoryPicker === 'function';
 }
 
-function isSecretName(lowerName: string): boolean {
+export function isSecretName(lowerName: string): boolean {
   if (ENV_TEMPLATE_SUFFIXES.some(s => lowerName.endsWith(s))) return false;
   return lowerName === '.env'
     || lowerName.startsWith('.env.')

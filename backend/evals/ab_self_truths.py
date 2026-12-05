@@ -18,30 +18,29 @@ def main(argv=None) -> int:
     from dotenv import load_dotenv
 
     load_dotenv()
-    from unittest.mock import patch
-
     from backend.components import sonic_profile
     from backend.evals import character_eval as ce
     from backend.models.models import get_stream_llm
-    from backend.utils import llm_usage
 
     llm = get_stream_llm("jack")
     real = sonic_profile.SELF_TRUTHS
     print(f"{'scenario':<22}{'with':>8}{'without':>10}")
-    with patch.object(llm_usage, "record", lambda *a, **k: None):
-        for name in NAMES:
-            scenario = next((s for s in ce.SCENARIOS if s.id == name), None)
-            if scenario is None:
-                continue
-            counts = []
-            for text in (real, ""):
-                sonic_profile.SELF_TRUTHS = text
-                result = ce.run_scenario(scenario, llm, args.runs)
-                counts.append(f"{result.passes}/{result.runs}")
-            print(f"{name:<22}{counts[0]:>8}{counts[1]:>10}")
+    for name in NAMES:
+        scenario = next((s for s in ce.SCENARIOS if s.id == name), None)
+        if scenario is None:
+            continue
+        counts = []
+        for text in (real, ""):
+            sonic_profile.SELF_TRUTHS = text
+            result = ce.run_scenario(scenario, llm, args.runs)
+            counts.append(f"{result.passes}/{result.runs}")
+        print(f"{name:<22}{counts[0]:>8}{counts[1]:>10}")
     sonic_profile.SELF_TRUTHS = real
     return 0
 
 
 if __name__ == "__main__":
+    from backend.utils import llm_usage
+
+    llm_usage.mark_as_eval()  # a script's spend: counted on the usage page, never toward the budget that can pause chat
     sys.exit(main())

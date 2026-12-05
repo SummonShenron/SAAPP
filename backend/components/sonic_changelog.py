@@ -2296,4 +2296,20 @@ CHANGELOG = [
         "keywords": ["scratchpad", "scratch", "notes", "make a note", "write that down", "memory.md", ".sonic folder", "memory file", "throwaway", "temp folder", "temporary folder"],
         "volunteer": [],
     },
+    {
+        "id": "pages_beside_chat",
+        "requires": [
+            "backend/utils/page_requests.py::def kind",
+            "local/src/components/PagePanel.tsx",
+            "local/src/pageSandbox.ts",
+            "backend/services/page_look.py::async def check",
+        ],
+        "month": "2026-12",
+        "title": "Pages and charts beside the chat",
+        "line": (
+            "Ask me for a chart or small web page and open it beside the chat; scripts stay off until you press Run. Ask me to change it, or to check it: I look at it in a sealed browser. The side column also opens HTML files from your connected folder."
+        ),
+        "keywords": ["chart", "graph", "html", "web page", "a page", "diagram", "dashboard", "visualize", "visualise", "open a page", "render", "preview"],
+        "volunteer": [],
+    },
 ]

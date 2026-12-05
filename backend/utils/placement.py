@@ -13,6 +13,19 @@ import re
 _FOLLOW_UP_TAG_RE = re.compile(r"\s*<<<FOLLOW_UP:.*?>>>\s*$", re.DOTALL)
 
 
+_FENCE_LINE_RE = re.compile(r"^[ \t]{0,3}(?:```|~~~)", re.MULTILINE)
+
+
+def split_after_first_paragraph(body: str) -> list:
+    """[first paragraph, the rest], or [body] when there is only one. A blank line inside a fenced code block (a page's, say) is not the end of a paragraph. Pure."""
+    at = body.find("\n\n")
+    while at >= 0:
+        if len(_FENCE_LINE_RE.findall(body[:at])) % 2 == 0:
+            return [body[:at], body[at + 2:]]
+        at = body.find("\n\n", at + 1)
+    return [body]
+
+
 def after_first_paragraph(reply: str, words: str) -> str:
     """The reply with `words` as a paragraph of its own after its first paragraph. Unchanged when there is nothing to place, no reply, or the words are already in it. Pure."""
     text = reply or ""
@@ -21,7 +34,7 @@ def after_first_paragraph(reply: str, words: str) -> str:
         return text
     tag = _FOLLOW_UP_TAG_RE.search(text)
     body, tail = (text[: tag.start()], text[tag.start():].lstrip()) if tag else (text, "")
-    paragraphs = body.rstrip().split("\n\n", 1)
+    paragraphs = split_after_first_paragraph(body.rstrip())
     placed = f"{paragraphs[0]}\n\n{speech}" + (f"\n\n{paragraphs[1]}" if len(paragraphs) == 2 else "")
     return f"{placed}\n\n{tail}" if tail else placed
 

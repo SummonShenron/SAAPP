@@ -52,6 +52,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'msg.followUp': { title: 'Suggested follow-up', what: 'A next question Sonic thinks you might want. Pressing it sends it as your next message.' },
   'msg.retry': { title: 'Try again', what: 'Sends your message again after something went wrong.' },
   'msg.copyCode': { title: 'Copy code', what: 'Copies this block of code to your clipboard.' },
+  'msg.openPage': { title: 'Open the page', what: 'Shows this HTML page or drawing beside the chat. Its scripts stay off until you press Run there.' },
   'msg.steps': { title: 'Steps', what: 'The steps Sonic took to reach this answer. Press to open or close the list.' },
 
   // ---- the message box ----

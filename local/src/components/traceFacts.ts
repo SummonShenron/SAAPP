@@ -184,6 +184,7 @@ const TOOL_LABELS: Record<string, string> = {
   scratch_file: 'Used a scratch file',
   run_scratch: 'Ran a scratch script',
   run_python: 'Ran a calculation',
+  check_my_page: 'Looked at the page it wrote',
   search_gmail: 'Checked your email',
   read_gmail_message: 'Checked your email',
   get_gmail_attachment: 'Checked your email',

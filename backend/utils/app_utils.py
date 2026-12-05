@@ -15,7 +15,7 @@ from backend.services.memory_search import embed_and_store_memory_chunk
 from backend.services.memory_compaction import maybe_trigger_compaction
 from backend.utils.db_utils import get_db, resolve_service_registry_repo
 from backend.utils.embedding_utils import embed_text, cosine_similarity
-from backend.utils import correction_kinds, date_resolve, memory_grounding, message_store, reply_stamp, turn_tokens
+from backend.utils import correction_kinds, date_resolve, memory_grounding, message_store, page_requests, reply_stamp, turn_tokens
 from backend.utils.emotion_utils import MOOD_KEY, VALID_VALENCES
 from backend.utils.time_utils import SENT_AT_KEY, history_gap_marker
 from fastapi import HTTPException
@@ -506,6 +506,7 @@ def format_history_as_text(messages) -> str:
     """Formats the LangChain history array into a clean text transcript block for the prompt."""
     formatted = []
     previous = None
+    kept_page = page_requests.page_to_keep(messages)      # a page's code is long: only the newest stays, so it can be changed (backend/utils/page_requests.py)
     for msg in messages:
         if isinstance(msg, (HumanMessage, AIMessage)):
             # A long pause between two messages is part of what happened, and the text alone hides it.
@@ -516,7 +517,7 @@ def format_history_as_text(messages) -> str:
         if isinstance(msg, HumanMessage):
             formatted.append(f"User: {msg.content}")
         elif isinstance(msg, AIMessage):
-            formatted.append(f"Assistant: {msg.content}")
+            formatted.append(f"Assistant: {msg.content if msg is kept_page or not page_requests.has_page(msg) else page_requests.without_pages(msg)}")
     return "\n".join(formatted)
 
 def save_correction(username: str, user_prompt: str, bad_response: str, reason: str, tag: str, rating: str = "negative", source: str = "user", voice: Optional[Dict[str, Any]] = None) -> None:
@@ -700,6 +701,8 @@ async def index_conversation_turn(vector_store, username: str, question: str, an
         logger.debug("[MemoryIndex] Skipping turn index for %s: no vector store or empty answer.", username)
         return
     try:
+        answer = page_requests.without_pages(answer)      # a note is about what was said, never a page's code
+        previous_reply = page_requests.without_pages(previous_reply)
         known_text = await asyncio.to_thread(_known_vocabulary, username)
         report: dict = {}
         summary_text = await summarize_turn(question, answer, previous_reply=previous_reply, known_text=known_text, report=report)
