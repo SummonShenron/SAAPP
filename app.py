@@ -2773,11 +2773,19 @@ async def _delete_checkpoint_thread(username: str, session_id: str) -> None:
 @app.post("/api/chat/clear")
 async def clear_chat(request: Request, user = Depends(get_current_user)):
     data = await request.json()
+    # The id goes into database queries, so it must be text: a query object in its place would match many conversations.
+    if not isinstance(data, dict) or not isinstance(data.get("session_id"), (str, type(None))):
+        raise HTTPException(status_code=400, detail="session_id must be text.")
     session_id = data.get("session_id")
-    username = data.get("username") or user.get("sub") or user.get("email")
+    # Whose conversations: only ever the caller's own. A name in the request is ignored, because the guest identity needs no token and could name anyone.
+    username = user.get("sub") or user.get("email")
 
     if not username:
         return {"status": "cleared", "count": 0}
+
+    # Every guest shares one identity, so "all of mine" would be every visitor's. A guest empties only a conversation whose id they hold.
+    if not session_id and is_guest_username(username):
+        raise HTTPException(status_code=400, detail="Say which conversation to clear.")
 
     # Remove live in-memory chat context used by the runtime session store.
     keys_to_remove = []
