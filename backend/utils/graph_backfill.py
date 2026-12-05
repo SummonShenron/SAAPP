@@ -60,4 +60,7 @@ def main(argv) -> int:
 
 
 if __name__ == "__main__":
+    from backend.utils import llm_usage
+
+    llm_usage.mark_as_eval()  # a script's spend: counted on the usage page, never toward the budget that can pause chat
     sys.exit(main(sys.argv[1:]))

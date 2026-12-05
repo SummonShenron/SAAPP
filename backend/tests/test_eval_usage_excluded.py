@@ -48,12 +48,30 @@ def test_the_guard_leaves_eval_spend_out_of_the_day_and_the_month():
     assert totals["day_tokens"] == 100 and totals["month_tokens"] == 100
 
 
-def test_the_three_evals_mark_their_command_line_runs_and_only_those():
-    for name in ("behavior_eval", "character_eval", "memory_eval"):
-        source = (ROOT / "backend" / "evals" / f"{name}.py").read_text(encoding="utf-8")
-        main_block = source[source.index('if __name__ == "__main__":'):]
-        assert "llm_usage.mark_as_eval()" in main_block and main_block.index("mark_as_eval") < main_block.index("SystemExit(main())"), name
-        assert "mark_as_eval()" not in source[: source.index('if __name__ == "__main__":')], name  # importing an eval (the tests do) changes nothing
+# Command-line scripts that cannot call a model. A new script is in neither this list nor marked, and fails the test below until someone decides which it is.
+CANNOT_SPEND = {"demo_project", "logo", "message_move", "personal_kb_backfill", "safety_stats", "self_counters", "self_observations"}
+MAIN = 'if __name__ == "__main__":'
+
+
+def _scripts():
+    for folder in ("components", "evals", "models", "services", "utils"):
+        for path in sorted((ROOT / "backend" / folder).glob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            if "\n" + MAIN in source:
+                yield path.stem, source
+
+
+def test_every_script_that_can_spend_marks_its_command_line_run_and_only_that():
+    found = dict(_scripts())
+    assert {"behavior_eval", "replay_eval", "memory_maintenance"} <= set(found) and CANNOT_SPEND <= set(found)       # the search sees them; the list has no leftovers
+    for name, source in found.items():
+        before, main_block = source.split("\n" + MAIN, 1)
+        if name in CANNOT_SPEND:
+            assert "backend.models" not in source and "lite_llm" not in source, name
+            continue
+        assert "llm_usage.mark_as_eval()" in main_block and main_block.index("mark_as_eval") < main_block.index("main("), name
+        assert "llm_usage.mark_as_eval()" not in before, name  # importing a script (the tests do) changes nothing
+        assert 'patch.object(llm_usage, "record", lambda' not in source, name  # throwing the counts away would hide the spend from the usage page
 
 
 # ---- a script that never said it was an eval is told so, once (2026-11-08: the probe scripts were about $4 of a $4.71 day) ----------------------------------------------------------------------

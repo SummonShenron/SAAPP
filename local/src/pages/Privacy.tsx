@@ -6,7 +6,7 @@ export const PrivacyPage: React.FC = () => {
     <div className="legal-container">
       <header className="legal-header">
         <h1>Privacy Policy</h1>
-        <p className="legal-updated">Last updated: November 2026</p>
+        <p className="legal-updated">Last updated: December 2026</p>
       </header>
 
       <section className="legal-body">
@@ -80,7 +80,7 @@ export const PrivacyPage: React.FC = () => {
         <p>Besides the language models above, some of what you ask goes to a service that does one particular job. Each receives only what it needs for that job.</p>
         <ul>
           <li><strong>Searching the web:</strong> when you ask Sonic to search the web, the search words go to a search service (Tavily) or, when it is unavailable, to public search engines.</li>
-          <li><strong>Opening a web page:</strong> when you ask Sonic to look at a page, a hosted browser service (Browserless) opens it, so the address and what the page shows pass through that service.</li>
+          <li><strong>Opening a web page:</strong> when you ask Sonic to look at a page, a hosted browser service (Browserless) opens it, so the address and what the page shows pass through that service. When you ask Sonic to check a page or chart it wrote for you, that service renders it, cut off from the internet, so everything written in the page passes through it, and Google's model describes pictures of it.</li>
           <li><strong>Places and distances:</strong> when you ask about places or getting somewhere, the places and areas you name go to Google Maps.</li>
           <li><strong>Pictures:</strong> when you ask for an image, your description goes to Google's image model.</li>
           <li><strong>Searching your notes and documents:</strong> the text of your Memory notes, and of documents you add, is turned into numbers for searching by Google's embedding service.</li>

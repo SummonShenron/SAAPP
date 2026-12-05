@@ -1,0 +1,57 @@
+/* The page panel (components/PagePanel.tsx): a blade at the right of the page, like the terminal's, wider because it shows a page. */
+
+.page-panel {
+  flex: 0 0 auto;
+  width: clamp(380px, 44vw, 820px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-main);
+  color: var(--text-main);
+  border-left: 1px solid var(--border-color);
+  font-size: 0.82rem;
+}
+
+.pp-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-color); }
+.pp-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pp-tabs { flex: 0 0 auto; display: inline-flex; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; }
+.pp-tabs button { padding: 4px 10px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.76rem; cursor: pointer; }
+.pp-tabs button[aria-pressed="true"] { background: var(--bg-surface-hover); color: var(--text-main); }
+.pp-icon { flex: 0 0 auto; display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.pp-icon:hover { background: var(--bg-surface-hover); color: var(--text-main); }
+
+.pp-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 12px; border-bottom: 1px solid var(--border-color); }
+.pp-btn { flex: 0 0 auto; padding: 4px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: none; color: var(--text-main); font: inherit; font-size: 0.76rem; cursor: pointer; }
+.pp-btn:hover { background: var(--bg-surface-hover); }
+.pp-run { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--on-accent); font-weight: 600; }
+.pp-run:hover { background: var(--accent-hover); }
+.pp-why { flex: 1 1 200px; min-width: 0; font-size: 0.72rem; line-height: 1.4; color: var(--text-muted); }
+.pp-path { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.74rem; color: var(--text-muted); }
+.page-panel button:focus-visible, .pp-filter:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+
+.pp-note { margin: 0; padding: 6px 12px; font-size: 0.74rem; line-height: 1.45; color: var(--text-muted); }
+.pp-warn { border-bottom: 1px solid var(--border-color); color: var(--text-main); }
+.pp-included { flex: 0 0 auto; padding: 6px 12px; border-bottom: 1px solid var(--border-color); font-size: 0.74rem; color: var(--text-muted); }
+.pp-included summary { cursor: pointer; }
+.pp-included ul { margin: 6px 0 0; padding-left: 18px; max-height: 120px; overflow: auto; overflow-wrap: anywhere; }
+.pp-missing { opacity: 0.75; }
+
+/* White under the frame in both themes: a page that sets no background of its own is written for a white one. */
+.pp-frame { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; background: #fff; }
+
+.pp-source { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.pp-source pre { flex: 1 1 auto; min-width: 0; margin: 0; padding: 12px 14px; overflow: auto; background: var(--code-bg); color: #d4d4d4; font-family: Consolas, Monaco, monospace; font-size: 0.76rem; line-height: 1.5; white-space: pre; }
+.pp-source .pp-copy { position: absolute; top: 8px; right: 18px; background: #334155; border-color: #475569; color: #cbd5e1; }
+
+.pp-files { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.pp-files .pp-note { padding: 0; }
+.pp-files .pp-btn { align-self: flex-start; }
+.pp-filter { padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-main); color: var(--text-main); font: inherit; }
+.pp-files ul { margin: 0; padding: 0; list-style: none; }
+.pp-files li button { width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-main); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.pp-files li button:hover { background: var(--bg-surface-hover); }
+
+@media (max-width: 768px) {
+  .page-panel { position: fixed; inset: 0; z-index: 900; width: 100vw; border-left: 0; }
+  .pp-filter { font-size: 16px; }      /* 16px stops phones zooming in on the field */
+}

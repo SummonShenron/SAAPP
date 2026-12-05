@@ -1,4 +1,5 @@
 # backend/models/models.py
+import copy
 import logging
 import os
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -6,6 +7,7 @@ from langchain_core.messages import AIMessage
 from backend.models.gemini_schema import gemini_safe_tools
 
 from backend.utils import llm_usage
+from backend.utils.page_requests import PAGE_ROOM_TOKENS
 
 logger = logging.getLogger("SASS Logger")
 
@@ -539,6 +541,20 @@ def get_top_stream_llm(username: str):
             model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=2000, voice_shape=True, voice_tail="voice",
         )
     return _lite_stream_llms[name]
+
+
+def with_page_room(llm: object) -> object:
+    """The same reply model with room for a whole page (backend/utils/page_requests.py). A Claude voice's usual limit cuts a page off half way; a model with no limit of ours is returned as it is."""
+    from backend.models import claude_llm
+
+    if not isinstance(llm, claude_llm.ClaudeLLM) or llm.max_tokens >= PAGE_ROOM_TOKENS:
+        return llm
+    key = f"{llm.model_name}:page"
+    if key not in _lite_stream_llms:
+        roomy = copy.copy(llm)
+        roomy.max_tokens, roomy._chat, roomy._tool_runnables = PAGE_ROOM_TOKENS, None, {}      # its own client: the limit is set when the client is made
+        _lite_stream_llms[key] = roomy
+    return _lite_stream_llms[key]
 
 
 def lite_prompt(prompt: str, llm: object) -> str:

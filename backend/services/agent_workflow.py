@@ -82,6 +82,7 @@ from backend.services.google_drive_service import search_files as search_drive_f
 from backend.services import microsoft_tools
 from backend.utils import microsoft_utils
 from backend.services.python_sandbox import run_python_sandboxed, SAFE_IMPORT_ALLOWLIST
+from backend.services import page_look
 from backend.services.browser_tool import (
     BrowserSession, browser_navigate, browser_read_text, browser_click, browser_type, browser_screenshot,
 )
@@ -124,7 +125,7 @@ from backend.services import image_gen, knowledge_cards, library_search, native_
 from backend.utils import handback_check, kb_candidates, knowledge_base
 from backend.services import native_tools as native_tools_module
 from backend.utils import loop_rhythm
-from backend.utils import accepted_offers, diff_review, lesson_proposals, library_questions, place_questions, pr_questions, project_guidance, repo_scope
+from backend.utils import accepted_offers, diff_review, lesson_proposals, library_questions, page_check, page_requests, place_questions, pr_questions, project_guidance, repo_scope
 from backend.services import maps_tools
 from backend.utils import code_plan, budget_guard, date_resolve, llm_turns, memory_grounding, progress_notes, orientation, reading_shelf, routines, runner_commands, runner_jobs, self_report, targeted_read
 from backend.services.repo_checkout import (
@@ -252,6 +253,7 @@ _UNTRUSTED_CONTENT_TOOLS = frozenset({
     "look_at_local_page",    # a page's text, console and picture: the person's own app, but a page shows whatever its data says (a comment, a name, a scraped line)
     "mcp__maps__find_places",    # Google's summary of places quotes reviews written by other people
     "mcp__maps__travel_times",
+    "check_my_page",         # the words and errors of a page Sonic wrote, which may hold words from a web page or an email it was written from
 })
 # Of those, what is written by OTHER people (web, email, shared documents, the library, shared logs). A pull request is not opened in a message that read any of it (propose_git_commit with open_pull_request),
 # while the person's own machine does not count: the normal flow is a look at git status first, then the commit, push and pull request.
@@ -949,6 +951,8 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     route_reasons = llm_turns.tool_agent_reasons(flags, admin_ops_question)
     if _place_tools_wanted(state):
         route_reasons.append("place_lookup")
+    if _page_check_wanted(state):
+        route_reasons.append("page_check")
     if notes_asked:
         route_reasons.append("own_notes")
     if _library_review_wanted(state):
@@ -1013,6 +1017,26 @@ def _place_tools_wanted(state: Dict[str, Any]) -> bool:
             return False
         latest = getattr(messages[-1], "content", "") or ""
         return place_questions.looks_like_place_question(recent_user_text(str(latest), messages))
+    except Exception:
+        return False
+
+
+def _page_to_check(state: Dict[str, Any]) -> Optional[str]:
+    """The page check_my_page would look at, when that tool exists for this turn: a signed-in person (not the embedded view), a hosted browser set up, and a page of Sonic's still in the conversation. Never raises."""
+    try:
+        username = str(state.get("username") or "")
+        if not username or is_guest_username(username) or not os.getenv("BROWSERLESS_WS_ENDPOINT"):
+            return None
+        return page_check.newest_page(state.get("messages") or [])
+    except Exception:
+        return None
+
+
+def _page_check_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this message asks Sonic to look at the page it wrote, or says it looks or works wrong (backend/utils/page_requests.py asks_to_check). Decided in code, no model call. Never raises."""
+    try:
+        messages = state.get("messages") or []
+        return _page_to_check(state) is not None and page_requests.asks_to_check(messages[-1], messages)
     except Exception:
         return False
 
@@ -1244,6 +1268,7 @@ async def reasoner_node(state: GraphState) -> GraphState:
             and not any(flags.get(k) for k in _other_action_flags)
             and workspace_status(_workspace_user(state))["connected"]
             and looks_like_edit_request(state.get("messages", []))
+            and not page_requests.for_the_panel(state["messages"][-1], state["messages"])      # a page for the panel beside the chat, not a change to the folder
         ):
             logger.info("[Reasoner] Edit request with a connected local folder — routing to the tool agent.")
             flags["needs_github_search"] = True
@@ -2257,7 +2282,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         # "why won't you just make the change" after an earlier request or refusal): the only way
         # to satisfy it is propose_local_edits, so the loop is told so mechanically — see
         # the native loop's required_action.
-        edit_turn = can_apply_here and looks_like_edit_request(state.get("messages", [])) and not commit_flow.is_commit_only_request(latest_message_content)
+        edit_turn = (can_apply_here and looks_like_edit_request(state.get("messages", [])) and not commit_flow.is_commit_only_request(latest_message_content)
+                     and not page_requests.for_the_panel(latest_message_content, state.get("messages", [])))      # backend/utils/page_requests.py: "make me an html page" is written into the reply
         # Plan mode (backend/utils/code_plan.py). A PLAN turn is read-only and ends in submit_plan; it needs the native engine, which has that tool. An EXECUTE turn carries an approved plan
         # out: "continue" or "go ahead" counts as the edit request it is, with a fresh step budget.
         plan_phase = state.get("code_plan_phase") if can_apply_here and code_plan.enabled() else None
@@ -3348,6 +3374,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         place_tools = _place_tools_wanted(state)
         if place_tools:
             menu_lines.extend(maps_tools.menu_lines())
+        if _page_to_check(state):
+            menu_lines.append(
+                "- check_my_page — no args; looks at the newest page you wrote in this conversation, in a sealed browser: the errors it logs, what sticks out past the width, the words on it and how it looks. "
+                "Use it when they ask you to check or test that page, or say it looks or works wrong"
+            )
         if runner_for_checks is not None and runner_jobs.commands_supported(runner_for_checks) and runner_commands.AVAILABLE:
             menu_lines.append(
                 "- run_local_command — args: line (ONE command line, in a small language: programs like git, python, pytest, npm, npx, pip, tsc, ruff, plus ls, cat, head, tail, wc, grep, echo and cd, joined "
@@ -4129,6 +4160,23 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             outcome = await sandbox_tests.run_tests(workspace_user, args.get("tests"), overlay, **extra)
             return sandbox_tests.format_result(outcome, with_edits=bool(args.get("edits")))
 
+        page_looks = {"n": 0}
+
+        async def _check_my_page() -> str:
+            """Looks at the newest page Sonic wrote (backend/services/page_look.py). The same gate as the menu. Once a turn: the page cannot change until the reply writes it again. Counts only: nothing from the page."""
+            from backend.utils.self_counters import record_turn_counts
+
+            source = _page_to_check(state)
+            if source is None:
+                return "ERROR: there is no page of yours in this conversation that can be looked at here. Say so plainly."
+            if page_looks["n"]:
+                return "ERROR: you already looked at it in this turn, and it cannot have changed: your reply writes the new version."
+            page_looks["n"] += 1
+            result, facts = await page_look.check(os.getenv("BROWSERLESS_WS_ENDPOINT"), source, page_requests.title_of(source), lite_llm)
+            counts = {"page_checked": 1, **({"page_check_problem": 1} if page_check.has_problem(facts) else {})} if facts else {"page_check_failed": 1}
+            await asyncio.to_thread(record_turn_counts, counts)
+            return result
+
         async def _use_own_folder(name: str, args: dict) -> str:
             """Sonic's own folder: notes and scratch files (backend/services/sonic_folder_tools.py). The same gates as the menu, because a model can call a tool it was not offered. Counts only: no title,
             text or file name is logged."""
@@ -4386,6 +4434,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 return await _propose_doc_change(args)
             if tool_action in _NOTE_TOOLS or tool_action in _SCRATCH_TOOLS:
                 return await _use_own_folder(tool_action, args)
+            if tool_action == "check_my_page":
+                return await _check_my_page()
             if tool_action == "submit_plan":
                 if plan_phase != code_plan.PLAN_PHASE:
                     return "ERROR: submit_plan is only available when the person asked for a plan first."

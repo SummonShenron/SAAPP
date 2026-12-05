@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.components import sonic_shapes as registry
-from backend.utils import emotion_utils, experiences, identity_checks, leanings, voice_review
+from backend.utils import emotion_utils, experiences, identity_checks, leanings, placement, voice_review
 from backend.utils.situation_facts import BLOCKED_TERMS
 
 logger = logging.getLogger("SASS Logger")
@@ -209,7 +209,7 @@ def insert_story(reply: str, entry: Optional[Dict[str, Any]], bridge: Optional[b
         return text
     tag = _FOLLOW_UP_TAG_RE.search(text)
     body, tail = (text[: tag.start()], text[tag.start():].lstrip()) if tag else (text, "")
-    paragraphs = body.rstrip().split("\n\n", 1)
+    paragraphs = placement.split_after_first_paragraph(body.rstrip())
     told = f"{paragraphs[0]}\n\n{speech}" + (f"\n\n{paragraphs[1]}" if len(paragraphs) == 2 else "")
     return f"{told}\n\n{tail}" if tail else told
 
