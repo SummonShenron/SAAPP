@@ -95,10 +95,28 @@ def test_a_thumbs_up_with_no_rating_at_all_is_also_a_preferred_example(ask):
     assert "PREFERRED EXAMPLES" in shown and "CRITICAL GUARDRAILS" not in shown
 
 
-def test_a_thumbs_down_and_a_checker_redo_are_still_guardrails(ask):
-    shown = ask([correction("dislike", "hallucination", "BAD ONE"), correction("negative", "formatting", "REDONE ONE")])
-    assert "CRITICAL GUARDRAILS" in shown and "BAD ONE" in shown and "REDONE ONE" in shown
+def test_a_persons_thumbs_down_is_a_guardrail_and_the_checkers_redo_is_not(ask):
+    """The checker's failures are saved but nobody has confirmed them, and shown back they taught Sonic to avoid replies that may have been right (2026-12-05)."""
+    shown = ask([correction("dislike", "hallucination", "BAD ONE"), correction("negative", "formatting", "REDONE ONE", source="evaluator"),
+                 correction("negative", "other", "AN OLD REDO WITH NO SOURCE")])
+    assert "CRITICAL GUARDRAILS" in shown and "BAD ONE" in shown
+    assert "REDONE ONE" not in shown and "AN OLD REDO" not in shown
     assert "PREFERRED EXAMPLES" not in shown
+
+
+def test_checker_redos_alone_add_nothing_to_the_prompt(ask):
+    assert ask([correction("negative", "hallucination", "REDONE", source="evaluator")]) == ""
+
+
+@pytest.mark.parametrize("embedding", [[1.0, 0.0], None])
+def test_checker_redos_do_not_take_the_places_of_what_a_person_said(monkeypatch, embedding):
+    """Only two thumbs-downs are shown, so the checker's must be left out before the two are picked. Both ways of matching."""
+    rows = [correction("negative", "other", "REDO ONE", source="evaluator"), correction("negative", "other", "REDO TWO", source="evaluator"),
+            correction("dislike", "formatting", "THE PERSONS")]
+    monkeypatch.setattr(app_utils, "get_db", lambda: FakeDb(rows))
+    monkeypatch.setattr(app_utils, "embed_text", lambda text: embedding)
+    shown = app_utils.fetch_relevant_corrections("u1", "how do I do X")
+    assert "THE PERSONS" in shown and "REDO" not in shown
 
 
 def test_the_word_for_word_fallback_reads_old_records_the_same_way(monkeypatch):
@@ -142,8 +160,10 @@ def test_the_period_counts_split_by_kind_and_by_who_gave_it():
 
 
 def test_what_is_stored_counts_all_time_and_flags_the_old_rule_misreading_thumbs_ups():
-    rows = [row("like", "positive"), row(None, "thumbs_up", embedding=False), row("positive", "positive"), row("dislike", "formatting"), row("negative", "other", days_ago=60)]
+    rows = [row("like", "positive"), row(None, "thumbs_up", embedding=False), row("positive", "positive"), row("dislike", "formatting"), row("dislike", "other", days_ago=60),
+            row("negative", "hallucination", user="u9", source="evaluator"), row("negative", "other", embedding=False)]          # the checker's: never shown to the model, so not counted as what can be
     stored = fs.summarize_feedback(rows, now=NOW, days=7)["stored"]
+    assert stored["people"] == 1
     assert stored["total"] == 5 and stored["positive"] == 3 and stored["negative"] == 2
     assert stored["matchable"] == 4 and stored["unmatchable"] == 1
     assert stored["positives_old_rule_misread"] == 2                     # "like" and the unrated thumbs-up; "positive" was always read right

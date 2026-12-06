@@ -45,7 +45,7 @@ export const FeedbackTab: React.FC<{ feedback: FeedbackSummary | null | undefine
       <section className="service-card sh-card">
         <h2>Feedback</h2>
         <div className="sh-hint">
-          Feedback is not just a report card. When a later question from the same person is close in meaning to one that got feedback, the model is shown
+          Feedback is not just a report card. When a later question from the same person is close in meaning to one that got their feedback, the model is shown
           a thumbs-down as a guardrail ("do not answer like this") and a thumbs-up as a preferred example. So it can change what Sonic says.
         </div>
         <div className="sh-stat-grid">
@@ -55,13 +55,13 @@ export const FeedbackTab: React.FC<{ feedback: FeedbackSummary | null | undefine
           <StatTile value={pct(period.negative_share)} label={`of ${given} pieces of feedback were negative`} />
         </div>
         <div className="sh-hint">
-          The answer checker judges grounded answers and has Sonic rewrite one that fails; each redo is saved as feedback too, so most of the negative
-          count can be the checker and not people. {period.people} {period.people === 1 ? 'person' : 'people'} gave feedback in this period.
+          The answer checker judges grounded answers and has Sonic rewrite one that fails. Each redo is counted here, so most of the negative count can be
+          the checker and not people, but it is not shown to the model: nobody has confirmed it was right. {period.people} {period.people === 1 ? 'person' : 'people'} gave feedback in this period.
         </div>
       </section>
 
       <section className="service-card sh-card">
-        <h2>What can reach the model</h2>
+        <h2>What can reach the model (people's feedback only)</h2>
         <div className="sh-stat-grid">
           <StatTile value={stored.total} label={`pieces of feedback stored (${stored.positive} up, ${stored.negative} down)`} />
           <StatTile value={stored.matchable} label="can be matched to a new question by meaning" />

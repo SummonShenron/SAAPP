@@ -2312,4 +2312,18 @@ CHANGELOG = [
         "keywords": ["chart", "graph", "html", "web page", "a page", "diagram", "dashboard", "visualize", "visualise", "open a page", "render", "preview"],
         "volunteer": [],
     },
+    {
+        "id": "knows_what_ran",
+        "requires": [
+            "backend/services/reward_evaluator.py::def writer_turn_record",
+            "app.py::turn_record_context=writer_turn_record",
+        ],
+        "month": "2026-12",
+        "title": "Knowing what ran",
+        "line": (
+            "When I write a reply I'm now given the app's record of which tools ran that turn and which failed, so I'm less likely to say nothing ran when it did."
+        ),
+        "keywords": ["what ran", "which tools ran", "tool record", "nothing ran"],
+        "volunteer": [],
+    },
 ]

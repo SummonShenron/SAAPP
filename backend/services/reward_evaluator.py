@@ -17,10 +17,8 @@ _PASS_VERDICT = {"verdict": "pass", "tag": None, "reason": None}
 MAX_TOOLS_LISTED = 12
 
 
-def turn_facts(tools) -> str:
-    """What the assistant really did this turn, as the evaluator's ground truth: the tools it called (names and counts, from the turn's own record, never text). "" when it called none.
-    WHY: the evaluator only sees the written summary the tool agent handed the voice, so with no record of the turn it guessed, and failed a true "I put the test file in place and ran it" because
-    the summary said the file was "already in place" (it was: the person had just applied it). Names only; nothing the person wrote or any tool returned."""
+def _tool_list(tools) -> str:
+    """The turn's own record as one line, "name x2 (1 failed), ...", or "" when no tool was called. Names and counts only."""
     if not isinstance(tools, dict) or not tools:
         return ""
     parts = []
@@ -28,8 +26,33 @@ def turn_facts(tools) -> str:
         calls = int((stats or {}).get("calls", 1) or 1) if isinstance(stats, dict) else 1
         errors = int((stats or {}).get("errors", 0) or 0) if isinstance(stats, dict) else 0
         parts.append(f"{str(name)[:60]} x{calls}" + (f" ({errors} failed)" if errors else ""))
+    return ", ".join(parts)
+
+
+def writer_turn_record(tools) -> str:
+    """The same record for the model that writes the reply (constraints.build_voice_prompt puts it right after DATA), or "" when no tool was called.
+    WHY: only the checker had it. The writer saw the tool agent's summary alone and could say nothing had run when it had."""
+    listed = _tool_list(tools)
+    if not listed:
+        return ""
     return (
-        "\nTOOLS THE ASSISTANT ACTUALLY CALLED THIS TURN (a real record, the source of truth for what it did in THIS turn): " + ", ".join(parts) + ".\n"
+        "\nWHAT RAN THIS TURN (the app's own record of the tool calls made while preparing this reply; the person does not see it, so do not quote or list it): " + listed + ".\n"
+        "These calls really happened, so never say that nothing ran, that nothing was opened or read, or that you could not do that kind of work this turn. A call listed here is not proof that it "
+        "worked: say that a check passed, a file changed or a commit went through only when DATA says so, and where DATA gives a failure, say it.\n"
+    )
+
+
+def turn_facts(tools) -> str:
+    """What the assistant really did this turn, as the evaluator's ground truth: the tools it called (names and counts, from the turn's own record, never text). "" when it called none.
+    WHY: the evaluator only sees the written summary the tool agent handed the voice, so with no record of the turn it guessed, and failed a true "I put the test file in place and ran it" because
+    the summary said the file was "already in place" (it was: the person had just applied it). Names only; nothing the person wrote or any tool returned."""
+    listed = _tool_list(tools)
+    if not listed:
+        return ""
+    return (
+        "\nSYSTEM RECORD (written by the app, NOT part of the assistant's response; the response never shows it, so never say the response claimed, listed or mentioned these calls unless its own words do).\n"
+        "TOOLS THE ASSISTANT ACTUALLY CALLED THIS TURN (a real record, the source of truth for what it did in THIS turn): " + listed + ".\n"
+        "A response that says nothing ran, or that nothing was opened or read, contradicts this list. A call listed here is not proof that it worked or that a change was applied or committed.\n"
         "A claim that the assistant did that kind of work this turn is supported by this list. Words like \"already\" or \"in place\" in the DATA describe the state after this turn's work; they are not "
         "evidence that the work happened in an earlier turn. Do not fail the response for saying it did what this list shows it did.\n"
     )
