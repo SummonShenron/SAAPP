@@ -1,8 +1,8 @@
 """Feedback and the knowledge graph, as counts, for the Sonic Health page.
 
 FEEDBACK is the `corrections` collection (backend/utils/app_utils.py: save_correction). It is not just a report card: each record is used again.
-When a later question from the same person is close in meaning to one that got feedback, the model is shown a thumbs-down as a guardrail
-("do NOT answer like this") and a thumbs-up as a preferred example (fetch_relevant_corrections). So feedback can change what Sonic says, and this
+When a later question from the same person is close in meaning to one that got THEIR feedback, the model is shown a thumbs-down as a guardrail
+("do NOT answer like this") and a thumbs-up as a preferred example (fetch_relevant_corrections). The answer checker's redos are never shown to it. So feedback can change what Sonic says, and this
 page shows how much of it there is, which kind, where it came from (a person's thumb, or the answer checker making Sonic redo an answer), and how
 many turns it was actually shown on. What kind a record is comes from backend/utils/correction_kinds.py, which also reads records stored before the
 rating was kept properly.
@@ -63,7 +63,7 @@ def fetch_corrections(db: Any) -> List[Dict[str, Any]]:
 
 def summarize_feedback(rows: Iterable[Dict[str, Any]], applied_turns: int = 0, turns_total: int = 0,
                        now: Optional[datetime.datetime] = None, days: int = 7) -> Dict[str, Any]:
-    """Counts over the last `days` days, plus what is stored in all (which is what can still be shown to the model)."""
+    """Counts over the last `days` days, plus a person's feedback stored in all (which is what can still be shown to the model)."""
     now = now or datetime.datetime.now(timezone.utc)
     since = now - datetime.timedelta(days=days)
     stored: Counter = Counter()
@@ -80,10 +80,11 @@ def summarize_feedback(rows: Iterable[Dict[str, Any]], applied_turns: int = 0, t
         who = correction_kinds.source(row)
         if who == correction_kinds.USER:
             voiced.append({"kind": kind, "voice": row.get("voice"), "tag": row.get("tag")})      # a person's thumb only: the answer checker's redos are not a reading of the voice
-        stored[kind] += 1
-        stored["with_embedding" if row.get("has_embedding") else "without_embedding"] += 1
-        if row.get("username"):
-            stored_people.add(row["username"])
+        if who == correction_kinds.USER:          # "stored" is what can still reach the model, and the checker's redos cannot
+            stored[kind] += 1
+            stored["with_embedding" if row.get("has_embedding") else "without_embedding"] += 1
+            if row.get("username"):
+                stored_people.add(row["username"])
         # The rule that read anything but the exact word "positive" as negative: how many thumbs-ups it would have shown as things to avoid.
         if kind == correction_kinds.POSITIVE and str(row.get("rating") or "").strip().lower() != "positive":
             old_rule_misread += 1

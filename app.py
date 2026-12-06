@@ -249,7 +249,7 @@ from backend.services.google_calendar_oauth import GoogleCalendarOAuth
 from backend.utils.fallback_utils import rewrite_fallback
 from backend.utils import microsoft_utils
 from backend.services.microsoft_oauth import MicrosoftOAuth
-from backend.services.reward_evaluator import evaluate_response, build_correction_prompt, REWARD_EVAL_SOURCE_TYPES
+from backend.services.reward_evaluator import evaluate_response, build_correction_prompt, writer_turn_record, REWARD_EVAL_SOURCE_TYPES
 from backend.logging.sass_logger import setup_logging
 from backend.services.orchestrator import startup_services
 from backend.utils.body_limit import BodySizeLimitMiddleware
@@ -1654,6 +1654,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             prompt = build_voice_prompt(
                 grounding_block=GROUNDING_BLOCKS.get(source_type, KB_STRICT_GROUNDING),
                 data=data,
+                turn_record_context=writer_turn_record(dict(llm_turn.tools)),
                 history=format_history_as_text(messages_state),
                 question=final_state.get("original_question", question),
                 affiliate_override=get_affiliate_override(requested_affiliate),
@@ -2249,8 +2250,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
 
             # 5. REWARD EVALUATOR & SELF-CORRECTION — judges the response itself (not the
             # documents) and regenerates once, with feedback, if it fails. Capped at one retry;
-            # whatever comes out is what gets shown, and the failure is logged as a correction
-            # either way so future similar questions get a guardrail via fetch_relevant_corrections.
+            # whatever comes out is what gets shown, and the failure is saved as a correction for the
+            # record only: fetch_relevant_corrections shows the model a person's feedback, never this.
             # Not on a reply that is a page written to order: the checker would judge its code as an answer, and a rewrite would be the whole page again.
             if source_type in REWARD_EVAL_SOURCE_TYPES and not (page_kind_asked and page_requests.has_page(full_response)) and budget_guard.allows("answer_recheck", budget_state):
                 verdict = await evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools))

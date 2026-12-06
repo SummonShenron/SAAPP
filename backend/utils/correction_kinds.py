@@ -6,8 +6,8 @@ Feedback comes from two places and has been stored in more than one shape:
   "positive" or "thumbs_up" for a thumbs-up and one of the dislike reasons for a thumbs-down);
 - the answer checker (the reward evaluator), which writes "negative" when it makes Sonic redo an answer.
 
-fetch_relevant_corrections (backend/utils/app_utils.py) turns these into what the model is shown: a thumbs-down becomes a guardrail ("do NOT answer
-like this") and a thumbs-up becomes a preferred example. It used to compare the rating with the exact word "positive", so a thumbs-up stored as "like"
+fetch_relevant_corrections (backend/utils/app_utils.py) turns a PERSON'S feedback into what the model is shown: a thumbs-down becomes a guardrail ("do NOT answer
+like this") and a thumbs-up becomes a preferred example. The checker's redos are saved and counted but never shown to the model (2026-12-05: nobody had confirmed them). It used to compare the rating with the exact word "positive", so a thumbs-up stored as "like"
 or with no rating was shown to the model as something to AVOID. Everything that needs to know which kind a record is (the guardrails, the Sonic
 Health page) now asks here, so old records and new ones are read the same way.
 """

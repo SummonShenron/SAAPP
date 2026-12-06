@@ -545,6 +545,11 @@ def save_correction(username: str, user_prompt: str, bad_response: str, reason: 
     })
 
 
+def _from_people(corrections) -> list:
+    """Only what a person said. The answer checker's redos are stored too, but nobody has confirmed them, so they are never shown back to the model: a wrong one taught Sonic to avoid a reply that was right."""
+    return [c for c in corrections if correction_kinds.source(c) == correction_kinds.USER]
+
+
 def _fetch_relevant_corrections_by_substring(db, username: str, question: str) -> tuple:
     """The original matching mechanism — a literal substring match on the first 30 characters of
     the question. Kept only as a fallback for when embedding generation is unavailable (mirrors
@@ -556,7 +561,7 @@ def _fetch_relevant_corrections_by_substring(db, username: str, question: str) -
 
     pattern = re.compile(re.escape(clean_prompt), re.IGNORECASE)
 
-    matches = list(db["corrections"].find({"username": username, "user_prompt": pattern}))
+    matches = _from_people(db["corrections"].find({"username": username, "user_prompt": pattern}))
     past_negatives = [c for c in matches if correction_kinds.polarity(c) == correction_kinds.NEGATIVE][:2]
     past_positives = [c for c in matches if correction_kinds.polarity(c) == correction_kinds.POSITIVE][:1]
 
@@ -572,7 +577,7 @@ def _fetch_relevant_corrections_by_embedding(db, username: str, question_embeddi
     between the two categories. Corrections saved before this change have no stored embedding
     and are simply skipped, the same way memory_utils._find_best_embedding_match skips facts
     with no embedding — nothing to migrate, they just age out as newer corrections accumulate."""
-    all_corrections = list(db["corrections"].find({"username": username}))
+    all_corrections = _from_people(db["corrections"].find({"username": username}))
     if not all_corrections:
         return [], []
 

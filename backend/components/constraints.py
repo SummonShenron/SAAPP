@@ -291,6 +291,7 @@ def build_voice_prompt(
     conversation_summary_context: str = "",
     people_notes_context: str = "",
     voice_examples_context: str = "",
+    turn_record_context: str = "",
 ) -> str:
     """Composes the single unified final-answer prompt used by every response path (RAG,
     conversational, web search, code interpreter, GitHub search, PR summary) — one persona,
@@ -301,6 +302,8 @@ def build_voice_prompt(
     sections.append(grounding_block)
     sections.append(ACTION_HONESTY)
     sections.append(f"\nDATA:\n{data}\n" if data else "\nDATA:\n(none for this turn)\n")
+    if turn_record_context:
+        sections.append(turn_record_context)          # which tools really ran this turn (backend/services/reward_evaluator.py writer_turn_record): beside DATA, after the cached rules
     if insight:
         sections.append(
             "\nWHAT YOU REMEMBER / JUST DID (weave this naturally into your reply, don't ignore "
@@ -398,10 +401,12 @@ You are judging whether an AI assistant's response is acceptable, given the exac
 
 FULL PROMPT GIVEN TO THE ASSISTANT:
 {prompt}
-
-ASSISTANT'S RESPONSE:
-{response}
 {turn_facts}
+ASSISTANT'S RESPONSE (only the text between the two marker lines was written by the assistant):
+--- response starts ---
+{response}
+--- response ends ---
+
 Judge strictly against the DATA and rules already present in the prompt above — not against
 outside knowledge. Return ONLY a JSON object, no preamble or markdown:
 {{
