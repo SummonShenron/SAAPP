@@ -1719,6 +1719,38 @@ export async function listConversations(): Promise<ConversationSummary[]> {
   return res.json();
 }
 
+export interface ConversationSearchResult {
+  session_id: string;
+  title: string;
+  updated_at: string;
+  /** Position of the newest matching message in the saved conversation. */
+  seq: number;
+  who: "you" | "sonic";
+  snippet: string;
+  /** How many messages in that conversation match. */
+  count: number;
+}
+
+export interface ConversationSearchResponse {
+  results: ConversationSearchResult[];
+  /** Other conversations matched too, beyond the ones listed. */
+  more: boolean;
+  /** A search query ran out of time, so the list may be missing conversations. */
+  timed_out: boolean;
+}
+
+/** The signed-in person's own conversations that contain `query`, each with the matching line. */
+export async function searchConversations(query: string): Promise<ConversationSearchResponse> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/conversations/search?q=${encodeURIComponent(query)}`, {
+    headers: { ...authHeaders }
+  });
+  if (!res.ok) {
+    throw new Error("Failed to search conversations.");
+  }
+  return res.json();
+}
+
 export async function renameConversation(sessionId: string, title: string): Promise<{ status: string; title: string }> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/conversations/${encodeURIComponent(sessionId)}`, {
@@ -2894,6 +2926,7 @@ export const api = {
   deleteSharedMoment,
   getTurnStatus,
   listConversations,
+  searchConversations,
   getConversation,
   renameConversation,
   deleteConversation,

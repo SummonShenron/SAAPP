@@ -189,3 +189,41 @@
     font-size: 1rem;
   }
 }
+
+.conversations-search {
+  padding: 0 0 8px;
+}
+
+.conversations-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.9rem;
+}
+
+.conversation-search-row .conversation-row-main {
+  white-space: normal;
+}
+
+.conversation-search-snippet {
+  font-size: 0.8rem;
+  color: var(--text-main);
+  opacity: 0.8;
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.conversation-search-who {
+  opacity: 0.6;
+}
+
+.conversation-search-snippet mark {
+  background: rgba(74, 111, 165, 0.25);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}

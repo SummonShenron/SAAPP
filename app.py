@@ -81,6 +81,7 @@ from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
+from backend.utils import conversation_search
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
 from backend.utils.docx_writer import DOCX_MIME, render_docx, validate_document
 from backend.utils.docx_edit import DocxEditError, apply_edits as apply_docx_edits
@@ -3086,6 +3087,18 @@ async def list_conversations(current_user = Depends(get_current_user)):
     if is_guest_username(username):
         return []    # every guest shares one identity and one public sign-in token, so a list of "their" conversations would be every guest's; a guest reaches only the one whose id they hold
     return await asyncio.to_thread(list_user_conversation_summaries, username)
+
+@app.get("/api/conversations/search")        # before the {session_id} route below, or "search" would be taken for a conversation id
+async def search_conversations(q: str = Query("", max_length=200), current_user = Depends(get_current_user)):
+    """The person's own conversations that contain a word, each with the matching line (backend/utils/conversation_search.py). Scoped by the signed-in name only."""
+    username = current_user.get("sub")
+    if is_guest_username(username):
+        return {"results": [], "more": False, "timed_out": False}      # every guest shares one identity: a search would read every guest's messages
+    db = get_db()
+    if db is None:
+        threads = await asyncio.to_thread(load_user_conversations, username)
+        return conversation_search.search_threads(threads, conversation_search.clean_query(q)) if conversation_search.clean_query(q) else {"results": [], "more": False, "timed_out": False}
+    return await asyncio.to_thread(conversation_search.search, db, username, q)
 
 @app.get("/api/conversations/{session_id}")
 async def get_conversation(

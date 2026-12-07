@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import "./__styles__/ConversationsBlade.css";
 import { api } from "../api";
-import type { ConversationSummary } from "../api";
+import type { ConversationSearchResponse, ConversationSummary } from "../api";
+import { highlightParts, searchable } from "./conversationSearchText";
 
 interface ConversationsBladeProps {
   activeSessionId: string;
@@ -26,6 +27,25 @@ function formatRelativeTime(iso: string): string {
 const ConversationsBlade: React.FC<ConversationsBladeProps> = ({ activeSessionId, onSelect, onNew, onClose, refreshKey}) => {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchText, setSearchText] = useState("");
+  const [found, setFound] = useState<ConversationSearchResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const query = searchable(searchText);
+
+  // Search as they type, after a short pause. An older answer never replaces a newer one (cancelled).
+  useEffect(() => {
+    if (!query) { setFound(null); setSearching(false); setSearchFailed(false); return; }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      api.searchConversations(query)
+        .then((data: ConversationSearchResponse) => { if (!cancelled) { setFound(data); setSearchFailed(false); } })
+        .catch(() => { if (!cancelled) { setFound(null); setSearchFailed(true); } })
+        .finally(() => { if (!cancelled) setSearching(false); });
+    }, 300);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [query]);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,6 +98,45 @@ const ConversationsBlade: React.FC<ConversationsBladeProps> = ({ activeSessionId
         </div>
       </div>
 
+      <div className="conversations-search">
+        <input
+          type="search"
+          className="conversations-search-input"
+          placeholder="Search your conversations"
+          aria-label="Search your conversations"
+          value={searchText}
+          maxLength={80}
+          onChange={(e) => setSearchText(e.target.value)}
+        />
+      </div>
+
+      {query ? (
+        <div className="conversations-list" aria-live="polite">
+          {searching && !found && <div className="conversations-empty">Searching…</div>}
+          {searchFailed && <div className="conversations-empty">Search didn't work just now. Try again in a moment.</div>}
+          {!searching && !searchFailed && found && found.results.length === 0 && (
+            <div className="conversations-empty">{found.timed_out ? "The search ran out of time. Try a rarer word." : "No conversation has that."}</div>
+          )}
+          {found && !searchFailed && found.results.map(r => (
+            <div
+              key={r.session_id}
+              className={`conversation-row conversation-search-row ${r.session_id === activeSessionId ? "active" : ""}`}
+              onClick={() => onSelect(r.session_id)}
+            >
+              <div className="conversation-row-main">
+                <div className="conversation-row-title">{r.title || "Untitled"}</div>
+                <div className="conversation-search-snippet">
+                  <span className="conversation-search-who">{r.who === "you" ? "You: " : "Sonic: "}</span>
+                  {highlightParts(r.snippet, query).map((part, i) => part.hit ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>)}
+                </div>
+                <div className="conversation-row-time">{r.count > 1 ? `${r.count} messages · ` : ""}{formatRelativeTime(r.updated_at)}</div>
+              </div>
+            </div>
+          ))}
+          {found && found.more && <div className="conversations-empty">More conversations match. Add a word to narrow it down.</div>}
+          {found && found.timed_out && found.results.length > 0 && <div className="conversations-empty">Some conversations may be missing: the search ran out of time.</div>}
+        </div>
+      ) : (
       <div className="conversations-list">
         {loading && <div className="conversations-empty">Loading…</div>}
         {!loading && conversations.length === 0 && (
@@ -121,6 +180,7 @@ const ConversationsBlade: React.FC<ConversationsBladeProps> = ({ activeSessionId
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 };
