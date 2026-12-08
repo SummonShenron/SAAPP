@@ -54,6 +54,7 @@ from backend.services import git_commit as git_commit_service
 from backend.utils.app_utils import (
     save_conversation_turn,
     load_user_conversations,
+    save_user_conversations,
     load_user_conversation,
     load_user_conversation_page,
     list_user_conversation_summaries,
@@ -82,6 +83,7 @@ from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
 from backend.utils import conversation_search
+from backend.utils import conversation_edit
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
 from backend.utils.docx_writer import DOCX_MIME, render_docx, validate_document
 from backend.utils.docx_edit import DocxEditError, apply_edits as apply_docx_edits
@@ -490,6 +492,11 @@ class SteerRequest(BaseModel):
     session_id: str
     message: str
     attachments: list[Attachment] | None = None
+
+class RewindRequest(BaseModel):
+    session_id: str
+    text: str                       # the words of the message being edited, as the person saw them: the saved message there must carry them, or nothing is cut
+    from_end: int = Field(0, ge=0, le=conversation_edit.MAX_FROM_END)       # which of the person's messages, counting back from their last (0 = last)
 
 class LocalWorkspaceFile(BaseModel):
     path: str
@@ -2770,6 +2777,44 @@ async def _delete_checkpoint_thread(username: str, session_id: str) -> None:
         await checkpointer.adelete_thread(f"{username}::{session_id}")
     except Exception:
         logger.exception("Failed to delete checkpoint thread for %s::%s", username, session_id)
+
+
+@app.post("/api/chat/rewind")
+async def rewind_chat(request: RewindRequest, current_user = Depends(get_member_user)):
+    """Editing a sent message: cuts the person's own conversation back to just before that message (backend/utils/conversation_edit.py). The page then sends the new text as an ordinary
+    message. Scoped by the signed-in name only; a guest is refused before this runs (every guest shares one identity)."""
+    username = current_user.get("sub")
+    if not username or is_guest_username(username):
+        raise HTTPException(status_code=403, detail="Editing a message needs an account.")
+    session_id = request.session_id.strip()
+    history_key = f"{username}::{session_id}"
+    if not await steering.settle(history_key):
+        raise HTTPException(status_code=409, detail="Sonic is still working on this conversation. Stop it, or wait for it to finish, then edit.")
+    db = get_db()
+    try:
+        if db is not None:
+            result = await asyncio.to_thread(conversation_edit.rewind, db, username, session_id, request.from_end, request.text)
+        else:
+            threads = await asyncio.to_thread(load_user_conversations, username)
+            thread = next((t for t in threads if t.get("session_id") == session_id), None)
+            if thread is None:
+                raise conversation_edit.RewindError("not_found")
+            kept = conversation_edit.rewind_list(thread.get("messages") or [], request.from_end, request.text)
+            result = {"position": kept, "removed": len(thread.get("messages") or []) - kept}
+            thread["messages"] = (thread.get("messages") or [])[:kept]
+            await asyncio.to_thread(save_user_conversations, username, threads)
+    except conversation_edit.RewindError as error:
+        if error.code == "changed":
+            raise HTTPException(status_code=409, detail="That message is not what is saved any more. Reload the conversation, then try again.")
+        raise HTTPException(status_code=404, detail="That message was not found in the saved conversation.")
+    # What was held about the dropped part: the in-memory copy (reloaded from what is saved on the next message), the graph's checkpoint (a card or check that was waiting) and a summary that
+    # covers messages that no longer exist. A summary of the part before the cut stays.
+    chat_sessions.pop(history_key, None)
+    await _delete_checkpoint_thread(username, session_id)
+    summary = await asyncio.to_thread(conversation_summary_utils.load, db, username, session_id)
+    if summary and int(summary.get("folded_upto", 0) or 0) > result["position"]:
+        await asyncio.to_thread(conversation_summary_utils.clear, db, username, session_id)
+    return {"status": "rewound", "position": result["position"], "removed": result["removed"]}
 
 
 @app.post("/api/chat/clear")

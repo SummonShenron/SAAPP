@@ -23,6 +23,8 @@ import type { ApplyResult, UndoResult } from '../localEdits';
 import { withProposal, type EditProposal } from '../localEditsCore';
 import { decideAutoApply, levelLabel, loadLevel, nextLevel, saveLevel, type ApprovalLevel } from '../editApproval';
 import ConversationsBlade from '../components/ConversationsBlade';
+import EditableMessage from '../components/EditableMessage';
+import { editableBack, keepBefore } from '../components/editMessageLogic';
 import MiniPatchy, { type PatchyEnergy } from '../components/MiniPatchy';
 import PatchyHero from '../components/PatchyHero';
 import { TURN_SENT_STATUS, budgetFromLevel, inToolLoop, lookForStep } from '../components/patchyLook';
@@ -122,6 +124,7 @@ interface Message {
   feedback?: 'like' | 'dislike' | null;
   sentAt?: string; // ISO time the message was sent: the server's stamp for a saved message, the browser's clock for one sent now (shown beside the feedback hearts on hover)
   images?: MessageImage[];
+  hadFiles?: boolean; // this message carried a file or photo (editing it would drop that, so Edit is not offered: components/editMessageLogic.ts)
   liveBrowserUrl?: string; // view-only browserless.io LiveURL — see browser_live_view handling
   editProposals?: EditProposal[]; // diff cards for edits proposed to the connected local folder: one per proposal, in the order they came (a reply can carry several)
   runnerCheck?: { job: RunnerJob; runner?: { name?: string | null; root_name?: string | null } }; // a check Sonic asked to run on the person's own machine (Run / Cancel card)
@@ -226,6 +229,7 @@ function mapServerMessage(m: any): Message {
     text: m.content,
     sentAt: typeof m.sent_at === 'string' ? m.sent_at : undefined,
     images: images.length > 0 ? images : undefined,
+    hadFiles: (Array.isArray(m.attachments) && m.attachments.length > 0) || (Array.isArray(m.attachment_names) && m.attachment_names.length > 0) ? true : undefined,
     initiated: m.initiated === true ? true : undefined,
     memorySources: m.memory_sources && (m.memory_sources.notes?.length || m.memory_sources.facts?.length) ? m.memory_sources : undefined,
   };
@@ -258,6 +262,8 @@ interface ChatMessageListProps {
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   attachmentsRef: React.MutableRefObject<{ filename: string; content: string }[]>;
   handleSendMessageRef: React.MutableRefObject<(text: string, attachments: { filename: string; content: string }[], replaceIds?: string[], supportChoice?: string) => void>;
+  /** Edits a sent message: cuts the conversation back to it and sends the new words. Resolves to an error to show, or null when it went through (Chat.tsx editSentMessage). */
+  editSentMessageRef: React.MutableRefObject<(messageId: string, newText: string) => Promise<string | null>>;
   sendFromCardRef: React.MutableRefObject<(text: string, supportChoice?: string) => void>;
   handleFeedbackRef: React.MutableRefObject<(messageId: string, choice: 'like' | 'dislike') => void>;
   getTokenRef: React.MutableRefObject<(() => Promise<string | null>) | undefined>;
@@ -335,7 +341,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 // sessionId/principal/etc — the same class of bug fixed earlier for attachmentsRef.
 const ChatMessageList = React.memo(function ChatMessageList({
   messages, earlierCount, loadingEarlier, loadEarlierRef, hasChatted, loading, agentStatus, latestStepTitle, liveSteps, theme, isEmbedded,
-  chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
+  chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, editSentMessageRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
   canEditLocal, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer,
 }: ChatMessageListProps) {
   // The reply whose "Source: Memory" citation was clicked: its viewer is open while this is set.
@@ -349,6 +355,8 @@ const ChatMessageList = React.memo(function ChatMessageList({
     if (found) setMemoryViewer(found);
   }, []);
   if (!hasChatted) return null;
+  // Which sent messages may be edited (and how the server is told which): none while Sonic is working, in the embedded widget, or for the shared guest.
+  const editBack = loading || isEmbedded || isGuestPrincipal(getEffectivePrincipal()) ? new Map<string, number>() : editableBack(messages);
   // The reply being written right now (the last message, while a turn runs) holds the live steps itself.
   const lastMessage = messages[messages.length - 1];
   const liveMessageId = loading && !isEmbedded && lastMessage?.sender === 'ai' ? lastMessage.id : null;
@@ -406,6 +414,10 @@ const ChatMessageList = React.memo(function ChatMessageList({
             />
           ));
 
+          const markdown = <MessageMarkdown content={cleanContent} streaming={!!msg.streaming} messageId={msg.id} onOpenMemory={openMemory} getTokenRef={getTokenRef} CodeBlock={CodeBlock} />;
+          // A sent message that may be edited gets its Edit button (components/EditableMessage.tsx).
+          const messageBody = editBack.has(msg.id) ? <EditableMessage text={msg.text} onSave={newText => editSentMessageRef.current(msg.id, newText)}>{markdown}</EditableMessage> : markdown;
+
           const bubble = (
             <div className={`message-bubble ${msg.sender}`}>
               <div className="message-sender">
@@ -460,9 +472,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
                   demoDisabled={!isGuestPrincipal(getEffectivePrincipal()) && !localEditActionsRef.current.canConnect}
                 />
               ))}
-              <div className="message-text">
-                <MessageMarkdown content={cleanContent} streaming={!!msg.streaming} messageId={msg.id} onOpenMemory={openMemory} getTokenRef={getTokenRef} CodeBlock={CodeBlock} />
-              </div>
+              <div className="message-text">{messageBody}</div>
               {memoryCards(true)}
 
               {msg.sender === 'user' && formatMessageTime(msg.sentAt) && (
@@ -1940,7 +1950,7 @@ useEffect(() => {
     const sentNow = new Date().toISOString();
     setMessages(prev => [
       ...(replaceIds.length ? prev.filter(m => !replaceIds.includes(m.id)) : prev),
-      { id: userMessageId, sender: 'user', text: textToSend, sentAt: sentNow, images: imageAttachments.length ? imageAttachments : undefined },
+      { id: userMessageId, sender: 'user', text: textToSend, sentAt: sentNow, images: imageAttachments.length ? imageAttachments : undefined, hadFiles: currentAttachments.length ? true : undefined },
       { id: aiMessageId, sender: 'ai', text: '', sentAt: sentNow }
     ]);
 
@@ -2481,10 +2491,29 @@ const decideOnMemory = (proposalId: string, outcome: 'applied' | 'declined' | 'u
   if (outcome !== 'undone') decideOnProposal(proposalId, outcome, reason, api.reportMemoryDecision);
 };
 const localEditActionsRef = useRef({ apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, decideMemory: decideOnMemory, connect: workspace.connect, canConnect: workspace.supported });
+const editSentMessageRef = useRef<(messageId: string, newText: string) => Promise<string | null>>(async () => null);
 useEffect(() => {
   // Pressing Start office hours is the person saying "let's begin": the first line goes in for them, and Sonic opens the meeting.
   meetingStartedRef.current = (name: string) => { void handleSendMessageRef.current(`Let's start our ${name}.`, []); };
   handleSendMessageRef.current = handleSendMessage;
+  // Editing a sent message: the server cuts the conversation back to it (POST /api/chat/rewind), then the new words go as an ordinary message. Resolves to an error to show, or null.
+  editSentMessageRef.current = async (messageId, newText) => {
+    const text = newText.trim();
+    if (!text) return 'Write something to send.';
+    if (loading) return 'Sonic is still working. Wait for it to finish, or press Stop, then edit.';
+    const target = messages.find(m => m.id === messageId);
+    const fromEnd = editableBack(messages).get(messageId);
+    if (!target || fromEnd === undefined) return 'That message can no longer be edited.';
+    try {
+      await api.rewindConversation(sessionId, target.text, fromEnd);
+    } catch (err) {
+      return err instanceof Error && err.message ? err.message : 'Could not edit that message.';
+    }
+    setMessages(prev => keepBefore(prev, messageId));
+    setCodePlan(null);        // a plan written in the part that was cut is gone with it
+    void handleSendMessageRef.current(text, [], []);
+    return null;
+  };
   sendFromCardRef.current = sendFromCard;
   handleFeedbackRef.current = handleFeedback;
   getTokenRef.current = getToken;
@@ -2898,6 +2927,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           messagesEndRef={messagesEndRef}
           attachmentsRef={attachmentsRef}
           handleSendMessageRef={handleSendMessageRef}
+          editSentMessageRef={editSentMessageRef}
           sendFromCardRef={sendFromCardRef}
           handleFeedbackRef={handleFeedbackRef}
           getTokenRef={getTokenRef}

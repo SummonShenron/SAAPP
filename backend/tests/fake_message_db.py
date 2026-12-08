@@ -85,8 +85,9 @@ def _project(doc: Dict[str, Any], projection: Optional[Dict[str, Any]]) -> Dict[
                 continue
             if not rest:
                 out[head] = doc[head]
-            elif isinstance(doc[head], list):
-                out[head] = [{rest: item[rest]} if rest in item else {} for item in doc[head]]
+            elif isinstance(doc[head], list):      # two fields of the same array (messages.type and messages.content) are merged, as MongoDB does
+                merged = out.get(head) or [{} for _ in doc[head]]
+                out[head] = [{**kept, **({rest: item[rest]} if rest in item else {})} for kept, item in zip(merged, doc[head])]
             elif rest in doc[head]:
                 out.setdefault(head, {})[rest] = doc[head][rest]
     for name, spec in slices.items():
@@ -103,6 +104,10 @@ class _Cursor:
 
     def sort(self, key, direction):
         self.rows.sort(key=lambda d: d.get(key, 0), reverse=direction < 0)
+        return self
+
+    def skip(self, n):
+        del self.rows[:n]
         return self
 
     def limit(self, n):
@@ -195,6 +200,9 @@ class Collection:
             target.pop(field, None)
         for field, spec in update.get("$push", {}).items():
             target.setdefault(field, []).extend(copy.deepcopy(spec["$each"]))
+            if "$slice" in spec:      # keeps the first n (or the last n when negative), after the new items are added
+                keep = spec["$slice"]
+                target[field] = target[field][:keep] if keep >= 0 else target[field][keep:]
         return _Result(matched=matched)
 
     def delete_one(self, query):

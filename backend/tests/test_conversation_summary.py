@@ -631,7 +631,7 @@ def test_it_is_wired_into_the_turn_the_agents_the_reply_the_endpoints_and_every_
     assert "spawn_background_task(conversation_summary_utils.capture(" in app
     for route in ('@app.get("/api/conversation-summary")', '@app.patch("/api/conversation-summary")', '@app.delete("/api/conversation-summary")', '@app.post("/api/conversation-summary/compact")'):
         assert route in app
-    assert app.count("conversation_summary_utils.clear,") == 3, "an emptied conversation, a deleted one, and the person's own clear"
+    assert app.count("conversation_summary_utils.clear,") == 4, "an emptied conversation, a deleted one, the person's own clear, and an edited message"
     assert app.count("conversation_summary_utils.clear_all,") == 2, "the wipe of every conversation and 'forget everything'"
     assert "force=True" in app
     agent = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")

@@ -1,0 +1,82 @@
+.message-edit-btn {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 0.72rem;
+  opacity: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  transition: opacity 0.15s ease;
+}
+
+.message-bubble:hover .message-edit-btn,
+.message-edit-btn:focus-visible {
+  opacity: 0.7;
+}
+
+.message-edit-btn:hover {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .message-edit-btn {
+    opacity: 0.55;
+  }
+}
+
+.message-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(420px, 70vw);
+}
+
+.message-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface, transparent);
+  color: var(--text-main);
+  font: inherit;
+  resize: vertical;
+}
+
+.message-edit-note {
+  font-size: 0.72rem;
+  opacity: 0.6;
+}
+
+.message-edit-error {
+  font-size: 0.8rem;
+  color: #c0392b;
+}
+
+.message-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.message-edit-actions button {
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface, transparent);
+  color: var(--text-main);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.message-edit-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.message-edit-send {
+  font-weight: 600;
+}

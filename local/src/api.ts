@@ -1751,6 +1751,25 @@ export async function searchConversations(query: string): Promise<ConversationSe
   return res.json();
 }
 
+/**
+ * Editing a sent message, first half: cuts the conversation back to just before the person's `fromEnd`th-from-last message (0 = their last), which must carry `text`. The caller then sends the new
+ * words as an ordinary message. Throws an Error whose message is the server's plain reason.
+ */
+export async function rewindConversation(sessionId: string, text: string, fromEnd: number): Promise<{ status: string; position: number; removed: number }> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/chat/rewind`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders },
+    body: JSON.stringify({ session_id: sessionId, text, from_end: fromEnd })
+  });
+  if (!res.ok) {
+    let detail = "";
+    try { const body = await res.json(); detail = typeof body?.detail === "string" ? body.detail : ""; } catch { /* no body */ }
+    throw new Error(detail || "Could not edit that message.");
+  }
+  return res.json();
+}
+
 export async function renameConversation(sessionId: string, title: string): Promise<{ status: string; title: string }> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/conversations/${encodeURIComponent(sessionId)}`, {
@@ -2927,6 +2946,7 @@ export const api = {
   getTurnStatus,
   listConversations,
   searchConversations,
+  rewindConversation,
   getConversation,
   renameConversation,
   deleteConversation,

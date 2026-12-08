@@ -231,6 +231,17 @@ def is_running(key: str) -> bool:
         return key in _runs
 
 
+async def settle(key: str, polls: int = 50, interval: float = 0.1) -> bool:
+    """Gets a conversation to a stop before something rewrites its saved messages: a turn blocked on a card or check waiting for the person's answer is ended (they moved on, nothing is applied), and
+    a turn that is finishing is given a moment to save. True when no turn is running afterwards; False means one is still working and the caller should say so."""
+    if is_running(key) and abandon_wait(key):
+        for _ in range(polls):
+            if not is_running(key):
+                break
+            await asyncio.sleep(interval)
+    return not is_running(key)
+
+
 def stop_accepting(key: str) -> None:
     """Called when the part of the turn that can act on a steer (the tool-agent loop) is over."""
     with _lock:
