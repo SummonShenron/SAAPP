@@ -3,7 +3,7 @@
 export interface SentFile { filename: string; content: string }
 
 /** One steering message. `applied`: the server says the running turn took it in. `answered`: its request has come back (an upload can outlast the turn). */
-export interface Steer { id: string; text: string; files: SentFile[]; applied: boolean; answered: boolean }
+export interface Steer { id: string; text: string; files: SentFile[]; applied: boolean; answered: boolean; sendNow?: boolean }
 
 /** A message waiting to be sent as an ordinary one, once no turn is running. */
 export interface Resend { id: string; text: string; files?: SentFile[]; supportChoice?: string }
@@ -28,12 +28,30 @@ export function markApplied(log: Steer[], count: number): string[] {
 }
 
 /**
- * The turn is over. What was never taken in is dropped after a Stop, and otherwise sent as an ordinary message. A message whose request has not come back yet stays on the list
- * (`waiting`): it is decided by afterReply, so it is not sent twice.
+ * "Send now" (2026-12-08): the person chose to stop the running turn and send what is waiting. Marks every message not yet taken in, and returns how many it marked: 0 means there was
+ * nothing waiting (the turn had taken them all in), so the page must not stop anything.
+ */
+export function markSendNow(log: Steer[]): number {
+  let marked = 0;
+  for (const entry of log) {
+    if (!entry.applied && !entry.sendNow) {
+      entry.sendNow = true;
+      marked += 1;
+    }
+  }
+  return marked;
+}
+
+/**
+ * The turn is over. What was never taken in is dropped after a Stop, except what "Send now" marked, which goes out as an ordinary message; otherwise it is sent as an ordinary message too.
+ * A message whose request has not come back yet stays on the list (`waiting`): it is decided by afterReply, so it is not sent twice.
  */
 export function endOfTurn(log: Steer[], stopped: boolean): { dropped: Steer[]; resend: Steer[]; waiting: Steer[] } {
   const unapplied = log.filter(entry => !entry.applied);
-  if (stopped) return { dropped: unapplied, resend: [], waiting: [] };
+  if (stopped) {
+    const kept = unapplied.filter(entry => entry.sendNow);
+    return { dropped: unapplied.filter(entry => !entry.sendNow), resend: kept.filter(entry => entry.answered), waiting: kept.filter(entry => !entry.answered) };
+  }
   return { dropped: [], resend: unapplied.filter(entry => entry.answered), waiting: unapplied.filter(entry => !entry.answered) };
 }
 

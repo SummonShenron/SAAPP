@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterReply, endOfTurn, markApplied, oneAtATime, putBack, withoutSent } from './steerLog.ts';
+import { afterReply, endOfTurn, markApplied, markSendNow, oneAtATime, putBack, withoutSent } from './steerLog.ts';
 
 const chat = readFileSync(new URL('./Chat.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const api = readFileSync(new URL('../api.ts', import.meta.url), 'utf8');
@@ -94,4 +94,39 @@ test('an ordinary message takes its files out of the box as it goes and brings t
   assert.match(send, /if \(\(!received \|\| failed\) && stillHere\) setAttachments\(prev => putBack\(prev, currentAttachments\)\);/);
   assert.match(send, /if \(unsent\.length && stillHere\) setAttachments/);
   assert.doesNotMatch(send, /setAttachments\(\[\]\)/);       // the old clearing took files added while Sonic worked
+});
+
+// ---- "Send now" (2026-12-08): stop the running turn and send what is waiting at once ------------------------------------------------------------------
+
+test('Send now marks every message the turn has not taken in, counts them, and marks nothing twice', () => {
+  const log = [steer('a', { applied: true }), steer('b'), steer('c')];
+  assert.equal(markSendNow(log), 2);
+  assert.deepEqual(log.map(e => !!e.sendNow), [false, true, true]);
+  assert.equal(markSendNow(log), 0);
+  assert.equal(markSendNow([steer('a', { applied: true })]), 0);       // the turn took it in: nothing to send, so the page stops nothing
+});
+
+test('after a Stop the messages Send now marked are sent as ordinary ones, in order, and the rest are still dropped', () => {
+  const log = [steer('a', { applied: true }), steer('b', { sendNow: true, files: [photo] }), steer('c'), steer('d', { sendNow: true })];
+  const end = endOfTurn(log, true);
+  assert.deepEqual([ids(end.resend), ids(end.dropped), ids(end.waiting)], [['b', 'd'], ['c'], []]);
+  assert.deepEqual(end.resend[0].files, [photo]);
+});
+
+test('a Send now message still uploading at the Stop waits for its own answer, then is sent once', () => {
+  const end = endOfTurn([steer('a', { sendNow: true, answered: false })], true);
+  assert.deepEqual([ids(end.resend), ids(end.waiting), ids(end.dropped)], [[], ['a'], []]);
+  const late = afterReply(end.waiting, 'a', 'queued', false);
+  assert.deepEqual([late.outcome, ids(late.log)], ['send_after', []]);
+});
+
+test('the page offers Send now only on a waiting message, stops the turn only when something was marked, and keeps what was marked when it clears a Stop', () => {
+  const button = chat.indexOf(`msg.steer === 'queued' && (`);
+  assert.ok(button > 0 && chat.slice(button, button + 260).includes('className="message-send-now-btn" onClick={() => sendNowRef.current()}'));
+  const handler = chat.indexOf('const sendQueuedNow = () => {');
+  assert.ok(handler > 0 && chat.slice(handler, handler + 200).replace(/\s+/g, ' ').includes('if (markSendNow(steerLogRef.current) === 0) return; stopGeneration();'));
+  assert.ok(chat.includes('sendNowRef.current = sendQueuedNow;'));
+  const stopped = chat.indexOf('if (stoppedByUser) {\n        // A Stop drops what was waiting');
+  const pushed = chat.indexOf('pendingResendRef.current.push(...resend.map(');
+  assert.ok(stopped > 0 && pushed > stopped, 'the Stop clears the old resend list before the marked messages are added to it');
 });

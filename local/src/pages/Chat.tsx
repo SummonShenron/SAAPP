@@ -24,6 +24,7 @@ import { withProposal, type EditProposal } from '../localEditsCore';
 import { decideAutoApply, levelLabel, loadLevel, nextLevel, saveLevel, type ApprovalLevel } from '../editApproval';
 import ConversationsBlade from '../components/ConversationsBlade';
 import EditableMessage from '../components/EditableMessage';
+import { branchableBack } from '../components/branchLogic';
 import { editableBack, keepBefore } from '../components/editMessageLogic';
 import MiniPatchy, { type PatchyEnergy } from '../components/MiniPatchy';
 import PatchyHero from '../components/PatchyHero';
@@ -82,7 +83,7 @@ import { MessageMarkdown } from '../components/MessageMarkdown';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';
 import { StreamFollower } from './streamFollow';
-import { afterReply, endOfTurn, markApplied, oneAtATime, putBack, withoutSent, type Resend, type SentFile, type Steer } from './steerLog';
+import { afterReply, endOfTurn, markApplied, markSendNow, oneAtATime, putBack, withoutSent, type Resend, type SentFile, type Steer } from './steerLog';
 
 // A guest's base-model choice, kept in this browser (the shared guest has no settings record of their own). Only the cheaper choices are ever honoured by the server.
 const GUEST_REPLY_MODEL_KEY = 'guest-reply-model';
@@ -157,6 +158,9 @@ const STEER_STATUS_LABEL: Record<NonNullable<Message['steer']>, string> = {
   deferred: 'will send when this finishes',
   dropped: 'not applied',
 };
+
+// Lines this page draws into a reply while it waits for the server: they are not part of the saved reply, so a branch never counts them.
+const PAGE_ONLY_NOTICES = [DROPPED_NOTICE, BUSY_NOTICE, STILL_WORKING_NOTICE];
 
 const IMAGE_EXTENSION_MIME: Record<string, string> = {
   png: 'image/png',
@@ -264,6 +268,8 @@ interface ChatMessageListProps {
   handleSendMessageRef: React.MutableRefObject<(text: string, attachments: { filename: string; content: string }[], replaceIds?: string[], supportChoice?: string) => void>;
   /** Edits a sent message: cuts the conversation back to it and sends the new words. Resolves to an error to show, or null when it went through (Chat.tsx editSentMessage). */
   editSentMessageRef: React.MutableRefObject<(messageId: string, newText: string) => Promise<string | null>>;
+  sendNowRef: React.MutableRefObject<() => void>;
+  branchFromRef: React.MutableRefObject<(messageId: string) => Promise<string | null>>;
   sendFromCardRef: React.MutableRefObject<(text: string, supportChoice?: string) => void>;
   handleFeedbackRef: React.MutableRefObject<(messageId: string, choice: 'like' | 'dislike') => void>;
   getTokenRef: React.MutableRefObject<(() => Promise<string | null>) | undefined>;
@@ -341,12 +347,15 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 // sessionId/principal/etc — the same class of bug fixed earlier for attachmentsRef.
 const ChatMessageList = React.memo(function ChatMessageList({
   messages, earlierCount, loadingEarlier, loadEarlierRef, hasChatted, loading, agentStatus, latestStepTitle, liveSteps, theme, isEmbedded,
-  chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, editSentMessageRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
+  chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, editSentMessageRef, sendNowRef, branchFromRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
   canEditLocal, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer,
 }: ChatMessageListProps) {
   // The reply whose "Source: Memory" citation was clicked: its viewer is open while this is set.
   const [memoryViewer, setMemoryViewer] = useState<Message | null>(null);
   const closeMemoryViewer = useCallback(() => setMemoryViewer(null), []);
+  // Branching a reply into a new conversation: which reply is being copied right now, and the line to show when it did not work.
+  const [branching, setBranching] = useState<string | null>(null);
+  const [branchNote, setBranchNote] = useState<{ id: string; text: string } | null>(null);
   // One stable function for every message's "Source: Memory" link (it reads the newest list when clicked), so no message re-renders because another one's callback changed.
   const messagesRef = useRef(messages);
   useEffect(() => { messagesRef.current = messages; });
@@ -357,6 +366,8 @@ const ChatMessageList = React.memo(function ChatMessageList({
   if (!hasChatted) return null;
   // Which sent messages may be edited (and how the server is told which): none while Sonic is working, in the embedded widget, or for the shared guest.
   const editBack = loading || isEmbedded || isGuestPrincipal(getEffectivePrincipal()) ? new Map<string, number>() : editableBack(messages);
+  // Which of Sonic's replies may be branched into a new conversation: none while Sonic is working, in the embedded widget, or for the shared guest.
+  const branchBack = loading || isEmbedded || isGuestPrincipal(getEffectivePrincipal()) ? new Map<string, number>() : branchableBack(messages, m => PAGE_ONLY_NOTICES.some(notice => m.text.startsWith(notice)));
   // The reply being written right now (the last message, while a turn runs) holds the live steps itself.
   const lastMessage = messages[messages.length - 1];
   const liveMessageId = loading && !isEmbedded && lastMessage?.sender === 'ai' ? lastMessage.id : null;
@@ -422,6 +433,9 @@ const ChatMessageList = React.memo(function ChatMessageList({
             <div className={`message-bubble ${msg.sender}`}>
               <div className="message-sender">
                 {msg.steer ? `STEERING · ${STEER_STATUS_LABEL[msg.steer]}` : msg.sender.toUpperCase()}
+                {msg.steer === 'queued' && (
+                  <button type="button" className="message-send-now-btn" onClick={() => sendNowRef.current()} title="Stops Sonic's current reply and sends your waiting message now.">Send now</button>
+                )}
               </div>
               {msg.initiated && (
                 <div className="message-initiated-note">Sonic started this. You can turn that off in the settings menu.</div>
@@ -589,6 +603,22 @@ const ChatMessageList = React.memo(function ChatMessageList({
                       <path transform="translate(2 0)" d="M12 5.67L13.06 4.61A5.5 5.5 0 0 1 20.84 4.61A5.5 5.5 0 0 1 20.84 12.39L19.78 13.45L12 21.23L10.8 17.5L13.2 15L11.2 12L12.8 9.5Z" />
                     </svg>
                   </button>
+                  {branchBack.has(msg.id) && (
+                    <button
+                      type="button"
+                      className="message-branch-btn"
+                      disabled={branching !== null}
+                      title="Copy the conversation up to this reply into a new conversation and open it. This one stays as it is."
+                      onClick={async () => {
+                        setBranchNote(null);
+                        setBranching(msg.id);
+                        const problem = await branchFromRef.current(msg.id);
+                        setBranching(null);
+                        if (problem) setBranchNote({ id: msg.id, text: problem });
+                      }}
+                    >{branching === msg.id ? 'Branching…' : 'Branch'}</button>
+                  )}
+                  {branchNote?.id === msg.id && <span className="message-branch-note" role="alert">{branchNote.text}</span>}
                   {formatMessageTime(msg.sentAt) && <span className="feedback-time" title={fullMessageTime(msg.sentAt)}>{formatMessageTime(msg.sentAt)}</span>}
                 </div>
               )}
@@ -2342,16 +2372,16 @@ useEffect(() => {
         const droppedIds = dropped.map(entry => entry.id);
         setMessages(prev => prev.map(m => (droppedIds.includes(m.id) ? { ...m, steer: 'dropped' } : m)));
       }
+      if (stoppedByUser) {
+        // A Stop drops what was waiting to be sent; its files go back in the box. (What "Send now" marked is not dropped: it goes out below, after this.)
+        const unsent = [...dropped, ...pendingResendRef.current].flatMap(entry => entry.files ?? []);
+        pendingResendRef.current = [];
+        if (unsent.length && stillHere) setAttachments(prev => putBack(prev, unsent));
+      }
       if (resend.length) {
         const ids = resend.map(entry => entry.id);
         setMessages(prev => prev.map(m => (ids.includes(m.id) ? { ...m, steer: 'deferred' } : m)));
         pendingResendRef.current.push(...resend.map(({ id, text, files }) => ({ id, text, files })));
-      }
-      if (stoppedByUser) {
-        // A Stop drops what was waiting to be sent; its files go back in the box.
-        const unsent = [...dropped, ...pendingResendRef.current].flatMap(entry => entry.files ?? []);
-        pendingResendRef.current = [];
-        if (unsent.length && stillHere) setAttachments(prev => putBack(prev, unsent));
       }
       if ((!received || failed) && stillHere) setAttachments(prev => putBack(prev, currentAttachments));
       turnMovedOn();
@@ -2377,6 +2407,13 @@ useEffect(() => {
   const stopGeneration = () => {
     void api.stopChat(sessionIdRef.current).catch(() => { /* nothing running here: the abort below still ends the page's side */ });
     abortControllerRef.current?.abort();
+  };
+
+  // "Send now" on a waiting steering message: the turn is stopped and what was waiting goes out at once as an ordinary message (it sees the first message and the stopped reply in the history).
+  // Nothing to send (the turn took them all in a moment ago) means nothing is stopped.
+  const sendQueuedNow = () => {
+    if (markSendNow(steerLogRef.current) === 0) return;
+    stopGeneration();
   };
 
   // Sends a message to the turn that is running instead of waiting for it to finish. It shows up
@@ -2492,10 +2529,28 @@ const decideOnMemory = (proposalId: string, outcome: 'applied' | 'declined' | 'u
 };
 const localEditActionsRef = useRef({ apply: workspace.applyEdits, undo: workspace.undoEdits, getFolderHandle: workspace.getFolderHandle, decide: decideOnProposal, decideMemory: decideOnMemory, connect: workspace.connect, canConnect: workspace.supported });
 const editSentMessageRef = useRef<(messageId: string, newText: string) => Promise<string | null>>(async () => null);
+const sendNowRef = useRef<() => void>(() => undefined);
+const branchFromRef = useRef<(messageId: string) => Promise<string | null>>(async () => null);
 useEffect(() => {
   // Pressing Start office hours is the person saying "let's begin": the first line goes in for them, and Sonic opens the meeting.
   meetingStartedRef.current = (name: string) => { void handleSendMessageRef.current(`Let's start our ${name}.`, []); };
   handleSendMessageRef.current = handleSendMessage;
+  sendNowRef.current = sendQueuedNow;
+  // Branching a reply: the server copies the conversation up to it into a new one (POST /api/chat/fork), and this page opens the new conversation. Resolves to an error to show, or null.
+  branchFromRef.current = async (messageId) => {
+    if (loading) return 'Sonic is still working. Wait for it to finish, or press Stop, then branch.';
+    const target = messages.find(m => m.id === messageId);
+    const fromEnd = branchableBack(messages, m => PAGE_ONLY_NOTICES.some(notice => m.text.startsWith(notice))).get(messageId);
+    if (!target || fromEnd === undefined) return 'That reply can no longer be branched.';
+    try {
+      const branch = await api.branchConversation(sessionId, target.text, fromEnd);
+      await switchConversation(branch.session_id);
+      setConversationsRefreshKey(k => k + 1);        // the new conversation shows in the list
+    } catch (err) {
+      return err instanceof Error && err.message ? err.message : 'Could not branch this conversation.';
+    }
+    return null;
+  };
   // Editing a sent message: the server cuts the conversation back to it (POST /api/chat/rewind), then the new words go as an ordinary message. Resolves to an error to show, or null.
   editSentMessageRef.current = async (messageId, newText) => {
     const text = newText.trim();
@@ -2928,6 +2983,8 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           attachmentsRef={attachmentsRef}
           handleSendMessageRef={handleSendMessageRef}
           editSentMessageRef={editSentMessageRef}
+          sendNowRef={sendNowRef}
+          branchFromRef={branchFromRef}
           sendFromCardRef={sendFromCardRef}
           handleFeedbackRef={handleFeedbackRef}
           getTokenRef={getTokenRef}

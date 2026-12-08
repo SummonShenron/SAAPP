@@ -835,6 +835,22 @@ div:has(.portal-body) {
   text-transform: uppercase;
 }
 
+/* "Send now" on a steering message that is still waiting for Sonic's next step */
+.message-send-now-btn {
+  margin-left: 10px;
+  padding: 1px 8px;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.3px;
+  text-transform: none;
+  cursor: pointer;
+}
+.message-send-now-btn:hover, .message-send-now-btn:focus-visible { background: rgba(127, 127, 127, 0.18); }
+
 /* Message Variations */
 .message-bubble.system {
   align-self: center;
@@ -2082,3 +2098,20 @@ select:not(:-internal-list-box):not([multiple]) option {
   0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
   40% { transform: scale(1); opacity: 1; }
 }
+/* "Branch" on a finished Sonic reply: copies the conversation up to it into a new one */
+.message-branch-btn {
+  padding: 1px 10px;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.message-bubble:hover .message-branch-btn, .message-branch-btn:focus-visible, .message-branch-btn:disabled { opacity: 0.85; }
+.message-branch-btn:hover { color: var(--text-main); }
+@media (hover: none) { .message-branch-btn { opacity: 0.6; } }
+.message-branch-note { font-size: 0.75rem; color: #b91c1c; align-self: center; }

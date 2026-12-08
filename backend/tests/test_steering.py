@@ -1,6 +1,7 @@
 import asyncio
 import functools
 import json
+import time
 from types import SimpleNamespace
 
 from langchain_core.messages import HumanMessage
@@ -109,3 +110,38 @@ def test_an_older_run_closing_does_not_tear_down_a_newer_one_for_the_same_conver
 
 
 
+
+
+# ---- a message sent right after a Stop ("Send now") waits for the stopped turn to end -----------------------------------------------------------------
+
+def test_after_a_stop_the_next_message_waits_for_the_turn_to_finish_saving():
+    key = "someone@example.com::send-now-1"
+
+    async def scenario():
+        run = steering.open_run(key, [])
+        assert steering.request_stop(key) == "stopping"
+        asyncio.get_running_loop().call_later(0.03, lambda: steering.close_run(key, run))       # the stopped turn saves its note and ends a moment later
+        return await steering.wait_after_stop(key, timeout=2, interval=0.01)
+
+    assert asyncio.run(scenario()) is True
+    assert not steering.is_running(key)
+
+
+def test_a_turn_that_was_not_stopped_is_not_waited_for_and_one_that_never_ends_gives_up():
+    key = "someone@example.com::send-now-2"
+    run = steering.open_run(key, [])
+    try:
+        started = time.monotonic()
+        assert asyncio.run(steering.wait_after_stop(key, timeout=5, interval=0.01)) is False       # working, not stopped: refused at once, as before
+        assert time.monotonic() - started < 1
+        steering.request_stop(key)
+        assert asyncio.run(steering.wait_after_stop(key, timeout=0.05, interval=0.01)) is False       # stopped but still stuck: waits its limit, then says so
+    finally:
+        steering.close_run(key, run)
+    assert asyncio.run(steering.wait_after_stop(key, timeout=0.05, interval=0.01)) is True           # nothing running
+
+
+def test_the_chat_endpoint_waits_for_a_stopped_turn_before_refusing():
+    source = open("app.py", encoding="utf-8").read()
+    wait, refuse = source.index("await steering.wait_after_stop(history_key)"), source.index("Sonic is still finishing the last reply")
+    assert wait < refuse
