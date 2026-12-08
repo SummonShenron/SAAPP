@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import os
+import copy
 import datetime
 import json
 import sys
@@ -77,13 +78,14 @@ from backend.utils.app_utils import (
     index_conversation_turn,
     collect_kb_images
 )
-from backend.utils.attachment_utils import attachments_earlier_in, delete_session_attachments, earlier_attachments_block, process_chat_attachments
+from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
 from backend.utils import conversation_search
 from backend.utils import conversation_edit
+from backend.utils import conversation_fork
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
 from backend.utils.docx_writer import DOCX_MIME, render_docx, validate_document
 from backend.utils.docx_edit import DocxEditError, apply_edits as apply_docx_edits
@@ -498,6 +500,11 @@ class RewindRequest(BaseModel):
     text: str                       # the words of the message being edited, as the person saw them: the saved message there must carry them, or nothing is cut
     from_end: int = Field(0, ge=0, le=conversation_edit.MAX_FROM_END)       # which of the person's messages, counting back from their last (0 = last)
 
+class ForkRequest(BaseModel):
+    session_id: str
+    text: str                       # how the reply being branched from begins, as the person saw it: the saved reply there must begin the same way, or nothing is copied
+    from_end: int = Field(0, ge=0, le=conversation_fork.MAX_FROM_END)       # which of Sonic's replies, counting back from its last (0 = last)
+
 class LocalWorkspaceFile(BaseModel):
     path: str
     content: Optional[str] = None           # a text file
@@ -846,6 +853,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if not steering.is_running(history_key):
                 break
             await asyncio.sleep(0.1)
+    await steering.wait_after_stop(history_key)      # "Send now" stops the turn and sends at once: a stopped turn is still ending, so give it the moment it needs
     if steering.is_running(history_key):
         # The last turn of this conversation is still finishing (the browser may have gone away and come back): a second one would write into the same transcript.
         raise HTTPException(status_code=409, detail="Sonic is still finishing the last reply in this conversation. It will show here when it's done.")
@@ -2815,6 +2823,48 @@ async def rewind_chat(request: RewindRequest, current_user = Depends(get_member_
     if summary and int(summary.get("folded_upto", 0) or 0) > result["position"]:
         await asyncio.to_thread(conversation_summary_utils.clear, db, username, session_id)
     return {"status": "rewound", "position": result["position"], "removed": result["removed"]}
+
+
+@app.post("/api/chat/fork")
+async def fork_chat(request: ForkRequest, current_user = Depends(get_member_user)):
+    """Branching: copies the person's own conversation, up to and including one of Sonic's replies, into a NEW conversation (backend/utils/conversation_fork.py). The original is not touched. The page then
+    opens the new one. Scoped by the signed-in name only; a guest is refused before this runs (every guest shares one identity)."""
+    username = current_user.get("sub")
+    if not username or is_guest_username(username):
+        raise HTTPException(status_code=403, detail="Branching a conversation needs an account.")
+    session_id = request.session_id.strip()
+    new_id = str(uuid.uuid4())
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    try:
+        if db is not None:
+            result = await asyncio.to_thread(
+                conversation_fork.fork, db, username, session_id, request.from_end, request.text,
+                lambda gridfs_id: copy_chat_photo(db, username, new_id, gridfs_id), now, new_id,
+            )
+        else:
+            threads = await asyncio.to_thread(load_user_conversations, username)
+            thread = next((t for t in threads if t.get("session_id") == session_id), None)
+            if thread is None:
+                raise conversation_fork.ForkError("not_found")
+            messages = thread.get("messages") or []
+            kept = copy.deepcopy(messages[:conversation_fork.cut_list(messages, request.from_end, request.text) + 1])
+            title = conversation_fork.branch_title(thread.get("title"))
+            threads.append({"username": username, "session_id": new_id, "title": title, "created_at": now.isoformat(), "updated_at": now.isoformat(), "messages": kept})
+            await asyncio.to_thread(save_user_conversations, username, threads)
+            result = {"session_id": new_id, "title": title, "copied": len(kept), "photos": 0, "dropped": 0, "documents": 0}
+    except conversation_fork.ForkError as error:
+        if error.code == "changed":
+            raise HTTPException(status_code=409, detail="That reply is not what is saved any more. Reload the conversation, then try again.")
+        if error.code == "too_long":
+            raise HTTPException(status_code=413, detail="That conversation is too long to branch from here.")
+        raise HTTPException(status_code=404, detail="That reply was not found in the saved conversation.")
+    # The summary of the older messages comes along only when it covers no more than the branch (it describes the same messages, so it still matches); a longer one would describe messages the branch does not have.
+    summary = await asyncio.to_thread(conversation_summary_utils.load, db, username, session_id)
+    folded = int((summary or {}).get("folded_upto", 0) or 0)
+    if summary and 0 < folded <= result["copied"]:
+        await asyncio.to_thread(conversation_summary_utils.save, db, username, result["session_id"], summary, now)
+    return {"status": "branched", **result}
 
 
 @app.post("/api/chat/clear")

@@ -242,6 +242,19 @@ async def settle(key: str, polls: int = 50, interval: float = 0.1) -> bool:
     return not is_running(key)
 
 
+async def wait_after_stop(key: str, timeout: float = 30.0, interval: float = 0.1) -> bool:
+    """A turn the person has stopped is still ending (an LLM call or tool already in flight is never cancelled, and it saves its "[Stopped by user]" note last). A message sent right after the Stop
+    ("Send now" on a queued steering message) would meet it and be refused, so wait for it here. A turn that was NOT stopped is never waited for: it is still working, and the caller refuses as before.
+    True when no turn is running afterwards."""
+    if not (is_running(key) and stop_requested(key)):
+        return not is_running(key)
+    for _ in range(max(int(timeout / interval), 1)):
+        if not is_running(key):
+            break
+        await asyncio.sleep(interval)
+    return not is_running(key)
+
+
 def stop_accepting(key: str) -> None:
     """Called when the part of the turn that can act on a steer (the tool-agent loop) is over."""
     with _lock:

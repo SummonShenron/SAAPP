@@ -4,6 +4,7 @@ import uuid
 import base64
 import logging
 from typing import List, Dict, Optional
+from bson import ObjectId
 from gridfs import GridFS
 from langchain_core.messages import HumanMessage
 
@@ -277,6 +278,21 @@ def process_chat_attachments(username: str, session_id: str, attachments) -> tup
                     "content_type": guess_image_mime_type(att.filename),
                 })
     return summaries, refs
+
+
+def copy_chat_photo(db, username: str, new_session_id: str, gridfs_id: str) -> Optional[str]:
+    """Copies one stored chat photo of THIS person into another of their conversations (a branch: backend/utils/conversation_fork.py), so deleting the first conversation does not take the branch's picture
+    with it. Returns the new file's id, or None when it is not this person's chat photo, is gone, or could not be copied. Never raises; logs nothing about the file."""
+    try:
+        files = GridFS(db)
+        source = files.get(ObjectId(str(gridfs_id)))
+        meta = dict(getattr(source, "metadata", None) or {})
+        if meta.get("username") != username or meta.get("kind") != "chat_attachment":
+            return None
+        return str(files.put(source.read(), filename=source.filename, metadata={**meta, "session_id": new_session_id}))
+    except Exception:
+        logger.warning("Could not copy a photo into a branch.")
+        return None
 
 
 def delete_session_attachments(username: str, session_id: str) -> Dict[str, int]:

@@ -1770,6 +1770,21 @@ export async function rewindConversation(sessionId: string, text: string, fromEn
   return res.json();
 }
 
+export async function branchConversation(sessionId: string, text: string, fromEnd: number): Promise<{ status: string; session_id: string; title: string; copied: number; photos: number; dropped: number; documents: number }> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/chat/fork`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders },
+    body: JSON.stringify({ session_id: sessionId, text, from_end: fromEnd })
+  });
+  if (!res.ok) {
+    let detail = "";
+    try { const body = await res.json(); detail = typeof body?.detail === "string" ? body.detail : ""; } catch { /* no body */ }
+    throw new Error(detail || "Could not branch this conversation.");
+  }
+  return res.json();
+}
+
 export async function renameConversation(sessionId: string, title: string): Promise<{ status: string; title: string }> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/conversations/${encodeURIComponent(sessionId)}`, {
@@ -2947,6 +2962,7 @@ export const api = {
   listConversations,
   searchConversations,
   rewindConversation,
+  branchConversation,
   getConversation,
   renameConversation,
   deleteConversation,
