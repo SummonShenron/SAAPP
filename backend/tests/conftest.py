@@ -33,6 +33,12 @@ class _RealDBCallBlocked(RuntimeError):
 
 
 @pytest.fixture(autouse=True)
+def no_real_robots_files(monkeypatch):
+    """read_url and the browser fetch a site's robots.txt before a page (url_reader.robots_refusal): a test would reach the real network for it. The tests of that check turn it back on with a faked fetch."""
+    monkeypatch.setenv("ROBOTS_CHECK", "off")
+
+
+@pytest.fixture(autouse=True)
 def block_real_db_calls(monkeypatch):
     """Global safety net for MongoDB, same family as block_real_embedding_calls above. get_db()
     (backend/utils/db_utils.py) constructs a real MongoClient directly whenever USE_DB=true — and

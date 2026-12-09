@@ -2354,4 +2354,18 @@ CHANGELOG = [
         "keywords": ["guitar tabs", "ultimate guitar", "song tuning", "chords for a song"],
         "volunteer": [],
     },
+    {
+        "id": "search_whole_page",
+        "requires": [
+            "backend/utils/page_find.py::def passages",
+            "backend/services/url_reader.py::def robots_refusal",
+        ],
+        "month": "2026-12",
+        "title": "Searching a whole web page",
+        "line": (
+            "I can search a whole web page for what you need, not just its first part. If a site's robots file asks automated visitors to stay off a page, I don't read it."
+        ),
+        "keywords": ["whole page", "long page", "search the page", "robots file"],
+        "volunteer": [],
+    },
 ]

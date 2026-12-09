@@ -15,7 +15,7 @@ WEB_TOOLS = frozenset({"web_search", "read_url", "browser_navigate", "browser_re
 # Order matters: the first match wins. A page the site refused, read again in a browser that could not start, is the browser's fault (that is the part to fix).
 _PATTERNS = (
     ("guard", ("the request did not name that site",)),                                   # the rule for turns that carry remembered text
-    ("site_rules", ("are not opened this way",)),                                         # a tab or search page that is never opened (backend/utils/tabs.py)
+    ("site_rules", ("are not opened this way", "robots file asks")),                                         # a tab or search page (backend/utils/tabs.py), or one the site's robots file asks us not to read
     ("not_configured", ("browserless_ws_endpoint is not configured", "browser session isn't configured")),
     ("search_unavailable", ("web search is unavailable",)),
     ("browser_service", ("connect_over_cdp", "websocket", "browser has been closed", "target page, context or browser has been closed", "browser closed")),

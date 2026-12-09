@@ -89,6 +89,7 @@ from backend.services.browser_tool import (
     BrowserSession, browser_navigate, browser_read_text, browser_click, browser_type, browser_screenshot,
 )
 from backend.services.url_reader import read_url
+from backend.services import url_reader
 from backend.services.github_service import fetch_pr_evidence
 from backend.utils.pr_context import build_review_prompt, build_diff_context, commit_subjects, build_pr_header, draft_fit_note, coverage_note, unescape_flattened_newlines
 from backend.services.ci_test_runner import run_repo_tests, run_python_snippet, DEFAULT_MAX_WAIT_SECONDS as CI_TEST_RUN_MAX_WAIT_SECONDS
@@ -3213,7 +3214,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             "- web_search — args: query (the exact search query string to run); returns links and "
             "snippets that may be stale or wrong — call read_url on a result to read what the page "
             "actually says",
-            "- read_url — args: url (an http(s) URL); returns the real text content of that page. "
+            "- read_url — args: url (an http(s) URL), find (optional: a word or phrase, or a few separated by commas); returns the real text content of that page. With find it searches the WHOLE page, "
+            "data hidden from the screen included, and returns only the parts around those words: use it when a page is long or cut off, or the text you got does not hold what you need. "
             "This is the DEFAULT way to read what a page says — a documentation page, an article, "
             "a web_search hit, a URL the user mentioned. It tries a cheap plain fetch first and "
             "only opens a real browser if the page needs one, so it is fast and cheap; several "
@@ -4537,7 +4539,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     return WEB_SEARCH_UNAVAILABLE   # every provider is down or resting: say so once, so the model does not retry with reworded queries
                 return [r for r in results if isinstance(r, dict)] if results else []
             if tool_action == "read_url":
-                page_text = await read_url(args.get("url"), _get_browser_session, browser_fallback_lock, _announce_live_view_once)
+                page_text = await read_url(args.get("url"), _get_browser_session, browser_fallback_lock, _announce_live_view_once, find=args.get("find"))
                 await _note_candidate(args.get("url"), page_text)
                 return page_text
             if tool_action in {
@@ -4831,6 +4833,15 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if memory_guard is not None:
                 refusal = memory_guard.refusal(name, decision.get("args"))
                 if refusal:
+                    llm_turns.note_tool_call(name, False)
+                    await web_failures.note(name, refusal)
+                    return refusal
+            if name == "browser_navigate" and (decision.get("args") or {}).get("url"):
+                # After the memory rule, so a refused address is never contacted, not even for its robots file. read_url checks this itself.
+                address = str(decision["args"]["url"]).strip()
+                blocked = await asyncio.to_thread(url_reader.robots_refusal, address if "://" in address else f"https://{address}")
+                if blocked:
+                    refusal = f"ERROR: could not load it: {blocked}. Say so; do not try to reach it another way."
                     llm_turns.note_tool_call(name, False)
                     await web_failures.note(name, refusal)
                     return refusal

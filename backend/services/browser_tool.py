@@ -136,14 +136,14 @@ async def browser_navigate(session: BrowserSession, url: str | None) -> str:
         return f"ERROR: could not load {url}: {e}"
 
 
-async def browser_read_text(session: BrowserSession) -> str:
+async def browser_read_text(session: BrowserSession, max_chars: int = _BROWSER_TEXT_CHAR_CAP) -> str:
     if session.page is None:
         return "ERROR: no page loaded yet — use browser_navigate first"
     try:
         text = await session.page.inner_text("body")
         collapsed = re.sub(r"\s+", " ", text).strip()
-        snippet = collapsed[:_BROWSER_TEXT_CHAR_CAP] + (
-            "\n... [truncated]" if len(collapsed) > _BROWSER_TEXT_CHAR_CAP else ""
+        snippet = collapsed[:max_chars] + (
+            "\n... [truncated]" if len(collapsed) > max_chars else ""
         )
         return f"URL: {session.page.url}\n{snippet}"
     except Exception as e:

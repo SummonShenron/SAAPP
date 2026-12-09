@@ -86,7 +86,8 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     }, ["name"]),
     # the web and a sandbox
     "web_search": _object({"query": {"type": "string", "description": "the exact search query"}}, ["query"]),
-    "read_url": _object({"url": {"type": "string", "description": "an http(s) URL"}}, ["url"]),
+    "read_url": _object({"url": {"type": "string", "description": "an http(s) URL"},
+                         "find": {"type": "string", "description": "optional: search the whole page for this word or phrase (several separated by commas) and return only those parts"}}, ["url"]),
     "find_tabs": _object({"song": {"type": "string", "description": "the song's title"}, "artist": {"type": "string", "description": "the artist, when known"},
                           "type": {"type": "string", "description": "chords, tab, bass, ukulele or drums; leave out for guitar chords or tab"}}, ["song"]),
     "run_python": _object({"code": {"type": "string", "description": "a small self-contained snippet; print what you need to see"}}, ["code"]),

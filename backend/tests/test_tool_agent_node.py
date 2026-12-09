@@ -3496,7 +3496,7 @@ async def test_a_batch_of_read_urls_runs_concurrently(monkeypatch):
     _setup_github_repo(monkeypatch)
     state = {"in_flight": 0, "max": 0}
 
-    async def fake_read(url, *_):
+    async def fake_read(url, *_, find=None):
         state["in_flight"] += 1
         state["max"] = max(state["max"], state["in_flight"])
         await asyncio.sleep(0.05)
@@ -3528,7 +3528,7 @@ async def test_read_url_fallback_announces_the_live_view_once_even_alongside_bro
     _setup_github_repo(monkeypatch)
     live_url = "https://production-sfo.browserless.io/live/index.html?i=abc"
 
-    async def fake_read(url, get_session, lock, on_ready):
+    async def fake_read(url, get_session, lock, on_ready, find=None):
         session = await get_session()
         session.live_url = live_url  # the fallback just opened the session
         await on_ready(session)

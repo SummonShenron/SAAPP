@@ -230,8 +230,10 @@ PICTURE_KEYS = ("picture_refreshed", "picture_asked", "picture_invited", "pictur
 WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_site_rules", "web_fail_not_configured", "web_fail_search_unavailable", "web_fail_browser_service", "web_fail_not_found", "web_fail_refused", "web_fail_timeout",
                  "web_fail_address", "web_fail_not_a_page", "web_fail_page_action", "web_fail_other")
 # find_tabs (backend/services/tabs_service.py): lookups made, answered with a tuning, answered with links only (and the ones where the site refused), and nothing found. Counts only: no song or artist.
+# read_url's whole-page search (backend/utils/page_find.py): searches made, and the ones that found nothing. Counts only: no word searched for.
+READER_KEYS = ("reader_find", "reader_find_none")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )
