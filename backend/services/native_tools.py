@@ -90,6 +90,11 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
                          "find": {"type": "string", "description": "optional: search the whole page for this word or phrase (several separated by commas) and return only those parts"}}, ["url"]),
     "find_tabs": _object({"song": {"type": "string", "description": "the song's title"}, "artist": {"type": "string", "description": "the artist, when known"},
                           "type": {"type": "string", "description": "chords, tab, bass, ukulele or drums; leave out for guitar chords or tab"}}, ["song"]),
+    "research_plan": _object({"criteria": {"type": "array", "items": {"type": "string"}, "description": "what each result must satisfy, as short checkable sentences (at most 6)"},
+                              "items_wanted": {"type": "integer", "description": "how many results were asked for, if a number was"}}, ["criteria"]),
+    "research_record": _object({"item": {"type": "string", "description": "what this row is (a product, a song, a paper)"}, "value": {"type": "string", "description": "what you found (a price, a tuning, a spec)"},
+                                "source": {"type": "string", "description": "the http(s) address of the page you opened"}, "quote": {"type": "string", "description": "a short piece copied exactly from that page that states the value"}},
+                               ["item", "value", "source", "quote"]),
     "run_python": _object({"code": {"type": "string", "description": "a small self-contained snippet; print what you need to see"}}, ["code"]),
     # an admin's view of the running system (only ever in an admin's menu, and only when errAgent reads are configured)
     "list_app_incidents": _object({

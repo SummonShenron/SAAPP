@@ -2115,3 +2115,7 @@ select:not(:-internal-list-box):not([multiple]) option {
 .message-branch-btn:hover { color: var(--text-main); }
 @media (hover: none) { .message-branch-btn { opacity: 0.6; } }
 .message-branch-note { font-size: 0.75rem; color: #b91c1c; align-self: center; }
+/* The Research switch beside Send: off by default and back off after each message, so it reads as a one-message choice. */
+.research-switch { border: 1px solid var(--border-color, rgba(128, 128, 128, 0.4)); background: transparent; color: var(--text-muted); border-radius: 999px; padding: 4px 10px; font-size: 0.75rem; cursor: pointer; align-self: center; }
+.research-switch:hover { color: var(--text-main); }
+.research-switch.is-on { background: var(--accent, #38bdf8); border-color: var(--accent, #38bdf8); color: #0b1220; }

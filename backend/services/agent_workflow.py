@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
-from backend.utils import tabs, web_failures
+from backend.utils import research as research_utils, tabs, web_failures
 from backend.services import tabs_service
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
@@ -957,6 +957,8 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     # "tabs for blackbird" names no live fact the router would flag. Only when THIS message asks, and never over a coding or data turn.
     if _tab_tool_wanted(state) and tabs.looks_like_tab_request(_content_of(state["messages"][-1])) and not (flags.get("needs_github_search") or flags.get("needs_code_interpreter")):
         route_reasons.append("tab_lookup")
+    if _research_wanted(state):
+        route_reasons.append("research")         # the person marked this message "Research": the tool agent, with the research tools and a longer budget
     if _page_check_wanted(state):
         route_reasons.append("page_check")
     if notes_asked:
@@ -1035,6 +1037,14 @@ def _tab_tool_wanted(state: Dict[str, Any]) -> bool:
             return False
         latest = getattr(messages[-1], "content", "") or ""
         return tabs.looks_like_tab_request(recent_user_text(str(latest), messages))
+    except Exception:
+        return False
+
+
+def _research_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this turn is a research turn: the person marked this message "Research", is signed in (a guest's budget is small), and the usage budget is not in low-power mode (backend/utils/research.py). Never raises."""
+    try:
+        return bool(state.get("research")) and not is_guest_username(str(state.get("username") or "")) and not budget_guard.low_power({"level": state.get("budget_level")})
     except Exception:
         return False
 
@@ -3400,6 +3410,16 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "tuning, capo, key, rating and link, plus other versions. Use it for any tab, chords or tuning question about a song, instead of web_search or read_url. It does not read the tab itself: "
                 "never write out notes, chords or lyrics, give the link"
             )
+        research_log = research_utils.ResearchLog() if _research_wanted(state) else None
+        if research_log is not None:
+            menu_lines.append(
+                "- research_plan — args: criteria (a list of at most 6 short sentences: what each result must satisfy), items_wanted (optional: how many results were asked for). Writes down what a result "
+                "must satisfy before you search. Call it first, once. It costs no step."
+            )
+            menu_lines.append(
+                "- research_record — args: item, value, source (the http(s) address of the page you opened), quote (a SHORT piece copied exactly from that page that states the value). Records one finding. "
+                "The system marks it confirmed only if you opened that page this turn and the quote is in it; otherwise it is shown as not confirmed. Several can be recorded in one step."
+            )
         if _page_to_check(state):
             menu_lines.append(
                 "- check_my_page — no args; looks at the newest page you wrote in this conversation, in a sealed browser: the errors it logs, what sticks out past the width, the words on it and how it looks. "
@@ -4485,6 +4505,13 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     return "ERROR: this turn is for the plan only; call submit_plan. Checks can run once the plan is approved."
                 return await _run_local_check(args)
 
+            if tool_action in ("research_plan", "research_record"):
+                if research_log is None or plan_phase == code_plan.PLAN_PHASE:
+                    return "ERROR: that tool is not available in this turn."
+                if tool_action == "research_plan":
+                    return research_log.plan(args.get("criteria"), args.get("items_wanted"))
+                return research_log.record(args)
+
             if tool_action == "find_tabs":
                 if not tab_tool or plan_phase == code_plan.PLAN_PHASE:
                     return "ERROR: that tool is not available in this turn."
@@ -4850,6 +4877,13 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             except Exception:
                 llm_turns.note_tool_call(name, False)
                 raise
+            if research_log is not None and name in ("read_url", "find_tabs"):
+                # What the page said, kept for this turn only, so a research row's quote can be held to it (backend/utils/research.py).
+                if name == "read_url":
+                    research_log.observe((decision.get("args") or {}).get("url"), result)
+                else:
+                    for address in set(re.findall(r"https?://[^\s)>\]]+", str(result))):
+                        research_log.observe(address, result)
             if memory_guard is None and name == "search_memory" and tool_agent_memory_module.search_result_has_content(result):
                 memory_guard = MemoryTurnGuard(memory_guard_text)   # remembered text has now entered the turn: the same rule in code applies from here on
             elif memory_guard is None and name == "read_notes" and str(result).startswith("THEIR MEMORY.MD"):
@@ -4954,7 +4988,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     is_unsafe=_is_unsafe,
                     max_iterations=budget_guard.tool_steps(
                         max(TOOL_AGENT_MAX_ITERATIONS_DEEP if wide_budget else TOOL_AGENT_MAX_ITERATIONS, TOOL_AGENT_LOCAL_EDIT_MIN_STEPS if edit_turn else 0,
-                            TOOL_AGENT_PLAN_STEPS if plan_phase == code_plan.PLAN_PHASE else 0),
+                            TOOL_AGENT_PLAN_STEPS if plan_phase == code_plan.PLAN_PHASE else 0, native_loop.RESEARCH_STEPS if research_log is not None else 0),
                         budget_state,
                     ),
                     llm=loop_llm,
@@ -5183,6 +5217,12 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             # the conversation): the person would see Approve / Reject over nothing, and an approval is recovered from card text, so it is never passed on.
             logger.warning("[tool_agent_node] the model wrote its own approval card; replaced it with a plain notice.")
             final_answer = FORGED_CARD_NOTICE
+        if research_log is not None:
+            # The table is written here, from the rows and what was really opened: a row cannot look confirmed when it was not (backend/utils/research.py).
+            final_answer = f"{final_answer}\n{research_log.table()}"
+            from backend.utils.self_counters import record_turn_counts
+
+            await asyncio.to_thread(record_turn_counts, research_log.counts())
         if library_allowance is not None and getattr(llm_turns.current(), "cap_hit", False):
             # The loop ran out of steps with listed library files unread: the reply must say which it read and which it did not (backend/utils/library_allowance.py).
             unread_note = library_allowance.unread_note(attempts)

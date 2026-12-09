@@ -232,8 +232,10 @@ WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_site_rules", "web_fail_not_configur
 # find_tabs (backend/services/tabs_service.py): lookups made, answered with a tuning, answered with links only (and the ones where the site refused), and nothing found. Counts only: no song or artist.
 # read_url's whole-page search (backend/utils/page_find.py): searches made, and the ones that found nothing. Counts only: no word searched for.
 READER_KEYS = ("reader_find", "reader_find_none")
+# Research mode (backend/utils/research.py): turns marked Research, the rows they ended with (confirmed against a page opened that turn, or not), pages opened, turns that wrote a plan, and turns with no row at all.
+RESEARCH_KEYS = ("research_turns", "research_rows_checked", "research_rows_unconfirmed", "research_pages_opened", "research_planned", "research_no_rows")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS + RESEARCH_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

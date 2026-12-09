@@ -35,6 +35,8 @@ const TOOL_KIND: Readonly<Record<string, StepKind>> = {
   look_at_local_page: 'browser',
   // working out a plan, and talking to the person
   propose_steps: 'think', submit_plan: 'think', close_plan_step: 'think',
+  // research mode: what a result must satisfy, and a finding recorded against a page
+  research_plan: 'think', research_record: 'add',
   ask_choice: 'chat',
 };
 

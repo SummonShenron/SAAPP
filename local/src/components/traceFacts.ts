@@ -169,6 +169,8 @@ const TOOL_LABELS: Record<string, string> = {
   web_search: 'Searched the web',
   read_url: 'Read a web page',
   find_tabs: 'Looked up guitar tabs',
+  research_plan: 'Wrote down what a result must satisfy',
+  research_record: 'Recorded a finding',
   search_code: 'Searched the code',
   read_repo_file: 'Read a file',
   find_file: 'Looked for a file',

@@ -466,6 +466,7 @@ class ChatRequest(BaseModel):
     runner_id: Optional[str] = Field(default=None, max_length=64)   # the computer the person picked in the Connection card's "Runner for checks"; the checks go only to it (no fallback). None: the server picks, as before
     reply_model: Optional[str] = None        # the shared guest's base-model choice ("gemini", "lite" or "auto"), kept in their browser because the guests share one settings record; honoured for the guest only (backend/utils/user_settings_utils.py reply_choice_for_turn)
     demo_project: Optional[bool] = None      # the shared guest chose a demo card, so this turn works on the server's demo project (backend/utils/demo_project.py); ignored for anyone else
+    research: bool = False          # this message is marked "Research" (a per-message switch next to the message box): the tool agent gets a longer budget and the research tools, and the reply ends with a table of what was confirmed against pages it opened (backend/utils/research.py). Ignored for guests
     folder_expected: Optional[bool] = None   # the browser has a local folder connected (and may write to it), so a turn that finds none on the server can say so (the answer then used GitHub), and so an edit is only proposed where it can be applied. None: an older page that does not say
 
 class EditDecisionRequest(BaseModel):
@@ -1004,6 +1005,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         "runner_cards": bool(request.runner_cards),
         "runner_id": (request.runner_id or "").strip() or None,     # set every turn, so a choice they cleared does not stay in the conversation's state
         "choice_cards": bool(request.choice_cards),
+        "research": bool(request.research),         # set every turn: it is one message's switch, never kept in the conversation's state
         "change_cards": bool(request.change_cards),
         "demo_project": demo_turn,
         "folder_in_browser": request.folder_expected is not False,       # False: this browser (a phone, a second browser) holds no folder, so no edit can be applied from here

@@ -2368,4 +2368,18 @@ CHANGELOG = [
         "keywords": ["whole page", "long page", "search the page", "robots file"],
         "volunteer": [],
     },
+    {
+        "id": "research_mode",
+        "requires": [
+            "backend/utils/research.py::class ResearchLog",
+            "backend/utils/research.py::RESEARCH_PROMPT",
+        ],
+        "month": "2026-12",
+        "title": "Research mode",
+        "line": (
+            "When you mark a message Research, I take more steps, write down what a result must satisfy, and end with a table of what I found: each row has its page link and whether I confirmed it in a page I opened."
+        ),
+        "keywords": ["research mode", "compare options", "find several", "table of results", "in depth search"],
+        "volunteer": [],
+    },
 ]
