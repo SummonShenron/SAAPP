@@ -57,6 +57,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
 
   // ---- the message box ----
   'composer.input': { title: 'Message box', what: 'Type to Sonic. Enter sends. While Sonic is working, a message here steers it.', when: 'Always: this is how you ask for things.' },
+  'composer.research': { title: 'Research', what: 'Marks your next message as a research job: Sonic writes down what a result must satisfy, takes more steps, opens the pages it relies on, and ends with a table of what it found and whether each row was confirmed in a page it opened. For that one message only, and it costs more than a normal reply.' },
   'composer.send': { title: 'Send', what: 'Sends your message. While Sonic is working it becomes Steer (with text in the box) or Stop (with the box empty).' },
   'composer.attach': { title: 'Attach a file', what: 'Adds a photo or a file to your message. Sonic reads its text, and looks at photos, for this conversation.', when: 'You want Sonic to work from a file you have.', wont: 'Keep it forever: attachments are removed after 30 days.' },
 

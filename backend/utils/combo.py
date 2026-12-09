@@ -24,6 +24,7 @@ from backend.utils import after_edit_check
 
 HIT_STEPS = int(os.getenv("TOOL_AGENT_COMBO_HIT_STEPS", "4"))
 CAP = int(os.getenv("TOOL_AGENT_ACTION_REFUND_CAP", "30"))
+RESEARCH_HIT_STEPS = int(os.getenv("TOOL_AGENT_RESEARCH_HIT_STEPS", "2"))     # what a confirmed research row earns: a page read and a quote found is progress, but a read still costs (backend/utils/research.py)
 PLAN_FAIL_DEVIATIONS = int(os.getenv("CODE_PLAN_FAIL_DEVIATIONS", "3"))
 PLAN_FAIL_GRANTS = 2                    # how many times a failed check may widen a plan turn's allowance
 
@@ -55,6 +56,8 @@ def _failed(name: str, text: str) -> bool:
 def is_hit(name: str, result: Any) -> bool:
     """Whether an action's result says it really did something."""
     text = str(result or "")
+    if name == "research_record":
+        return text.startswith("RECORDED (checked)")        # a row whose quote is in a page that was opened; fetching alone earns nothing
     if name == "propose_local_edits":
         return " APPLIED:" in text
     if name in _RAN_TOOLS:
@@ -96,7 +99,7 @@ class Combo:
                 continue
             text = str(result or "")
             if not is_hit(name, text):
-                wanted += 1                                             # a whiff: the plain refund of the step it used
+                wanted += 0 if name == "research_record" else 1         # a whiff: the plain refund of the step it used. Not for a research row that was not confirmed: that is no progress, so it costs its step like a read
                 continue
             repeats = 0
             if name in _RAN_TOOLS:
@@ -110,7 +113,7 @@ class Combo:
                 if ran and _failed("run_local_check", ran):          # their check ran by itself and failed: the same counter-hit as one the model ran (no extra steps: the Apply has earned them)
                     failed_new = True
                     self.failed_new += 1
-            wanted += steps_for(repeats)
+            wanted += min(steps_for(repeats), RESEARCH_HIT_STEPS) if name == "research_record" else steps_for(repeats)
             hit_here = True
             self.hits += 1
             if name in _RAN_TOOLS and repeats == 0 and _failed(name, text):

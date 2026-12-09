@@ -759,6 +759,10 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   const [ragMode, setRagMode] = useState<string>('open');
   const [deepThinking, setDeepThinking] = useState<boolean>(false);
   const [planMode, setPlanMode] = useState<boolean>(false);
+  // The Research switch beside Send: for ONE message, so it goes back off the moment that message is sent (backend/utils/research.py). A ref as well, because the send handler is called through a ref and must read the live value.
+  const [researchOn, setResearchOn] = useState<boolean>(false);
+  const researchRef = useRef<boolean>(false);
+  const toggleResearch = () => { researchRef.current = !researchRef.current; setResearchOn(researchRef.current); };
   const [codePlan, setCodePlan] = useState<CodePlan | null>(null);
   const [toolModel, setToolModel] = useState<ToolModel>('gemini');
   const [toolModelAvailable, setToolModelAvailable] = useState<boolean>(false);
@@ -2016,6 +2020,9 @@ useEffect(() => {
       // The sync carries on in the background; the answer falls back to what the server already holds (or GitHub), and says so when the folder was not there.
       await waitAtMost(workspace.ensureSynced(), PRE_SEND_SYNC_MS, () => console.warn(`[chat] the folder sync took longer than ${PRE_SEND_SYNC_MS / 1000} s, so the message was sent without waiting for it.`));
       const gitBranch = (await waitAtMost(workspace.currentGitBranch(), PRE_SEND_BRANCH_MS)) ?? null;
+      const research = researchRef.current && !isEmbedded && !isGuestPrincipal(principal);
+      researchRef.current = false;
+      setResearchOn(false);
       await api.sendChatMessage(
         principal,
         textToSend,
@@ -2314,7 +2321,8 @@ useEffect(() => {
         demoProjectRef.current,
         replyBrowserOnly ? replyModel : null,
         supportChoice ?? null,
-        runnerPick
+        runnerPick,
+        research
       );
 
       received = true;
@@ -3265,6 +3273,16 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
               )}
 
                 {isEmbedded && attachButton}
+
+                {!isEmbedded && !isGuestPrincipal(principal) && (
+                  <button
+                    type="button" className={`research-switch${researchOn ? ' is-on' : ''}`} data-help="composer.research" aria-pressed={researchOn}
+                    title={researchOn ? 'Research is on for your next message. Press to turn it off.' : 'Research: more steps, a plan of what a result must satisfy, and a table of what was confirmed. For your next message only; costs more.'}
+                    onClick={toggleResearch}
+                  >
+                    Research
+                  </button>
+                )}
 
                 <button
                   type={loading && !input.trim() ? "button" : "submit"}

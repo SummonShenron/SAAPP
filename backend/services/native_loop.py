@@ -40,6 +40,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from backend.services.tool_agent_memory import FETCH_ACTIONS, FETCH_REFUSAL_START
+from backend.utils import research as research_rules
 from backend.utils import act_not_suggest, advisor as advisor_module, after_edit_check, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
 from backend.utils.log_hygiene import describe_tool_result
 from backend.utils.prompt_meter import PromptMeter
@@ -167,6 +168,10 @@ FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
 _SOLO_TOOLS = frozenset({"run_mongo_query", "run_repo_tests", "run_snippet"})      # starts only after every other call of its step has finished; several run one at a time, in the model's order
 ACTION_TOOLS = frozenset({"propose_local_edits", "run_local_check", "run_local_command", "run_sandbox_tests", "propose_commit", "propose_git_commit", "propose_merge", "start_local_server", "look_at_local_page", "stop_local_server", "propose_steps"})
 ACTION_REFUND_CAP = int(os.getenv("TOOL_AGENT_ACTION_REFUND_CAP", "30"))
+# A turn marked "Research" (backend/utils/research.py) starts with more steps than MAX_STEPS allows, and earns back only for rows CONFIRMED against a page it opened (2 steps each), never for reading:
+# at most RESEARCH_STEPS + RESEARCH_REFUND_CAP steps in all, which is the turn's cost cap.
+RESEARCH_STEPS = int(os.getenv("TOOL_AGENT_RESEARCH_STEPS", "16"))
+RESEARCH_REFUND_CAP = int(os.getenv("TOOL_AGENT_RESEARCH_REFUND_CAP", "12"))
 _CHECK_TOOLS = frozenset({"run_local_check", "run_local_command"})     # what the model can run a check with on the person's computer (a claim that a check passed is held to a run: backend/utils/claim_check.py)
 
 # Added to the system prompt only when propose_local_edits is among the tools (a local folder is connected): the person's own files can be changed, by proposal.
@@ -326,10 +331,11 @@ async def run(
     tool dispatcher (the same one the old loop calls, with a decision dict: `{"tool_action", "args", "purpose"}`). Never loops without
     bound: at the step cap, or when one call is repeated MAX_REPEATS times, it asks for an answer. `steering_source()` returns any
     messages the user sent mid-run (see the module docstring)."""
-    budget = max(1, min(max_steps or MAX_STEPS, MAX_STEPS))
     offered = {tool["name"] for tool in tools}
+    research = "research_record" in offered
+    budget = max(1, min(max_steps or MAX_STEPS, RESEARCH_STEPS if research else MAX_STEPS))
     can_edit = "propose_local_edits" in offered
-    system_prompt = SYSTEM_PROMPT + (EDIT_PROMPT if can_edit else "") + (NOTES_PROMPT if "save_note" in offered else "") + (SCRATCH_PROMPT if "run_scratch" in offered else "")
+    system_prompt = SYSTEM_PROMPT + (EDIT_PROMPT if can_edit else "") + (NOTES_PROMPT if "save_note" in offered else "") + (SCRATCH_PROMPT if "run_scratch" in offered else "") + (research_rules.RESEARCH_PROMPT if research else "")
     # With a folder connected the change IS the proposal, so a separate draft would only compete with it.
     if offered & _REPO_TOOLS and "save_draft" not in offered and not can_edit:
         tools = list(tools) + [SAVE_DRAFT_TOOL]
@@ -537,6 +543,9 @@ async def run(
     required_rejections = 0
     act_rejections = 0                                        # an answer that wrote code out instead of editing is sent back (backend/utils/act_not_suggest.py), at most twice
     combo = combo_rules.Combo(ACTION_TOOLS, ACTION_REFUND_CAP, free_tools=FREE_STEP_TOOLS)   # what the actions of this turn earn back (backend/utils/combo.py): a landed action earns reading room, up to ACTION_REFUND_CAP steps
+    if research:
+        # A research turn earns only for a row confirmed against a page it opened, up to a smaller ceiling (backend/utils/research.py); recording the plan costs no step.
+        combo = combo_rules.Combo(ACTION_TOOLS | {"research_record"}, RESEARCH_REFUND_CAP, free_tools=FREE_STEP_TOOLS | {"research_plan"})
     claim_rejections = 0                                      # an answer that claimed a pass no run backed is sent back once (backend/utils/claim_check.py)
     streak_notices = 0                                        # reading-streak notices shown this turn: the second one asks the advisor (backend/utils/advisor.py)
     failed_checks = 0                                         # checks that failed in a new way this turn: the second asks the advisor
@@ -679,6 +688,8 @@ async def run(
             warning = f"STEPS: you have {budget - step + 1} tool step{'s' if budget - step + 1 != 1 else ''} left, this one included. {required_action['steps_notice']}"
         if warning and offered & ACTION_TOOLS:
             warning += combo_rules.action_room_note(combo.refunded, ACTION_REFUND_CAP)      # a turn that can act is told what acting earns, so it acts on what it knows instead of reading on
+        if warning and research:
+            warning += f" A research row confirmed against a page you opened hands back up to {combo_rules.RESEARCH_HIT_STEPS} steps; reading alone does not. Record what you have, then answer."
         if warning and (budget - step + 1) not in told_at:      # once per count: a steer that discards a decision must not repeat it
             told_at.add(budget - step + 1)
             messages.append(HumanMessage(content=warning))

@@ -2796,7 +2796,8 @@ export async function sendChatMessage(
   demoProject = false,
   guestReplyModel: ReplyModel | null = null,
   supportChoice: string | null = null,
-  runnerId: string | null = null
+  runnerId: string | null = null,
+  research = false
 ): Promise<void> {
   const authHeaders = await getAuthHeaders();
   // A deliberate Stop surfaces as an AbortError and is the caller's to handle; every other failure is a ChatSendError that says what is
@@ -2836,6 +2837,8 @@ export async function sendChatMessage(
         support_choice: supportChoice,
         // The computer picked for checks (components/runnerPick.ts): they go to it only. Null: the server picks.
         runner_id: runnerId,
+        // This message is marked Research (the switch beside Send, for this one message): a longer budget, the research tools, and a table of what was confirmed (backend/utils/research.py).
+        research,
       }),
       signal,
     });

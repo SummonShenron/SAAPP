@@ -42,6 +42,7 @@ ROUTE_REASONS = (
     "approval_continuation",   # answering a pending web-search approval
     "clarification_resume",    # answering the tool agent's own question
     "commit_request",          # asked to commit, push or open a branch for the changes (the older pull-request drafter cannot do that)
+    "research",                # the person marked this message "Research" (backend/utils/research.py): a longer budget and the research tools
     "tab_lookup",              # a request for a song's tab or tuning (backend/utils/tabs.py)
     "place_lookup",            # a question about places or getting somewhere, with the maps tools set up (backend/utils/place_questions.py, backend/services/maps_tools.py)
     "pr_details",              # a question about a pull request's comments, reviews, approval, checks or one file (backend/utils/pr_questions.py): the agent reads it, not the one-shot overview
