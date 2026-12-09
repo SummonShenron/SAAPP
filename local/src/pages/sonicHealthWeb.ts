@@ -89,6 +89,20 @@ const reviews = (totals: Totals): string => {
   return runs > 0 ? `${runs} readings; ${pct(n(totals, 'review_blocked'), runs)} found something blocking` : '-';
 };
 
+const letterOffers = (totals: Totals): string => {
+  const asked = n(totals, 'letter_capture_asked');
+  const shown = n(totals, 'letter_shown');
+  if (asked <= 0 && shown <= 0) return '-';
+  return `asked for ${shown} (sealed ${pct(n(totals, 'letter_applied'), shown)}); Sonic offered ${n(totals, 'letter_capture_proposed')} of ${asked} looks (${pct(n(totals, 'letter_approved'), n(totals, 'letter_capture_proposed'))} approved, ${n(totals, 'letter_capture_refused')} refused by the checks)`;
+};
+
+const letterOutcomes = (totals: Totals): string => {
+  const delivered = n(totals, 'letter_delivered');
+  const answered = n(totals, 'letter_held') + n(totals, 'letter_missed') + n(totals, 'letter_unsure');
+  if (delivered <= 0 && answered <= 0) return '-';
+  return `${delivered} opened (${n(totals, 'letter_expired')} expired unopened); of ${answered} guesses answered, held up ${pct(n(totals, 'letter_held'), answered)}, didn't ${pct(n(totals, 'letter_missed'), answered)}, not sure ${pct(n(totals, 'letter_unsure'), answered)}`;
+};
+
 /** The rows, in the order they are shown. `current` and `previous` are the totals for this period and the one before. */
 export function webRows(current: Totals, previous: Totals): LoopTraceRow[] {
   const both = (label: string, id: string, note: string, cell: (totals: Totals) => string): LoopTraceRow => ({ id, label, current: cell(current), previous: cell(previous), note });
@@ -105,5 +119,7 @@ export function webRows(current: Totals, previous: Totals): LoopTraceRow[] {
     both('... and ran out of steps anyway', 'combo-ran-out', 'share', comboRanOut),
     both('... failed checks met and chains dropped', 'combo-failures', 'per turn', comboFailures),
     both('Second readings of an applied edit', 'reviews', 'readings / share', reviews),
+    both('Letters to later: asked for, and offered by Sonic', 'letter-offers', 'counts / shares', letterOffers),
+    both("Letters opened, and how Sonic's guesses fared (by the person's tap)", 'letter-outcomes', 'counts / shares', letterOutcomes),
   ];
 }

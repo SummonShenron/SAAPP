@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { api, type UserFact, type OpenLoop, type OpenLoopChanges, type MemoryStored, type MemoryDomain, type SharedMoment, type SonicFolder } from '../api';
+import { api, type UserFact, type OpenLoop, type OpenLoopChanges, type MemoryStored, type MemoryDomain, type SharedMoment, type Letter, type SonicFolder } from '../api';
 import './__styles__/SelfService.css';
 import './__styles__/Memory.css';
-import { ALL_TOPIC, COMING_UP, OUR_HISTORY, activeTopicOf, topicLabel } from './memoryTopics';
+import { ALL_TOPIC, COMING_UP, LETTERS, OUR_HISTORY, activeTopicOf, topicLabel } from './memoryTopics';
 
 const CATEGORY_COLORS: Record<string, string> = {
   identity: 'cat-identity',
@@ -95,6 +95,8 @@ export const MemoryPage: React.FC = () => {
   const [loops, setLoops] = useState<OpenLoop[]>([]);
   const [moments, setMoments] = useState<SharedMoment[]>([]);        // moments from their history with Sonic (backend/utils/shared_moments.py)
   const [momentBusyId, setMomentBusyId] = useState<string | null>(null);
+  const [letters, setLetters] = useState<Letter[]>([]);               // letters to later (backend/utils/letters.py)
+  const [letterBusyId, setLetterBusyId] = useState<string | null>(null);
   const [stored, setStored] = useState<MemoryStored>({ notes: 0, archived: 0 });
   const [loading, setLoading] = useState<boolean>(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -154,6 +156,30 @@ export const MemoryPage: React.FC = () => {
       .catch((err: unknown) => { console.error('Failed to load shared moments:', err); });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.listLetters()
+      .then((data: Letter[]) => { if (!cancelled) setLetters(data); })
+      .catch((err: unknown) => { console.error('Failed to load letters:', err); });
+    return () => { cancelled = true; };
+  }, []);
+
+  // A letter Sonic offered is sealed only when approved here (its day then counts from today); "Not this one" and Delete take it away for good.
+  const decideLetter = async (letter: Letter, action: 'approve' | 'decline' | 'remove') => {
+    setLetterBusyId(letter.id);
+    try {
+      if (action === 'remove') await api.deleteLetter(letter.id);
+      else await api.setLetterStatus(letter.id, action);
+      // An approval changes the day it opens, which the server sets: ask again rather than guess it.
+      if (action === 'approve') setLetters(await api.listLetters());
+      else setLetters(prev => prev.filter(l => l.id !== letter.id));
+    } catch (err) {
+      console.error('Failed to update a letter:', err);
+    } finally {
+      setLetterBusyId(null);
+    }
+  };
 
   // Approving lets Sonic bring a moment up when something they say calls it up; "Not this one" and Remove take it away for good.
   const decideMoment = async (moment: SharedMoment, action: 'approved' | 'dismissed' | 'remove') => {
@@ -316,7 +342,7 @@ export const MemoryPage: React.FC = () => {
   };
 
   const categories = Array.from(new Set(facts.map(f => f.category))).sort();
-  const activeTopic = activeTopicOf(topic, categories, loops.length, moments.length);          // a topic with nothing left in it falls back to everything
+  const activeTopic = activeTopicOf(topic, categories, loops.length, moments.length, letters.length);          // a topic with nothing left in it falls back to everything
   const comingUpCount = loops.filter(l => l.status !== 'cancelled').length;
 
   const filteredFacts = facts
@@ -341,6 +367,7 @@ export const MemoryPage: React.FC = () => {
           <div className="memory-topics-title">Topics</div>
           {loops.length > 0 && <TopicButton active={activeTopic === COMING_UP} label="Coming up" count={comingUpCount} onSelect={() => setTopic(COMING_UP)} />}
           {moments.length > 0 && <TopicButton active={activeTopic === OUR_HISTORY} label="Our history" count={moments.length} onSelect={() => setTopic(OUR_HISTORY)} />}
+          {letters.length > 0 && <TopicButton active={activeTopic === LETTERS} label="Letters" count={letters.length} onSelect={() => setTopic(LETTERS)} />}
           <TopicButton active={activeTopic === ALL_TOPIC} label="All memories" count={facts.length} onSelect={() => setTopic(ALL_TOPIC)} />
           {categories.map(cat => (
             <TopicButton key={cat} active={activeTopic === cat} label={topicLabel(cat)} count={facts.filter(f => f.category === cat).length} dot={CATEGORY_COLORS[cat] || 'cat-preference'} onSelect={() => setTopic(cat)} />
@@ -375,6 +402,42 @@ export const MemoryPage: React.FC = () => {
                       <button type="button" className="memory-event-action" disabled={momentBusyId === moment.id} onClick={() => void decideMoment(moment, 'dismissed')}>Not this one</button>
                     ) : (
                       <button type="button" className="memory-event-action" disabled={momentBusyId === moment.id} onClick={() => void decideMoment(moment, 'remove')}>Remove</button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {activeTopic === LETTERS && (
+          <section className="service-card memory-card" data-help="memory.letters">
+            <div className="card-badge">{letters.filter(l => l.status === 'proposed').length} WAITING FOR YOU</div>
+            <h2>Letters</h2>
+            <p className="card-description">
+              Short notes Sonic wrote for you to open on a later day: a guess about how something goes, or a question to ask you then. Only you can see them. A note Sonic offered is sealed only when you approve it;
+              you can read the whole text here and delete any of them. On the day, Sonic opens a conversation with it the next time you are here, and you tell it whether a guess held up.
+            </p>
+            <div className="memory-list">
+              {letters.map(letter => (
+                <div key={letter.id} className="memory-row">
+                  <div className="memory-row-main">
+                    <div className="memory-row-badges">
+                      <span className="memory-badge memory-source-badge">{letter.kind === 'prediction' ? 'a guess' : 'a question'}</span>
+                      <span className="memory-badge memory-status-badge">
+                        {letter.status === 'proposed' ? `waiting for your OK (opens ${letter.days ?? '?'} days after)` : letter.status === 'sealed' ? `opens ${letter.due ? formatDueDay(letter.due) : ''}` : letter.outcome === 'held' ? 'opened: held up' : letter.outcome === 'missed' ? "opened: didn't" : letter.outcome === 'unsure' ? 'opened: not sure' : 'opened'}
+                      </span>
+                    </div>
+                    <div className="memory-row-text">{letter.text}</div>
+                    {letter.anchor && <div className="memory-row-meta">About: {letter.anchor}</div>}
+                  </div>
+                  <div className="memory-row-actions">
+                    {letter.status === 'proposed' && (
+                      <button type="button" className="memory-event-action" disabled={letterBusyId === letter.id} onClick={() => void decideLetter(letter, 'approve')}>Seal it</button>
+                    )}
+                    {letter.status === 'proposed' ? (
+                      <button type="button" className="memory-event-action" disabled={letterBusyId === letter.id} onClick={() => void decideLetter(letter, 'decline')}>Not this one</button>
+                    ) : (
+                      <button type="button" className="memory-event-action" disabled={letterBusyId === letter.id} onClick={() => void decideLetter(letter, 'remove')}>Delete</button>
                     )}
                   </div>
                 </div>
@@ -476,7 +539,7 @@ export const MemoryPage: React.FC = () => {
             </div>
           </section>
         )}
-        {activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && (
+        {activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && activeTopic !== LETTERS && (
         <section className="service-card memory-card" data-help="memory.saved">
           <div className="card-badge">{activeTopic === ALL_TOPIC ? `${facts.length} SAVED` : `${filteredFacts.length} OF ${facts.length}`}</div>
           <h2>{activeTopic === ALL_TOPIC ? 'Saved Memories' : topicLabel(activeTopic)}</h2>

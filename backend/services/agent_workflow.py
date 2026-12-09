@@ -51,7 +51,8 @@ from backend.utils.safety_utils import (
     remember_support, is_acknowledgement, RISK_NONE, KIND_LADDER_ANSWER, _ORDER as _RISK_ORDER, cap_model_risk,
 )
 from backend.services import choice_cards
-from backend.services import change_cards, calendar_changes_service, doc_changes_service
+from backend.services import change_cards, calendar_changes_service, doc_changes_service, letters_service
+from backend.utils import letters
 from backend.utils import calendar_changes, doc_changes
 from backend.utils import skills as project_skills
 from backend.utils.change_error import ChangeError
@@ -1037,6 +1038,17 @@ def _tab_tool_wanted(state: Dict[str, Any]) -> bool:
             return False
         latest = getattr(messages[-1], "content", "") or ""
         return tabs.looks_like_tab_request(recent_user_text(str(latest), messages))
+    except Exception:
+        return False
+
+
+def _letter_tool_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this turn gets write_letter: a signed-in person whose latest message asks for a note to be opened later (backend/utils/letters.py looks_like_request). Never otherwise."""
+    try:
+        messages = state.get("messages") or []
+        if not messages or is_guest_username(str(state.get("username") or "")) or not letters.enabled():
+            return False
+        return letters.looks_like_request(str(getattr(messages[-1], "content", "") or ""))
     except Exception:
         return False
 
@@ -3406,9 +3418,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         tab_tool = _tab_tool_wanted(state)
         if tab_tool:
             menu_lines.append(
-                "- find_tabs — args: song (the title), artist (optional), type (optional: chords, tab, bass, ukulele or drums); looks the song up on Ultimate Guitar and returns the best-rated free version's "
-                "tuning, capo, key, rating and link, plus other versions. Use it for any tab, chords or tuning question about a song, instead of web_search or read_url. It does not read the tab itself: "
-                "never write out notes, chords or lyrics, give the link"
+                "- find_tabs — args: song (the title), artist (optional), type (optional: chords, tab, bass, ukulele, drums or pro for Guitar Pro); looks the song up on Ultimate Guitar and returns the "
+                "best-rated version's tuning, capo, key, rating and link, plus other versions. Use it for any tab, chords or tuning question about a song, instead of web_search or read_url. For 'the songs "
+                "in Drop A by <band>' call it ONCE with artist and tuning and no song: it returns up to 25 short rows from the band's list (song, listed tuning, difficulty, rating, link), never one lookup "
+                "per song. A Guitar Pro file's tuning is only what its uploader tagged: when they ask for the Guitar Pro tab itself (type pro), the result tells you to confirm that one song in the browser. "
+                "It does not read the tab itself: never write out notes, chords or lyrics, give the link"
             )
         research_log = research_utils.ResearchLog() if _research_wanted(state) else None
         # A turn flagged for the web and nothing else: told to search first (backend/utils/web_first.py). Not where this turn has tools of its own for the question.
@@ -3549,6 +3563,12 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "text (what to add or start with), find and replace_with (replace: an exact phrase and what replaces it), heading (insert_after_heading: the exact heading to add the text under). Shows the person ONE card for a "
                 "change to one of their own Google Docs and WAITS for Apply or Decline. Find the document first and never guess an id; read it first (read_drive_file) before a replace or an insert so the phrase or heading is exact."
             )
+            if _letter_tool_wanted(state):
+                # A letter to later (backend/utils/letters.py): offered only when this message asks for one (a refusal, for example that they have not turned on openings, is the tool's own to explain).
+                menu_lines.append(
+                    "- write_letter — args: text (the note, 15 to 300 characters), kind (prediction or question), days (3 to 60), about (what they told you that it is about). Writes the person a note sealed for a "
+                    "later day and WAITS for Seal it or Decline; only when they ask for one, from what they actually told you."
+                )
             menu_lines = [line for line in menu_lines if not line.startswith("- propose_append_target_doc")]       # the card tool covers it, for any document and without the text approval
         if outside_repo:
             menu_lines = repo_scope.without_repo_lines(menu_lines, _REPO_ONLY_TOOLS)      # nothing to read, search or change in a project that is not connected
@@ -3597,6 +3617,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         # On a turn that carries remembered text, a rule in code (not the model's judgment) decides what that text can never cause: a database query
         # the user did not ask for, a read of stored memory, a fetch from a site the user did not name. Applied in _counted_act, so both engines obey it.
         memory_guard = None
+        pro_pages_opened = {"n": 0}      # Guitar Pro pages the browser has been let onto this turn (backend/utils/tabs.py MAX_PRO_PAGES_PER_TURN)
         prior_user_text = [str(getattr(m, "content", "")) for m in state.get("messages", [])[:-1] if getattr(m, "type", "") == "human"][-1:]
         memory_guard_text = "\n".join([latest_message_content] + prior_user_text)
         if user_memory:
@@ -3813,6 +3834,9 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
 
         async def _propose_doc_change(args: dict) -> str:
             return await _propose_change(args, lambda: doc_changes_service.prepare(username, args), "doc_change")
+
+        async def _write_letter(args: dict) -> str:
+            return await _propose_change(args, lambda: letters_service.prepare(username, args), "letter")
 
         async def _run_local_check(args: dict) -> str:
             """Asks the person to run one of their own checks on their machine, waits for their answer and the run, and returns the real result (backend/utils/runner_jobs.py). The card is streamed to
@@ -4480,6 +4504,17 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 return await _propose_calendar_change(args)
             if tool_action == "propose_doc_change":
                 return await _propose_doc_change(args)
+            if tool_action == "write_letter":
+                if not _letter_tool_wanted(state):
+                    return "ERROR: a letter is written only when the person asks for one in their message. Carry on without it."
+                if untrusted_used & _THIRD_PARTY_TEXT_TOOLS:
+                    # A letter is delivered later, in Sonic's own words, to a person who will read it as Sonic's: text written by someone else (a web page, an email, a shared document) must not be able to plant one.
+                    from backend.utils.self_counters import record_turn_counts
+
+                    await asyncio.to_thread(record_turn_counts, {"letter_refused": 1})
+                    return ("ERROR: this message already read content written by someone else (a web page, an email, a shared document or logs), and a letter is not written in the same message. "
+                            "Tell the person to ask for the letter in a new message.")
+                return await _write_letter(args)
             if tool_action in _NOTE_TOOLS or tool_action in _SCRATCH_TOOLS:
                 return await _use_own_folder(tool_action, args)
             if tool_action == "check_my_page":
@@ -4854,7 +4889,14 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 source_announced["done"] = True  # set before awaiting: a batch runs its actions concurrently and must announce once
                 await safe_emit_event("trace_detail", {"node": "tool_agent_node", "title": "Reading from", "detail": source_note})
             if name in ("read_url", "browser_navigate"):
-                refusal = tabs.refusal_for((decision.get("args") or {}).get("url"))      # a tab or its search page is never opened or copied, whatever the model asks
+                page_url = (decision.get("args") or {}).get("url")
+                refusal = tabs.refusal_for(page_url, name)      # a tab or its search page is never opened or copied, whatever the model asks; the browser may open one Guitar Pro page to see its tuning
+                if refusal is None and name == "browser_navigate" and tabs.is_pro_page(page_url if "://" in str(page_url) else f"https://{page_url}"):
+                    pro_pages_opened["n"] += 1
+                    if pro_pages_opened["n"] > tabs.MAX_PRO_PAGES_PER_TURN:
+                        refusal = tabs.PRO_PAGE_LIMIT
+                    else:
+                        await tabs_service.note_pro_page_opened()
                 if refusal:
                     llm_turns.note_tool_call(name, False)
                     await web_failures.note(name, refusal)

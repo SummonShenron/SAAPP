@@ -169,6 +169,8 @@ from backend.utils import stream_keepalive
 from backend.utils import detached_stream
 from backend.utils import shared_moments
 from backend.utils import moment_capture
+from backend.utils import letters as letters_utils
+from backend.utils import letter_capture
 from backend.utils import working_state as working_state_utils
 from backend.utils import conversation_summary as conversation_summary_utils
 from backend.utils import code_plan as code_plan_utils
@@ -2622,6 +2624,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 spawn_background_task(moment_capture.capture(
                     username, list(chat_sessions[history_key]), guest=is_guest_username(username), risk_active=risk_level != RISK_NONE, mood=final_state.get("emotional_state"),
                 ))
+            # A letter Sonic offers to write them (backend/utils/letter_capture.py): when their message says something with an open outcome is coming up. Proposed only: they read the text and approve it
+            # on the Memory page before it is sealed. Code gates first (openings on, room, once a day); off the response path, with a short line under the reply when one was made.
+            letter_task = None
+            if letter_capture.worth_a_look(question, guest=is_guest_username(username), risk_active=risk_level != RISK_NONE, mood=final_state.get("emotional_state"))                     and budget_guard.allows("letters", budget_state):
+                letter_task = spawn_background_task(letter_capture.capture(
+                    username, list(chat_sessions[history_key]), guest=is_guest_username(username), risk_active=risk_level != RISK_NONE, mood=final_state.get("emotional_state"),
+                ))
             # Recurring struggles (backend/utils/recurring_struggles.py): an upset message about one of their saved people is counted as part of an episode with that person, dates only, so a
             # later step-back question can rest on a fact. Counts only for now: nothing Sonic says changes. Off the response path, never for a guest.
             if not is_guest_username(username) and get_db() is not None and previous_marks.get(recurring_struggles.STEP_BACK_MARK):
@@ -2649,6 +2658,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 except Exception:
                     captured = {}
                 for line in (captured or {}).get("noted", []):
+                    yield f"data: {json.dumps({'event': 'noted', 'text': line})}\n\n"
+            if letter_task is not None:
+                try:
+                    offered = await asyncio.wait_for(asyncio.shield(letter_task), timeout=3.0)
+                except Exception:
+                    offered = {}
+                for line in (offered or {}).get("noted", []):
                     yield f"data: {json.dumps({'event': 'noted', 'text': line})}\n\n"
             if plan_change_task is not None:
                 try:
@@ -2740,6 +2756,57 @@ async def set_shared_moment_status(moment_id: str, request: SharedMomentStatus, 
 async def delete_shared_moment(moment_id: str, current_user = Depends(get_member_user)):
     if not await asyncio.to_thread(shared_moments.delete, get_db(), current_user.get("sub"), moment_id):
         raise HTTPException(status_code=404, detail="No such moment.")
+    return {"ok": True}
+
+
+class LetterStatus(BaseModel):
+    status: str
+
+
+class LetterOutcome(BaseModel):
+    outcome: str
+
+
+@app.get("/api/letters")
+async def list_letters(current_user = Depends(get_member_user)):
+    """The person's letters to later (backend/utils/letters.py): waiting for their OK, sealed, and opened ones."""
+    rows = await asyncio.to_thread(letters_utils.list_for, get_db(), current_user.get("sub"))
+    return {"letters": [letters_utils.public(r) for r in rows if r.get("status") in (letters_utils.PROPOSED, letters_utils.SEALED, letters_utils.DELIVERED)]}
+
+
+@app.get("/api/letters/{letter_id}")
+async def get_letter(letter_id: str, current_user = Depends(get_member_user)):
+    letter = await asyncio.to_thread(letters_utils.get_one, get_db(), current_user.get("sub"), letter_id)
+    if not letter:
+        raise HTTPException(status_code=404, detail="No such letter.")
+    return {"letter": letters_utils.public(letter)}
+
+
+@app.post("/api/letters/{letter_id}/status")
+async def set_letter_status(letter_id: str, request: LetterStatus, current_user = Depends(get_member_user)):
+    """Approves (seals) or declines a letter Sonic offered. The person's own letters only."""
+    if request.status not in ("approve", "decline"):
+        raise HTTPException(status_code=400, detail="Use approve or decline.")
+    done = await asyncio.to_thread((letters_utils.approve if request.status == "approve" else letters_utils.decline), get_db(), current_user.get("sub"), letter_id)
+    if not done:
+        raise HTTPException(status_code=404, detail="No such letter waiting for your answer, or you already have as many sealed letters as I keep.")
+    await asyncio.to_thread(record_turn_counts, {"letter_approved" if request.status == "approve" else "letter_dismissed": 1})
+    return {"ok": True}
+
+
+@app.post("/api/letters/{letter_id}/outcome")
+async def set_letter_outcome(letter_id: str, request: LetterOutcome, current_user = Depends(get_member_user)):
+    """The person's answer on an opened guess: held, missed or unsure. Counted, and kept on the letter."""
+    if not await asyncio.to_thread(letters_utils.set_outcome, get_db(), current_user.get("sub"), letter_id, request.outcome):
+        raise HTTPException(status_code=404, detail="No such opened guess, or it already has your answer.")
+    await asyncio.to_thread(record_turn_counts, {f"letter_{request.outcome}": 1})
+    return {"ok": True}
+
+
+@app.delete("/api/letters/{letter_id}")
+async def delete_letter(letter_id: str, current_user = Depends(get_member_user)):
+    if not await asyncio.to_thread(letters_utils.delete, get_db(), current_user.get("sub"), letter_id):
+        raise HTTPException(status_code=404, detail="No such letter.")
     return {"ok": True}
 
 

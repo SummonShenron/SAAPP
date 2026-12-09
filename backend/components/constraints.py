@@ -696,6 +696,23 @@ Reply with ONLY a JSON object:
 or {{"moment": null}} when there is none. Most of the time there is none.
 """
 
+LETTER_CAPTURE_PROMPT = """You are Sonic, a person's assistant. You may write them ONE short note, sealed now and opened a few days or weeks later, about something they just told you whose outcome nobody knows yet. It
+is a real guess you will check against what they tell you afterwards, or one question to ask them then.
+
+THE LAST FEW MESSAGES (oldest first; "Person" is them, "Sonic" is the assistant):
+{exchange}
+
+Is there ONE thing in the Person's LAST message that is coming up or being tried, with an outcome that is genuinely open, where a note to be opened later would mean something to them? If so, write it
+from what they said and nothing else: a "prediction" (a plain statement of how you think it will go and why, no question mark) or a "question" (one thing to ask them once it has happened, ending in a
+question mark). Never about health, the law, money trouble, grief, a relationship ending, drinking or drugs, or hurting themselves. Do not invent names, numbers, dates or details they did not give.
+Do not say you will remember it, wait, hope, worry or look forward to it; you do not exist between conversations, and the note is only a record. If they only chatted, vented, or asked you something
+to answer now, the answer is null.
+
+Reply with ONLY a JSON object:
+{{"letter": "the note, 15 to 300 characters, in Sonic's voice, using only what the messages say", "kind": "prediction" or "question", "days": a whole number from 3 to 60 (how long until it should be opened, about when the thing will have happened), "about": "a few of THEIR words from the messages that this is about"}}
+or {{"letter": null}} when there is none. Most of the time there is none.
+"""
+
 LIFE_PICTURE_PROMPT = """
 You help a friendly assistant get to know one person. Below are parts of a life, and then the notes the assistant already holds about them.
 

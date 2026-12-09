@@ -413,6 +413,8 @@ export interface OpeningMessage {
   content: string;
   sent_at?: string;
   initiated: true;
+  letter_id?: string;      // set when the opener delivered a letter to later (backend/utils/letters.py)
+  letter_kind?: string;
 }
 
 export async function requestConversationOpening(sessionId: string): Promise<{ message: OpeningMessage | null }> {
@@ -2731,6 +2733,43 @@ export async function deleteSharedMoment(id: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to remove the moment.");
 }
 
+/** A letter to later (backend/utils/letters.py): a note Sonic writes for a day, shown on the Memory page, and the person's answer on an opened guess. */
+export interface Letter {
+  id: string; text: string; kind: 'prediction' | 'question'; status: 'proposed' | 'sealed' | 'delivered';
+  anchor?: string; days?: number; written_at?: string; due?: string | null; delivered_at?: string | null; outcome?: 'held' | 'missed' | 'unsure' | null; source?: string;
+}
+
+export async function listLetters(): Promise<Letter[]> {
+  const res = await fetch(`${BASE_URL}/api/letters`, { headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) throw new Error("Failed to load letters.");
+  return ((await res.json()).letters || []) as Letter[];
+}
+
+export async function getLetter(id: string): Promise<Letter> {
+  const res = await fetch(`${BASE_URL}/api/letters/${encodeURIComponent(id)}`, { headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) throw new Error("Failed to load the letter.");
+  return (await res.json()).letter as Letter;
+}
+
+export async function setLetterStatus(id: string, status: 'approve' | 'decline'): Promise<void> {
+  const res = await fetch(`${BASE_URL}/api/letters/${encodeURIComponent(id)}/status`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) }, body: JSON.stringify({ status }),
+  });
+  if (!res.ok) throw new Error("Failed to update the letter.");
+}
+
+export async function setLetterOutcome(id: string, outcome: 'held' | 'missed' | 'unsure'): Promise<void> {
+  const res = await fetch(`${BASE_URL}/api/letters/${encodeURIComponent(id)}/outcome`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) }, body: JSON.stringify({ outcome }),
+  });
+  if (!res.ok) throw new Error("Failed to save the answer.");
+}
+
+export async function deleteLetter(id: string): Promise<void> {
+  const res = await fetch(`${BASE_URL}/api/letters/${encodeURIComponent(id)}`, { method: "DELETE", headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) throw new Error("Failed to remove the letter.");
+}
+
 /** Stop: the running turn of this conversation ends at its next check. A dropped connection no longer stops a turn on the server, so Stop has to say so itself. */
 export async function stopChat(sessionId: string): Promise<{ status: string }> {
   const authHeaders = await getAuthHeaders();
@@ -2961,6 +3000,11 @@ export const api = {
   listSharedMoments,
   setSharedMomentStatus,
   deleteSharedMoment,
+  listLetters,
+  getLetter,
+  setLetterStatus,
+  setLetterOutcome,
+  deleteLetter,
   getTurnStatus,
   listConversations,
   searchConversations,

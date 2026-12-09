@@ -124,6 +124,9 @@ def _serialize_messages(messages: list) -> list:
                 entry["initiated"] = True
                 if additional_kwargs.get("initiated_kind"):
                     entry["initiated_kind"] = additional_kwargs["initiated_kind"]
+                if additional_kwargs.get("letter_id"):
+                    entry["letter_id"] = str(additional_kwargs["letter_id"])[:64]        # a letter to later this opener delivered (backend/utils/letters.py)
+                    entry["letter_kind"] = str(additional_kwargs.get("letter_kind") or "")[:20]
             serialized.append(entry)
     return serialized
 
@@ -282,6 +285,9 @@ def _deserialize_messages(raw_messages: list) -> list:
             extra["initiated"] = True
             if msg.get("initiated_kind"):
                 extra["initiated_kind"] = msg["initiated_kind"]
+            if msg.get("letter_id"):
+                extra["letter_id"] = str(msg["letter_id"])[:64]
+                extra["letter_kind"] = str(msg.get("letter_kind") or "")[:20]
         if msg.get("kb_images"):
             extra["kb_images"] = msg["kb_images"]       # so a card made earlier is still known as one after a restart (backend/services/photo_cards.py)
         if msg.get("memory_sources"):
