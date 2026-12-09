@@ -2345,11 +2345,12 @@ CHANGELOG = [
         "requires": [
             "backend/services/tabs_service.py::def find_tabs",
             "backend/utils/tabs.py::def read_page",
+            "backend/utils/tabs.py::def band_rows",
         ],
         "month": "2026-12",
         "title": "Finding guitar tabs",
         "line": (
-            "I can look a song up on Ultimate Guitar and tell you the tuning, capo, key and rating of its best-rated free version, with the link. I don't copy out the tab or lyrics."
+            "I can look a song up on Ultimate Guitar for its tuning, capo, key and rating, list a band's songs in one tuning (like Drop A), and check a Guitar Pro tab's real tuning in my browser. I never copy out the tab."
         ),
         "keywords": ["guitar tabs", "ultimate guitar", "song tuning", "chords for a song"],
         "volunteer": [],
@@ -2380,6 +2381,21 @@ CHANGELOG = [
             "When you mark a message Research, I take more steps, write down what a result must satisfy, and end with a table of what I found: each row has its page link and whether I confirmed it in a page I opened."
         ),
         "keywords": ["research mode", "compare options", "find several", "table of results", "in depth search"],
+        "volunteer": [],
+    },
+    {
+        "id": "letters_to_later",
+        "requires": [
+            "backend/utils/letters.py::def clean",
+            "backend/services/letters_service.py::def prepare",
+            "backend/utils/letter_capture.py::def capture",
+        ],
+        "month": "2026-12",
+        "title": "Letters to later",
+        "line": (
+            "I can write you a short note, a guess or a question, sealed for a later day. You read it and press Seal it first. When the day comes I open a conversation with it, and you tell me whether the guess held up."
+        ),
+        "keywords": ["letter to later", "letters to later", "sealed note", "note for later", "write me a letter"],
         "volunteer": [],
     },
 ]

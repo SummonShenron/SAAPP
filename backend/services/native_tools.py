@@ -88,8 +88,10 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     "web_search": _object({"query": {"type": "string", "description": "the exact search query"}}, ["query"]),
     "read_url": _object({"url": {"type": "string", "description": "an http(s) URL"},
                          "find": {"type": "string", "description": "optional: search the whole page for this word or phrase (several separated by commas) and return only those parts"}}, ["url"]),
-    "find_tabs": _object({"song": {"type": "string", "description": "the song's title"}, "artist": {"type": "string", "description": "the artist, when known"},
-                          "type": {"type": "string", "description": "chords, tab, bass, ukulele or drums; leave out for guitar chords or tab"}}, ["song"]),
+    "find_tabs": _object({"song": {"type": "string", "description": "the song's title; leave out only to list a band's songs in one tuning (then give artist and tuning)"},
+                          "artist": {"type": "string", "description": "the artist, when known"},
+                          "type": {"type": "string", "description": "chords, tab, bass, ukulele, drums or pro (Guitar Pro); leave out for guitar chords or tab"},
+                          "tuning": {"type": "string", "description": "only with artist and no song: the tuning to list the band's songs in, such as Drop A or Standard"}}, []),
     "research_plan": _object({"criteria": {"type": "array", "items": {"type": "string"}, "description": "what each result must satisfy, as short checkable sentences (at most 6)"},
                               "items_wanted": {"type": "integer", "description": "how many results were asked for, if a number was"}}, ["criteria"]),
     "research_record": _object({"item": {"type": "string", "description": "what this row is (a product, a song, a paper)"}, "value": {"type": "string", "description": "what you found (a price, a tuning, a spec)"},
@@ -148,6 +150,13 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "replace_with": {"type": "string", "description": "replace: what replaces it; an empty string removes the phrase"},
         "heading": {"type": "string", "description": "insert_after_heading: the exact text of the heading to add the text under"},
     }, ["action"]),
+    # a letter to later (backend/utils/letters.py): a short note sealed for a day, opened when Sonic next starts a conversation after it. A card with Apply / Decline, waits for the press.
+    "write_letter": _object({
+        "text": {"type": "string", "description": "the note, 15 to 300 characters, in your own voice. A prediction is a statement (no question mark); a question is ONE question ending in a question mark"},
+        "kind": {"type": "string", "description": "prediction (your guess about how something they told you turns out) or question (one thing to ask them once the time has passed)"},
+        "days": {"type": "integer", "description": "how many days from now it opens: 3 to 60"},
+        "about": {"type": "string", "description": "the thing they actually told you that this is about, in a few of their words"},
+    }, ["text", "kind", "days", "about"]),
     # a change to the person's own Google Calendar: shows a card with Apply / Decline and waits for the press (backend/services/change_cards.py). Nothing changes until they press Apply.
     "propose_calendar_change": _object({
         "action": {"type": "string", "description": "create, update or delete"},
@@ -441,6 +450,13 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
         "Find the document with find_google_docs and use its id: never guess an id, and if two documents could be the one meant, ask which. If the person set a default document and did not name one, you may leave doc_id out. "
         "The call returns what the person decided: APPLIED (it is done), DECLINED (nothing changed; do not propose it again) or FAILED / NO DECISION (nothing changed; say so). Say a change was made only when the result says APPLIED. "
         "If it returns an error, fix what it names and call it again."
+    ),
+    "write_letter": (
+        "Write the person a short note to be opened on a later day (3 to 60 days away): a guess about how something they told you turns out, or one question to ask them then. Use it only when THEY ask for such a note "
+        "(\"tell me in a month what you think of how this went\", \"write me a letter for after the interview\"). It shows them a CARD with the whole text and Seal it / Decline buttons and WAITS for the press, so call it "
+        "ONCE. Write it from what they actually told you, as a plain statement (a prediction) or one question; never about health, the law, money trouble or loss, and never claim a feeling or a memory. The call returns what "
+        "they decided: APPLIED (sealed; say the day it opens) or DECLINED (do not offer it again) or an error naming what to fix (for example that they have not turned on start conversations, which a letter needs). "
+        "Say it was sealed only when the result says APPLIED."
     ),
     "propose_calendar_change": (
         "Add, change or delete an event on the person's own Google Calendar. It shows them a CARD with what will change and Apply and Decline buttons, and WAITS for the press, so call it ONCE per change and only when you have everything: "

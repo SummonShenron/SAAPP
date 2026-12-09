@@ -8,6 +8,7 @@ import LocalEditCard from '../components/LocalEditCard';
 import RunnerCheckCard from '../components/RunnerCheckCard';
 import ChoiceCard from '../components/ChoiceCard';
 import ChangeCard from '../components/ChangeCard';
+import { LetterReply } from '../components/LetterReply';
 import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
 import { parseChoiceCard, type ChoiceCardData } from '../components/choiceCardLogic';
 import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions, parseMemoryProposal, withMemoryProposal, type MemoryProposal } from '../components/sonicFolderCore';
@@ -137,6 +138,8 @@ interface Message {
   steer?: 'queued' | 'applied' | 'deferred' | 'dropped';
   // Sonic wrote this on its own when the conversation was opened (the "message first" setting), not in reply to anything.
   initiated?: boolean;
+  // The opener delivered a letter to later (backend/utils/letters.py): its id, so a guess can be answered with Held up / Didn't / Not sure under it.
+  letterId?: string;
   // Set on a reply that is really a failure notice (see chatErrors.ts): the technical line for the "Details" disclosure, whether sending again is
   // worth offering, and what to resend. `userMessageId` is the message that failed, which a retry replaces instead of repeating.
   failure?: { details: string; retryable: boolean; retryText: string; userMessageId: string; signUp?: boolean };
@@ -235,6 +238,7 @@ function mapServerMessage(m: any): Message {
     images: images.length > 0 ? images : undefined,
     hadFiles: (Array.isArray(m.attachments) && m.attachments.length > 0) || (Array.isArray(m.attachment_names) && m.attachment_names.length > 0) ? true : undefined,
     initiated: m.initiated === true ? true : undefined,
+    letterId: typeof m.letter_id === 'string' && m.letter_id && m.letter_kind === 'prediction' ? m.letter_id : undefined,
     memorySources: m.memory_sources && (m.memory_sources.notes?.length || m.memory_sources.facts?.length) ? m.memory_sources : undefined,
   };
 }
@@ -488,6 +492,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
               ))}
               <div className="message-text">{messageBody}</div>
               {memoryCards(true)}
+              {msg.letterId && <LetterReply letterId={msg.letterId} />}
 
               {msg.sender === 'user' && formatMessageTime(msg.sentAt) && (
                 <span className="feedback-time" title={fullMessageTime(msg.sentAt)}>{formatMessageTime(msg.sentAt)}</span>

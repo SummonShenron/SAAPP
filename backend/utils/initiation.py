@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 from backend.utils import interest_anchor
+from backend.utils import letters
 from backend.utils import open_loops as ol
 from backend.utils.identity_checks import identity_reply_issue
 from backend.utils.safety_utils import AFTER_CRISIS_HOURS, ELEVATED_HOURS, RISK_ACUTE, RISK_ELEVATED, RISK_IMMINENT
@@ -200,8 +201,17 @@ def pick_anchor(
     last_message_at: Optional[datetime],
     load_loops: Callable[[], List[Dict[str, Any]]],
     find_goal: Callable[[], Any],
+    load_letters: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+    load_since: Optional[Callable[[Dict[str, Any]], List[str]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """What the opener is about: the most recent due open loop, else a goal that has gone quiet. Nothing else qualifies."""
+    """What the opener is about: a letter whose day has come (backend/utils/letters.py), else the most recent due open loop, else a goal that has gone quiet. Nothing else qualifies."""
+    if load_letters is not None:
+        try:
+            due = letters.due_letters(load_letters(), today)
+            if due:
+                return letters.anchor_of(due[0], today, load_since(due[0]) if load_since else [])
+        except Exception:
+            logger.warning("[initiation] could not look for a letter that is due.", exc_info=True)
     loop = ol.select_followup(
         load_loops, today=today, now=now, last_message_at=last_message_at,
         source_type="conversational", risk_active=False, energy_tier="open", closing=False,
@@ -223,6 +233,8 @@ def pick_anchor(
 # ---------------------------------------------------------------------------------------------------------------
 
 def _task(anchor: Dict[str, Any], today: str) -> str:
+    if anchor["kind"] == letters.KIND:
+        return letters.task(anchor)
     if anchor["kind"] == "loop":
         when = ol.describe_when(anchor.get("due_date", ""), today)
         return f"ask how this went. {when.capitalize()} they mentioned something coming up: \"{anchor['text']}\""
@@ -279,7 +291,7 @@ def opening_issue(text: str, anchor: Dict[str, Any]) -> Optional[str]:
     if not body:
         return "was empty"
     words = len(body.split())
-    if words > MAX_WORDS + 5:
+    if words > (letters.MAX_WORDS if anchor.get("kind") == letters.KIND else MAX_WORDS) + 5:
         return f"ran to {words} words"
     if body.count("?") != 1:
         return "did not ask exactly one question"
@@ -298,11 +310,15 @@ def opening_issue(text: str, anchor: Dict[str, Any]) -> Optional[str]:
         return "never referred to what they actually mentioned"
     if anchor.get("kind") == interest_anchor.KIND:
         return interest_anchor.opening_issue(body, anchor.get("text", ""))
+    if anchor.get("kind") == letters.KIND:
+        return letters.opening_issue(body, anchor)
     return None
 
 
 def fallback_opening(anchor: Dict[str, Any]) -> str:
     """A plain, always-acceptable opener, used when the model can't write one that passes the checks."""
+    if anchor["kind"] == letters.KIND:
+        return letters.fallback_opening(anchor)
     text = anchor["text"][:MAX_ANCHOR_CHARS].rstrip(" .")
     if anchor["kind"] == "loop":
         return f"You mentioned this was coming up: \"{text}\". How did it go?"
@@ -412,9 +428,29 @@ async def maybe_open_conversation(
 
             return find_stale_goal_to_nudge(username)
 
+        def load_since(letter: Dict[str, Any]) -> List[str]:
+            from backend.utils.memory_utils import load_user_facts
+
+            return letters.since_notes(letter, load_user_facts(username))
+
+        def load_letters() -> List[Dict[str, Any]]:
+            rows = letters.list_for(db, username)
+            stale = letters.stale_ids(rows, today)
+            if stale:
+                letters.expire(db, username, stale)           # a letter long past its day is never delivered
+                expired[0] = len(stale)
+                rows = [r for r in rows if r.get("id") not in stale]
+            return rows
+
+        expired = [0]
         anchor = await asyncio.to_thread(
             pick_anchor, username, today, moment, last_message_at, lambda: ol.list_loops(db, username), find_goal,
+            load_letters if letters.enabled() else None, load_since,
         )
+        if expired[0]:
+            from backend.utils.self_counters import record_turn_counts as _record
+
+            await asyncio.to_thread(_record, {"letter_expired": expired[0]})
         if not anchor and interest_anchor.allowed(state, moment):
             # Last and lightest: nothing to follow up on, so a topic they told Sonic they're into (interest_anchor.py).
             anchor = await interest_anchor.choose_interest(username, invoke, moment)
@@ -425,12 +461,17 @@ async def maybe_open_conversation(
         written = await write_opening(invoke, anchor, today, tz_name, moment)
         from langchain_core.messages import AIMessage
 
-        message = stamp(AIMessage(content=written["text"], additional_kwargs={INITIATED_KEY: True, KIND_KEY: anchor["kind"]}), moment)
+        marks = {INITIATED_KEY: True, KIND_KEY: anchor["kind"]}
+        if anchor["kind"] == letters.KIND:
+            marks.update({"letter_id": anchor["id"], "letter_kind": anchor.get("letter_kind")})       # so the page can offer Held up / Didn't / Not sure under a delivered guess
+        message = stamp(AIMessage(content=written["text"], additional_kwargs=marks), moment)
         transcript.append(message)
         await asyncio.to_thread(save, username, session_id, transcript)
 
         # Offered once: the loop or goal is closed for good, and the run of unanswered openings counts it.
-        if anchor["kind"] == "loop":
+        if anchor["kind"] == letters.KIND:
+            await asyncio.to_thread(letters.mark_delivered, db, username, anchor["id"], moment)
+        elif anchor["kind"] == "loop":
             await asyncio.to_thread(ol.set_status, db, username, anchor["id"], ol.ASKED, moment)
         else:
             # A goal or an interest: the fact's own "last nudged" stamp is what spaces out asking about it again.
@@ -444,10 +485,15 @@ async def maybe_open_conversation(
         counts = {"initiation_offered": 1}
         if anchor["kind"] == interest_anchor.KIND:
             counts["initiation_interest_offered"] = 1
+        if anchor["kind"] == letters.KIND:
+            counts["letter_delivered"] = 1
         if written["fallback"]:
             counts["initiation_fallback"] = 1
         await asyncio.to_thread(record_turn_counts, counts)
-        return {"type": "ai", "content": written["text"], "sent_at": message.additional_kwargs.get("sent_at"), INITIATED_KEY: True}
+        opened = {"type": "ai", "content": written["text"], "sent_at": message.additional_kwargs.get("sent_at"), INITIATED_KEY: True}
+        if anchor["kind"] == letters.KIND:
+            opened.update({KIND_KEY: anchor["kind"], "letter_id": anchor["id"], "letter_kind": anchor.get("letter_kind")})
+        return opened
     except Exception:
         logger.warning("[initiation] could not open the conversation.", exc_info=True)
         return None

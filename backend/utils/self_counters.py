@@ -229,15 +229,22 @@ PICTURE_KEYS = ("picture_refreshed", "picture_asked", "picture_invited", "pictur
 # Why a web tool failed, one fixed word each (backend/utils/web_failures.py KEYS: a test holds the two together). Counts only: no address, query or error text.
 WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_site_rules", "web_fail_not_configured", "web_fail_search_unavailable", "web_fail_browser_service", "web_fail_not_found", "web_fail_refused", "web_fail_timeout",
                  "web_fail_address", "web_fail_not_a_page", "web_fail_page_action", "web_fail_other")
-# find_tabs (backend/services/tabs_service.py): lookups made, answered with a tuning, answered with links only (and the ones where the site refused), and nothing found. Counts only: no song or artist.
+# find_tabs (backend/services/tabs_service.py): lookups made, answered with a tuning, answered with links only (and the ones where the site refused), and nothing found; a band's list asked for / answered /
+# stopped by the daily limit / unreadable; Guitar Pro pages the browser was let onto. Counts only: no song or artist.
 # read_url's whole-page search (backend/utils/page_find.py): searches made, and the ones that found nothing. Counts only: no word searched for.
 READER_KEYS = ("reader_find", "reader_find_none")
 # Research mode (backend/utils/research.py): turns marked Research, the rows they ended with (confirmed against a page opened that turn, or not), pages opened, turns that wrote a plan, and turns with no row at all.
 RESEARCH_KEYS = ("research_turns", "research_rows_checked", "research_rows_unconfirmed", "research_pages_opened", "research_planned", "research_no_rows")
 # The web-first line (backend/utils/web_first.py): turns flagged for the web only that were told to search first, and those that still used no web tool.
 WEB_FIRST_KEYS = ("web_first_nudged", "web_first_still_no_tool")
-TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS
+# Letters to later (backend/utils/letters.py): asked for in a turn (the card shown / pressed / declined / refused / failed / timed out / answered by typing), offered by Sonic (looked at, refused by the code
+# checks, proposed), decided on the Memory page, delivered in an opener (and left to expire), and the person's tap on a delivered guess. Counts only: no text, no person.
+LETTER_KEYS = ("letter_shown", "letter_applied", "letter_declined", "letter_refused", "letter_failed", "letter_timeout", "letter_typed",
+               "letter_capture_asked", "letter_capture_refused", "letter_capture_proposed", "letter_approved", "letter_dismissed",
+               "letter_delivered", "letter_expired", "letter_held", "letter_missed", "letter_unsure")
+TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found",
+            "tabs_band_asked", "tabs_band_answered", "tabs_band_limited", "tabs_band_unreadable", "tabs_browser_opened")
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

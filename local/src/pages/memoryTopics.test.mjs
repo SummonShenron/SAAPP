@@ -36,16 +36,16 @@ test('a topic with nothing left in it falls back to everything, so the page neve
 });
 
 test('the page draws the panel and one list at a time, filters the saved memories by the topic, and the old category dropdown is gone', () => {
-  assert.match(page, /import \{ ALL_TOPIC, COMING_UP, OUR_HISTORY, activeTopicOf, topicLabel \} from '\.\/memoryTopics';/);
+  assert.match(page, /import \{ ALL_TOPIC, COMING_UP, LETTERS, OUR_HISTORY, activeTopicOf, topicLabel \} from '\.\/memoryTopics';/);
   assert.match(page, /const \[topic, setTopic\] = useState<string>\(ALL_TOPIC\);/);
-  assert.match(page, /const activeTopic = activeTopicOf\(topic, categories, loops\.length, moments\.length\);/);
+  assert.match(page, /const activeTopic = activeTopicOf\(topic, categories, loops\.length, moments\.length, letters\.length\);/);
   assert.doesNotMatch(page, /SonicFolderPanel/);          // Sonic's folder is opened from the top bar now (components/SonicFolderDrawer.tsx)
   assert.match(page, /\.filter\(f => activeTopic === ALL_TOPIC \|\| f\.category === activeTopic\)/);
   assert.match(page, /<nav className="memory-topics" aria-label="Topics" data-help="memory\.category">/);          // the Help Mode tip for categories now sits on the panel
   assert.match(page, /\{loops\.length > 0 && <TopicButton active=\{activeTopic === COMING_UP\} label="Coming up"/);
   assert.match(page, /\{categories\.map\(cat => \(\s+<TopicButton key=\{cat\} active=\{activeTopic === cat\} label=\{topicLabel\(cat\)\}/);
   assert.match(page, /\{activeTopic === COMING_UP && \(\s+<section className="service-card memory-card" data-help="memory\.comingUp">/);
-  assert.match(page, /\{activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && \(\s+<section className="service-card memory-card" data-help="memory\.saved">/);
+  assert.match(page, /\{activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && activeTopic !== LETTERS && \(\s+<section className="service-card memory-card" data-help="memory\.saved">/);
   // Our history (backend/utils/shared_moments.py): the moments the person approves, removes, or turns down
   assert.match(page, /\{moments\.length > 0 && <TopicButton active=\{activeTopic === OUR_HISTORY\} label="Our history"/);
   assert.match(page, /\{activeTopic === OUR_HISTORY && \(\s+<section className="service-card memory-card" data-help="memory\.ourHistory">/);
@@ -81,4 +81,22 @@ test('our history is a topic only while it has moments, listed after coming up, 
   assert.equal(activeTopicOf(OUR_HISTORY, ['career'], 0, 3), OUR_HISTORY);
   assert.equal(activeTopicOf(OUR_HISTORY, ['career'], 0, 0), ALL_TOPIC);
   assert.equal(activeTopicOf(OUR_HISTORY, ['career'], 0), ALL_TOPIC);           // a caller that does not pass the count never shows an empty topic
+});
+
+test('the Letters topic shows only while there are letters, and sits after Our history in the panel', async () => {
+  const { LETTERS, activeTopicOf: active, topicList: list } = await import('./memoryTopics.ts');
+  assert.equal(active(LETTERS, ['career'], 0, 0, 2), LETTERS);
+  assert.equal(active(LETTERS, ['career'], 0, 0, 0), 'all');
+  assert.equal(active(LETTERS, ['career'], 0), 'all');                              // a caller that does not pass the count never shows an empty topic
+  assert.deepEqual(list(['career'], 1, 1, 1), ['__coming_up', '__our_history', LETTERS, 'all', 'career']);
+  assert.deepEqual(list(['career'], 0, 0, 0), ['all', 'career']);
+});
+
+test('the Memory page loads letters, lists them under the Letters topic, and hides the saved memories there', () => {
+  const page = readFileSync(new URL('./Memory.tsx', import.meta.url), 'utf8');
+  assert.match(page, /activeTopicOf\(topic, categories, loops\.length, moments\.length, letters\.length\)/);
+  assert.match(page, /activeTopic === LETTERS && \(/);
+  assert.match(page, /activeTopic !== COMING_UP && activeTopic !== OUR_HISTORY && activeTopic !== LETTERS && \(/);
+  assert.match(page, /api\.listLetters\(\)/);
+  assert.match(page, /decideLetter\(letter, 'approve'\)/);
 });

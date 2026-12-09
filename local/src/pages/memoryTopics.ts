@@ -5,6 +5,8 @@
 export const COMING_UP = '__coming_up';
 /** The topic that shows the moments from the person's history with Sonic (backend/utils/shared_moments.py), to approve or remove. */
 export const OUR_HISTORY = '__our_history';
+/** The topic that shows the person's letters to later (backend/utils/letters.py): the ones Sonic offered to approve, and the sealed and opened ones. */
+export const LETTERS = '__letters';
 export const ALL_TOPIC = 'all';
 
 /** What a topic is called in the heading above the list: a category's name with a capital. */
@@ -16,13 +18,14 @@ export function topicLabel(topic: string): string {
  * The topic that is really on show. A topic with nothing left in it (the last memory of a category forgotten, the last upcoming item or moment removed) falls back to everything, so the page never shows an
  * empty topic that is no longer in the panel. Pure.
  */
-export function activeTopicOf(topic: string, categories: readonly string[], comingUpItems: number, historyItems = 0): string {
+export function activeTopicOf(topic: string, categories: readonly string[], comingUpItems: number, historyItems = 0, letterItems = 0): string {
+  if (topic === LETTERS) return letterItems > 0 ? LETTERS : ALL_TOPIC;
   if (topic === COMING_UP) return comingUpItems > 0 ? COMING_UP : ALL_TOPIC;
   if (topic === OUR_HISTORY) return historyItems > 0 ? OUR_HISTORY : ALL_TOPIC;
   return topic === ALL_TOPIC || categories.includes(topic) ? topic : ALL_TOPIC;
 }
 
 /** The topics in the order the panel lists them: coming up and our history (each only when it has something), everything, then the categories as given. Pure. */
-export function topicList(categories: readonly string[], comingUpItems: number, historyItems = 0): string[] {
-  return [...(comingUpItems > 0 ? [COMING_UP] : []), ...(historyItems > 0 ? [OUR_HISTORY] : []), ALL_TOPIC, ...categories];
+export function topicList(categories: readonly string[], comingUpItems: number, historyItems = 0, letterItems = 0): string[] {
+  return [...(comingUpItems > 0 ? [COMING_UP] : []), ...(historyItems > 0 ? [OUR_HISTORY] : []), ...(letterItems > 0 ? [LETTERS] : []), ALL_TOPIC, ...categories];
 }

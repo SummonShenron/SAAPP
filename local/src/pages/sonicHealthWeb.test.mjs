@@ -9,7 +9,7 @@ const cell = (rows, id, which = 'current') => rows.find(row => row.id === id)[wh
 
 test('with no counters every row is a dash, never NaN or a divide by zero', () => {
   const rows = webRows({}, {});
-  assert.equal(rows.length, 12);
+  assert.equal(rows.length, 14);
   for (const row of rows) {
     assert.equal(row.current, '-', row.id);
     assert.equal(row.previous, '-', row.id);
@@ -57,4 +57,12 @@ test('the page imports and renders the rows', () => {
   const page = readFileSync(new URL('./SonicHealth.tsx', import.meta.url), 'utf8');
   assert.match(page, /import \{ webRows \} from '\.\/sonicHealthWeb';/);
   assert.match(page, /\{webRows\(totals, previousTotals\)\.map\(row => \(\s+<tr key=\{`web-\$\{row\.id\}`\}>/);
+});
+
+test('the letter rows give how many were asked for and offered, and how the guesses fared by the answers', () => {
+  const rows = webRows({ letter_shown: 4, letter_applied: 3, letter_capture_asked: 10, letter_capture_proposed: 4, letter_capture_refused: 2, letter_approved: 1,
+    letter_delivered: 5, letter_expired: 1, letter_held: 2, letter_missed: 1, letter_unsure: 1 }, {});
+  assert.equal(cell(rows, 'letter-offers'), 'asked for 4 (sealed 75%); Sonic offered 4 of 10 looks (25% approved, 2 refused by the checks)');
+  assert.equal(cell(rows, 'letter-outcomes'), "5 opened (1 expired unopened); of 4 guesses answered, held up 50%, didn't 25%, not sure 25%");
+  assert.equal(cell(webRows({}, {}), 'letter-outcomes'), '-');
 });

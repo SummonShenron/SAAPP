@@ -794,6 +794,13 @@ div:has(.portal-body) {
 }
 
 /* Shown on a message Sonic wrote on its own when the conversation was opened (the "Message First" setting). */
+/* Held up / Didn't / Not sure under an opener that delivered a guess (components/LetterReply.tsx). */
+.letter-reply { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+.letter-reply-button { border: 1px solid var(--border-color); border-radius: 999px; background: transparent; color: var(--accent-primary); padding: 0.25rem 0.8rem; font-size: 0.8rem; cursor: pointer; }
+.letter-reply-button:hover:not(:disabled) { background: var(--accent-soft); }
+.letter-reply-button:disabled { opacity: 0.5; cursor: default; }
+.memory-row-meta { font-size: 0.78rem; opacity: 0.7; margin-top: 0.2rem; }
+.letter-reply-done { font-size: 0.8rem; opacity: 0.7; }
 .message-initiated-note {
   font-size: 0.72rem;
   opacity: 0.7;
