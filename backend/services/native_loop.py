@@ -39,6 +39,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
+from backend.services.tool_agent_memory import FETCH_ACTIONS, FETCH_REFUSAL_START
 from backend.utils import act_not_suggest, advisor as advisor_module, after_edit_check, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
 from backend.utils.log_hygiene import describe_tool_result
 from backend.utils.prompt_meter import PromptMeter
@@ -134,6 +135,7 @@ SYSTEM_PROMPT = """You are Sonic Assistant, working in tool mode. You answer by 
 - Call independent tools together in one step. Call a tool that depends on another's result only after you have that result.
 - Stop as soon as you have enough to answer. Never repeat a call you have already made.
 - Only use tools that are relevant to the question. If none of the available tools can answer it, say so plainly instead of trying unrelated ones.
+- Answering from the web: a search's snippets are leads, not the answer. Before you answer, check that what you found actually states what was asked. If it does not, or the sources disagree, open the best result with read_url or search again in different words; for web research that is worth two or three honest tries, not one. If a page cannot be read, try another result. If it is still not there, say what you looked for and what was missing instead of filling the gap.
 - If a result is empty or an error that another tool could plausibly work around, try ONE different approach. If a tool says something is not configured or not available, that IS the answer: say so, and do not hunt for it with unrelated tools. Then say plainly what you could not verify. An honest "I couldn't verify this" beats a well-written guess.
 - When a tool returns an error, the error is the real reason: say what it said, in plain words (for example "the site refused the request (HTTP 403)"). Give no other reason. Never say a rule, a setting or a permission stopped you, that a link has to come from the person's message, or that you only open or read certain things, unless the result says exactly that. Never promise that sending the link again, pasting it, or asking another way will work unless the result says it would. If the result gives no reason, say you could not tell why it failed.
 - SAAPP is the app you run inside, and "Sonic" and "Sonic Assistant" mean you wherever you meet them. When the person's folder is SAAPP's own repository (its AGENTS file says so), backend/components/constraints.py and sonic_profile.py are your own instructions, and backend/services/native_loop.py and agent_workflow.py are how you work: describe a change to them as a change to you ("this adds a rule for me", "I now report..."), never as something done to a separate assistant called Sonic. Someone else (Claude Code, the person) may have written the change; the program is still yours.
@@ -352,6 +354,7 @@ async def run(
         meter.part(name, text)
     attempts: List[Dict[str, str]] = []
     seen: Dict[str, int] = {}
+    refused_fetches: set = set()      # page reads the remembered-text rule turned down: they may be tried again once a search has run (its results are what the rule accepts)
     held: List[Dict[str, Any]] = []  # each tool result in the conversation: its message, the step it came from, its call and the full text
     shortened_keys: set = set()
     cache_clock: Dict[str, Any] = {"last": None, "shrinks": 0, "chars": 0}      # when the model was last called; times old results were shortened after the cache expired, and characters cut
@@ -503,6 +506,12 @@ async def run(
         # What the tool gave back, for the server log: the tool's own error text when it reported one (a failure is almost always RETURNED as "ERROR: ...", not raised, so nothing logged it),
         # otherwise only a size, and never a web address (backend/utils/log_hygiene.describe_tool_result).
         logger.info("[native_loop] tool %s: %s (%.1fs)", name, describe_tool_result(result), time.monotonic() - started)
+        if name in FETCH_ACTIONS and result.startswith(FETCH_REFUSAL_START):
+            refused_fetches.add(key)
+        elif name == "web_search" and not result.startswith("ERROR"):
+            for refused in refused_fetches:
+                seen.pop(refused, None)
+            refused_fetches.clear()
         reading.note(name, args, result)
         if emit_excerpt is not None:
             # The excerpt goes to the requester's live trace only: never into attempts, the conversation, or the logs.

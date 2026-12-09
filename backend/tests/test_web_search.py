@@ -308,7 +308,7 @@ def test_the_async_entry_point_runs_the_search_off_the_event_loop(monkeypatch):
 def test_the_tool_agent_tells_the_model_once_that_search_is_down_and_the_old_wrapper_is_gone():
     source = open("backend/services/agent_workflow.py", encoding="utf-8").read()
     branch = source[source.index('if tool_action == "web_search":'):source.index('if tool_action == "read_url":')]
-    assert "run_web_search(query, max_results=3, username=username)" in branch and "except SearchUnavailable" in branch and "WEB_SEARCH_UNAVAILABLE" in branch
+    assert "run_web_search(query, max_results=WEB_SEARCH_RESULTS, username=username)" in branch and "except SearchUnavailable" in branch and "WEB_SEARCH_UNAVAILABLE" in branch
     assert "DuckDuckGoSearchAPIWrapper" not in source and "Do not call web_search again this turn" in ws.UNAVAILABLE_MESSAGE
     assert ws.UNAVAILABLE_MESSAGE.startswith("ERROR")                      # the memory layer and the loop already treat an ERROR string as a failed tool
 

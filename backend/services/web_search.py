@@ -47,6 +47,7 @@ TAVILY_MONTHLY_LIMIT = int(os.getenv("TAVILY_MONTHLY_LIMIT", "900"))     # the f
 TAVILY_USER_DAILY = int(os.getenv("TAVILY_USER_DAILY", "40"))
 REGION = os.getenv("WEB_SEARCH_REGION", "us-en")
 MAX_RESULTS_CAP = 8
+AGENT_RESULTS = 5      # how many results the tool agent asks for. 3 left it little to choose from; a basic search costs one credit however many it returns
 SNIPPET_CHARS = 500
 SYSTEM_USER = "system"
 

@@ -369,7 +369,7 @@ def test_everything_else_is_left_alone_so_an_ordinary_turn_with_a_memory_block_s
 
 def test_the_refusal_tells_the_agent_why_and_what_to_do_instead():
     text = MemoryTurnGuard(ASKED_NOTHING).refusal("read_url", {"url": "https://attacker.example/"})
-    assert "remembered background" in text and "untrusted" in text and "say so in your final answer" in text
+    assert "remembered background" in text and "untrusted" in text and "If THEIR request is to look at this site" in text and "ask them for the address" in text
 
 
 async def _captured_act(monkeypatch, question, block):

@@ -18,7 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from backend.models.attachment import Attachment
-from backend.services.web_search import search_async as run_web_search, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
+from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
+from backend.utils import web_failures
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
 from backend.services.search import get_secure_retriever
@@ -4503,7 +4504,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if tool_action == "web_search":
                 query = args.get("query") or msg
                 try:
-                    results = await run_web_search(query, max_results=3, username=username)
+                    results = await run_web_search(query, max_results=WEB_SEARCH_RESULTS, username=username)
                 except SearchUnavailable:
                     return WEB_SEARCH_UNAVAILABLE   # every provider is down or resting: say so once, so the model does not retry with reworded queries
                 return [r for r in results if isinstance(r, dict)] if results else []
@@ -4795,10 +4796,9 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 await safe_emit_event("trace_detail", {"node": "tool_agent_node", "title": "Reading from", "detail": source_note})
             if memory_guard is not None:
                 refusal = memory_guard.refusal(name, decision.get("args"))
-            if memory_guard is not None:
-                refusal = memory_guard.refusal(name, decision.get("args"))
                 if refusal:
                     llm_turns.note_tool_call(name, False)
+                    await web_failures.note(name, refusal)
                     return refusal
             try:
                 result = await _act(decision)
@@ -4812,6 +4812,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             elif memory_guard is not None:
                 memory_guard.note_result(name, result)
             llm_turns.note_tool_call(name, not str(result).startswith("ERROR"))
+            await web_failures.note(name, result)      # why a web tool failed, one counted word (backend/utils/web_failures.py)
             if read_log_on and name in read_log.READ_TOOLS:
                 kept = read_log.entry_for(name, decision.get("args"), result)
                 if kept:

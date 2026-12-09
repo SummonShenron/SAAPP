@@ -2326,4 +2326,18 @@ CHANGELOG = [
         "keywords": ["what ran", "which tools ran", "tool record", "nothing ran"],
         "volunteer": [],
     },
+    {
+        "id": "reads_past_snippets",
+        "requires": [
+            "backend/services/native_loop.py::a search's snippets are leads",
+            "backend/services/web_search.py::AGENT_RESULTS = 5",
+        ],
+        "month": "2026-12",
+        "title": "Reading past the snippets",
+        "line": (
+            "When a search's snippets don't answer you, I now open a page or search again in different words, and say what was missing if I still can't find it."
+        ),
+        "keywords": ["search results", "snippets", "look it up properly", "search again", "dig deeper"],
+        "volunteer": [],
+    },
 ]
