@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
-from backend.utils import research as research_utils, tabs, web_failures
+from backend.utils import research as research_utils, tabs, web_failures, web_first
 from backend.services import tabs_service
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
@@ -3411,6 +3411,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "never write out notes, chords or lyrics, give the link"
             )
         research_log = research_utils.ResearchLog() if _research_wanted(state) else None
+        # A turn flagged for the web and nothing else: told to search first (backend/utils/web_first.py). Not where this turn has tools of its own for the question.
+        web_first_text = web_first.note(state.get("reasoner_flags"), other_tools=bool(tab_tool or place_tools or research_log is not None))
         if research_log is not None:
             menu_lines.append(
                 "- research_plan — args: criteria (a list of at most 6 short sentences: what each result must satisfy), items_wanted (optional: how many results were asked for). Writes down what a result "
@@ -4982,6 +4984,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 loop_result = await _native_engine(
                     question=msg + (f"\n\n{code_plan.PLAN_RULES}" if plan_phase == code_plan.PLAN_PHASE else "") + (await _plan_files_block() if plan_phase == code_plan.EXECUTE_PHASE else "")
                     + runner_note
+                    + web_first_text
                     + _care_pause_note(msg, state),          # cancelling therapy or other care while low: one gentle question first (backend/utils/goal_guard.py)
                     schema=schema,
                     act=_counted_act,
@@ -5217,6 +5220,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             # the conversation): the person would see Approve / Reject over nothing, and an approval is recovered from card text, so it is never passed on.
             logger.warning("[tool_agent_node] the model wrote its own approval card; replaced it with a plain notice.")
             final_answer = FORGED_CARD_NOTICE
+        if web_first_text:
+            from backend.utils.self_counters import record_turn_counts
+
+            await asyncio.to_thread(record_turn_counts, web_first.counts(True, untrusted_used))
         if research_log is not None:
             # The table is written here, from the rows and what was really opened: a row cannot look confirmed when it was not (backend/utils/research.py).
             final_answer = f"{final_answer}\n{research_log.table()}"

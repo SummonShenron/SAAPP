@@ -201,6 +201,15 @@ def test_the_false_denial_is_taken_out_and_the_rest_is_kept():
     assert claim_check.drop_write_denials("It needs a new request to finish.")[1] == 1
 
 
+def test_a_reply_that_was_nothing_but_denials_is_never_left_empty():
+    only = "This reply didn't write any files. My tools only read and search, so I can't confirm the change is on disk."
+    text, dropped = claim_check.drop_write_denials(only)
+    assert dropped == 2 and text == claim_check.APPLIED_LINE and text.strip()
+    assert claim_check.drop_write_denials("It needs a new request to finish.") == (claim_check.APPLIED_LINE, 1)
+    assert claim_check.drop_write_denials("") == ("", 0) and claim_check.drop_write_denials("   ") == ("", 0)         # nothing was dropped, so nothing is made up
+    assert claim_check.drop_write_denials(REAL_FINAL)[0] != claim_check.APPLIED_LINE and claim_check.APPLIED_LINE not in claim_check.drop_write_denials(REAL_FINAL)[0]
+
+
 def test_app_takes_it_out_only_when_an_edit_was_applied_this_turn():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
     at = source.index("claim_check.drop_write_denials(full_response)")

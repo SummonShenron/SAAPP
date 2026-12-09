@@ -103,8 +103,13 @@ def test_the_table_lists_confirmed_rows_first_escapes_bars_and_says_how_many_wer
     log.plan(["16 GB or more", "under $700"], items_wanted=3)
     table = log.table()
     assert table.index("RX 9070 XT") < table.index("Unchecked / card") and "yes |" in table and "not confirmed |" in table
-    assert "Looking for: 16 GB or more; under $700." in table and "1 of 2 rows are confirmed" in table and "treat them as leads" in table and "You asked for 3; 1 could be confirmed." in table
+    assert "Looking for: 16 GB or more; under $700." in table and "1 of 2 rows are confirmed" in table and "treat them as leads" in table and "not that the result meets what you asked for" in table and "You asked for 3; 1 could be confirmed." in table
     assert "[shop.example.com](https://shop.example.com/gpu/rx-9070)" in table
+
+
+def test_the_instructions_hold_the_answer_to_the_rows_and_the_criteria():
+    prompt = research.RESEARCH_PROMPT
+    assert "only results you recorded" in prompt and "fails a criterion" in prompt and "could not be checked on a page you opened" in prompt
 
 
 def test_a_turn_with_no_rows_says_so_and_counts_it():
@@ -209,6 +214,7 @@ async def drive_research(monkeypatch, question, decisions=(), *, username="jack"
             seen["observations"].append(await kwargs["act"](decision))
         seen["tools"] = {t["name"]: t for t in (kwargs.get("tools") or [])}
         seen["max_steps"] = kwargs.get("max_steps")
+        seen["question"] = kwargs.get("question")
         return {"final_answer": "Here is what I found.", "attempts": [], "show_work": False}
 
     monkeypatch.setattr(aw.native_loop, "run", fake_run)

@@ -17,7 +17,7 @@ test('the send handler reads the live switch, then turns it off before sending, 
 });
 
 test('the switch is shown only to a signed-in person outside the embedded view, and pressing it flips the state', () => {
-  assert.match(chat, /\{!isEmbedded && !isGuestPrincipal\(principal\) && \(\s+<button\s+type="button" className=\{`research-switch/);
+  assert.match(chat, /\{!isEmbedded && !isGuestPrincipal\(principal\) && \(\s+<button\s+type="button" className=\{`circle-icon-button research-switch/);
   assert.match(chat, /const toggleResearch = \(\) => \{ researchRef\.current = !researchRef\.current; setResearchOn\(researchRef\.current\); \};/);
 });
 

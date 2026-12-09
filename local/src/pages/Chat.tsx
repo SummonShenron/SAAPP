@@ -608,7 +608,8 @@ const ChatMessageList = React.memo(function ChatMessageList({
                       type="button"
                       className="message-branch-btn"
                       disabled={branching !== null}
-                      title="Copy the conversation up to this reply into a new conversation and open it. This one stays as it is."
+                      title={branching === msg.id ? 'Branching…' : 'Branch: copy the conversation up to this reply into a new conversation and open it. This one stays as it is.'}
+                      aria-label={branching === msg.id ? 'Branching…' : 'Branch from this reply'}
                       onClick={async () => {
                         setBranchNote(null);
                         setBranching(msg.id);
@@ -616,7 +617,14 @@ const ChatMessageList = React.memo(function ChatMessageList({
                         setBranching(null);
                         if (problem) setBranchNote({ id: msg.id, text: problem });
                       }}
-                    >{branching === msg.id ? 'Branching…' : 'Branch'}</button>
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <line x1="6" y1="3" x2="6" y2="15" />
+                        <circle cx="18" cy="6" r="3" />
+                        <circle cx="6" cy="18" r="3" />
+                        <path d="M18 9a9 9 0 0 1-9 9" />
+                      </svg>
+                    </button>
                   )}
                   {branchNote?.id === msg.id && <span className="message-branch-note" role="alert">{branchNote.text}</span>}
                   {formatMessageTime(msg.sentAt) && <span className="feedback-time" title={fullMessageTime(msg.sentAt)}>{formatMessageTime(msg.sentAt)}</span>}
@@ -3276,11 +3284,14 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
 
                 {!isEmbedded && !isGuestPrincipal(principal) && (
                   <button
-                    type="button" className={`research-switch${researchOn ? ' is-on' : ''}`} data-help="composer.research" aria-pressed={researchOn}
+                    type="button" className={`circle-icon-button research-switch${researchOn ? ' is-on' : ''}`} data-help="composer.research" aria-pressed={researchOn} aria-label={researchOn ? 'Research: on for your next message' : 'Research'}
                     title={researchOn ? 'Research is on for your next message. Press to turn it off.' : 'Research: more steps, a plan of what a result must satisfy, and a table of what was confirmed. For your next message only; costs more.'}
                     onClick={toggleResearch}
                   >
-                    Research
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="7" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
                   </button>
                 )}
 

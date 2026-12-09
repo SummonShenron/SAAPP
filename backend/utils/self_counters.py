@@ -234,8 +234,10 @@ WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_site_rules", "web_fail_not_configur
 READER_KEYS = ("reader_find", "reader_find_none")
 # Research mode (backend/utils/research.py): turns marked Research, the rows they ended with (confirmed against a page opened that turn, or not), pages opened, turns that wrote a plan, and turns with no row at all.
 RESEARCH_KEYS = ("research_turns", "research_rows_checked", "research_rows_unconfirmed", "research_pages_opened", "research_planned", "research_no_rows")
+# The web-first line (backend/utils/web_first.py): turns flagged for the web only that were told to search first, and those that still used no web tool.
+WEB_FIRST_KEYS = ("web_first_nudged", "web_first_still_no_tool")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS + RESEARCH_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

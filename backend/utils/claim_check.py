@@ -172,8 +172,13 @@ _WRITE_DENIAL_RE = re.compile(
 )
 
 
+# Said when the denials WERE the whole reply: taking them out would leave the person an empty message. True because this runs only on a turn where an Apply was reported.
+APPLIED_LINE = "The edit you applied is in your files."
+
+
 def drop_write_denials(text: str) -> "tuple[str, int]":
-    """The reply without its sentences that deny writing files, and how many were dropped. Only for a turn where an edit was applied. Pure."""
+    """The reply without its sentences that deny writing files, and how many were dropped. Only for a turn where an edit was applied. A reply that was nothing but denials becomes APPLIED_LINE, never an
+    empty message. Pure."""
     paragraphs = str(text or "").split("\n")
     dropped = 0
     kept_paragraphs = []
@@ -183,4 +188,5 @@ def drop_write_denials(text: str) -> "tuple[str, int]":
         dropped += len(sentences) - len(kept)
         if kept or not paragraph.strip():
             kept_paragraphs.append(" ".join(kept) if len(kept) != len(sentences) else paragraph)
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept_paragraphs)).strip(), dropped
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept_paragraphs)).strip()
+    return (cleaned or APPLIED_LINE if dropped else cleaned), dropped
