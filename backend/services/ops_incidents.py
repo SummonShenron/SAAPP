@@ -359,7 +359,7 @@ BATCHABLE_ACTIONS = frozenset(OPS_ACTIONS)
 # send anything out nor touch anything, and it is useful for analysing what was read. run_mongo_query is: it executes arbitrary
 # PyMongo code on the server.
 BLOCKED_AFTER_INCIDENT_DATA = frozenset({
-    "web_search", "read_url", "browser_navigate", "browser_read_text", "browser_click", "browser_type", "browser_screenshot",
+    "web_search", "read_url", "browser_navigate", "browser_read_text", "browser_click", "browser_type", "browser_screenshot", "find_tabs",
     "run_snippet", "run_repo_tests", "run_mongo_query",
     "save_note", "scratch_file", "run_scratch",      # Sonic's own folder: nothing from an incident is kept there or run from there
 })

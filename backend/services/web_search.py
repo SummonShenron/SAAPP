@@ -168,13 +168,13 @@ def _clean(text: Any, limit: int = SNIPPET_CHARS) -> str:
     return " ".join(str(text or "").split())[:limit]
 
 
-def _tavily(query: str, max_results: int, news: bool, timeout: float) -> List[Dict[str, str]]:
+def _tavily(query: str, max_results: int, news: bool, timeout: float, site: Optional[str] = None) -> List[Dict[str, str]]:
     try:
         response = requests.post(
             TAVILY_URL,
             headers={"Authorization": f"Bearer {os.getenv('TAVILY_API_KEY', '').strip()}", "Content-Type": "application/json"},
             json={"query": query, "max_results": max_results, "search_depth": "basic", "topic": "news" if news else "general",
-                  "include_answer": False, "include_raw_content": False},
+                  "include_answer": False, "include_raw_content": False, **({"include_domains": [site]} if site else {})},
             timeout=timeout,
         )
     except requests.Timeout as error:
@@ -231,9 +231,9 @@ def wants_news(query: str) -> bool:
     return bool(_NEWS_RE.search(query or ""))
 
 
-def search(query: str, max_results: int = 3, *, username: Optional[str] = None, news: Optional[bool] = None, db: Any = None) -> List[Dict[str, str]]:
+def search(query: str, max_results: int = 3, *, username: Optional[str] = None, news: Optional[bool] = None, db: Any = None, site: Optional[str] = None) -> List[Dict[str, str]]:
     """Results for a query as [{"title", "snippet", "link"}], [] when the search found nothing. Raises SearchUnavailable when no provider could answer.
-    Blocking: call it off the event loop (search_async does)."""
+    `site` keeps the results to one website (a domain the CODE names, never one the model or a page does). Blocking: call it off the event loop (search_async does)."""
     query = " ".join(str(query or "").split())
     if not query:
         return []
@@ -256,7 +256,7 @@ def search(query: str, max_results: int = 3, *, username: Optional[str] = None, 
         if reserve_tavily(db, username or SYSTEM_USER):
             tried += 1
             try:
-                rows = _with_deadline(_tavily, min(TAVILY_TIMEOUT, remaining()) + 0.5, query, limit, is_news, min(TAVILY_TIMEOUT, remaining()))
+                rows = _with_deadline(_tavily, min(TAVILY_TIMEOUT, remaining()) + 0.5, query, limit, is_news, min(TAVILY_TIMEOUT, remaining()), *([site] if site else []))
                 logger.info("[web search] %s answered with %d result(s).", TAVILY, len(rows))
                 return rows
             except _ProviderFailed as failure:
@@ -268,7 +268,7 @@ def search(query: str, max_results: int = 3, *, username: Optional[str] = None, 
     if not _is_resting(FREE) and remaining() > 1:
         tried += 1
         try:
-            rows = _with_deadline(_free_engines, remaining(), query, limit, is_news, remaining())
+            rows = _with_deadline(_free_engines, remaining(), f"site:{site} {query}" if site else query, limit, is_news, remaining())
             logger.info("[web search] %s answered with %d result(s).", FREE, len(rows))
             return rows
         except _ProviderFailed as failure:
@@ -279,7 +279,7 @@ def search(query: str, max_results: int = 3, *, username: Optional[str] = None, 
     raise SearchUnavailable("no search provider could answer")
 
 
-async def search_async(query: str, max_results: int = 3, *, username: Optional[str] = None, news: Optional[bool] = None) -> List[Dict[str, str]]:
+async def search_async(query: str, max_results: int = 3, *, username: Optional[str] = None, news: Optional[bool] = None, site: Optional[str] = None) -> List[Dict[str, str]]:
     import asyncio
 
-    return await asyncio.to_thread(search, query, max_results, username=username, news=news)
+    return await asyncio.to_thread(search, query, max_results, username=username, news=news, **({"site": site} if site else {}))

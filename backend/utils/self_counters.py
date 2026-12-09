@@ -227,9 +227,11 @@ FLAT_KEYS = ("flat_answer_seen", "flat_answer_noted")
 # Getting to know them (backend/utils/life_picture.py): weekly looks at their notes, questions Sonic asked by itself, because they invited it, and as a follow-up, answers that picked one up, and passes. Counts only.
 PICTURE_KEYS = ("picture_refreshed", "picture_asked", "picture_invited", "picture_followup", "picture_answered", "picture_declined")
 # Why a web tool failed, one fixed word each (backend/utils/web_failures.py KEYS: a test holds the two together). Counts only: no address, query or error text.
-WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_not_configured", "web_fail_search_unavailable", "web_fail_browser_service", "web_fail_not_found", "web_fail_refused", "web_fail_timeout",
+WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_site_rules", "web_fail_not_configured", "web_fail_search_unavailable", "web_fail_browser_service", "web_fail_not_found", "web_fail_refused", "web_fail_timeout",
                  "web_fail_address", "web_fail_not_a_page", "web_fail_page_action", "web_fail_other")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS
+# find_tabs (backend/services/tabs_service.py): lookups made, answered with a tuning, answered with links only (and the ones where the site refused), and nothing found. Counts only: no song or artist.
+TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found")
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

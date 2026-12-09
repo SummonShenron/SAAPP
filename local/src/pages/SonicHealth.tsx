@@ -588,6 +588,7 @@ const TOOL_REASON_LABELS: Record<string, string> = {
   approval_continuation: 'answering a search approval',
   clarification_resume: 'answering its own question',
   commit_request: 'commit, push or new branch',
+  tab_lookup: 'guitar tab or tuning',
   accepted_offer: 'a yes to its offer to look something up',
 };
 

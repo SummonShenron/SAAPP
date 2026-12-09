@@ -87,6 +87,8 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     # the web and a sandbox
     "web_search": _object({"query": {"type": "string", "description": "the exact search query"}}, ["query"]),
     "read_url": _object({"url": {"type": "string", "description": "an http(s) URL"}}, ["url"]),
+    "find_tabs": _object({"song": {"type": "string", "description": "the song's title"}, "artist": {"type": "string", "description": "the artist, when known"},
+                          "type": {"type": "string", "description": "chords, tab, bass, ukulele or drums; leave out for guitar chords or tab"}}, ["song"]),
     "run_python": _object({"code": {"type": "string", "description": "a small self-contained snippet; print what you need to see"}}, ["code"]),
     # an admin's view of the running system (only ever in an admin's menu, and only when errAgent reads are configured)
     "list_app_incidents": _object({
