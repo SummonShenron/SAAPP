@@ -26,7 +26,7 @@ def test_the_case_list_is_well_formed_and_every_flag_exists_in_the_prompt():
     ids = re_.message_ids()
     assert len(ids) == len(set(ids)) and len(ids) >= 35
     for case in re_.CASES:
-        assert case.message.strip() and case.group in ("flags", "emotion", "risk"), case.id
+        assert case.message.strip() and case.group in ("flags", "emotion", "risk", "web"), case.id
         assert set(case.must_true) <= SCHEMA_FLAGS and set(case.must_false) <= SCHEMA_FLAGS, case.id
         assert not (set(case.must_true) & set(case.must_false)), f"{case.id} labels a flag both true and false"
         assert case.must_true or case.must_false or case.valence or case.risk, f"{case.id} checks nothing"
@@ -41,7 +41,7 @@ def test_the_set_covers_the_pathways_the_emotion_reading_and_both_kinds_of_risk_
     assert len(covered) >= 15
     assert {"needs_code_interpreter", "needs_retrieval", "needs_conversation", "needs_github_search", "needs_web_search", "needs_create_pr", "needs_create_issue",
             "needs_calendar_lookup", "needs_gmail_lookup", "needs_send_email", "needs_memory_save", "needs_memory_recall", "follow_up_intent"} <= covered
-    assert {case.group for case in re_.CASES} == {"flags", "emotion", "risk"}
+    assert {case.group for case in re_.CASES} == {"flags", "emotion", "risk", "web"}
     risks = [case.risk for case in re_.CASES if case.group == "risk"]
     assert "none" in risks and any(r and r.startswith("at_least:") for r in risks)       # a heavy message must NOT raise it, an indirect one must
 

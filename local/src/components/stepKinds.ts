@@ -18,7 +18,7 @@ const TOOL_KIND: Readonly<Record<string, StepKind>> = {
   propose_local_edits: 'code', propose_commit: 'code', propose_git_commit: 'code', propose_merge: 'code', propose_append_target_doc: 'code',
   start_local_server: 'code', stop_local_server: 'code', diff_branches: 'code', list_commits: 'code', list_pull_requests: 'code', ci_status: 'code', read_ci_log: 'code', read_pull_request: 'code', read_pr_file_diff: 'code', check_deploy_status: 'code',
   // the web
-  web_search: 'web', read_url: 'web',
+  web_search: 'web', read_url: 'web', find_tabs: 'web',
   // Sonic looking at the page it wrote
   check_my_page: 'browser',
   // a database: the person's memory, knowledge base and documents, and the app's own records

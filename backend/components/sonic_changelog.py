@@ -2340,4 +2340,18 @@ CHANGELOG = [
         "keywords": ["search results", "snippets", "look it up properly", "search again", "dig deeper"],
         "volunteer": [],
     },
+    {
+        "id": "find_tabs",
+        "requires": [
+            "backend/services/tabs_service.py::def find_tabs",
+            "backend/utils/tabs.py::def read_page",
+        ],
+        "month": "2026-12",
+        "title": "Finding guitar tabs",
+        "line": (
+            "I can look a song up on Ultimate Guitar and tell you the tuning, capo, key and rating of its best-rated free version, with the link. I don't copy out the tab or lyrics."
+        ),
+        "keywords": ["guitar tabs", "ultimate guitar", "song tuning", "chords for a song"],
+        "volunteer": [],
+    },
 ]

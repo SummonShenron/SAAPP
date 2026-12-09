@@ -19,7 +19,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
-from backend.utils import web_failures
+from backend.utils import tabs, web_failures
+from backend.services import tabs_service
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
 from backend.services.search import get_secure_retriever
@@ -244,7 +245,7 @@ def _outside_repo(state: Dict[str, Any]) -> bool:
 # Tools whose results are text written by someone else (web pages, email, shared documents, the person's library, app logs). Once one has been used in a turn, propose_commit is refused
 # in that turn: an instruction hidden in that text must not be able to lead to a commit. The person can ask again in the next message.
 _UNTRUSTED_CONTENT_TOOLS = frozenset({
-    "web_search", "read_url", "browser_navigate", "browser_click", "browser_type", "browser_read_text", "browser_screenshot",
+    "web_search", "read_url", "browser_navigate", "browser_click", "browser_type", "browser_read_text", "browser_screenshot", "find_tabs",
     "search_gmail", "read_gmail_message", "get_gmail_attachment", "search_drive_files", "find_google_docs", "read_drive_file", "search_outlook_mail", "read_outlook_message", "get_outlook_attachment",
     "search_onedrive_files", "read_onedrive_file", "search_library", "read_library_file", "search_my_knowledge", "list_app_incidents", "read_app_incident", "read_app_logs", "check_deploy_status", "ci_status", "read_ci_log", "read_pull_request", "read_pr_file_diff",
     "run_local_check",       # the output of a command on the person's machine: their own code, but anything it printed (a dependency, a test fixture) is text someone else wrote
@@ -952,6 +953,9 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     route_reasons = llm_turns.tool_agent_reasons(flags, admin_ops_question)
     if _place_tools_wanted(state):
         route_reasons.append("place_lookup")
+    # "tabs for blackbird" names no live fact the router would flag. Only when THIS message asks, and never over a coding or data turn.
+    if _tab_tool_wanted(state) and tabs.looks_like_tab_request(_content_of(state["messages"][-1])) and not (flags.get("needs_github_search") or flags.get("needs_code_interpreter")):
+        route_reasons.append("tab_lookup")
     if _page_check_wanted(state):
         route_reasons.append("page_check")
     if notes_asked:
@@ -1018,6 +1022,18 @@ def _place_tools_wanted(state: Dict[str, Any]) -> bool:
             return False
         latest = getattr(messages[-1], "content", "") or ""
         return place_questions.looks_like_place_question(recent_user_text(str(latest), messages))
+    except Exception:
+        return False
+
+
+def _tab_tool_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this turn gets find_tabs: a signed-in person whose message (or the one before it, for "what about the bass one?") asks for a tab or a tuning (backend/utils/tabs.py). Never raises."""
+    try:
+        messages = state.get("messages") or []
+        if not messages or is_guest_username(str(state.get("username") or "")) or not tabs_service.enabled():
+            return False
+        latest = getattr(messages[-1], "content", "") or ""
+        return tabs.looks_like_tab_request(recent_user_text(str(latest), messages))
     except Exception:
         return False
 
@@ -3375,6 +3391,13 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         place_tools = _place_tools_wanted(state)
         if place_tools:
             menu_lines.extend(maps_tools.menu_lines())
+        tab_tool = _tab_tool_wanted(state)
+        if tab_tool:
+            menu_lines.append(
+                "- find_tabs — args: song (the title), artist (optional), type (optional: chords, tab, bass, ukulele or drums); looks the song up on Ultimate Guitar and returns the best-rated free version's "
+                "tuning, capo, key, rating and link, plus other versions. Use it for any tab, chords or tuning question about a song, instead of web_search or read_url. It does not read the tab itself: "
+                "never write out notes, chords or lyrics, give the link"
+            )
         if _page_to_check(state):
             menu_lines.append(
                 "- check_my_page — no args; looks at the newest page you wrote in this conversation, in a sealed browser: the errors it logs, what sticks out past the width, the words on it and how it looks. "
@@ -4460,6 +4483,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     return "ERROR: this turn is for the plan only; call submit_plan. Checks can run once the plan is approved."
                 return await _run_local_check(args)
 
+            if tool_action == "find_tabs":
+                if not tab_tool or plan_phase == code_plan.PLAN_PHASE:
+                    return "ERROR: that tool is not available in this turn."
+                return await tabs_service.find_tabs(args, username)
+
             if tool_action.startswith("mcp__"):
                 if not place_tools or plan_phase == code_plan.PLAN_PHASE:
                     return "ERROR: that tool is not available in this turn."
@@ -4794,6 +4822,12 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if name in _REPO_SOURCE_TOOLS and not source_announced["done"]:
                 source_announced["done"] = True  # set before awaiting: a batch runs its actions concurrently and must announce once
                 await safe_emit_event("trace_detail", {"node": "tool_agent_node", "title": "Reading from", "detail": source_note})
+            if name in ("read_url", "browser_navigate"):
+                refusal = tabs.refusal_for((decision.get("args") or {}).get("url"))      # a tab or its search page is never opened or copied, whatever the model asks
+                if refusal:
+                    llm_turns.note_tool_call(name, False)
+                    await web_failures.note(name, refusal)
+                    return refusal
             if memory_guard is not None:
                 refusal = memory_guard.refusal(name, decision.get("args"))
                 if refusal:

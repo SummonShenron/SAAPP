@@ -168,6 +168,7 @@ export function toggleExpanded(open: ReadonlySet<string>, id: string): Set<strin
 const TOOL_LABELS: Record<string, string> = {
   web_search: 'Searched the web',
   read_url: 'Read a web page',
+  find_tabs: 'Looked up guitar tabs',
   search_code: 'Searched the code',
   read_repo_file: 'Read a file',
   find_file: 'Looked for a file',
