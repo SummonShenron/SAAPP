@@ -124,6 +124,8 @@ async def wait_for(proposal_id: str, timeout: Optional[float] = None, on_tick: O
 
 def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> str:
     """What the tool returns to the loop. Pure."""
+    if proposal.get("subject") == "request":
+        return _request_result_text(proposal, outcome)
     if outcome is None:
         minutes = max(int(WAIT_SECONDS // 60), 1)
         return (f"NO DECISION: nothing was pressed within {minutes} minutes, so nothing in their {proposal.get('subject', 'calendar')} was changed, and the card no longer works. Say that plainly in your final answer and stop; "
@@ -136,3 +138,19 @@ def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> 
     if outcome["kind"] == "declined":
         return "DECLINED: the person pressed Decline, so nothing was changed. Do not propose the same change again. Ask what they would like instead, or stop."
     return f"FAILED: nothing was changed. {outcome['message']} Tell the person exactly that, and what they can do about it; do not claim it was done."
+
+
+def _request_result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> str:
+    """The same, for an API request (backend/services/api_request_service.py): the words differ because a request that failed may still have reached the server, and an applied one has a response to report."""
+    if outcome is None:
+        minutes = max(int(WAIT_SECONDS // 60), 1)
+        return f"NO DECISION: nothing was pressed within {minutes} minutes, so the request was NOT sent, and the card no longer works. Say that plainly; they can ask again."
+    if outcome["kind"] == "typed":
+        return ("NOT DECIDED: they sent a message instead of pressing, so the request was NOT sent, and the card no longer works. Their message follows: " + str(outcome.get("message") or "")[:500] +
+                " If it asks for a different request, propose that one.")
+    if outcome["kind"] == "applied":
+        return ("SENT. " + str(proposal.get("report") or outcome["message"]) + "\nTell them what came back in a few plain lines: the status, and each check that passed or failed with its detail. "
+                "Do not send the same request again unless they ask.")
+    if outcome["kind"] == "declined":
+        return "DECLINED: the person pressed Decline, so nothing was sent. Do not propose the same request again. Ask what they would like instead, or stop."
+    return f"FAILED: {outcome['message']} Tell the person exactly that, and do not claim the request succeeded."

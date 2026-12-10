@@ -84,6 +84,8 @@ from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
 from backend.utils import conversation_search
+from backend.utils import http_hosts as http_hosts_utils
+from backend.utils import api_collection as api_collection_utils
 from backend.utils import conversation_edit
 from backend.utils import conversation_fork
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
@@ -5019,6 +5021,82 @@ async def edit_self_model_statement(statement_id: str, body: SelfModelEdit, admi
 async def retire_self_model_statement(statement_id: str, admin = Depends(require_global_admin)):
     await asyncio.to_thread(self_model.retire, _admin_db(), statement_id)
     return await get_self_model(admin)
+
+
+class HttpHostRequest(BaseModel):
+    host: str = Field(..., min_length=1, max_length=300)
+    note: str = Field("", max_length=300)
+
+
+@app.get("/api/admin/http-hosts")
+async def list_http_hosts(admin = Depends(require_global_admin)):
+    """The hosts Sonic may send changes (POST, PUT, PATCH, DELETE) to. Reads go to any public host. Global_Admins only (backend/utils/http_hosts.py)."""
+    return {"hosts": await asyncio.to_thread(http_hosts_utils.list_hosts, _admin_db()), "max": http_hosts_utils.MAX_HOSTS}
+
+
+@app.post("/api/admin/http-hosts")
+async def add_http_host(request: HttpHostRequest, admin = Depends(require_global_admin)):
+    """Approves one exact host name for Sonic's write requests (or updates its note). Global_Admins only."""
+    record, problem = await asyncio.to_thread(http_hosts_utils.add_host, _admin_db(), request.host, request.note, admin.get("sub"))
+    if record is None:
+        raise HTTPException(status_code=400, detail=problem)
+    logger.info("[http hosts] a global admin approved a host for write requests.")
+    return record
+
+
+@app.delete("/api/admin/http-hosts/{host}")
+async def remove_http_host(host: str, admin = Depends(require_global_admin)):
+    """Takes a host off the list. Global_Admins only."""
+    if not await asyncio.to_thread(http_hosts_utils.remove_host, _admin_db(), host):
+        raise HTTPException(status_code=404, detail="That host is not on the list.")
+    logger.info("[http hosts] a global admin removed a host from the write list.")
+    return {"removed": True}
+
+
+class ApiVariableRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+    value: str = Field("", max_length=4000)
+    secret: bool = False
+    host: str = Field("", max_length=300)
+
+
+@app.get("/api/settings/api-workbench")
+async def get_api_workbench(current_user = Depends(get_member_user)):
+    """The person's own variables (a secret by name and host only, never its value) and saved requests for Sonic's request tool (backend/utils/api_collection.py)."""
+    username, db = current_user.get("sub"), _admin_db()
+    variables, saved = await asyncio.gather(asyncio.to_thread(api_collection_utils.list_variables, db, username), asyncio.to_thread(api_collection_utils.list_saved, db, username))
+    return {"variables": variables, "saved": saved, "max_variables": api_collection_utils.MAX_VARIABLES, "max_saved": api_collection_utils.MAX_SAVED}
+
+
+@app.put("/api/settings/api-variables")
+async def set_api_variable(request: ApiVariableRequest, current_user = Depends(get_member_user)):
+    """Sets one of the person's variables. A secret is stored encrypted, bound to one host, and never returned or shown to Sonic."""
+    username, db = current_user.get("sub"), _admin_db()
+    try:
+        if request.secret:
+            record, problem = await asyncio.to_thread(api_collection_utils.set_secret, db, username, request.name, request.value, request.host)
+        else:
+            record, problem = await asyncio.to_thread(api_collection_utils.set_plain, db, username, request.name, request.value, "page")
+    except SecretStorageNotConfigured:
+        logger.error("An API secret was submitted but TOKEN_ENCRYPTION_KEY is not usable; nothing was stored.")
+        raise HTTPException(status_code=503, detail="Secret storage isn't configured on this server.")
+    if record is None:
+        raise HTTPException(status_code=400, detail=problem)
+    return record
+
+
+@app.delete("/api/settings/api-variables/{name}")
+async def remove_api_variable(name: str, current_user = Depends(get_member_user)):
+    if not await asyncio.to_thread(api_collection_utils.remove_variable, _admin_db(), current_user.get("sub"), name):
+        raise HTTPException(status_code=404, detail="There is no variable with that name.")
+    return {"removed": True}
+
+
+@app.delete("/api/settings/api-requests/{name}")
+async def remove_api_saved_request(name: str, current_user = Depends(get_member_user)):
+    if not await asyncio.to_thread(api_collection_utils.remove_saved, _admin_db(), current_user.get("sub"), name):
+        raise HTTPException(status_code=404, detail="There is no saved request with that name.")
+    return {"removed": True}
 
 
 @app.get("/api/admin/experiences")

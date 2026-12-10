@@ -75,3 +75,15 @@ test('every answer to a press has a sentence, and a failure says nothing was cha
   assert.match(outcomeLine('expired', ''), /no longer waiting.*nothing was changed/);
   assert.equal(outcomeLine('invalid', ''), 'That could not be sent.');
 });
+
+test('an API request card words the answer without claiming nothing happened when it failed', () => {
+  assert.equal(outcomeLine('applied', '201 Created in 312 ms. 3 of 3 checks passed.', 'send_request'), 'Sent. 201 Created in 312 ms. 3 of 3 checks passed.');
+  assert.equal(outcomeLine('applied', '', 'send_request'), 'Sent.');
+  assert.equal(outcomeLine('declined', '', 'send_request'), 'Declined. Nothing was sent.');
+  const timedOut = 'The request timed out after 15 seconds. It may or may not have reached the server, so check before sending it again.';
+  assert.equal(outcomeLine('failed', timedOut, 'send_request'), timedOut);
+  assert.ok(!/Nothing was changed/.test(outcomeLine('failed', timedOut, 'send_request')));
+  assert.equal(outcomeLine('failed', '', 'send_request'), 'The request could not be sent.');
+  assert.match(outcomeLine('expired', '', 'send_request'), /no longer waiting.*nothing was sent/);
+  assert.equal(outcomeLine('failed', 'x', 'delete'), 'Nothing was changed. x');          // every other card keeps its words
+});

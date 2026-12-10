@@ -22,6 +22,7 @@ export const TABS = [
   { id: 'voice', label: 'Its voice' },
   { id: 'selfmodel', label: 'Self-model' },
   { id: 'suggestions', label: 'Suggestions' },
+  { id: 'apihosts', label: 'API hosts' },
 ] as const;
 
 export type TabId = typeof TABS[number]['id'];
@@ -46,7 +47,7 @@ export const GROUPS: readonly MenuGroup[] = [
   { id: 'spend', label: 'Spend', tabs: ['usage', 'turns', 'budget'] },
   { id: 'quality', label: 'Quality', tabs: ['behavior', 'feedback', 'observations', 'goals'] },
   { id: 'know', label: 'Knowledge', tabs: ['knowledge', 'shelf', 'learned', 'routines'] },
-  { id: 'sonic', label: 'Sonic', tabs: ['experiences', 'voice', 'selfmodel', 'suggestions'] },
+  { id: 'sonic', label: 'Sonic', tabs: ['experiences', 'voice', 'selfmodel', 'suggestions', 'apihosts'] },
   { id: 'safety', label: 'Safety', tabs: ['safety'] },
 ];
 
