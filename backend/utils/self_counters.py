@@ -96,6 +96,10 @@ _GROUPS: Dict[str, tuple] = {
     # Which voice wrote each reply and why (backend/utils/reply_tier.py REASONS; counts only): lite_setting and auto_plain are lite replies, the rest stayed on the standard voice.
     "reply_tier": ("standard_setting", "lite_setting", "haiku_setting", "auto_plain", "not_offered", "safety", "safety_haiku", "emotional", "checkin", "companion", "identity", "frustration"),
     "proactive_quiet": ("guest", "risk", "closing", "energy", "route", "rate_limit", "nothing_matched"),
+    # The welcome goal by kind of offer (backend/utils/offer_response.py KINDS): what Sonic brought up on its own, and whether the next message picked it up. Counts only.
+    "offer_made_kind": ("lull", "opener", "open_loop", "picture", "clarify", "checkin", "step_back", "edit_landing"),
+    "offer_taken_kind": ("lull", "opener", "open_loop", "picture", "clarify", "checkin", "step_back", "edit_landing"),
+    "offer_passed_kind": ("lull", "opener", "open_loop", "picture", "clarify", "checkin", "step_back", "edit_landing"),
     # What an emotional turn was doing beside its mood, read by fixed patterns (backend/utils/message_doing.py KINDS). Counts only.
     "doing": ("joking", "winding_down", "asking", "news"),
     # How much each turn mattered, whatever model wrote it (backend/utils/reply_tier.py STAKES, plus "none" for a plain turn): sizes the turns a stronger reply voice would be spent on. Counts only.
@@ -247,9 +251,12 @@ LETTER_KEYS = ("letter_shown", "letter_applied", "letter_declined", "letter_refu
 HTTP_KEYS = ("http_read", "http_read_failed", "http_refused", "http_limited", "http_checks_failed", "http_request_shown", "http_request_applied", "http_request_declined", "http_request_failed",
              "http_request_timeout", "http_request_typed", "http_request_refused", "http_secret_used", "http_captured", "api_request_saved", "api_variable_set", "api_saved_refused",
              "http_local_sent", "http_local_failed", "http_local_unavailable")
+# Whether applied code changes reached the default branch (backend/utils/edit_landing.py): the coding goal's reward.
+LANDING_KEYS = ("edit_landing_recorded", "edit_landing_no_repo", "edit_landing_withdrawn", "edit_landing_check_failed", "edit_landing_kept", "edit_landing_reworked", "edit_landing_dropped",
+                "edit_landing_never_shipped", "edit_landing_unjudged", "edit_landing_asked", "edit_landing_not_asked")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found",
             "tabs_band_asked", "tabs_band_answered", "tabs_band_limited", "tabs_band_unreadable", "tabs_browser_opened")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

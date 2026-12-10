@@ -53,7 +53,7 @@ from backend.utils.safety_utils import (
 from backend.services import choice_cards
 from backend.services import api_request_service, change_cards, calendar_changes_service, doc_changes_service, letters_service
 from backend.utils import letters
-from backend.utils import api_requests, calendar_changes, doc_changes
+from backend.utils import api_requests, calendar_changes, doc_changes, edit_landing
 from backend.utils import skills as project_skills
 from backend.utils.change_error import ChangeError
 from backend.services import local_edit_decisions
@@ -3755,7 +3755,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             proposal_id = uuid.uuid4().hex
             # Which paths this proposal changes and by how much, so an Apply reported later is noted as work waiting to be committed (backend/utils/applied_changes.py).
             proposed = {f["path"]: (f.get("additions", 0), f.get("deletions", 0)) for f in result["files"] if f["path"] in (result.get("texts") or {}) or f.get("kind") == "delete"}
-            local_edit_decisions.remember_proposal(username, proposal_id, proposed)
+            # The lines this proposal adds, as fingerprints, so an Apply can later be judged against the default branch (backend/utils/edit_landing.py; the coding goal's reward).
+            _new_texts = {p: t for p, t in (result.get("texts") or {}).items() if isinstance(t, str)}
+            landing_prints = await asyncio.to_thread(
+                lambda: edit_landing.fingerprints({p: _fetch_file_content(p)[0] for p in _new_texts}, _new_texts, username or ""))
+            local_edit_decisions.remember_proposal(username, proposal_id, proposed, landing_prints)
             await _count_proposal(username, proposed)
             if lesson_proposals.GUIDANCE_PATH in {f["path"] for f in result["files"]}:
                 from backend.utils.self_counters import record_turn_counts

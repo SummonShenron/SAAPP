@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_goals import GOALS, goal as goal_definition
+from backend.utils import edit_landing
 
 logger = logging.getLogger("SASS Logger")
 
@@ -90,11 +91,11 @@ def _rate(taken: int, passed: int) -> Optional[float]:
     return round(taken / (taken + passed), 4) if taken + passed else None
 
 
-def _week_totals(db: Any, now: datetime) -> Tuple[Dict[str, int], Dict[str, int]]:
-    """The last 7 days' counter totals and the 7 before them."""
+def _week_totals(db: Any, now: datetime, days: int = 7) -> Tuple[Dict[str, int], Dict[str, int]]:
+    """The last `days` days' counter totals and the `days` before them (a week unless a goal says otherwise)."""
     from backend.utils import self_counters
 
-    summary = self_counters.summarize_counters(self_counters.fetch_counter_docs(db, 7, now), now, 7)
+    summary = self_counters.summarize_counters(self_counters.fetch_counter_docs(db, days, now), now, days)
     return summary["totals"], summary["previous_totals"]
 
 
@@ -106,19 +107,38 @@ def _headline(good: int, bad: int, previous_good: int, previous_bad: int) -> Dic
     }
 
 
+# What each kind of offer is called on the status page (offer_response.KINDS).
+KIND_NAMES = {"lull": "questions and shelf items at a lull", "opener": "conversations it opened", "open_loop": "how-did-it-go questions", "picture": "getting-to-know-you questions",
+              "clarify": "how-it-fits questions", "checkin": "check-ins on a feeling", "step_back": "step-back questions", "edit_landing": "questions about an edit that never reached main"}
+
+
 def welcome_numbers(db: Any, now: datetime, definition: Dict[str, Any]) -> Dict[str, Any]:
-    """The welcome goal's raw numbers: this week and the week before, from the daily counters, plus how many people there is evidence about."""
+    """The welcome goal's raw numbers: the goal's window (`window_days`) and the one before, from the daily counters, plus how many people there is evidence about."""
     from backend.utils import offer_response
 
-    this, before = _week_totals(db, now)
-    made, held = this.get("offer_made", 0), this.get("offer_held_back", 0)
+    days = int(definition.get("window_days") or 7)
+    this, before = _week_totals(db, now, days)
+    # Openers are counted when they are sent (initiation.py), the rest when a reply is finished: together they are what was brought up.
+    made, held = this.get("offer_made", 0) + this.get("initiation_offered", 0), this.get("offer_held_back", 0)
+    by_kind = []
+    for kind in offer_response.KINDS:
+        offered = this.get(f"offer_made_kind_{kind}", 0)
+        taken, passed = this.get(f"offer_taken_kind_{kind}", 0), this.get(f"offer_passed_kind_{kind}", 0)
+        if offered or taken or passed:
+            by_kind.append(f"{KIND_NAMES[kind]} {offered} ({taken} picked up, {passed} passed on)")
+    details = [f"{made} unprompted offers in the last {days} days, {this.get('offer_taken', 0)} picked up and {this.get('offer_passed', 0)} passed on (sign-offs are not counted)."]
+    if by_kind:
+        details.append("By kind: " + "; ".join(by_kind) + ". Kinds were first counted on 2026-12-10.")
     return {
         **_headline(this.get("offer_taken", 0), this.get("offer_passed", 0), before.get("offer_taken", 0), before.get("offer_passed", 0)),
         "made": made, "held_back": held,
         "people": offer_response.people_view(db, now),
-        "details": [f"{made} unprompted offers this week, {this.get('offer_taken', 0)} picked up and {this.get('offer_passed', 0)} passed on (sign-offs are not counted)."],
+        "details": details,
         "said": [],
     }
+
+
+SUPPORT_MIN_SAMPLE = 20       # coding turns, or follow-up messages, in a week before a supporting rate is said (the headline has its own floor, the goal's min_sample)
 
 
 def _about_share(part: int, whole: int) -> int:
@@ -143,7 +163,7 @@ def coding_numbers(db: Any, now: datetime, definition: Dict[str, Any]) -> Dict[s
     decided = applied + declined
     proposals, rework = this.get("code_proposals", 0), this.get("code_proposal_rework", 0)
     said = []
-    if turns >= definition["min_sample"]:
+    if turns >= SUPPORT_MIN_SAMPLE:
         said.append(f"About {_about_share(capped, turns)}% of my coding turns this week ran out of steps before I finished.")
     if edits >= 10:
         said.append(f"About {_about_share(tested, edits)}% of the edits I proposed this week I also tested in the same turn.")
@@ -157,7 +177,7 @@ def coding_numbers(db: Any, now: datetime, definition: Dict[str, Any]) -> Dict[s
     if small_n >= 5 and large_n >= 5:
         small_kept, large_kept = small_applied - small_undone, large_applied - large_undone
         said.append(f"Small edits stuck (applied and not taken back) about {_about_share(small_kept, small_n)}% of the time; larger ones about {_about_share(large_kept, large_n)}%.")
-    if followed >= definition["min_sample"] and redo:
+    if followed >= SUPPORT_MIN_SAMPLE and redo:
         said.append(f"About {_about_share(redo, followed)}% of the messages that followed my coding work this week read as pushback, and about {_about_share(frustrated, followed)}% as frustrated.")
     if proposals >= 10:
         said.append(f"About {_about_share(rework, proposals)}% of the edits I proposed this week touched a file I had changed for you in the last {code_outcomes.REWORK_WINDOW_MINUTES} minutes, which usually means the first try needed fixing.")
@@ -168,8 +188,15 @@ def coding_numbers(db: Any, now: datetime, definition: Dict[str, Any]) -> Dict[s
         unproven.append(f"none of the {followed} follow-up messages this week read as pushback, in words or in how they felt, which a working detector would rarely manage, so it may not be hearing")
     if rules and edits >= rules["min_edits"] and tested / edits < rules["min_tested_share"]:
         unproven.append(f"only {_about_share(tested, edits)}% of my proposed edits were tested in the same turn")
+    # The headline (revision 3, 2026-12-10): of the latest judged applied edits, the share whose lines made it into the default branch (backend/utils/edit_landing.py).
+    landing = edit_landing.window_numbers(db)
+    verdicts = landing["by_verdict"]
+    judged = landing["kept"] + landing["not_kept"]
+    if judged >= definition["min_sample"]:
+        said.insert(0, f"Of my last {judged} applied edits that could be judged, about {_about_share(landing['kept'], judged)}% made it into the main branch; "
+                       f"{verdicts['reworked']} were reworked, {verdicts['dropped']} dropped and {verdicts['never_shipped']} never reached it.")
     return {
-        **_headline(max(followed - redo, 0), redo, max(previous_followed - previous_redo, 0), previous_redo),
+        **_headline(landing["kept"], landing["not_kept"], landing["previous_kept"], landing["previous_not_kept"]),
         "made": turns, "held_back": 0,
         "people": {"measured": 0, "stretched": 0, "any": 0},
         "unproven": unproven,
@@ -178,6 +205,8 @@ def coding_numbers(db: Any, now: datetime, definition: Dict[str, Any]) -> Dict[s
             f"({this.get('code_redo', 0)} in words that said it did not work, {frustrated} as frustrated). {proposals} proposals reached a card; {rework} touched a file applied in the last {code_outcomes.REWORK_WINDOW_MINUTES} minutes.",
             f"{calls} edit attempts; {errors} failed to apply. Of the edits decided on: {applied} applied, {declined} declined; {undone} applied ones taken back. Small edits: {small_applied} applied, {small_declined} declined, {small_undone} taken back. "
             f"Larger edits: {large_applied} applied, {large_declined} declined, {large_undone} taken back.",
+            f"Last {judged} judged edits: {verdicts['kept']} kept, {verdicts['reworked']} reworked, {verdicts['dropped']} dropped, {verdicts['never_shipped']} never reached main; "
+            f"{landing['waiting']} applied edits waiting to be judged.",
         ],
         "said": said,
     }
@@ -219,6 +248,7 @@ def _view(db: Any, definition: Dict[str, Any], now: datetime) -> Dict[str, Any]:
         "lever": definition.get("lever"), "guardrail": definition.get("guardrail"), "measure_only": measure_only,
         "state": judge(numbers, definition), "numbers": numbers, "target_rate": definition["target_rate"], "min_sample": definition["min_sample"],
         "rate_label": definition["rate_label"], "sample_label": definition["sample_label"], "rate_phrase": definition["rate_phrase"],
+        "window_label": definition["window_label"], "previous_window_label": definition["previous_window_label"], "window_phrase": definition["window_phrase"],
         "people_gated": bool(definition.get("people_gated")),
         "approval": approved, "guardrail_tripped": tripped, "lever_applies": bool(not measure_only and approved["approved"] and not tripped),
         "revision": definition["revision"],

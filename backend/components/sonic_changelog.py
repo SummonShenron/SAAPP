@@ -2385,6 +2385,35 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "welcome_goal_wider",
+        "requires": [
+            "backend/utils/offer_response.py::def question_kind",
+            "backend/utils/goals.py::def welcome_numbers",
+        ],
+        "month": "2026-12",
+        "title": "Counting more of what I bring up",
+        "line": (
+            "When I track whether what I bring up on my own gets picked up, I now count conversations I open and questions of my own (how something went, a check-in), over the last four weeks."
+        ),
+        "keywords": ["what you bring up", "picked up", "welcome goal", "unprompted offers"],
+        "volunteer": [],
+    },
+    {
+        "id": "edit_landing",
+        "requires": [
+            "backend/utils/edit_landing.py::def fingerprint",
+            "backend/services/edit_landing_check.py::def look",
+            "backend/utils/goals.py::def coding_numbers",
+        ],
+        "month": "2026-12",
+        "title": "Checking my code made it into main",
+        "line": (
+            "I now check whether the code changes you applied actually made it into your main branch on GitHub, and only those count as my coding work holding up. If one didn't, I'll ask you once why."
+        ),
+        "keywords": ["made it into main", "coding goal", "edits that held", "did my change ship"],
+        "volunteer": [],
+    },
+    {
         "id": "http_local",
         "requires": [
             "backend/services/api_request_service.py::def finish_local",

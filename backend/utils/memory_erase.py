@@ -33,13 +33,14 @@ from backend.utils.own_views import COLLECTION as OWN_VIEWS_COLLECTION
 from backend.utils.what_lands import COLLECTION as WHAT_LANDS_COLLECTION
 from backend.utils.sonic_folder import COLLECTION as SONIC_FOLDER_COLLECTION
 from backend.utils.flat_answer import COLLECTION as ANSWER_LENGTHS_COLLECTION
+from backend.utils.edit_landing import COLLECTION as EDIT_LANDING_COLLECTION
 
 logger = logging.getLogger("SASS Logger")
 
 COMPACTION_EVENTS_COLLECTION = "memory_compaction_events"
 # Every collection erased by username, in the order they are emptied: the live notes first, then the copies kept of them.
 ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, COMPACTION_EVENTS_COLLECTION, DOMAIN_BACKUP_COLLECTION, STRUGGLES_COLLECTION, MOMENTS_COLLECTION, LETTERS_COLLECTION, OWN_VIEWS_COLLECTION, WHAT_LANDS_COLLECTION,
-                      SONIC_FOLDER_COLLECTION, ANSWER_LENGTHS_COLLECTION)
+                      SONIC_FOLDER_COLLECTION, ANSWER_LENGTHS_COLLECTION, EDIT_LANDING_COLLECTION)
 
 
 def stored_counts(db: Any, username: str) -> Dict[str, int]:

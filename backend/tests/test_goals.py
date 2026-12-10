@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.components import sonic_goals
-from backend.utils import curiosity, goals, offer_response as orsp, self_report as sr, self_counters
+from backend.utils import curiosity, edit_landing as el, goals, offer_response as orsp, self_report as sr, self_counters
 
 NOW = datetime(2026, 10, 21, 15, 0, tzinfo=timezone.utc)
 
@@ -23,6 +23,8 @@ def _matches(doc, query):
                 if op == "$gt" and not (have is not None and have > bound):
                     return False
                 if op == "$lte" and not (have is not None and have <= bound):
+                    return False
+                if op == "$in" and have not in bound:
                     return False
         elif have != want:
             return False
@@ -444,9 +446,10 @@ def test_the_goal_statement_passes_the_identity_check():
 
 def test_the_chat_endpoint_records_responses_counts_them_and_wipes_them_with_forget_everything():
     source = open("app.py", encoding="utf-8").read()
-    assert "offer_response.outcome(previous_marks, question)" in source and "offer_response.record" in source
+    assert "offer_response.outcome(previous_marks, question, opener=answers_an_opening)" in source and "offer_response.record" in source
     assert 'tally(turn_counts, "offer_taken" if offer_outcome == "taken" else "offer_passed")' in source
-    assert 'tally(turn_counts, "offer_made")' in source
+    assert 'tally(turn_counts, "offer_taken_kind" if offer_outcome == "taken" else "offer_passed_kind", offer_kind_before)' in source
+    assert 'tally(turn_counts, "offer_made")' in source and 'tally(turn_counts, "offer_made_kind", offer_response.kind_of(ai_message.additional_kwargs))' in source
     assert "offer_response.forget_all" in source
     assert '@app.put("/api/admin/goals/{goal_id}/approval")' in source and "require_global_admin" in source[source.index('"/api/admin/goals/{goal_id}/approval"'):][:400]
 
@@ -461,35 +464,64 @@ def coding_week(followed, redo, turns=0, capped=0, edited=0, tested=0, day="2026
     return {day: {"code_followed": followed, "code_redo": redo, "code_turns": turns, "code_cap_hit": capped, "code_edited": edited, "code_verified": tested, "turns_total": 100}}
 
 
+def landings(db, kept=0, reworked=0, dropped=0, never=0, *, before=None):
+    """Judged applied edits (backend/utils/edit_landing.py), newest first; `before` is (kept, not kept) for the window before them."""
+    order = [el.KEPT] * kept + [el.REWORKED] * reworked + [el.DROPPED] * dropped + [el.NEVER_SHIPPED] * never
+    for i, status in enumerate(order):
+        db[el.COLLECTION].docs.append({"_id": f"n{i}", "username": "jack", "status": status, "judged_at": NOW - timedelta(hours=i + 1)})
+    if before:
+        older = [el.KEPT] * before[0] + [el.DROPPED] * before[1]
+        for i, status in enumerate(older):
+            db[el.COLLECTION].docs.append({"_id": f"o{i}", "username": "jack", "status": status, "judged_at": NOW - timedelta(days=30, hours=i)})
+
+
+@pytest.fixture()
+def old_rules(monkeypatch):
+    """The "unproven" machinery, with the rules the coding goal had before its headline became objective (revision 2), so the state and its wording stay tested."""
+    coding = sonic_goals.goal("coding")
+    monkeypatch.setitem(coding, "unproven_when", {"silent_after": 30, "min_edits": 10, "min_tested_share": 0.5})
+
+
 def view_of(db, goal_id):
     return next(v for v in goals.status_view(db, NOW, use_cache=False) if v["id"] == goal_id)
 
 
-def test_the_coding_headline_is_the_share_of_follow_ups_that_did_not_say_it_failed():
+def test_the_coding_headline_is_the_share_of_judged_edits_that_made_it_into_main():
     db = Db()
-    counters(db, **coding_week(followed=50, redo=10, turns=40, capped=8, edited=20, tested=12))
+    counters(db, **coding_week(followed=50, redo=40, turns=40, capped=8, edited=20, tested=12))         # many follow-ups pushed back: no longer the headline
+    landings(db, kept=12, reworked=3, dropped=3, never=2)
     view = view_of(db, "coding")
-    assert view["numbers"]["rate"] == 0.8 and view["numbers"]["sample"] == 50 and view["state"] == goals.ON_TRACK
-    assert view["numbers"]["taken"] == 40 and view["numbers"]["passed"] == 10
+    assert view["numbers"]["rate"] == 0.6 and view["numbers"]["sample"] == 20 and view["state"] == goals.ON_TRACK
+    assert view["numbers"]["taken"] == 12 and view["numbers"]["passed"] == 8
+    assert view["numbers"]["said"][0] == "Of my last 20 applied edits that could be judged, about 60% made it into the main branch; 3 were reworked, 3 dropped and 2 never reached it."
+    assert view["numbers"]["details"][-1] == "Last 20 judged edits: 12 kept, 3 reworked, 3 dropped, 2 never reached main; 0 applied edits waiting to be judged."
 
 
-def test_too_many_redos_is_drifting_and_a_thin_week_is_not_enough_data():
+def test_only_the_last_thirty_judged_edits_count_and_waiting_or_withdrawn_ones_never_do():
     db = Db()
-    counters(db, **coding_week(followed=40, redo=14))
-    assert view_of(db, "coding")["state"] == goals.DRIFTING                     # 65% held up, target 80%
+    landings(db, kept=30, before=(0, 30))
+    db[el.COLLECTION].docs += [{"_id": "w", "status": el.PENDING}, {"_id": "u", "status": el.WITHDRAWN, "judged_at": NOW}, {"_id": "x", "status": el.UNJUDGED, "judged_at": NOW}]
+    numbers = view_of(db, "coding")["numbers"]
+    assert numbers["sample"] == 30 and numbers["rate"] == 1.0 and numbers["previous_sample"] == 30 and numbers["previous_rate"] == 0.0
+
+
+def test_too_few_kept_is_drifting_and_too_few_judged_is_not_enough_data():
+    db = Db()
+    landings(db, kept=5, dropped=10)
+    assert view_of(db, "coding")["state"] == goals.DRIFTING                     # 33% made it, target 60%
     thin = Db()
-    counters(thin, **coding_week(followed=12, redo=9))
-    assert view_of(thin, "coding")["state"] == goals.NOT_ENOUGH
+    landings(thin, kept=9)
+    assert view_of(thin, "coding")["state"] == goals.NOT_ENOUGH and view_of(thin, "coding")["numbers"]["said"] == []
 
 
-def test_a_fall_against_the_week_before_is_drift_for_coding_too():
+def test_a_fall_against_the_window_before_is_drift_for_coding_too():
     db = Db()
-    counters(db, **coding_week(followed=40, redo=4, day="2026_10_20"), **coding_week(followed=40, redo=0, day="2026_10_10"))
+    landings(db, kept=21, dropped=9, before=(27, 3))                    # 70% now, 90% before: a 20-point fall
     view = view_of(db, "coding")
-    assert view["numbers"]["rate"] == 0.9 and view["numbers"]["previous_rate"] == 1.0 and view["state"] == goals.ON_TRACK       # a 10-point fall to 90% is the alarm, at the target 80 it passes only if < 0.1
-    worse = Db()
-    counters(worse, **coding_week(followed=40, redo=7, day="2026_10_20"), **coding_week(followed=40, redo=0, day="2026_10_10"))
-    assert view_of(worse, "coding")["state"] == goals.ON_TRACK or view_of(worse, "coding")["numbers"]["rate"] < 0.9
+    assert view["numbers"]["rate"] == 0.7 and view["numbers"]["previous_rate"] == 0.9 and view["state"] == goals.DRIFTING
+    steady = Db()
+    landings(steady, kept=21, dropped=9, before=(24, 6))                # 70% against 80%: within the alarm
+    assert view_of(steady, "coding")["state"] == goals.ON_TRACK
 
 
 def test_the_supporting_rates_are_said_rounded_and_only_with_enough_behind_them():
@@ -523,21 +555,24 @@ def test_the_welcome_goal_is_unchanged_beside_it():
 def test_the_goals_answer_says_the_coding_goal_is_only_measured_and_never_asks_for_approval():
     db = Db()
     counters(db, **coding_week(followed=50, redo=5, turns=40, capped=10, edited=20, tested=12))
+    landings(db, kept=18, dropped=2)
     block = sr.build_block(snap_for(db), "goals")
     assert "Coding work that holds up" in block and "This one I only measure: nothing about it changes what I do." in block
-    assert "about 90% of the messages that followed my coding work did not say it had failed" in block and "About 25% of my coding turns" in block
+    assert "about 90% of my recent applied edits made it into the main branch" in block and "About 25% of my coding turns" in block
     assert "never promise it will improve" in block
 
 
 def test_with_mixed_states_the_block_does_not_let_the_reply_say_all_on_track():
     db = Db()
     counters(db, **week(taken=5, passed=40, made=20), **coding_week(followed=50, redo=5, day="2026_10_19"))
+    landings(db, kept=18, dropped=2)
     block = sr.build_block(snap_for(db), "goals")
     assert "the goals differ" in block
     snap = snap_for(db)
     assert sr.goals_reply_issue("My coding work is on track, and the offers goal is drifting.", snap) is None           # one is on track, so saying so is true
     only_drifting = Db()
     counters(only_drifting, **week(taken=5, passed=40, made=20), **coding_week(followed=50, redo=30, day="2026_10_19"))
+    landings(only_drifting, kept=2, dropped=18)
     assert sr.goals_reply_issue("Everything is on track.", snap_for(only_drifting)) is not None
 
 
@@ -551,6 +586,7 @@ def test_the_endpoint_answers_a_measure_only_approval_with_a_clear_error():
 def _mixed_snap():
     db = Db()
     counters(db, **week(taken=5, passed=40, made=20), **coding_week(followed=50, redo=5, day="2026_10_19"))
+    landings(db, kept=18, dropped=2)
     snap = snap_for(db)
     assert sorted(v["state"] for v in snap["goals"]) == [goals.DRIFTING, goals.ON_TRACK]
     return snap
@@ -582,6 +618,7 @@ def test_the_qualifier_matches_drifting_and_not_only_drift():
 def test_when_none_is_on_track_the_original_rule_still_applies():
     drifting = Db()
     counters(drifting, **week(taken=5, passed=40, made=20), **coding_week(followed=50, redo=30, day="2026_10_19"))
+    landings(drifting, kept=2, dropped=18)
     snap = snap_for(drifting)
     assert sr.goals_reply_issue("It's going well, I'm on track.", snap) is not None
     assert sr.goals_reply_issue("Both are drifting.", snap) is None
@@ -622,33 +659,47 @@ def edit_week(day="2026_10_20", **extra):
     return {day: {"code_followed": 50, "code_redo": 5, "code_turns": 40, "code_cap_hit": 4, "code_edited": 20, "code_verified": 12, "turns_total": 100, **extra}}
 
 
-def test_a_week_where_no_follow_up_was_ever_read_as_a_failure_is_unproven_however_high_the_share(  ):
+def test_a_week_where_no_follow_up_was_ever_read_as_a_failure_is_unproven_however_high_the_share(old_rules):
     db = Db()
     counters(db, **coding_week(followed=50, redo=0, turns=63, capped=10, edited=23, tested=23))
+    landings(db, kept=20)
     view = view_of(db, "coding")
     assert view["numbers"]["rate"] == 1.0 and view["state"] == goals.UNPROVEN
     assert any("none of the 50 follow-up messages" in reason and "may not be hearing" in reason for reason in view["numbers"]["unproven"])
 
 
-def test_edits_that_are_mostly_not_tested_make_a_high_share_unproven_and_enough_tests_make_it_on_track():
+def test_the_coding_goal_itself_no_longer_has_unproven_rules_now_its_headline_is_the_kept_code():
+    db = Db()
+    counters(db, **coding_week(followed=50, redo=0, turns=63, capped=10, edited=23, tested=0))
+    landings(db, kept=20)
+    view = view_of(db, "coding")
+    assert view["state"] == goals.ON_TRACK and view["numbers"]["unproven"] == []
+
+
+def test_edits_that_are_mostly_not_tested_make_a_high_share_unproven_and_enough_tests_make_it_on_track(old_rules):
     untested = Db()
     counters(untested, **coding_week(followed=50, redo=5, turns=40, capped=4, edited=23, tested=0))
+    landings(untested, kept=20)
     assert view_of(untested, "coding")["state"] == goals.UNPROVEN
     assert view_of(untested, "coding")["numbers"]["unproven"] == ["only 0% of my proposed edits were tested in the same turn"]
     tested = Db()
     counters(tested, **coding_week(followed=50, redo=5, turns=40, capped=4, edited=23, tested=15))
+    landings(tested, kept=20)
     assert view_of(tested, "coding")["state"] == goals.ON_TRACK and view_of(tested, "coding")["numbers"]["unproven"] == []
     thin = Db()
     counters(thin, **coding_week(followed=50, redo=5, turns=40, capped=4, edited=6, tested=0))        # too few edits to hold it against anyone
+    landings(thin, kept=20)
     assert view_of(thin, "coding")["state"] == goals.ON_TRACK
 
 
-def test_a_bad_share_is_still_drifting_and_a_thin_week_still_not_enough_data_whatever_is_unproven():
+def test_a_bad_share_is_still_drifting_and_a_thin_window_still_not_enough_data_whatever_is_unproven(old_rules):
     bad = Db()
     counters(bad, **coding_week(followed=50, redo=20, turns=40, capped=4, edited=23, tested=0))
+    landings(bad, kept=5, dropped=15)
     assert view_of(bad, "coding")["state"] == goals.DRIFTING
     thin = Db()
     counters(thin, **coding_week(followed=12, redo=0, edited=30, tested=0))
+    landings(thin, kept=4)
     assert view_of(thin, "coding")["state"] == goals.NOT_ENOUGH
 
 
@@ -673,9 +724,10 @@ def test_the_numbers_are_only_said_when_there_are_enough_of_them():
     assert "attempts to propose an edit" not in said and "you decided on" not in said and "Small edits stuck" not in said
 
 
-def test_the_chat_answer_does_not_call_an_unproven_goal_on_track():
+def test_the_chat_answer_does_not_call_an_unproven_goal_on_track(old_rules):
     db = Db()
     counters(db, **coding_week(followed=50, redo=0, turns=63, capped=10, edited=23, tested=2))
+    landings(db, kept=20)
     only_coding = {**snap_for(db), "goals": [v for v in snap_for(db)["goals"] if v["id"] == "coding"]}
     block = sr.build_block(only_coding, "goals")
     assert "I can't say yet that it is going well" in block and "none of the 50 follow-up messages" in block and "only 10% of my proposed edits were tested" in block
@@ -687,19 +739,18 @@ def test_the_chat_answer_does_not_call_an_unproven_goal_on_track():
 
 def test_the_goal_was_revised_so_nothing_about_it_needs_approval_and_the_counters_are_registered():
     coding = next(g for g in __import__("backend.components.sonic_goals", fromlist=["GOALS"]).GOALS if g["id"] == "coding")
-    assert coding["revision"] == 2 and coding["lever"] is None and coding["unproven_when"] == {"silent_after": 30, "min_edits": 10, "min_tested_share": 0.5}
-    assert "not proof that it was right" in coding["statement"]
+    assert coding["revision"] == 3 and coding["lever"] is None and coding["unproven_when"] == {}
+    assert "Applying an edit is not proof it was right" in coding["statement"] and "main branch" in coding["statement"]
     for key in ("code_edit_calls", "code_edit_errors", "code_test_runs", "code_edit_applied", "code_edit_declined", "code_edit_undone", "code_edit_applied_small", "code_edit_undone_large"):
         assert key in self_counters.KEYS, key
 
 
 # ---- pushback is heard in how a message felt, and rework is counted --------------------------------------------------------------------------------
 
-def test_the_headline_subtracts_pushback_so_a_frustrated_follow_up_counts_even_when_no_phrase_matched():
+def test_pushback_is_said_beside_the_headline_counting_a_frustrated_follow_up_even_when_no_phrase_matched():
     db = Db()
     counters(db, **{"2026_10_20": {"code_followed": 50, "code_redo": 2, "code_pushback": 12, "code_frustrated": 11, "code_turns": 40, "code_edited": 20, "code_verified": 15, "turns_total": 100}})
     view = view_of(db, "coding")
-    assert view["numbers"]["passed"] == 12 and view["numbers"]["taken"] == 38 and view["numbers"]["rate"] == 0.76 and view["state"] == goals.DRIFTING
     said = " ".join(view["numbers"]["said"])
     assert "About 25% of the messages that followed my coding work this week read as pushback, and about 20% as frustrated." in said
     assert "12 read as pushback (2 in words that said it did not work, 11 as frustrated)" in view["numbers"]["details"][0]
@@ -708,17 +759,18 @@ def test_the_headline_subtracts_pushback_so_a_frustrated_follow_up_counts_even_w
 def test_weeks_from_before_the_feeling_signal_fall_back_to_the_phrase_list_alone():
     db = Db()
     counters(db, **coding_week(followed=50, redo=5, turns=40, capped=4, edited=20, tested=15))
-    numbers = view_of(db, "coding")["numbers"]
-    assert numbers["passed"] == 5 and numbers["taken"] == 45
+    assert "5 read as pushback (5 in words that said it did not work, 0 as frustrated)" in view_of(db, "coding")["numbers"]["details"][0]
 
 
-def test_a_week_with_frustrated_follow_ups_is_no_longer_called_silent():
+def test_a_week_with_frustrated_follow_ups_is_no_longer_called_silent(old_rules):
     db = Db()
     counters(db, **{"2026_10_20": {"code_followed": 50, "code_redo": 0, "code_pushback": 3, "code_frustrated": 3, "code_turns": 40, "code_edited": 20, "code_verified": 15, "turns_total": 100}})
+    landings(db, kept=20)
     view = view_of(db, "coding")
     assert view["state"] == goals.ON_TRACK and view["numbers"]["unproven"] == []
     silent = Db()
     counters(silent, **coding_week(followed=50, redo=0, turns=40, capped=4, edited=20, tested=15))
+    landings(silent, kept=20)
     reasons = view_of(silent, "coding")["numbers"]["unproven"]
     assert view_of(silent, "coding")["state"] == goals.UNPROVEN and "none of the 50 follow-up messages this week read as pushback, in words or in how they felt" in reasons[0]
 
@@ -732,3 +784,92 @@ def test_rework_is_said_once_there_are_enough_proposals():
     few = Db()
     counters(few, **{"2026_10_20": {"code_followed": 50, "code_redo": 5, "code_turns": 40, "code_edited": 20, "code_verified": 15, "code_proposals": 4, "code_proposal_rework": 4, "turns_total": 100}})
     assert "touched a file I had changed" not in " ".join(view_of(few, "coding")["numbers"]["said"])
+
+
+# ---- revision 2 of the welcome goal (2026-12-10): more kinds of offer, four rolling weeks ------------------------------------------------------------
+
+def ago(days):
+    return (NOW - timedelta(days=days)).strftime("%Y_%m_%d")
+
+
+def test_an_opener_and_a_question_of_its_own_are_offers_and_the_next_message_answers_them():
+    assert orsp.outcome({}, "Honestly it went really well, they liked the demo", opener=True) == "taken"
+    assert orsp.outcome({}, "ok", opener=True) == "passed"
+    assert orsp.outcome({orsp.OFFER_MARK: "open_loop"}, "Honestly it went really well, they liked the demo") == "taken"
+    assert orsp.outcome({orsp.OFFER_MARK: "checkin"}, "thanks, goodnight!") is None, "a sign-off still counts neither way"
+    assert orsp.outcome({orsp.OFFER_MARK: "made_up"}, "Honestly it went really well, they liked the demo") is None, "only the closed list of kinds"
+    assert orsp.kind_of({curiosity.CURIOSITY_MARK: True}, opener=True) == "lull" and orsp.kind_of({}, opener=True) == "opener"
+    assert orsp.kind_of({orsp.OFFER_MARK: "step_back"}) == "step_back" and orsp.kind_of({}) is None and orsp.kind_of(None) is None
+
+
+def test_a_question_of_its_own_counts_only_when_the_reply_really_asked_it():
+    assert orsp.question_kind(False, open_loop=True, edit_landing=True) is None
+    assert orsp.question_kind(True) is None, "a question nobody offered is just a question"
+    assert orsp.question_kind(True, edit_landing=True, open_loop=True, clarify=True) == "edit_landing"
+    assert orsp.question_kind(True, open_loop=True, clarify=True) == "open_loop"
+    for kind in ("checkin", "step_back", "picture", "clarify"):
+        assert orsp.question_kind(True, **{kind: True}) == kind
+
+
+def test_every_kind_has_its_counters_and_a_name_on_the_status_page():
+    for kind in orsp.KINDS:
+        for group in ("offer_made_kind", "offer_taken_kind", "offer_passed_kind"):
+            assert f"{group}_{kind}" in self_counters.KEYS, (group, kind)
+    assert set(goals.KIND_NAMES) == set(orsp.KINDS)
+
+
+def test_the_welcome_goal_reads_four_rolling_weeks_and_counts_openers_as_offers():
+    db = Db()
+    counters(db, **{ago(3): {"offer_taken": 6, "offer_passed": 4, "offer_made": 9, "initiation_offered": 2},
+                    ago(20): {"offer_taken": 6, "offer_passed": 4, "offer_made": 9},
+                    ago(40): {"offer_taken": 1, "offer_passed": 9},
+                    ago(70): {"offer_taken": 50}})
+    view = goals.status_view(db, NOW, use_cache=False)[0]
+    numbers = view["numbers"]
+    assert (numbers["taken"], numbers["passed"], numbers["sample"], numbers["rate"]) == (12, 8, 20, 0.6) and view["state"] == goals.ON_TRACK
+    assert (numbers["previous_sample"], numbers["previous_rate"]) == (10, 0.1)
+    assert numbers["made"] == 20
+    assert numbers["details"][0].startswith("20 unprompted offers in the last 28 days, 12 picked up and 8 passed on")
+    assert (view["window_label"], view["previous_window_label"]) == ("Last 28 days", "the 28 days before")
+
+
+def test_the_status_page_says_which_kinds_of_offer_land():
+    db = Db()
+    counters(db, **{ago(2): {"offer_made_kind_opener": 3, "offer_taken_kind_opener": 2, "offer_passed_kind_opener": 1, "offer_made_kind_open_loop": 1}})
+    details = goals.status_view(db, NOW, use_cache=False)[0]["numbers"]["details"]
+    assert details[1] == ("By kind: conversations it opened 3 (2 picked up, 1 passed on); how-did-it-go questions 1 (0 picked up, 0 passed on). "
+                          "Kinds were first counted on 2026-12-10.")
+    assert len(goals.status_view(Db(), NOW, use_cache=False)[0]["numbers"]["details"]) == 1, "no kinds line when nothing was offered"
+
+
+def test_the_answer_names_the_window_each_goal_is_judged_over():
+    db = Db()
+    counters(db, **{ago(10): {"offer_taken": 13, "offer_passed": 27}})
+    people(db, 8)
+    landings(db, kept=8, reworked=2)
+    block = sr.build_block(snap_for(db), "goals")
+    assert "Over the last four weeks, about 30% of the things I brought up" in block and "Over the last week" not in block
+    assert "Lately, about 80% of my recent applied edits made it into the main branch" in block
+
+
+def test_the_welcome_goal_is_revision_two_and_withdraws_any_old_approval():
+    definition = sonic_goals.goal("welcome")
+    assert definition["revision"] == 2 and definition["window_days"] == 28 and "a conversation it opened" in definition["signal"]
+
+
+def test_the_chat_turn_marks_a_question_of_its_own_only_off_the_guest_and_never_over_a_lull_offer():
+    source = open("app.py", encoding="utf-8").read()
+    block = source[source.index("own_question = None if"):][:1400]
+    assert "is_guest_username(username) or ai_message.additional_kwargs.get(curiosity_utils.CURIOSITY_MARK)" in block
+    assert "offer_response.question_kind(\n                curiosity_utils.asked_a_question(full_response)" in block
+    assert 'picture=bool(picture_entry and picture_entry["kind"] == life_picture.OPEN)' in block
+    assert "ai_message.additional_kwargs[offer_response.OFFER_MARK] = own_question" in block
+    assert "if ai_message.additional_kwargs.get(curiosity_utils.CURIOSITY_MARK) or own_question:" in block
+    assert "offer_kind_before = offer_response.kind_of(previous_marks, answers_an_opening)" in source
+
+
+def test_a_kind_answered_in_the_window_is_listed_even_when_it_was_offered_just_before():
+    db = Db()
+    counters(db, **{ago(29): {"offer_made_kind_checkin": 1}, ago(27): {"offer_taken_kind_checkin": 1}})
+    details = goals.status_view(db, NOW, use_cache=False)[0]["numbers"]["details"]
+    assert "check-ins on a feeling 0 (1 picked up, 0 passed on)" in details[1]

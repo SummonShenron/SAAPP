@@ -226,7 +226,7 @@ def test_with_nothing_else_to_ask_about_it_writes_saves_and_records_one_interest
     assert out["content"] == "What have you been watching in Dragon Ball lately?" and out[ini.INITIATED_KEY] is True
     last = w.transcript[-1]
     assert ini.is_initiated(last) and ini.opening_kind(last) == "interest" and len(w.saved) == 1
-    assert w.counts == [{"initiation_offered": 1, "initiation_interest_offered": 1}]
+    assert w.counts == [{"initiation_offered": 1, "offer_made_kind_opener": 1, "initiation_interest_offered": 1}]
     state = ini.load_state(w.db, "u")
     assert state["last_interest_at"] == NOW and state["last_initiated_at"] == NOW and state["unanswered"] == 1
     assert [f.last_nudged_at for f in w.facts if f.id == "b2"] == [NOW.isoformat()]  # that interest now waits 90 days

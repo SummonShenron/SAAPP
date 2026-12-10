@@ -47,6 +47,21 @@ export async function originUrl(fs: GitFs): Promise<string | null> {
   return null;
 }
 
+/** The GitHub repository a remote URL (https or ssh form) points at, "owner/name", or '' when it is not one. */
+export function githubRepoOf(url: string | null): string {
+  const match = url ? /github\.com[:/]+([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(url.trim()) : null;
+  return match ? match[1] : '';
+}
+
+/** The GitHub repository the folder's origin points at, or '' (no .git here, no origin, not GitHub, or unreadable). Sent with an Apply so the server can later look for the edit on the default branch. */
+export async function originRepo(fs: GitFs): Promise<string> {
+  try {
+    return githubRepoOf(await originUrl(fs));
+  } catch {
+    return '';
+  }
+}
+
 /** Whether a remote URL (https or ssh form) is this GitHub repository, "owner/name". */
 export function sameRepo(url: string | null, repo: string): boolean {
   const match = url ? /github\.com[:/]+([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(url.trim()) : null;

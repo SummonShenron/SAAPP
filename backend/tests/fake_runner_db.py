@@ -65,7 +65,7 @@ class FakeCollection:
         self.docs[doc["_id"]] = doc
 
     def find(self, flt: Optional[Dict[str, Any]] = None, projection: Any = None) -> List[Dict[str, Any]]:
-        return FakeCursor(copy.deepcopy(d) for d in self.docs.values() if _matches(d, flt))
+        return FakeCursor(copy.deepcopy(d) for d in list(self.docs.values()) if _matches(d, flt))
 
     def find_one(self, flt: Optional[Dict[str, Any]] = None, projection: Any = None) -> Optional[Dict[str, Any]]:
         found = self.find(flt)
@@ -75,7 +75,7 @@ class FakeCollection:
         return len(self.find(flt))
 
     def _first(self, flt: Dict[str, Any], sort: Any) -> Optional[Dict[str, Any]]:
-        live = [d for d in self.docs.values() if _matches(d, flt)]
+        live = [d for d in list(self.docs.values()) if _matches(d, flt)]
         for field, direction in reversed(sort or []):
             live.sort(key=lambda d: (d.get(field) is None, d.get(field)), reverse=direction < 0)
         return live[0] if live else None
@@ -98,7 +98,7 @@ class FakeCollection:
         return type("R", (), {"matched_count": 1, "modified_count": 1})()
 
     def update_many(self, flt: Dict[str, Any], update: Dict[str, Any]) -> Any:
-        found = [d for d in self.docs.values() if _matches(d, flt)]
+        found = [d for d in list(self.docs.values()) if _matches(d, flt)]
         for doc in found:
             _apply(doc, update)
         return type("R", (), {"matched_count": len(found), "modified_count": len(found)})()
