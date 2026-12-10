@@ -2385,6 +2385,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "http_local",
+        "requires": [
+            "backend/services/api_request_service.py::def finish_local",
+            "backend/utils/runner_jobs.py::def http_job",
+            "runner/src/saapp_runner/localhttp.py",
+        ],
+        "month": "2026-12",
+        "title": "API requests to your own computer",
+        "line": (
+            "I can test an API running on your own computer (localhost) through your runner. You press Run on a card for each request; for a change, your computer asks once more before it is sent."
+        ),
+        "keywords": ["localhost api", "local api", "my local server", "127.0.0.1"],
+        "volunteer": [],
+    },
+    {
         "id": "search_whole_page",
         "requires": [
             "backend/utils/page_find.py::def passages",

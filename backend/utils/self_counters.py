@@ -245,7 +245,8 @@ LETTER_KEYS = ("letter_shown", "letter_applied", "letter_declined", "letter_refu
 # http_request (backend/services/api_request_service.py): reads made / failed / refused before sending / over the daily limit, requests that had a check fail, and the card for a write
 # (shown, sent, declined, failed, timed out, answered by typing, refused). Counts only: no address, header, body or response.
 HTTP_KEYS = ("http_read", "http_read_failed", "http_refused", "http_limited", "http_checks_failed", "http_request_shown", "http_request_applied", "http_request_declined", "http_request_failed",
-             "http_request_timeout", "http_request_typed", "http_request_refused", "http_secret_used", "http_captured", "api_request_saved", "api_variable_set", "api_saved_refused")
+             "http_request_timeout", "http_request_typed", "http_request_refused", "http_secret_used", "http_captured", "api_request_saved", "api_variable_set", "api_saved_refused",
+             "http_local_sent", "http_local_failed", "http_local_unavailable")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found",
             "tabs_band_asked", "tabs_band_answered", "tabs_band_limited", "tabs_band_unreadable", "tabs_browser_opened")
 _PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS

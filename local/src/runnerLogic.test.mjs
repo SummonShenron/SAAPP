@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { OS_LABEL, agoText, checkIsOn, detectOs, filesLine, followUpLine, headline, isFinal, isOlderVersion, canSelfUpdate, launchHint, minutesLeft, noChecksLine, notConnectedReason, parseVersion, requestSentence, requestsOpen, requestsToShow, runHint, statusSentence, updateNote, verdict, withAutoUpdate, withCheck, withFakeKeys, classSentence, isCommand, needsSecondStep, withReadOnlyAuto, withAfterEditAuto } from './runnerLogic.ts';
+import { OS_LABEL, agoText, checkIsOn, detectOs, filesLine, followUpLine, headline, isFinal, isOlderVersion, canSelfUpdate, launchHint, minutesLeft, noChecksLine, notConnectedReason, parseVersion, requestSentence, requestsOpen, requestsToShow, runHint, statusSentence, updateNote, verdict, withAutoUpdate, withCheck, withFakeKeys, classSentence, isCommand, needsSecondStep, isHttp, httpSentence, withReadOnlyAuto, withAfterEditAuto } from './runnerLogic.ts';
 
 const job = (over = {}) => ({ id: 'j1', runner_id: 'r1', check: 'tests', command_shown: 'pytest -q {files}', files: [], status: 'done', created_at: null, expires_at: null, finished_at: null, exit_code: 0, output_tail: '', truncated: false, timed_out: false, duration: 1.5, error: '', ...over });
 
@@ -317,4 +317,29 @@ test('the sentence about what follows a command is trimmed, empty when nothing f
 test('ticking "check my changes right after I apply them" changes only that setting', () => {
   assert.deepEqual(withAfterEditAuto({ auto_update: true, read_only_auto: false }, true), { auto_update: true, read_only_auto: false, after_edit_auto: true });
   assert.deepEqual(withAfterEditAuto({ auto_update: false, read_only_auto: true, after_edit_auto: true }, false), { auto_update: false, read_only_auto: true, after_edit_auto: false });
+});
+
+test('an API request to the person\'s own server reads as one, and a change needs the stronger confirmation', () => {
+  const read = job({ kind: 'http', command_class: 'read', status: 'awaiting_approval', command_shown: 'GET http://localhost:8000/pets' });
+  const change = job({ kind: 'http', command_class: 'change', needs_confirm: true, status: 'awaiting_approval', command_shown: 'POST http://localhost:8000/pets' });
+  assert.equal(isHttp(read), true);
+  assert.equal(isHttp(job({ kind: 'command' })), false);
+  assert.equal(needsSecondStep(read), false);
+  assert.equal(needsSecondStep(change), true);
+  assert.equal(needsSecondStep(job({ kind: 'http', command_class: 'change' })), true, 'the class alone is enough');
+  assert.match(httpSentence('change'), /asks once more/);
+  assert.match(httpSentence('read'), /Only reads/);
+  assert.equal(headline(read), 'Waiting for you to press Run');
+  assert.equal(headline(job({ kind: 'http', status: 'done', exit_code: 0, http: { status: 201, reason: 'Created', ms: 12 } })), 'Answered 201 Created in 12 ms');
+  assert.equal(headline(job({ kind: 'http', status: 'failed', exit_code: null, error: 'You said no in the window on your computer, so nothing was sent.' })),
+    'Not sent, or no answer: You said no in the window on your computer, so nothing was sent.');
+  assert.equal(headline(job({ kind: 'http', status: 'expired', exit_code: null, error: '' })), 'Not sent: it expired');
+});
+
+test('the card draws an API request with its own title, label and sentence', () => {
+  const card = readFileSync(new URL('./components/RunnerCheckCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /Send an <strong>API request<\/strong> to a server on your machine/);
+  assert.match(card, /'The request that will be sent'/);
+  assert.match(card, /isHttp\(job\) \? 'This request can change data\.' : 'This command changes things\.'/);
+  assert.match(card, /isHttp\(job\) && <div className="rcc-note">\{httpSentence\(job\.command_class\)\}/);
 });

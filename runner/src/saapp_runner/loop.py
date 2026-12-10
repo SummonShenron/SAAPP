@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import browser as browser_module
-from . import commands, confirm, execute, localpage, presets, projects, servers as servers_module, shell, status, update
+from . import commands, confirm, execute, localhttp, localpage, presets, projects, servers as servers_module, shell, status, update
 from .client import Client, ServerError, Unreachable
 from .config import command_shown
 from .files import Refusal, clean_files
@@ -332,8 +332,8 @@ class Runner:
         if kind == "command":
             self._handle_command(job, job_id, project)
             return
-        if kind in ("serve", "stop", "look"):
-            {"serve": self._handle_serve, "stop": self._handle_stop, "look": self._handle_look}[kind](job, job_id, project)
+        if kind in ("serve", "stop", "look", "http"):
+            {"serve": self._handle_serve, "stop": self._handle_stop, "look": self._handle_look, "http": self._handle_http}[kind](job, job_id, project)
             return
         words = project.checks.get(name)
         if words is None:
@@ -460,6 +460,42 @@ class Runner:
         stopped = self.servers.stop(project.id)
         self.say("Stopped the project's server." if stopped else "No server was running for that project.")
         self._report(job_id, {"exit_code": 0, "output_tail": "Stopped the server." if stopped else "No server was running.", "server": {"status": "stopped" if stopped else "none"}})
+
+    def _handle_http(self, job: Dict[str, Any], job_id: str, project: Project) -> None:
+        """Sends one API request to a server on this computer, for Sonic's request tool (localhttp.py), and reports the response. The request is checked here again; one that changes something must
+        have been shown as such on the card, and is asked about in a window here first (unless the person's commands.toml says not to ask). Never raises."""
+        try:
+            request = localhttp.clean_request(job)
+        except localhttp.RequestRefused as problem:
+            self.say("Refused an API request (the reason is shown in SAAPP).")
+            self._report(job_id, {"exit_code": None, "error": f"The runner refused it: {problem}"})
+            return
+        write = request["method"] in localhttp.WRITE_METHODS
+        if write and str(job.get("class") or "") != commands.CHANGE:
+            self.say("Refused an API request (the reason is shown in SAAPP).")
+            self._report(job_id, {"exit_code": None, "error": "The runner refused it: the card described this request as only reading, but it can change things. Ask for it again."})
+            return
+        rules = self._rules()
+        ask = write and rules.confirm_changes
+        if ask and self.asker is None:
+            self._report(job_id, {"exit_code": None, "error": "The runner refused it: this request can change things and this computer cannot show the window that asks you to confirm it."})
+            return
+        self.say(f"Sending an API request to a server on this computer ({request['method']})" + (" (asking you here first)" if ask else "") + "...")
+
+        def work(cancel: threading.Event) -> Dict[str, Any]:
+            if ask:
+                answer = self._ask_here(localhttp.render(request), ["It sends a request to a server on this computer, which can change data there."], cancel)
+                if answer != "yes":
+                    return {"exit_code": None, "error": {"no": "You said no in the window on your computer, so nothing was sent.", "cancelled": "Stopped before anything was sent.",
+                                                          "none": "The runner could not ask you here (no window could be shown), so nothing was sent."}[answer]}
+            sent = localhttp.send(request)
+            if not sent.get("ok"):
+                return {"exit_code": None, "error": str(sent.get("error") or "The request failed.")}
+            return {"exit_code": 0, "duration": round(sent["ms"] / 1000, 1), "http": sent}
+
+        result = self._supervise(job_id, work)
+        self.say("API request: " + (f"answered {result['http']['status']}" if result.get("exit_code") == 0 else "not sent or failed (the reason is shown in SAAPP)"))
+        self._report(job_id, {key: result[key] for key in ("exit_code", "duration", "http", "error") if key in result})
 
     def _handle_look(self, job: Dict[str, Any], job_id: str, project: Project) -> None:
         """Opens one page on this machine in a hidden browser and reports what it saw. The address is checked here (localpage.py); a look that rides on a preview session must also be on the port of the

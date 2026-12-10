@@ -43,15 +43,28 @@ export function classSentence(klass: RunnerJob['command_class']): string {
   }
 }
 
+/** Whether a job is an API request to a server on the person's computer (Sonic's request tool). */
+export function isHttp(job: Pick<RunnerJob, 'kind'>): boolean {
+  return job.kind === 'http';
+}
+
+/** What an API request's class means, in words for its card. */
+export function httpSentence(klass: RunnerJob['command_class']): string {
+  return klass === 'change'
+    ? 'Can change data in the server on your computer (POST, PUT, PATCH or DELETE). After you confirm, your computer asks once more before it is sent.'
+    : 'Only reads (GET, HEAD or OPTIONS) from the server on your computer.';
+}
+
 /** Whether pressing Run on this job needs the second, stronger confirmation first. */
 export function needsSecondStep(job: Pick<RunnerJob, 'kind' | 'command_class' | 'needs_confirm'>): boolean {
-  return isCommand(job) && (job.needs_confirm === true || job.command_class === 'change');
+  return (isCommand(job) || isHttp(job)) && (job.needs_confirm === true || job.command_class === 'change');
 }
 
 /** The one line a card leads with. */
 export function headline(job: RunnerJob): string {
   if (isServe(job) || isLook(job)) return pageHeadline(job);
   if (isCommand(job)) return commandHeadline(job);
+  if (isHttp(job)) return httpHeadline(job);
   switch (verdict(job)) {
     case 'waiting': return 'Waiting for you to press Run';
     case 'running': return job.status === 'approved' ? 'Approved. Waiting for your runner to pick it up...' : 'Running on your machine...';
@@ -61,6 +74,19 @@ export function headline(job: RunnerJob): string {
     case 'cancelled': return 'Cancelled';
     case 'not_run': return `Not run: ${job.error || 'it expired'}`;
     case 'error': return `Could not run: ${job.error || 'the runner reported a problem'}`;
+  }
+}
+
+function httpHeadline(job: RunnerJob): string {
+  switch (verdict(job)) {
+    case 'waiting': return 'Waiting for you to press Run';
+    case 'running': return job.status === 'approved' ? 'Approved. Waiting for your runner to send it...' : 'Sending it from your machine...';
+    case 'passed': return `Answered ${[job.http?.status, job.http?.reason].filter(Boolean).join(' ')}${job.http?.ms != null ? ` in ${job.http.ms} ms` : ''}`;
+    case 'failed':
+    case 'timed_out':
+    case 'error': return `Not sent, or no answer: ${job.error || 'the runner reported a problem'}`;
+    case 'cancelled': return 'Cancelled';
+    case 'not_run': return `Not sent: ${job.error || 'it expired'}`;
   }
 }
 
