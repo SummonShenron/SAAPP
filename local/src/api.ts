@@ -1410,6 +1410,45 @@ export function retireSelfModelStatement(id: string): Promise<SelfModelView> {
   return adminRequest<SelfModelView>(`/api/admin/self-model/${encodeURIComponent(id)}`, 'DELETE');
 }
 
+export interface HttpHost { host: string; note: string; added_by: string; added_at: string; }
+export interface HttpHostsView { hosts: HttpHost[]; max: number; }
+export function getHttpHosts(): Promise<HttpHostsView> {
+  return adminRequest<HttpHostsView>('/api/admin/http-hosts', 'GET');
+}
+export function addHttpHost(host: string, note: string): Promise<HttpHost> {
+  return adminRequest<HttpHost>('/api/admin/http-hosts', 'POST', { host, note });
+}
+export function removeHttpHost(host: string): Promise<{ removed: boolean }> {
+  return adminRequest<{ removed: boolean }>(`/api/admin/http-hosts/${encodeURIComponent(host)}`, 'DELETE');
+}
+
+/** The person's own variables and saved requests for Sonic's request tool. A secret comes back by name and host only, never its value. */
+export interface ApiVariable { name: string; secret: boolean; host?: string; value?: string; source: string; updated_at: string; }
+export interface ApiSavedRequest { name: string; method: string; url: string; headers: string[]; body: string | null; checks: string[]; save: string[]; updated_at: string; }
+export interface ApiWorkbench { variables: ApiVariable[]; saved: ApiSavedRequest[]; max_variables: number; max_saved: number; }
+async function workbenchRequest<T>(path: string, method: 'GET' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers: { ...authHeaders, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(await readErrorDetail(res, `Request failed (${res.status}).`));
+  return res.json();
+}
+export function getApiWorkbench(): Promise<ApiWorkbench> {
+  return workbenchRequest<ApiWorkbench>('/api/settings/api-workbench', 'GET');
+}
+export function setApiVariable(name: string, value: string, secret: boolean, host: string): Promise<ApiVariable> {
+  return workbenchRequest<ApiVariable>('/api/settings/api-variables', 'PUT', { name, value, secret, host });
+}
+export function removeApiVariable(name: string): Promise<{ removed: boolean }> {
+  return workbenchRequest<{ removed: boolean }>(`/api/settings/api-variables/${encodeURIComponent(name)}`, 'DELETE');
+}
+export function removeApiSavedRequest(name: string): Promise<{ removed: boolean }> {
+  return workbenchRequest<{ removed: boolean }>(`/api/settings/api-requests/${encodeURIComponent(name)}`, 'DELETE');
+}
+
 export function getServerMemory(): Promise<ServerMemory> {
   return adminRequest<ServerMemory>('/api/admin/server-memory', 'GET');
 }
@@ -3111,6 +3150,13 @@ export const api = {
   getSonicHealth,
   getServerMemory,
   getSelfModel,
+  getHttpHosts,
+  addHttpHost,
+  removeHttpHost,
+  getApiWorkbench,
+  setApiVariable,
+  removeApiVariable,
+  removeApiSavedRequest,
   writeSelfModel,
   approveSelfModelStatement,
   listRunners,

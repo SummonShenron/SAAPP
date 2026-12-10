@@ -66,7 +66,7 @@ export default function ChangeCard({ card }: ChangeCardProps) {
           <button type="button" className="chg-btn" disabled={!open} onClick={() => { void press('decline'); }}>Decline</button>
         </div>
       )}
-      {state.kind === 'done' && <div className="chg-status" data-status={state.status} role="status">{outcomeLine(state.status, state.message)}</div>}
+      {state.kind === 'done' && <div className="chg-status" data-status={state.status} role="status">{outcomeLine(state.status, state.message, card.action)}</div>}
       {error && <div className="chg-status chg-error" role="alert">{error}</div>}
     </div>
   );

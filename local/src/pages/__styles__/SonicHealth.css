@@ -14,6 +14,18 @@
   cursor: pointer;
 }
 
+.sh-input {
+  background-color: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  padding: 0.45rem 0.8rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  min-width: 12rem;
+  flex: 1 1 12rem;
+  outline: none;
+}
+
 .sh-toolbar {
   display: flex;
   flex-wrap: wrap;

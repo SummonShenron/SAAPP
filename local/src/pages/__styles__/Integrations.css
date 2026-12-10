@@ -93,3 +93,19 @@
   font-size: 0.9rem;
   margin-bottom: 0.5rem;
 }
+
+.api-workbench-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.api-workbench-source {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}

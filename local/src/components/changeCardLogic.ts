@@ -63,10 +63,20 @@ export function parseChangeCard(payload: unknown): ChangeCardData | null {
 }
 
 /** The line shown on the card once the press is answered. `message` is the server's own sentence (what happened, or why nothing did). */
-export function outcomeLine(status: ChangeStatus, message: string): string {
+export function outcomeLine(status: ChangeStatus, message: string, action?: string): string {
+  if (action === 'send_request') return requestOutcomeLine(status, message);
   if (status === 'applied') return message ? `Done. ${message}` : 'Done.';
   if (status === 'declined') return 'Declined. Nothing was changed.';
   if (status === 'failed') return message ? `Nothing was changed. ${message}` : 'Nothing was changed.';
   if (status === 'expired') return 'Sonic is no longer waiting for this, so nothing was changed. Ask again if you still want it.';
+  return 'That could not be sent.';
+}
+
+/** The same for an API request (action `send_request`): a request that failed may still have reached the server, so the line does not claim that nothing happened. */
+function requestOutcomeLine(status: ChangeStatus, message: string): string {
+  if (status === 'applied') return message ? `Sent. ${message}` : 'Sent.';
+  if (status === 'declined') return 'Declined. Nothing was sent.';
+  if (status === 'failed') return message || 'The request could not be sent.';
+  if (status === 'expired') return 'Sonic is no longer waiting for this, so nothing was sent. Ask again if you still want it.';
   return 'That could not be sent.';
 }

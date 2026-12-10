@@ -2356,6 +2356,35 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "http_request",
+        "requires": [
+            "backend/services/api_request_service.py::def run_read",
+            "backend/utils/api_requests.py::def run_checks",
+        ],
+        "month": "2026-12",
+        "title": "Testing API requests",
+        "line": (
+            "I can send an API request, like Postman, and check the response: status, time, headers and JSON fields. Reads go to any public host; changes go only to an admin-approved host, after you press Send."
+        ),
+        "keywords": ["postman", "api request", "http request", "send a post", "status code", "validate a payload", "check the response"],
+        "volunteer": [],
+    },
+    {
+        "id": "api_saved",
+        "requires": [
+            "backend/utils/api_collection.py::def with_secrets",
+            "backend/services/api_request_service.py::def run_collection",
+            "local/src/components/ApiWorkbench.tsx",
+        ],
+        "month": "2026-12",
+        "title": "Saved API requests and secrets",
+        "line": (
+            "I can save API requests by name, use variables like {{base_url}}, and carry a value from one response into the next. API keys you save on the Integrations page are sent only to their host; I never see them."
+        ),
+        "keywords": ["saved request", "api variable", "api key", "api token", "environment variable", "base_url", "chain requests"],
+        "volunteer": [],
+    },
+    {
         "id": "search_whole_page",
         "requires": [
             "backend/utils/page_find.py::def passages",

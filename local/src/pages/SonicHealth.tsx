@@ -23,6 +23,7 @@ import { LearnedTab } from './SonicHealthLearned';
 import { ExperiencesTab } from './SonicHealthExperiences';
 import { VoiceTab } from './SonicHealthVoice';
 import { SelfModelTab } from './SonicHealthSelfModel';
+import { ApiHostsTab } from './SonicHealthApiHosts';
 import { FeedbackTab, KnowledgeTab } from './SonicHealthFeedback';
 import { RoutinesTab } from './SonicHealthRoutines';
 import { GoalsTab } from './SonicHealthGoals';
@@ -432,6 +433,7 @@ export const SonicHealthPage: React.FC = () => {
         {tab === 'experiences' && <ExperiencesTab />}
         {tab === 'voice' && <VoiceTab />}
         {tab === 'selfmodel' && <SelfModelTab />}
+        {tab === 'apihosts' && <ApiHostsTab />}
         {tab === 'suggestions' && (
           <SuggestionsCard
             data={suggestions}
@@ -590,6 +592,7 @@ const TOOL_REASON_LABELS: Record<string, string> = {
   clarification_resume: 'answering its own question',
   commit_request: 'commit, push or new branch',
   tab_lookup: 'guitar tab or tuning',
+  api_request: 'sending or checking an HTTP request',
   accepted_offer: 'a yes to its offer to look something up',
 };
 

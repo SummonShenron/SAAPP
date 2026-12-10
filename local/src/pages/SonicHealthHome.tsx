@@ -65,6 +65,7 @@ const TOOL_REASON_SHORT: Record<string, string> = {
   clarification_resume: 'answering its own question',
   commit_request: 'commit, push or new branch',
   tab_lookup: 'guitar tab or tuning',
+  api_request: 'sending or checking an HTTP request',
   accepted_offer: 'a yes to its offer to look',
 };
 

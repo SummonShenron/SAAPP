@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import CalendarHeadsUps from '../components/CalendarHeadsUps';
+import ApiWorkbench from '../components/ApiWorkbench';
 import { api, getEffectivePrincipal, isGuestPrincipal, type CalendarConnectionStatus, type GitHubTokenStatus } from '../api';
 import '../pages/__styles__/SelfService.css';
 import '../pages/__styles__/Integrations.css';
@@ -39,7 +40,7 @@ export const IntegrationsPage: React.FC = () => {
   const [githubStatus, setGithubStatus] = useState<GitHubTokenStatus>({ configured: false, last4: null, github_login: null });
   const [savingToken, setSavingToken] = useState(false);
   const [tokenSaveMessage, setTokenSaveMessage] = useState<{ success: boolean; message: string } | null>(null);
-  const [activeTab, setActiveTab] = useState<'google' | 'outlook' | 'github' | 'settings'>('google');
+  const [activeTab, setActiveTab] = useState<'google' | 'outlook' | 'github' | 'apis' | 'settings'>('google');
 
   const [targetDocInput, setTargetDocInput] = useState('');
   const [savingDoc, setSavingDoc] = useState(false);
@@ -249,14 +250,14 @@ export const IntegrationsPage: React.FC = () => {
 
       <div className="integrations-layout">
         <nav className="integrations-sidebar" aria-label="Integrations sections" data-help="integrations.tabs">
-          {(['google', 'outlook', 'github', 'settings'] as const).map(tab => (
+          {(['google', 'outlook', 'github', 'apis', 'settings'] as const).filter(tab => tab !== 'apis' || !isGuest).map(tab => (
             <button
               key={tab}
               type="button"
               className={`integrations-tab ${activeTab === tab ? 'active' : ''}`}
               onClick={() => setActiveTab(tab)}
             >
-              {tab === 'google' ? 'Google' : tab === 'outlook' ? 'Outlook' : tab === 'github' ? 'GitHub' : 'Settings'}
+              {tab === 'google' ? 'Google' : tab === 'outlook' ? 'Outlook' : tab === 'github' ? 'GitHub' : tab === 'apis' ? 'APIs' : 'Settings'}
             </button>
           ))}
         </nav>
@@ -461,7 +462,7 @@ export const IntegrationsPage: React.FC = () => {
             )}
           </section>
         )}
-        
+        {!isGuest && activeTab === 'apis' && <ApiWorkbench />}
       </div>
         </div>
       </div>
