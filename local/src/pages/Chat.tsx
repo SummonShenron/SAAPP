@@ -18,6 +18,8 @@ import ApprovalButtons from '../components/ApprovalButtons';
 import { showsApprovalButtons } from '../approvalCard';
 import LocalGitUpdate from '../components/LocalGitUpdate';
 import { loadLocalGitMode, localGitModeLabel, nextLocalGitMode, parseGitReply, saveLocalGitMode, type LocalGitMode } from '../localGit/commitResult';
+import { folderGitFs } from '../localGit/gitFs';
+import { originRepo } from '../localGit/gitRepo';
 import LocalFolderConsent from '../components/LocalFolderConsent';
 import { hasLocalFolderConsent, recordLocalFolderConsent, type FsDirectoryHandle } from '../localWorkspace';
 import type { ApplyResult, UndoResult } from '../localEdits';
@@ -2537,7 +2539,10 @@ const decideOnProposal = (proposalId: string, outcome: 'applied' | 'declined' | 
   if (outcome !== 'undone') theyAnswered(proposalId, outcome === 'applied' ? 'approved' : 'noted');
   const awaited = outcome !== 'undone' && awaitedProposalRef.current === proposalId;
   if (awaited) awaitedProposalRef.current = null;
-  void report(proposalId, outcome, reason).then(result => {
+  // An Apply carries the folder's GitHub origin, so the server can later see whether the edit made it into the default branch (the coding goal). Reading it never holds up the report for long.
+  const folder = outcome === 'applied' ? workspace.getFolderHandle() : null;
+  const repo = folder ? originRepo(folderGitFs(folder)) : Promise.resolve('');
+  void repo.then(name => report(proposalId, outcome, reason, name)).then(result => {
     if (awaited && result === 'no_waiter') {
       lostTurnRef.current = true;
       abortControllerRef.current?.abort();

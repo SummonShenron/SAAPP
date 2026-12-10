@@ -544,7 +544,7 @@ def test_a_due_letter_is_what_the_opener_is_about_and_it_is_delivered_once(monke
     last = w.transcript[-1]
     assert last.additional_kwargs[ini.KIND_KEY] == "letter" and last.additional_kwargs["letter_id"] == w.letter["id"] and len(w.saved) == 1
     assert lt.get_one(w.db, "u", w.letter["id"])["status"] == lt.DELIVERED and lt.get_one(w.db, "u", w.letter["id"])["delivered_at"] == NOW.isoformat()
-    assert {"initiation_offered": 1, "letter_delivered": 1} in w.counts
+    assert {"initiation_offered": 1, "offer_made_kind_opener": 1, "letter_delivered": 1} in w.counts
     w.transcript[-1] = stamp(AIMessage(content="reply again"), NOW - timedelta(hours=30))
     ini.reset_unanswered(w.db, "u")
     assert w.open() is None, "a delivered letter is never offered again"
@@ -567,7 +567,7 @@ def test_a_writer_that_claims_to_remember_is_refused_and_the_plain_fallback_is_u
     w = Opening(monkeypatch, answers=(claim, claim))
     out = w.open()
     assert out["content"] == lt.fallback_opening(lt.anchor_of(w.letter, TODAY)) and len(w.model.prompts) == 2 and "remember" in w.model.prompts[1]
-    assert {"initiation_offered": 1, "letter_delivered": 1, "initiation_fallback": 1} in w.counts
+    assert {"initiation_offered": 1, "offer_made_kind_opener": 1, "letter_delivered": 1, "initiation_fallback": 1} in w.counts
 
 
 def w_day(monkeypatch):

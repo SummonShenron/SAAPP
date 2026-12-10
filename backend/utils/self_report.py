@@ -340,7 +340,7 @@ def goal_facts(snap: Optional[Dict[str, Any]], person: Optional[Dict[str, Any]] 
         facts.append(f"A goal I keep: \"{view['title']}\". What that means: {view['statement']}")
         enough_people = admin or not view.get("people_gated") or numbers["people"]["any"] >= MIN_PEOPLE
         if state == "not_enough_data" or numbers["rate"] is None:
-            facts.append(f"It is too early to say how it is going: there are not enough {view['sample_label']} this week yet to tell.")
+            facts.append(f"It is too early to say how it is going: there are not enough {view['sample_label']} yet to tell.")
         elif state == "unproven":
             facts.append("I can't say yet that it is going well. The share looks high, but " + "; and ".join(numbers.get("unproven") or ["the numbers behind it cannot tell yet"]) + ", so I do not treat it as proof that the work is right.")
             facts.extend(numbers.get("said") or [])
@@ -350,7 +350,7 @@ def goal_facts(snap: Optional[Dict[str, Any]], person: Optional[Dict[str, Any]] 
             target = f"about {int(round(view['target_rate'] * 100))}%"
             share = f"{numbers['rate'] * 100:.0f}%" if admin else _about(numbers["rate"])
             facts.append(
-                f"Over the last week, {share} {view['rate_phrase']}. My target is at least {target}, so it is "
+                f"{view.get('window_phrase') or 'Over the last week,'} {share} {view['rate_phrase']}. My target is at least {target}, so it is "
                 + ("on track." if state == "on_track" else "drifting: below target or falling.")
             )
             facts.extend(numbers.get("said") or [])

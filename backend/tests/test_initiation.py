@@ -357,14 +357,14 @@ def test_an_eligible_conversation_gets_one_anchored_message_that_is_saved_marked
     assert ol.list_loops(w.db, "u") == []  # the loop is closed: it is asked once
     state = ini.load_state(w.db, "u")
     assert state["unanswered"] == 1 and state["last_initiated_at"] == NOW
-    assert w.counts == [{"initiation_offered": 1}]
+    assert w.counts == [{"initiation_offered": 1, "offer_made_kind_opener": 1}]       # an opener is also an offer for the welcome goal
 
 
 def test_a_fallback_opener_is_counted_as_one(monkeypatch):
     w = World(monkeypatch, answers=("I missed you. How did it go?", "I missed you. How did it go?"))
     out = w.open()
     assert out["content"] == ini.fallback_opening({"kind": "loop", "text": "has a first date"})
-    assert w.counts == [{"initiation_offered": 1, "initiation_fallback": 1}]
+    assert w.counts == [{"initiation_offered": 1, "offer_made_kind_opener": 1, "initiation_fallback": 1}]
 
 
 def test_it_never_opens_twice_in_a_row(monkeypatch):

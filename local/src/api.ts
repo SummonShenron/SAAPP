@@ -1248,6 +1248,9 @@ export interface GoalView {
   measure_only: boolean;
   rate_label: string;
   sample_label: string;
+  /** What the numbers cover, e.g. "Last 28 days" and "the 28 days before" (backend/components/sonic_goals.py). */
+  window_label?: string;
+  previous_window_label?: string;
   state: 'on_track' | 'drifting' | 'unproven' | 'not_enough_data';
   numbers: {
     taken: number;
@@ -2835,8 +2838,8 @@ export async function getTurnStatus(sessionId: string): Promise<{ running: boole
 export type EditDecisionResult = 'recorded' | 'no_waiter' | 'error';
 
 /** Tells the waiting turn what the person decided on a proposed folder change. The folder change itself does not depend on this; the answer tells the page whether the turn it is waiting on is still there. */
-export async function reportEditDecision(proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason = ''): Promise<EditDecisionResult> {
-  return postDecision(`${BASE_URL}/api/local-edits/${encodeURIComponent(proposalId)}/decision`, outcome, reason);
+export async function reportEditDecision(proposalId: string, outcome: 'applied' | 'declined' | 'undone', reason = '', repo = ''): Promise<EditDecisionResult> {
+  return postDecision(`${BASE_URL}/api/local-edits/${encodeURIComponent(proposalId)}/decision`, outcome, reason, repo);
 }
 
 /** The same report for a change to memory.md (Sonic's own folder), which has its own address: a note is not counted as a change to a project. */
@@ -2844,13 +2847,14 @@ export async function reportMemoryDecision(proposalId: string, outcome: 'applied
   return postDecision(`${BASE_URL}/api/sonic-folder/proposals/${encodeURIComponent(proposalId)}/decision`, outcome, reason);
 }
 
-async function postDecision(url: string, outcome: string, reason: string): Promise<EditDecisionResult> {
+async function postDecision(url: string, outcome: string, reason: string, repo = ''): Promise<EditDecisionResult> {
   try {
     const authHeaders = await getAuthHeaders();
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders },
-      body: JSON.stringify({ outcome, reason }),
+      // repo: the folder's GitHub origin, sent with an Apply so the edit can be judged later against the default branch (backend/utils/edit_landing.py)
+      body: JSON.stringify(repo ? { outcome, reason, repo } : { outcome, reason }),
     });
     if (!res.ok) return 'error';
     const body = await res.json().catch(() => null);

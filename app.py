@@ -119,6 +119,7 @@ from backend.utils import recent_facts
 from backend.utils import after_ladder
 from backend.utils import citation_media
 from backend.utils import applied_changes
+from backend.utils import edit_landing
 from backend.utils import process_info
 from backend.utils import recurring_struggles
 from backend.utils import revision_reasons
@@ -222,6 +223,7 @@ from backend.utils import code_outcomes, feeling_questions, goals as goals_utils
 from backend.utils import followups as followups_utils
 from backend.services import routine_scheduler
 from backend.services import user_task_scheduler
+from backend.services import edit_landing_check
 from backend.services import meeting_sweep
 from backend.utils import user_tasks as user_tasks_utils
 from backend.utils import meetings as meetings_utils
@@ -362,6 +364,8 @@ async def lifespan(app: FastAPI):
     meeting_sweep_task = spawn_background_task(_run_meeting_sweep())
     # Notes for Sonic's record that code writes from a finished day's counters, for the templates a person approved (backend/utils/pattern_notes.py).
     pattern_notes_task = spawn_background_task(pattern_notes.run_schedule(get_db))
+    # Whether applied code changes reached the person's default branch on GitHub, read with their own token about once a day (backend/services/edit_landing_check.py).
+    edit_landing_task = spawn_background_task(edit_landing_check.run_schedule(get_db))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
     if single_process_notice:
@@ -388,6 +392,7 @@ async def lifespan(app: FastAPI):
     user_task_task.cancel()
     meeting_sweep_task.cancel()
     pattern_notes_task.cancel()
+    edit_landing_task.cancel()
     watchdog_task.cancel()
     await asyncio.to_thread(llm_usage.flush)  # whatever the last calls used, before the process goes
     chat_sessions = {}
@@ -476,6 +481,7 @@ class ChatRequest(BaseModel):
 class EditDecisionRequest(BaseModel):
     outcome: str                    # "applied", "declined" or "undone" (an applied change taken back)
     reason: str = ""                # why it was declined, in the person's words (optional)
+    repo: str = ""                  # the folder's GitHub origin ("owner/name"), sent with an Apply so the edit can be judged later against the default branch (backend/utils/edit_landing.py)
 
 class BillingTopUpRequest(BaseModel):
     amount_usd: float               # the top-up, in dollars (at least the server's minimum)
@@ -941,7 +947,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     # The same message is also the response to anything Sonic brought up on its own (backend/utils/offer_response.py): counted for everyone, and kept per person (counts only).
     leanings_before = [i for i in (previous_marks.get(code_outcomes.LEANINGS_MARK) or []) if isinstance(i, str)]  # the working leanings the last reply used (backend/utils/leanings.py)
     code_followup = code_outcomes.followup(previous_marks, question)  # if the last reply was coding work: did this message say it did not work? (backend/utils/code_outcomes.py)
-    offer_outcome = offer_response.outcome(previous_marks, question)
+    offer_outcome = offer_response.outcome(previous_marks, question, opener=answers_an_opening)
+    offer_kind_before = offer_response.kind_of(previous_marks, answers_an_opening)       # which kind of offer it was, for the per-kind counts
     if offer_outcome and not is_guest_username(username):
         await asyncio.to_thread(offer_response.record, get_db(), username, offer_outcome == "taken")
     clarify_reply_to = previous_marks.get(clarify_utils.CLARIFY_MARK)  # Sonic's last reply asked how a thing fits into their life: this message is the answer (or not)
@@ -1073,6 +1080,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             tally(turn_counts, "shelf_taken")
         if offer_outcome:
             tally(turn_counts, "offer_taken" if offer_outcome == "taken" else "offer_passed")
+            tally(turn_counts, "offer_taken_kind" if offer_outcome == "taken" else "offer_passed_kind", offer_kind_before)
         code_outcomes.tally_followup(turn_counts, code_followup)
         conversation_summary_utils.tally_turn(turn_counts, question, conversation_summary)      # "I already told you" messages, with and without a summary in force; counts only
         feeling_kind = feeling_questions.kind_of(question)  # which kind of question about Sonic's own feelings this is, if any (backend/utils/feeling_questions.py)
@@ -1640,6 +1648,15 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     task_results_context, task_result_ids = await asyncio.to_thread(user_tasks_utils.build_results_context, username, asked=_asked_results)
                     if task_results_context:
                         tally(turn_counts, "task_results_offered")
+            # One of their applied code changes that never made it into their main branch (backend/utils/edit_landing.py): asked about once, when they are back, on a turn nothing else took.
+            edit_landing_context, edit_landing_row = "", None
+            if (risk_level == RISK_NONE and source_type == "conversational" and not is_closing_message(question) and not is_guest_username(username) and not open_loop_entry
+                    and not meeting_context and not task_results_context):
+                _now = datetime.now(timezone.utc)
+                if user_tasks_utils.is_return(last_message_at, _now) and energy_tier(final_state.get("emotional_state"), _now) == "open":
+                    edit_landing_row = await asyncio.to_thread(edit_landing.to_ask, get_db(), username, _now)
+                    if edit_landing_row:
+                        edit_landing_context = edit_landing.question_block(edit_landing_row, user_tz)
             # "What did I log this week?": their own progress notes (backend/utils/progress_notes.py), only when asked. Never for a guest or under a safety context.
             progress_notes_context = ""
             if (risk_level == RISK_NONE and source_type == "conversational" and not is_closing_message(question) and not is_guest_username(username)
@@ -1694,6 +1711,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 routines_context=routines_context,
                 followups_context=followups_context,
                 task_results_context=task_results_context,
+                edit_landing_context=edit_landing_context,
                 progress_notes_context=progress_notes_context,
                 meeting_context=meeting_context,
                 office_hours_context=office_hours_context,
@@ -2504,8 +2522,15 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if llm_turn.shape_offered and shape_stories_utils.cited(str(ai_message.content)):
                 ai_message.additional_kwargs[experiences_utils.EXPERIENCE_MARK] = True       # the same spacing: a shape story and a record case never follow each other within ten messages
                 tally(turn_counts, "shape_stories_cited")
-            if ai_message.additional_kwargs.get(curiosity_utils.CURIOSITY_MARK):
+            # A question of its own that the reply really asked is an offer too (backend/utils/offer_response.py): marked, so the next message is read as picking it up or not.
+            own_question = None if is_guest_username(username) or ai_message.additional_kwargs.get(curiosity_utils.CURIOSITY_MARK) else offer_response.question_kind(
+                curiosity_utils.asked_a_question(full_response), edit_landing=bool(edit_landing_row), open_loop=bool(open_loop_entry), checkin=bool(checkin_offered),
+                step_back=bool(step_back_entry), picture=bool(picture_entry and picture_entry["kind"] == life_picture.OPEN), clarify=bool(clarify_entry))
+            if own_question:
+                ai_message.additional_kwargs[offer_response.OFFER_MARK] = own_question
+            if ai_message.additional_kwargs.get(curiosity_utils.CURIOSITY_MARK) or own_question:
                 tally(turn_counts, "offer_made")  # whatever kind of offer it was, once: the volume the welcome goal's guardrail reads (backend/utils/goals.py)
+                tally(turn_counts, "offer_made_kind", offer_response.kind_of(ai_message.additional_kwargs))
             # A turn where Sonic brought nothing up of its own is counted with the first gate that held it back (backend/utils/proactive_gates.py), so the numbers say what is in the way.
             quiet = proactive_gates.quiet_reason(
                 brought_something_up=bool(
@@ -2579,6 +2604,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 await asyncio.to_thread(headsups_utils.mark_mentioned, username, headsup_entry["event_id"], headsup_entry["phase"])
             if task_result_ids:
                 await asyncio.to_thread(user_tasks_utils.mark_announced, username, task_result_ids)
+            if edit_landing_row:
+                # Spent once it was offered, whether or not the reply asked: it is never raised twice.
+                await asyncio.to_thread(edit_landing.mark_asked, get_db(), edit_landing_row["_id"])
+                tally(turn_counts, "edit_landing_asked" if curiosity_utils.asked_a_question(full_response) else "edit_landing_not_asked")
             capture_task = None
             if open_loops_utils.open_loops_enabled() and not is_guest_username(username) and budget_guard.allows("open_loops", budget_state):
                 capture_task = spawn_background_task(open_loops_utils.capture_open_loops(
@@ -5288,10 +5317,16 @@ async def report_local_edit_decision(proposal_id: str, payload: EditDecisionRequ
     counted = local_edit_decisions.note_outcome(username, proposal_id, payload.outcome)
     if counted:
         await asyncio.to_thread(record_turn_counts, code_outcomes.outcome_counts(payload.outcome, {p: v for p, v in counted.items() if p}))
+    if payload.outcome == "undone" and await asyncio.to_thread(edit_landing.withdraw, get_db(), username, proposal_id):
+        await asyncio.to_thread(record_turn_counts, {"edit_landing_withdrawn": 1})          # taken back with Undo: no longer judged
     if payload.outcome == "applied":
         await asyncio.to_thread(activation.mark, get_db(), username, "applied")        # their first applied change, counted once (backend/utils/activation.py)
         # Whether or not a turn was waiting: these files are now changed work that a commit may include (backend/utils/applied_changes.py).
         applied_changes.record(username, local_edit_decisions.changes_for(username, proposal_id))
+        # The coding goal's reward: the lines this edit added are looked for on the default branch later (backend/utils/edit_landing.py). Counts only.
+        landed = await asyncio.to_thread(edit_landing.record, get_db(), username, proposal_id, payload.repo, local_edit_decisions.fingerprints_for(username, proposal_id))
+        if landed != "nothing":
+            await asyncio.to_thread(record_turn_counts, {f"edit_landing_{landed}": 1})
         # An approved plan (backend/utils/code_plan.py): the steps these files finish are done now, whether or not a turn is waiting.
         finished = await asyncio.to_thread(code_plan_utils.record_applied_for_user, get_db(), username, list(local_edit_decisions.changes_for(username, proposal_id)))
         if finished:

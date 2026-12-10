@@ -482,7 +482,7 @@ async def maybe_open_conversation(
 
         from backend.utils.self_counters import record_turn_counts
 
-        counts = {"initiation_offered": 1}
+        counts = {"initiation_offered": 1, "offer_made_kind_opener": 1}      # an opener is also an offer the welcome goal counts (backend/utils/offer_response.py)
         if anchor["kind"] == interest_anchor.KIND:
             counts["initiation_interest_offered"] = 1
         if anchor["kind"] == letters.KIND:

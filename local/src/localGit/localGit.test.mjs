@@ -406,3 +406,28 @@ test('a real commit Sonic made through the API rebuilds to its id only with the 
   assert.equal(await objectId('commit', serializeCommit(fields('-0500'))), '74e59899ff547ed68226165203f1e02ae2edca1b');
   assert.ok(candidateOffsets(['+0000']).includes('-0500') && candidateOffsets().includes('+0530') && candidateOffsets().includes('+1245') && new Set(candidateOffsets()).size === candidateOffsets().length);
 });
+
+test('the folder origin sent with an Apply is the GitHub owner/name, or nothing', async () => {
+  const { githubRepoOf, originRepo } = await import('./gitRepo.ts');
+  for (const [url, want] of [['https://github.com/owner/repo.git', 'owner/repo'], ['git@github.com:Owner/Re-po.git', 'Owner/Re-po'], ['https://github.com/owner/repo', 'owner/repo'],
+    ['https://gitlab.com/owner/repo.git', ''], ['', ''], [null, ''], ['https://github.com/owner', '']]) {
+    assert.equal(githubRepoOf(url), want, String(url));
+  }
+  const root = mkdtempSync(join(tmpdir(), 'origin-'));
+  try {
+    assert.equal(await originRepo(nodeFs(root)), '', 'no .git folder');
+    mkdirSync(join(root, '.git'));
+    writeFileSync(join(root, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:jack/saapp.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n');
+    assert.equal(await originRepo(nodeFs(root)), 'jack/saapp');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an Apply report carries the origin, read from the connected folder', () => {
+  const chat = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
+  const api = readFileSync(new URL('../api.ts', import.meta.url), 'utf8');
+  assert.match(chat, /const folder = outcome === 'applied' \? workspace\.getFolderHandle\(\) : null;/);
+  assert.match(chat, /repo\.then\(name => report\(proposalId, outcome, reason, name\)\)/);
+  assert.match(api, /body: JSON\.stringify\(repo \? \{ outcome, reason, repo \} : \{ outcome, reason \}\)/);
+});

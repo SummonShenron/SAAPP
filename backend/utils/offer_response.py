@@ -1,7 +1,10 @@
 """How each person responds to what Sonic brings up on its own, as counts only: the measurement behind the "welcome" goal (backend/components/sonic_goals.py).
 
 Sonic sometimes brings something up unprompted: the one open question at a lull, an item from its reading shelf, a callback to an earlier conversation, a leaning
-of its own. Every such reply carries a mark (curiosity.CURIOSITY_MARK). The person's NEXT message is the response: it either picks the thing up (some substance,
+of its own (these carry curiosity.CURIOSITY_MARK); a conversation it opened itself (an opener, initiation.py); or a question of its own that the reply really asked:
+how something they mentioned went, a getting-to-know-you question, a later check-in on a feeling, a step-back question, why an applied edit never reached main
+(these carry OFFER_MARK, since 2026-12-10: before that only the first group was counted, 3 offers in 7 weeks). A line placed inside an answer (a relatable habit,
+a record case) is not counted: a reply to the answer says nothing about the line. The person's NEXT message is the response: it either picks the thing up (some substance,
 not a sign-off, not another bare "ok": curiosity.taken) or passes on it. A sign-off after an offer is not counted either way, because ending a conversation says
 nothing about the offer.
 
@@ -31,6 +34,10 @@ MAX_STRETCH = 4.0
 # (picked-up share at or above, stretch): the first row that fits wins. 4.0 against the usual 2 hours between offers is 8 hours, never silence.
 TIERS = ((0.4, 1.0), (0.2, 2.0), (0.0, MAX_STRETCH))
 
+# The kinds an offer is counted under (self_counters "offer_made_kind" and friends hold the same list). "lull" is everything that carries CURIOSITY_MARK.
+KINDS = ("lull", "opener", "open_loop", "picture", "clarify", "checkin", "step_back", "edit_landing")
+OFFER_MARK = "offer_kind"
+
 _index_ready = False
 
 
@@ -40,14 +47,39 @@ def _aware(value: Any) -> Optional[datetime]:
     return None
 
 
-def outcome(previous_marks: Optional[Dict[str, Any]], message: str) -> Optional[str]:
+def kind_of(previous_marks: Optional[Dict[str, Any]], opener: bool = False) -> Optional[str]:
+    """What the previous reply brought up on its own, as one of KINDS, or None. `opener` is whether that reply was a conversation Sonic opened (initiation.is_initiated)."""
+    from backend.utils import curiosity
+
+    marks = previous_marks or {}
+    if marks.get(curiosity.CURIOSITY_MARK):
+        return "lull"
+    if opener:
+        return "opener"
+    kind = marks.get(OFFER_MARK)
+    return kind if kind in KINDS else None
+
+
+def outcome(previous_marks: Optional[Dict[str, Any]], message: str, opener: bool = False) -> Optional[str]:
     """"taken", "passed", or None when the previous reply offered nothing or this message is a sign-off. `previous_marks` is the previous reply's additional_kwargs."""
     from backend.utils import curiosity
     from backend.utils.wrapup_utils import is_closing_message
 
-    if not (previous_marks or {}).get(curiosity.CURIOSITY_MARK) or is_closing_message(message):
+    if not kind_of(previous_marks, opener) or is_closing_message(message):
         return None
     return "taken" if curiosity.taken(message) else "passed"
+
+
+def question_kind(asked: bool, *, edit_landing: bool = False, open_loop: bool = False, checkin: bool = False, step_back: bool = False, picture: bool = False,
+                  clarify: bool = False) -> Optional[str]:
+    """The kind of question of its own this reply asked, for OFFER_MARK, or None. `asked` is whether the finished reply really asked them something
+    (curiosity.asked_a_question); each flag is whether the turn offered that thing (`picture` only for an unprompted one). The first that applies wins."""
+    if not asked:
+        return None
+    for kind, offered in (("edit_landing", edit_landing), ("open_loop", open_loop), ("checkin", checkin), ("step_back", step_back), ("picture", picture), ("clarify", clarify)):
+        if offered:
+            return kind
+    return None
 
 
 def stretch_for(recent: List[int]) -> float:

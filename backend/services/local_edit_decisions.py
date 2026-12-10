@@ -53,8 +53,9 @@ def register(username: str, proposal_id: str) -> None:
     _waiting[proposal_id] = {"username": username, "event": asyncio.Event(), "outcome": None, "mark": steering.typed_mark()}
 
 
-def remember_proposal(username: str, proposal_id: str, changes: Dict[str, Any]) -> None:
-    """Notes which paths a proposal changes and by how much, for applied_changes. `changes` is {path: (added, removed)}."""
+def remember_proposal(username: str, proposal_id: str, changes: Dict[str, Any], fingerprints: Optional[Dict[str, Any]] = None) -> None:
+    """Notes which paths a proposal changes and by how much, for applied_changes. `changes` is {path: (added, removed)}. `fingerprints` is {path: hashes of the lines it adds}
+    (backend/utils/edit_landing.py), so an Apply can be judged later against the default branch."""
     import time
 
     now = time.time()
@@ -62,7 +63,7 @@ def remember_proposal(username: str, proposal_id: str, changes: Dict[str, Any]) 
         _proposals.pop(key, None)
     while len(_proposals) >= _PROPOSALS_CAP:
         _proposals.pop(next(iter(_proposals)))
-    _proposals[proposal_id] = {"username": username, "changes": dict(changes), "at": now}
+    _proposals[proposal_id] = {"username": username, "changes": dict(changes), "fingerprints": dict(fingerprints or {}), "at": now}
 
 
 def note_outcome(username: str, proposal_id: str, outcome: Any) -> Dict[str, Any]:
@@ -85,6 +86,12 @@ def changes_for(username: str, proposal_id: str) -> Dict[str, Any]:
     """The {path: (added, removed)} a proposal made for this person, or {} (unknown, expired, or someone else's)."""
     entry = _proposals.get(proposal_id)
     return dict(entry["changes"]) if entry and entry["username"] == username else {}
+
+
+def fingerprints_for(username: str, proposal_id: str) -> Dict[str, Any]:
+    """The {path: line hashes} of a proposal for this person, or {} (none, unknown, expired, or someone else's)."""
+    entry = _proposals.get(proposal_id)
+    return dict(entry.get("fingerprints") or {}) if entry and entry["username"] == username else {}
 
 
 def forget(proposal_id: str) -> None:
