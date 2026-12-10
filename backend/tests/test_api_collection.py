@@ -226,6 +226,16 @@ def test_a_secret_for_another_host_sends_nothing(net):
     assert text.startswith("ERROR: the secret {{tok}} is only sent to other.example.com") and net.calls == []
 
 
+def test_a_write_using_a_secret_for_another_host_shows_no_card(net):
+    from backend.utils.change_error import ChangeError
+
+    approve(net)
+    secret(net.db, host="other.example.com")
+    with pytest.raises(ChangeError, match="only sent to other.example.com"):
+        svc.prepare("jack", {"method": "POST", "url": URL, "headers": ["Authorization: Bearer {{tok}}"], "body": "{}"}, net.db)
+    assert net.calls == []
+
+
 def test_a_secret_that_cannot_be_decrypted_sends_nothing(net, monkeypatch):
     secret(net.db)
     monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())

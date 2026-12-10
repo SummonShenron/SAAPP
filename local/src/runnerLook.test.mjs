@@ -103,7 +103,7 @@ test('the card shows the picture through the login, lets go of it, offers Stop f
   assert.match(card, /URL\.revokeObjectURL\(/);
   assert.match(card, /api\.stopRunnerServer\(job\.runner_id, job\.project_id\)/);
   assert.match(card, /canStopServer\(job\) && \(/);
-  assert.match(card, /aria-label=\{look \? 'The address that will be opened' : 'The command that will run'\}/);
+  assert.match(card, /aria-label=\{look \? 'The address that will be opened' : isHttp\(job\) \? 'The request that will be sent' : 'The command that will run'\}/);
   assert.doesNotMatch(card, /dangerouslySetInnerHTML/);
   const api = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
   assert.match(api, /\/api\/runner\/jobs\/\$\{encodeURIComponent\(jobId\)\}\/screenshot/);

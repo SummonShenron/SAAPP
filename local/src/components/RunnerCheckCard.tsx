@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type RunnerJob } from '../api';
 import { theyAnswered } from './turnWaiting';
-import { SESSION_IDLE_MINUTES, canStopServer, classSentence, deviceLabel, filesLine, followUpLine, headline, isCommand, isFinal, isLook, isServe, lookLines, lookNote, needsSecondStep, serveNote, serverExposed, verdict } from '../runnerLogic';
+import { SESSION_IDLE_MINUTES, canStopServer, classSentence, deviceLabel, filesLine, followUpLine, headline, httpSentence, isCommand, isFinal, isHttp, isLook, isServe, lookLines, lookNote, needsSecondStep, serveNote, serverExposed, verdict } from '../runnerLogic';
 import './__styles__/RunnerCheckCard.css';
 
 interface RunnerCheckCardProps {
@@ -104,24 +104,28 @@ export default function RunnerCheckCard({ job: first, runner }: RunnerCheckCardP
       <div className="rcc-header">
         {serve
           ? <span className="rcc-title">Start the <strong>{job.check}</strong> server on your machine{where ? <span className="rcc-where"> ({where})</span> : null}</span>
+          : isHttp(job)
+            ? <span className="rcc-title">Send an <strong>API request</strong> to a server on your machine{where ? <span className="rcc-where"> ({where})</span> : null}</span>
           : look
             ? <span className="rcc-title">Look at a page on your machine <span className="rcc-where">— {deviceLabel(job.device)}</span>{where ? <span className="rcc-where"> ({where})</span> : null}</span>
             : command
               ? <span className="rcc-title">Run a <strong>command</strong> on your machine{where ? <span className="rcc-where"> ({where})</span> : null}</span>
               : <span className="rcc-title">Run <strong>{job.check}</strong> on your machine{where ? <span className="rcc-where"> ({where})</span> : null}</span>}
         {command && job.command_class && <span className={`rcc-class rcc-class-${job.command_class}`}>{job.command_class === 'read' ? 'looks only' : job.command_class === 'run' ? 'runs a program' : 'changes things'}</span>}
+        {isHttp(job) && job.command_class && <span className={`rcc-class rcc-class-${job.command_class}`}>{job.command_class === 'change' ? 'changes things' : 'reads only'}</span>}
       </div>
-      <pre className="rcc-command" aria-label={look ? 'The address that will be opened' : 'The command that will run'}>{job.command_shown}</pre>
+      <pre className="rcc-command" aria-label={look ? 'The address that will be opened' : isHttp(job) ? 'The request that will be sent' : 'The command that will run'}>{job.command_shown}</pre>
+      {isHttp(job) && <div className="rcc-note">{httpSentence(job.command_class)}</div>}
       {command && classSentence(job.command_class) && <div className="rcc-note">{classSentence(job.command_class)}</div>}
       {command && (job.command_notes ?? []).length > 0 && <ul className="rcc-notes">{(job.command_notes ?? []).map(note => <li key={note}>{note}</li>)}</ul>}
       {followUp && <div className="rcc-followup" data-testid="rcc-followup">{followUp}</div>}
       {files && <div className="rcc-files"><span className="rcc-label">On these files:</span> {files}</div>}
       {kind === 'waiting' && serve && <div className="rcc-note">{serveNote(job)}</div>}
       {(kind === 'waiting' || kind === 'running') && look && <div className="rcc-note">{lookNote(job)}</div>}
-      {kind === 'waiting' && !serve && !look && <div className="rcc-note">This runs on your own computer, with your own privileges. Read the command before you press Run.</div>}
+      {kind === 'waiting' && !serve && !look && !isHttp(job) && <div className="rcc-note">This runs on your own computer, with your own privileges. Read the command before you press Run.</div>}
       {kind === 'waiting' && second && confirming && (
         <div className="rcc-strong" role="alert">
-          <strong>This command changes things.</strong> Read the line above once more{followUp ? ', and the sentence under it about what happens next, which this also approves' : ''}. After you confirm, your computer shows its own window asking again, and nothing runs unless you say yes there too.
+          <strong>{isHttp(job) ? 'This request can change data.' : 'This command changes things.'}</strong> Read the {isHttp(job) ? 'request' : 'line'} above once more{followUp ? ', and the sentence under it about what happens next, which this also approves' : ''}. After you confirm, your computer shows its own window asking again, and nothing runs unless you say yes there too.
         </div>
       )}
       <div className="rcc-status" role="status">{headline(job)}</div>

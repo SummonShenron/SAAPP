@@ -2342,7 +2342,7 @@ export interface RunnerJob {
   created_at: string | null; expires_at: string | null; finished_at: string | null;
   exit_code: number | null; output_tail: string; truncated: boolean; timed_out: boolean; duration: number | null; error: string;
   /** 'command' for a command line Sonic asked to run (shown word for word in `command_shown`); a named check otherwise. */
-  kind?: 'check' | 'command' | 'serve' | 'stop' | 'look';
+  kind?: 'check' | 'command' | 'serve' | 'stop' | 'look' | 'http';
   /** For a command: read (only looks), run (runs a program) or change (changes files, the project or uses the network), and why. */
   command_class?: 'read' | 'run' | 'change' | ''; command_notes?: string[]; auto_approved?: boolean; needs_confirm?: boolean;
   /** A sentence Sonic printed on the card about what happens AFTER the command (a pull request opened once the push succeeds): part of what pressing Run approves. Never sent to the runner. */
@@ -2351,6 +2351,8 @@ export interface RunnerJob {
   server?: { status?: string; name?: string; port?: number | null; exposed?: boolean }; session_looks_left?: number | null; /** true once the server of this session was stopped */ session_stopped?: boolean;
   /** A look (kind 'look'): the address, the window size, whether it rides on a preview session (no click), and what the runner read (the picture is fetched separately: see `getLookPicture`). */
   url?: string; device?: 'phone' | 'tablet' | 'desktop' | ''; session?: boolean; has_screenshot?: boolean; look?: LookFacts;
+  /** An API request to a server on the person's computer (kind 'http', Sonic's request tool): what came back. The full answer goes to Sonic, not the card. */
+  http?: { status?: number; reason?: string; ms?: number; size?: number; truncated?: boolean };
 }
 export interface LookFacts {
   title?: string; final_url?: string; text?: string; text_cut?: boolean; console?: string[]; failed?: string[]; blocked?: string[]; viewport?: number[]; layout_width?: number; scroll_width?: number;

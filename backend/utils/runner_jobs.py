@@ -34,9 +34,10 @@ KEYS, PAIRINGS, RUNNERS, JOBS = "saapp_runner_keys", "saapp_runner_pairings", "s
 MIN_RUNNER_VERSION = (0, 1, 0)
 LOOK_SINCE = (0, 2, 0)             # the first runner version that keeps a project's server running and looks at a page (kinds "serve", "stop" and "look")
 COMMANDS_SINCE = (0, 1, 1)         # the first runner version that understands a command job (kind "command"); an older one would refuse it as "no such check"
+HTTP_SINCE = (0, 2, 3)             # the first runner version that sends an API request to a server on its own computer (kind "http", for Sonic's request tool)
 # THE ONE PLACE THE SERVER SAYS WHICH RUNNER IT WANTS. It must equal runner/pyproject.toml and saapp_runner.__version__ (a test fails when they differ). The install address of the starter script is
 # BUILT from it, and a runner older than it is offered an update. Only this version NUMBER ever reaches a runner, never an address: the runner builds the address itself, from where it was installed.
-WANTED_RUNNER_VERSION = "0.2.2"
+WANTED_RUNNER_VERSION = "0.2.3"
 UPDATE_REQUEST_MINUTES = 60        # a click on Update stays good this long (the runner asks every few seconds, so it is picked up at once when the runner is running)
 MAX_KEYS_PER_PERSON = 5
 PAIRING_MINUTES = 10
@@ -67,6 +68,9 @@ OPEN_STATES = (AWAITING, APPROVED, RUNNING)
 KIND_CHECK, KIND_COMMAND = "check", "command"
 FOLLOW_UP_CHARS = 1000      # the sentence on a card about what happens AFTER the command (a pull request, and a merge): all of it is shown, because it is part of what the person approves
 KIND_SERVE, KIND_STOP, KIND_LOOK = "serve", "stop", "look"
+KIND_HTTP = "http"          # one API request to a server on the person's own computer (Sonic's request tool, backend/services/api_request_service.py); every one waits for a card
+HTTP_TEXT_CHARS = 262_144   # the most of a local response's body that is kept (the runner cuts there too)
+HTTP_SHOWN_CHARS = 1_500    # the most of a request's body shown on its card
 # A PREVIEW SESSION: the person approves ONE card that starts the project's server, and Sonic may then look at that server's pages without a click each time, up to this many looks and until this long
 # with no use. A look at any other address, or past these limits, needs its own card.
 SESSION_MAX_LOOKS = 10
@@ -445,6 +449,12 @@ def looks_supported(runner: Optional[Dict[str, Any]]) -> bool:
     """Whether a runner is new enough to keep a server running and look at pages (kinds "serve", "stop" and "look"). Pure."""
     have = parse_version((runner or {}).get("version"))
     return bool(have) and have >= LOOK_SINCE
+
+
+def http_supported(runner: Optional[Dict[str, Any]]) -> bool:
+    """Whether a runner is new enough to send an API request to a server on its computer (kind "http"). Pure."""
+    have = parse_version((runner or {}).get("version"))
+    return bool(have) and have >= HTTP_SINCE
 
 
 def can_look(runner: Optional[Dict[str, Any]]) -> bool:
@@ -902,6 +912,63 @@ def look_job(db: Any, username: str, runner_id: str, target: Any, device: Any = 
     return get_job(db, username, job_id, now) or {}, False
 
 
+def render_http(method: str, url: str, headers: Dict[str, str], body: Optional[str]) -> str:
+    """The request as its card shows it, word for word what the runner will send (the body cut only for the card). Pure."""
+    lines = [f"{method} {url}"] + [f"{name}: {value}" for name, value in headers.items()]
+    if body is not None:
+        lines += ["", body if len(body) <= HTTP_SHOWN_CHARS else body[:HTTP_SHOWN_CHARS] + f"... ({len(body) - HTTP_SHOWN_CHARS:,} more characters)"]
+    return "\n".join(lines)
+
+
+def http_job(db: Any, username: str, runner_id: str, request: Dict[str, Any], project_id: Optional[str] = None, now: Optional[datetime] = None) -> Tuple[Dict[str, Any], bool]:
+    """Asks for one API request to a server on the person's own computer, for Sonic's request tool. `request` is the request tool's own ({"method", "url", "headers", "body"}, every variable filled in,
+    no secret). The address is checked here with the runner's own rules (a refused one never becomes a card) and the runner checks all of it again. EVERY request waits for a card; one that can change
+    something (POST, PUT, PATCH, DELETE) needs the stronger confirmation on it, and the runner asks again in a window on the computer. The same request already open is returned instead. Blocking."""
+    now = now or _now()
+    ensure_indexes(db)
+    sweep(db, username, now)
+    if not runner_localpage.AVAILABLE:
+        raise RunnerError("bad_url", "Requests to a server on your computer are not available on this server right now.")
+    page = runner_localpage.localpage
+    runner, _, public = _live_runner(db, username, runner_id, now, need_browser=False)
+    if not http_supported(runner):
+        raise RunnerError("old_runner", "Your runner is too old to send API requests to a server on your computer. Update it (Settings, Run checks on your machine): " + ".".join(str(p) for p in HTTP_SINCE) + " or newer is needed.")
+    project = _pick_project(public, project_id)
+    method = str(request.get("method") or "").upper()
+    try:
+        url = page.allowed_address(request.get("url"))
+    except page.LookRefused as problem:
+        raise RunnerError("bad_url", f"That address cannot be called on your computer: {problem}") from None
+    headers = {str(k): str(v) for k, v in (request.get("headers") or {}).items()}
+    body = request.get("body")
+    klass = runner_commands.commands.CHANGE if method in ("POST", "PUT", "PATCH", "DELETE") else runner_commands.commands.READ
+    shown = render_http(method, url, headers, body)
+    for job in db[JOBS].find({"username": username, "runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}}):
+        if job.get("kind") == KIND_HTTP and job.get("http_request") == {"method": method, "url": url, "headers": headers, "body": body}:
+            return public_job(job), True
+    _busy(db, runner_id)
+    job_id = uuid.uuid4().hex
+    db[JOBS].insert_one({"_id": job_id, "username": username, "runner_id": runner_id, "project_id": project["id"], "project_name": project["name"], "kind": KIND_HTTP, "check": "http",
+                         "command_shown": shown, "command_class": klass, "url": url, "http_request": {"method": method, "url": url, "headers": headers, "body": body}, "files": [], "created_at": now,
+                         "status": AWAITING, "expires_at": now + timedelta(minutes=JOB_APPROVAL_MINUTES)})
+    return get_job(db, username, job_id, now) or {}, False
+
+
+def clean_http_result(raw: Any) -> Dict[str, Any]:
+    """What a runner says came back from a local API request, bounded and cleaned: {"status", "reason", "ms", "headers" (lower-cased names), "text", "size", "truncated"}; any other field is dropped.
+    "status" is 0 when the runner gave none that is real. Pure."""
+    raw = raw if isinstance(raw, dict) else {}
+    status = raw.get("status")
+    pairs = raw.get("headers") if isinstance(raw.get("headers"), list) else []
+    headers: Dict[str, str] = {}
+    for pair in pairs[:40]:
+        if isinstance(pair, list) and len(pair) == 2:
+            headers[_clean_label(pair[0], 60).lower()] = _clean_label(pair[1], 500)
+    text = str(raw.get("text") or "")
+    return {"status": status if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 else 0, "reason": _clean_label(raw.get("reason"), 60), "ms": _whole(raw.get("ms"), 600_000),
+            "headers": headers, "text": text[:HTTP_TEXT_CHARS], "size": _whole(raw.get("size"), 10_000_000), "truncated": raw.get("truncated") is True or len(text) > HTTP_TEXT_CHARS}
+
+
 def get_screenshot(db: Any, username: str, job_id: str) -> Optional[bytes]:
     """The JPEG a look made, for the person who owns the job; None when there is none. Blocking."""
     import base64
@@ -1041,8 +1108,8 @@ def approve_job(db: Any, username: str, job_id: str, now: Optional[datetime] = N
 
     now = now or _now()
     waiting = db[JOBS].find_one({"_id": job_id, "username": username, "status": AWAITING})
-    if waiting and waiting.get("kind") == KIND_COMMAND and waiting.get("command_class") == runner_commands.commands.CHANGE and not confirmed:
-        raise RunnerError("needs_confirm", "This command changes things, so it needs the extra confirmation on its card.")
+    if waiting and waiting.get("kind") in (KIND_COMMAND, KIND_HTTP) and waiting.get("command_class") == runner_commands.commands.CHANGE and not confirmed:
+        raise RunnerError("needs_confirm", f"This {'request' if waiting.get('kind') == KIND_HTTP else 'command'} changes things, so it needs the extra confirmation on its card.")
     doc = db[JOBS].find_one_and_update({"_id": job_id, "username": username, "status": AWAITING, "expires_at": {"$gt": now}}, {"$set": {"status": APPROVED, "approved_at": now}},
                                        return_document=ReturnDocument.AFTER)
     return public_job(doc) if doc else None
@@ -1085,6 +1152,10 @@ def claim_next(db: Any, key: Dict[str, Any], now: Optional[datetime] = None) -> 
         job.update({"kind": KIND_STOP})
     elif doc.get("kind") == KIND_LOOK:
         job.update({"kind": KIND_LOOK, "url": doc.get("url") or "", "device": doc.get("device") or "desktop", "session": doc.get("session") is True})
+    elif doc.get("kind") == KIND_HTTP:
+        wanted = doc.get("http_request") or {}
+        job.update({"kind": KIND_HTTP, "method": wanted.get("method") or "", "url": wanted.get("url") or "", "headers": wanted.get("headers") or {}, "body": wanted.get("body"),
+                    "class": doc.get("command_class") or ""})
     return job
 
 
@@ -1122,6 +1193,12 @@ def complete_job(db: Any, key: Dict[str, Any], job_id: str, result: Dict[str, An
     kind = current.get("kind")
     if kind in (KIND_SERVE, KIND_STOP):
         fields["server"] = _clean_server_result(result.get("server"))
+    if kind == KIND_HTTP:
+        answer = clean_http_result(result.get("http"))
+        if fields["exit_code"] == 0 and answer["status"]:
+            fields["http"] = answer
+        elif fields["exit_code"] == 0:
+            fields["exit_code"], fields["error"] = None, "The runner's answer had no HTTP status."
     if kind == KIND_LOOK:
         facts, image = clean_look_result(result.get("look"))
         if fields["exit_code"] == 0 and image:
@@ -1161,7 +1238,7 @@ def public_job(doc: Dict[str, Any]) -> Dict[str, Any]:
             "truncated": bool(doc.get("truncated")), "timed_out": bool(doc.get("timed_out")), "duration": doc.get("duration"), "error": doc.get("error") or "",
             "kind": doc.get("kind") or KIND_CHECK, "command_class": doc.get("command_class") or "", "command_notes": doc.get("command_notes") or [], "auto_approved": bool(doc.get("auto_approved")), "follow_up_text": doc.get("follow_up_text") or "",
             "needs_confirm": doc.get("command_class") == runner_commands.commands.CHANGE,
-            "server": doc.get("server") or {}, "look": doc.get("look") or {}, "has_screenshot": bool(doc.get("screenshot_b64")), "url": doc.get("url") or "", "device": doc.get("device") or "",
+            "server": doc.get("server") or {}, "look": doc.get("look") or {}, "http": doc.get("http") or {}, "has_screenshot": bool(doc.get("screenshot_b64")), "url": doc.get("url") or "", "device": doc.get("device") or "",
             "session": doc.get("session") is True, "session_stopped": bool(doc.get("session_stopped_at")), "session_looks_left": max(SESSION_MAX_LOOKS - int(doc.get("session_looks_used") or 0), 0) if doc.get("kind") == KIND_SERVE else None}
 
 
@@ -1243,6 +1320,9 @@ def format_result(job: Dict[str, Any]) -> str:
         return _format_command_result(job)
     if job.get("kind") in (KIND_SERVE, KIND_STOP, KIND_LOOK):
         return _format_page_result(job)
+    if job.get("kind") == KIND_HTTP:
+        head = _not_run_head(f"LOCAL API REQUEST {job.get('url')}", job)
+        return head or f"LOCAL API REQUEST {job.get('url')} ANSWERED {(job.get('http') or {}).get('status')}."
     if status == DONE and job.get("timed_out"):
         head = f"LOCAL CHECK {name} TIMED OUT: it did not finish in time, so the result is unknown."
     elif status == DONE and job.get("exit_code") == 0:

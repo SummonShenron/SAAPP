@@ -9,6 +9,8 @@
 - Variables and saved requests (backend/utils/api_collection.py): a plain {{name}} is filled in before the request is read and checked; a secret stays {{name}} on the card and everywhere Sonic looks,
   is put in only by `_run` just before sending, only to the one host it is bound to, never with a redirect, and is blanked out of the response before anyone reads it. "save" lines keep values from
   a response as plain variables for the next request.
+- A request to THIS person's own computer (localhost, 127.0.0.1, [::1]) is never sent from the server: it becomes a job for their runner (backend/utils/runner_jobs.py http_job, runner/localhttp.py),
+  which waits for their press on a card, asks again in a window on their computer before a change, and sends it there. `local_request` recognises one; `finish_local` reports on what came back.
 - A person gets REQUESTS_PER_DAY requests and WRITES_PER_DAY writes a day (counted in this process, which is enough to keep them few). HTTP_REQUEST_TOOL=off stops the tool at once.
 
 Known limit, the page reader's too: the name is resolved here and again by the HTTP client. Nothing about an address, a header, a body or a response is logged."""
@@ -35,6 +37,7 @@ USER_AGENT = "SonicAssistant/1.0 (API request tool)"
 CONNECT_TIMEOUT = 5
 READ_TIMEOUT = 15
 MAX_REDIRECTS = 3
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 _calls: Dict[str, List[Tuple[float, bool]]] = {}      # (when, was it a write) for each person's requests in the last day
 
 
@@ -203,6 +206,12 @@ def _run(request: Dict[str, Any], db: Any, username: str) -> Tuple[str, str, int
     if problem:
         raise ChangeError(problem.removeprefix("ERROR: "))
     outcome = _send(coll.with_secrets(request, values) if values else request, db)
+    report, summary, failed = _report_on(request, outcome, db, username, values)
+    return report, summary, failed, bool(values)
+
+
+def _report_on(request: Dict[str, Any], outcome: Dict[str, Any], db: Any, username: str, values: Dict[str, str]) -> Tuple[str, str, int]:
+    """(what Sonic is told, the one-line summary, how many checks failed) about one response: the checks, the values to save, and every secret blanked out. Blocking (it may save variables)."""
     results = ar.run_checks(request["checks"], outcome)
     report = ar.format_result(request, outcome, results)
     if outcome["truncated"]:
@@ -217,7 +226,53 @@ def _run(request: Dict[str, Any], db: Any, username: str) -> Tuple[str, str, int
             record_turn_counts({"http_captured": 1})
     if values:
         report = coll.redact(report, values) + "\nNote: a secret was sent; wherever the response repeated it, it is shown as " + coll.REDACTED + "."
-    return report, ar.summary_line(outcome, results), sum(1 for r in results if not r["ok"]), bool(values)
+    return report, ar.summary_line(outcome, results), sum(1 for r in results if not r["ok"])
+
+
+def local_request(args: Any, username: Optional[str]) -> Tuple[Optional[Dict[str, Any]], str]:
+    """(the request, "") when this call is for a server on the person's own computer and may go to their runner; (None, "") when it is not one (the ordinary path then handles it, refusals included);
+    (None, a sentence starting ERROR) when it is one that cannot be sent. Counts it against the daily limit. Blocking."""
+    if not enabled():
+        return None, ""
+    request, _ = _build(args, username, _db())
+    if request is None or ar.host_of(request["url"]) not in LOCAL_HOSTS:
+        return None, ""
+    if request.get("secret_names"):
+        return None, "ERROR: a saved secret is never sent to a server on the person's own computer. Nothing was sent. Put the value in that server's own settings instead."
+    problem = _allow(username, request["method"] in ar.WRITE_METHODS)
+    if problem:
+        from backend.utils.self_counters import record_turn_counts
+
+        record_turn_counts({"http_limited": 1})
+        return None, f"ERROR: {problem}"
+    return request, ""
+
+
+def finish_local(request: Dict[str, Any], job: Optional[Dict[str, Any]], username: Optional[str]) -> str:
+    """What Sonic is told about a request the person's runner sent (or did not): the same report, checks and saved values as any request. Blocking."""
+    from backend.utils import runner_jobs
+    from backend.utils.self_counters import record_turn_counts
+
+    if not job:
+        return "ERROR: that request is no longer there."
+    answer = job.get("http") or {}
+    if job.get("status") != runner_jobs.DONE or not answer.get("status"):
+        record_turn_counts({"http_local_failed": 1})
+        return runner_jobs.format_result(job)
+    text = answer.get("text") or ""
+    parsed, is_json = None, False
+    if not answer.get("truncated") and ("json" in (answer.get("headers") or {}).get("content-type", "").lower() or text.lstrip()[:1] in ("{", "[")):
+        try:
+            parsed, is_json = json.loads(text), True
+        except ValueError:
+            pass
+    outcome = {"status": answer["status"], "reason": answer.get("reason") or "", "ms": answer.get("ms") or 0, "size": answer.get("size") or len(text), "headers": answer.get("headers") or {},
+               "text": text, "json": parsed, "is_json": is_json, "final_url": "", "redirects": [], "truncated": bool(answer.get("truncated"))}
+    report, _, failed = _report_on(request, outcome, _db(), username or "", {})
+    if outcome["status"] in (301, 302, 303, 307, 308):
+        report += "\nNote: the runner never follows a redirect; the address it points to is in the location header."
+    record_turn_counts({"http_local_sent": 1, **({"http_checks_failed": 1} if failed else {})})
+    return report.replace("REQUEST RESULT (", "REQUEST RESULT (sent by the person's runner on their own computer. ", 1)
 
 
 async def run_read(args: Any, username: Optional[str]) -> str:
