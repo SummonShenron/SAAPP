@@ -296,9 +296,10 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     "look_at_local_page": _object({
         "path": {"type": "string", "description": "a path on the running server, for example /pricing or /settings?tab=billing (needs start_local_server first)"},
         "url": {"type": "string", "description": "instead of a path: a full http://localhost:PORT/... address of a page the person already runs themselves"},
+        "server": {"type": "string", "description": "optional: which running server a path is on, when more than one is running (default the newest)"},
         "device": {"type": "string", "enum": ["phone", "tablet", "desktop"], "description": "the window size: phone is 390 x 844, tablet 820 x 1180, desktop 1280 x 800 (default desktop)"},
     }),
-    "stop_local_server": _object({}),
+    "stop_local_server": _object({"server": {"type": "string", "description": "optional: the name of the one server to stop; default every server of the project"}}),
     # the cloud page-driving tools (backend/services/browser_tool.py): one page session per turn, driven in order. Argument names are the ones the menu lines and _act read.
     "browser_navigate": _object({"url": {"type": "string", "description": "a fully-qualified http(s) URL"}}, ["url"]),
     "browser_read_text": _object({}),

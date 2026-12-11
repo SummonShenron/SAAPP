@@ -358,3 +358,102 @@ def test_the_server_uses_the_runners_own_page_rules_file_and_the_versions_agree(
     assert runner_localpage.localpage.parse_address("http://localhost:5173/a") == ("localhost", 5173, "/a")
     pyproject = (ROOT / "runner" / "pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{rj.WANTED_RUNNER_VERSION}"' in pyproject
+
+
+# ---- several servers per project and launch files (runner 0.2.4, 2026-12-10) ---------------------------------------------------------------------------------
+
+TWO = [{"name": "frontend", "command": "npm --prefix local run dev", "port": 5173, "source": ".sonic/launch.json"},
+       {"name": "backend", "command": ".venv/Scripts/python.exe -m uvicorn app:app --port 8000", "port": 8000, "source": ".sonic/launch.json"}]
+
+
+def started(db, key, runner_id, project_id, name, port, now=NOW):
+    job, _ = rj.start_server_job(db, USER, runner_id, name, project_id, now)
+    _, done = run_job(db, key, job, {"exit_code": 0, "output_tail": "", "server": {"status": "running", "name": name, "port": port, "exposed": False}}, now)
+    return done
+
+
+def test_a_launch_files_servers_keep_their_port_and_source_and_nothing_else():
+    cleaned = rj._clean_servers(TWO + [{"name": "odd", "command": "x", "port": "8000", "source": "/etc/passwd"}, {"name": "bool", "command": "y", "port": True}])
+    assert cleaned[:2] == TWO and cleaned[2] == {"name": "odd", "command": "x"} and cleaned[3] == {"name": "bool", "command": "y"}
+    assert rj.launch_supported({"version": "0.2.4"}) and not rj.launch_supported({"version": "0.2.3"}) and not rj.launch_supported(None)
+    assert rj.WANTED_RUNNER_VERSION == "0.2.4"
+
+
+def test_two_servers_of_one_project_each_keep_their_own_session_and_looks_go_to_either():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.4", servers=TWO)
+    started(db, key, runner_id, project_id, "backend", 8000)
+    started(db, key, runner_id, project_id, "frontend", 5173, later(minutes=1))
+    now = later(minutes=2)
+    keep_alive(db, runner_id, now)
+    assert [(s["name"], s["port"]) for s in rj.active_sessions(db, USER, runner_id, project_id, now)] == [("frontend", 5173), ("backend", 8000)]
+    assert rj.active_session(db, USER, runner_id, project_id, now)["name"] == "frontend" and rj.active_session(db, USER, runner_id, project_id, now, "backend")["port"] == 8000
+    path, _ = rj.look_job(db, USER, runner_id, "/", "desktop", project_id, now)
+    assert path["url"] == "http://localhost:5173/" and path["status"] == rj.APPROVED, "a path goes to the newest server"
+    run_job(db, key, path, look_result(), now)
+    named, _ = rj.look_job(db, USER, runner_id, "/docs", "desktop", project_id, now, server="backend")
+    assert named["url"] == "http://localhost:8000/docs" and named["status"] == rj.APPROVED
+    run_job(db, key, named, look_result(), now)
+    sessions = {s["name"]: s for s in rj.active_sessions(db, USER, runner_id, project_id, now)}
+    assert sessions["frontend"]["looks_used"] == 1 and sessions["backend"]["looks_used"] == 1, "each look is charged to the server it was on"
+    full, _ = rj.look_job(db, USER, runner_id, "http://localhost:8000/health", "desktop", project_id, now)
+    assert full["status"] == rj.APPROVED, "a full address on either running server is inside a session"
+    run_job(db, key, full, look_result(), now)
+    other, _ = rj.look_job(db, USER, runner_id, "http://localhost:3000/", "desktop", project_id, now)
+    assert other["status"] == rj.AWAITING, "any other port still needs a card"
+    with pytest.raises(rj.RunnerError) as error:
+        rj.look_job(db, USER, runner_id, "/", "desktop", project_id, now, server="worker")
+    assert error.value.code == "no_server" and "Running: frontend, backend" in error.value.message
+
+
+def test_only_the_newest_start_of_a_server_is_its_session():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.4", servers=TWO)
+    old = started(db, key, runner_id, project_id, "frontend", 5173)
+    newer = dict(db[rj.JOBS].docs[old["id"]], _id="newer-start", finished_at=later(minutes=1), session_last_used=later(minutes=1),
+                 server={"status": "running", "name": "frontend", "port": 5174, "exposed": False})
+    db[rj.JOBS].docs["newer-start"] = newer
+    keep_alive(db, runner_id, later(minutes=2))
+    assert [(s["name"], s["port"]) for s in rj.active_sessions(db, USER, runner_id, project_id, later(minutes=2))] == [("frontend", 5174)]
+    stale, _ = rj.look_job(db, USER, runner_id, "http://localhost:5173/", "desktop", project_id, later(minutes=2))
+    assert stale["status"] == rj.AWAITING, "the port of an older start is not waved through"
+
+
+def test_starting_a_server_again_returns_its_session_even_when_another_was_started_after_it():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.4", servers=TWO)
+    first = started(db, key, runner_id, project_id, "backend", 8000)
+    started(db, key, runner_id, project_id, "frontend", 5173, later(minutes=1))
+    keep_alive(db, runner_id, later(minutes=2))
+    again, reused = rj.start_server_job(db, USER, runner_id, "backend", project_id, later(minutes=2))
+    assert reused and again["id"] == first["id"], "no second card for a server that is already running"
+
+
+def test_stopping_one_server_by_name_ends_only_its_session_and_the_runner_is_told_which():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.4", servers=TWO)
+    started(db, key, runner_id, project_id, "backend", 8000)
+    started(db, key, runner_id, project_id, "frontend", 5173, later(minutes=1))
+    now = later(minutes=2)
+    keep_alive(db, runner_id, now)
+    stop = rj.stop_server_job(db, USER, runner_id, project_id, now, server="Frontend")
+    assert stop["status"] == rj.APPROVED
+    claimed, _ = run_job(db, key, stop, {"exit_code": 0, "output_tail": "Stopped.", "server": {"status": "stopped", "name": "frontend"}}, now)
+    assert claimed["kind"] == "stop" and claimed["server"] == "frontend"
+    assert [s["name"] for s in rj.active_sessions(db, USER, runner_id, project_id, now)] == ["backend"]
+    every = rj.stop_server_job(db, USER, runner_id, project_id, now)
+    claimed, _ = run_job(db, key, every, {"exit_code": 0, "output_tail": "Stopped.", "server": {"status": "stopped"}}, now)
+    assert "server" not in claimed and rj.active_sessions(db, USER, runner_id, project_id, now) == []
+    with pytest.raises(rj.RunnerError):
+        rj.stop_server_job(db, USER, runner_id, project_id, now, server="not a name!")
+
+
+def test_sonic_is_told_servers_can_run_together_and_how_to_add_one_only_by_a_runner_that_can():
+    source = (ROOT / "backend/services/agent_workflow.py").read_text(encoding="utf-8")
+    assert "several = runner_jobs.launch_supported(runner_for_checks)" in source
+    assert '(f" (port {s[\'port\']})" if s.get("port") else "")' in source
+    assert "if several and not servers:" in source and "propose a .sonic/launch.json with propose_local_edits" in source
+    assert 'args.get("server"))' in source
+    from backend.services import native_tools
+
+    assert "server" in native_tools.REGISTRY["look_at_local_page"]["properties"] and "server" in native_tools.REGISTRY["stop_local_server"]["properties"]

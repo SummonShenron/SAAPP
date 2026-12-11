@@ -81,7 +81,7 @@ export default function RunnerCheckCard({ job: first, runner }: RunnerCheckCardP
     setBusy(true);
     setError('');
     try {
-      await api.stopRunnerServer(job.runner_id, job.project_id);
+      await api.stopRunnerServer(job.runner_id, job.project_id, job.check);      // only this card's server: the project's others keep running
       window.setTimeout(() => { void refresh(); }, 1500);
     } catch (problem) {
       if (alive.current) setError(problem instanceof Error ? problem.message : 'The server could not be stopped.');

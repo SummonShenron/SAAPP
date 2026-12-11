@@ -101,7 +101,7 @@ test('the card shows the picture through the login, lets go of it, offers Stop f
   const card = readFileSync(new URL('./components/RunnerCheckCard.tsx', import.meta.url), 'utf8');
   assert.match(card, /api\.getLookPicture\(job\.id\)/);
   assert.match(card, /URL\.revokeObjectURL\(/);
-  assert.match(card, /api\.stopRunnerServer\(job\.runner_id, job\.project_id\)/);
+  assert.match(card, /api\.stopRunnerServer\(job\.runner_id, job\.project_id, job\.check\)/);
   assert.match(card, /canStopServer\(job\) && \(/);
   assert.match(card, /aria-label=\{look \? 'The address that will be opened' : isHttp\(job\) \? 'The request that will be sent' : 'The command that will run'\}/);
   assert.doesNotMatch(card, /dangerouslySetInnerHTML/);
@@ -111,4 +111,11 @@ test('the card shows the picture through the login, lets go of it, offers Stop f
   assert.match(api, /\/api\/runner\/runners\/\$\{encodeURIComponent\(runnerId\)\}\/stop-server/);
   const settings = readFileSync(new URL('./components/RunnerSettingsCard.tsx', import.meta.url), 'utf8');
   assert.match(settings, /runner\.connected && browserLine\(runner\)/);
+});
+
+test('Stop on a server card stops only that server, so a frontend can be stopped while its backend keeps running', () => {
+  const card = readFileSync(new URL('./components/RunnerCheckCard.tsx', import.meta.url), 'utf8');
+  const api = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
+  assert.match(card, /api\.stopRunnerServer\(job\.runner_id, job\.project_id, job\.check\)/);
+  assert.match(api, /JSON\.stringify\(\{ project_id: projectId \?\? null, \.\.\.\(server \? \{ server \} : \{\}\) \}\)/);
 });

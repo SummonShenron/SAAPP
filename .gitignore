@@ -76,6 +76,8 @@ settings.toml
 !.sonic/README.md
 !.sonic/notes.example.md
 !.sonic/AGENTS.md
+# The servers Sonic may start on your machine (runner/src/saapp_runner/servers.py), like .claude/launch.json: project settings, so shared.
+!.sonic/launch.json
 # Skills are procedures for the whole project (see .sonic/README.md), so they are shared too.
 !.sonic/skills/
 !.sonic/skills/**

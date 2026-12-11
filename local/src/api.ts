@@ -2417,8 +2417,9 @@ export const getLookPicture = async (jobId: string): Promise<string> => {
   return URL.createObjectURL(await res.blob());
 };
 /** Stops the project's server (and ends the preview session). No card is needed to end something the person started. */
-export const stopRunnerServer = (runnerId: string, projectId?: string): Promise<RunnerJob> =>
-  taskRequest(`/api/runner/runners/${encodeURIComponent(runnerId)}/stop-server`, { method: 'POST', body: JSON.stringify({ project_id: projectId ?? null }) }, 'Failed to stop the server.');
+/** Stops one of the project's servers by name (a project may keep several running), or all of them when no name is given. */
+export const stopRunnerServer = (runnerId: string, projectId?: string, server?: string): Promise<RunnerJob> =>
+  taskRequest(`/api/runner/runners/${encodeURIComponent(runnerId)}/stop-server`, { method: 'POST', body: JSON.stringify({ project_id: projectId ?? null, ...(server ? { server } : {}) }) }, 'Failed to stop the server.');
 export const cancelRunnerJob = (id: string): Promise<RunnerJob> =>
   taskRequest(`/api/runner/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }, 'Failed to cancel that check.');
 

@@ -194,7 +194,7 @@ def _page_socket(port: int, deadline: float) -> str:
 
 
 def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]] = None, wait_ms: int = 800, timeout: float = localpage.LOOK_SECONDS,
-         cancel: Optional[threading.Event] = None, port: Optional[int] = None) -> Dict[str, Any]:
+         cancel: Optional[threading.Event] = None, port: Any = None) -> Dict[str, Any]:
     """Opens `address` (checked here with the runner's own rules, and against `port` when the approval covered one server) in a hidden browser at the size of `device`, and returns what it saw:
     {"ok": True, "title", "final_url", "text", "console", "failed", "blocked", "viewport", "scroll_width", "overflow_x", "wide_elements", "screenshot_b64", ...} or {"ok": False, "error"}.
     Never raises."""

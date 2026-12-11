@@ -107,9 +107,10 @@ class Runner:
         for project in self.projects.values():
             code, ready = status.assess(project.root, project.checks, project.config_ok)
             item: Dict[str, Any] = {"id": project.id, "name": project.name, "status": code, "checks": [{"name": n, "command": command_shown(w), "ready": ready.get(n, True)} for n, w in project.checks.items()]}
-            found = servers_module.detect(project.root)
+            found = servers_module.servers_of(project.root)
             if found:
-                item["servers"] = [{"name": n, "command": command_shown(w)} for n, w in found.items()]          # only when there are some: what SAAPP may ask this runner to keep running, by name
+                # only when there are some: what SAAPP may ask this runner to keep running, by name (with the port its launch file names, if it does)
+                item["servers"] = [{"name": n, "command": command_shown(e["words"]), **({"port": e["port"]} if e.get("port") else {}), "source": e["source"]} for n, e in found.items()]
             listed.append(item)
         return (status.UPDATE_FAILED if update.failed_recently() else ""), listed
 
@@ -436,7 +437,8 @@ class Runner:
         """Starts the project's own server (by NAME: `dev` or `start`, found in its package.json here) and keeps it running. The result carries its port once it accepts connections, or why it did
         not start (with the end of its output, like a failed check). Never raises."""
         name = str(job.get("server") or "")
-        words = servers_module.detect(project.root).get(name)
+        entry = servers_module.servers_of(project.root).get(name)
+        words = entry["words"] if entry else None
         if words is None:
             self.say(f"Refused a job to start a server called {name!r}: {project.name} has no such server here.")
             self._report(job_id, {"exit_code": None, "error": f"The project {project.name} has no server called {name}."})
@@ -444,22 +446,27 @@ class Runner:
         fake_keys = (job.get("settings") or {}).get("fake_keys") is True
         env = {key: presets.FAKE_KEY_VALUE for key in presets.FAKE_KEY_NAMES} if fake_keys else None
         self.say(f"Starting {name} ({command_shown(words)}) in {project.name}...")
-        result = self._supervise(job_id, lambda cancel: self.servers.start(project.id, project.root, name, words, env, cancel))
+        result = self._supervise(job_id, lambda cancel: self.servers.start(project.id, project.root, name, words, env, cancel, port=entry.get("port"), cwd=entry.get("cwd") or ""))
         status_word = str(result.get("status") or "")
         info = {key: result.get(key) for key in ("status", "name", "port", "exposed") if result.get(key) is not None}
         if status_word == "running":
             self.say(f"{name}: running on port {result.get('port')}.")
             self._report(job_id, {"exit_code": 0, "output_tail": result.get("output_tail") or "", "server": info})
         else:
-            problem = {"exited": "The server stopped by itself.", "no_port": "The server started but never said which port it is on, so it was stopped.", "cancelled": "Stopped before it was ready."}.get(
+            problem = {"exited": "The server stopped by itself.", "no_port": "The server started but never said which port it is on, so it was stopped.", "cancelled": "Stopped before it was ready.",
+                       "in_use": f"Something on this computer is already using port {result.get('port')}, so it was not started. If that is this server, run by you, look at it by its address instead.",
+                       "too_many": f"This project already keeps {servers_module.MAX_RUNNING} servers running ({', '.join(result.get('running') or [])}). Stop one first."}.get(
                 status_word, "The server could not be started.")
             self.say(f"{name}: {problem}")
             self._report(job_id, {"exit_code": result.get("exit_code"), "output_tail": result.get("output_tail") or "", "error": problem, "server": info or {"status": status_word or "failed"}})
 
     def _handle_stop(self, job: Dict[str, Any], job_id: str, project: Project) -> None:
-        stopped = self.servers.stop(project.id)
-        self.say("Stopped the project's server." if stopped else "No server was running for that project.")
-        self._report(job_id, {"exit_code": 0, "output_tail": "Stopped the server." if stopped else "No server was running.", "server": {"status": "stopped" if stopped else "none"}})
+        name = str(job.get("server") or "") or None          # one server by name, or every server of the project
+        stopped = self.servers.stop(project.id, name)
+        what = f"the {name} server" if name else "the project's servers"
+        self.say(f"Stopped {what}." if stopped else "No such server was running for that project.")
+        self._report(job_id, {"exit_code": 0, "output_tail": f"Stopped {what}." if stopped else "No such server was running.",
+                              "server": {"status": "stopped" if stopped else "none", **({"name": name} if name else {})}})
 
     def _handle_http(self, job: Dict[str, Any], job_id: str, project: Project) -> None:
         """Sends one API request to a server on this computer, for Sonic's request tool (localhttp.py), and reports the response. The request is checked here again; one that changes something must
@@ -502,10 +509,10 @@ class Runner:
         server THIS runner is keeping for the project, whatever port the server says. Never raises."""
         try:
             device = localpage.clean_device(job.get("device"))
-            port: Optional[int] = None
+            port: Optional[List[int]] = None
             if job.get("session") is True:
-                port = self.servers.port_of(project.id)
-                if port is None:
+                port = self.servers.ports_of(project.id)             # any server this runner keeps for the project: a frontend's page may be looked at while its backend runs too
+                if not port:
                     raise localpage.LookRefused("no server is running for this project on this computer (it may have stopped or been idle too long). Start it again.")
             url = localpage.allowed_address(job.get("url"), port)
         except localpage.LookRefused as problem:

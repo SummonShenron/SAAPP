@@ -38,21 +38,24 @@ class StubServers:
     def __init__(self, port=None, outcome=None):
         self.port, self.outcome, self.started, self.stopped, self.touched, self.all_stopped = port, outcome, [], [], [], False
 
-    def start(self, project_id, root, name, words, env=None, cancel=None):
-        self.started.append({"project": project_id, "name": name, "words": list(words), "env": env})
+    def start(self, project_id, root, name, words, env=None, cancel=None, *, port=None, cwd=""):
+        self.started.append({"project": project_id, "name": name, "words": list(words), "env": env, "port": port, "cwd": cwd})
         if self.outcome:
             return self.outcome
         self.port = 4321
         return {"status": "running", "name": name, "port": 4321, "exposed": False, "output_tail": "Local: http://localhost:4321/"}
 
-    def port_of(self, project_id):
+    def port_of(self, project_id, name=None):
         return self.port
+
+    def ports_of(self, project_id):
+        return list(getattr(self, "ports", None) or ([self.port] if self.port is not None else []))
 
     def touch(self, project_id):
         self.touched.append(project_id)
 
-    def stop(self, project_id):
-        self.stopped.append(project_id)
+    def stop(self, project_id, name=None):
+        self.stopped.append((project_id, name))
         had, self.port = self.port is not None, None
         return had
 
@@ -93,7 +96,7 @@ def test_hello_lists_the_servers_a_project_can_keep_running_and_the_browser_it_f
     runner, _ = make(client, app, browser_finder=lambda: {"name": "edge", "path": "C:\\secret\\place\\msedge.exe"})
     assert runner.hello() is True
     (item,) = client.hellos[0]
-    assert item["servers"] == [{"name": "dev", "command": "npm run dev"}]
+    assert item["servers"] == [{"name": "dev", "command": "npm run dev", "source": "package.json"}]
     assert client.browsers == ["edge"], "only the browser's name is sent, never where it is installed"
     assert "secret" not in json.dumps(client.hellos)
 
@@ -150,6 +153,55 @@ def test_a_server_that_did_not_come_up_is_reported_with_why_and_its_last_output(
     assert word in report["error"] and report["server"]["status"] == outcome["status"] and report["output_tail"] == outcome.get("output_tail", "")
 
 
+def test_a_launch_file_lists_its_servers_with_their_ports_and_starts_them_with_their_port_and_folder(app):
+    (app / ".sonic").mkdir()
+    (app / ".sonic" / "launch.json").write_text(json.dumps({"configurations": [
+        {"name": "frontend", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "local", "run", "dev"], "port": 5173},
+        {"name": "api", "runtimeExecutable": "python", "runtimeArgs": ["-m", "uvicorn", "app:app"], "cwd": "server"}]}), encoding="utf-8")
+    (app / "server").mkdir()
+    client, servers = FakeClient(), StubServers()
+    runner, _ = make(client, app, servers)
+    assert runner.hello() is True
+    (item,) = client.hellos[0]
+    assert item["servers"] == [{"name": "frontend", "command": "npm --prefix local run dev", "port": 5173, "source": ".sonic/launch.json"},
+                               {"name": "api", "command": "python -m uvicorn app:app", "source": ".sonic/launch.json"}]
+    runner.handle({"job_id": "j1", "kind": "serve", "server": "frontend"})
+    runner.handle({"job_id": "j2", "kind": "serve", "server": "api"})
+    runner.handle({"job_id": "j3", "kind": "serve", "server": "dev"})
+    assert [(s["name"], s["port"], s["cwd"]) for s in servers.started] == [("frontend", 5173, ""), ("api", None, "server")]
+    assert "has no server called dev" in client.reported[2][1]["error"], "with a launch file, package.json is not used"
+
+
+@pytest.mark.parametrize("outcome, words", [
+    ({"status": "in_use", "port": 8000, "output_tail": ""}, "already using port 8000"),
+    ({"status": "too_many", "running": ["a", "b", "c"], "output_tail": ""}, "already keeps 3 servers running (a, b, c)"),
+])
+def test_a_taken_port_or_too_many_servers_is_said_plainly(app, outcome, words):
+    client = FakeClient()
+    runner, _ = make(client, app, StubServers(outcome=outcome))
+    runner.handle({"job_id": "j1", "kind": "serve", "server": "dev"})
+    (_, report), = client.reported
+    assert words in report["error"] and report["exit_code"] is None
+
+
+def test_a_session_look_may_open_any_server_the_runner_keeps_for_the_project(app):
+    client, looker, servers = FakeClient(), Looker(), StubServers(port=5173)
+    servers.ports = [5173, 8000]                     # the frontend (newest) and the backend it calls
+    runner, _ = make(client, app, servers, looker)
+    runner.handle({"job_id": "j1", "kind": "look", "session": True, "url": "http://localhost:8000/docs", "device": "desktop"})
+    runner.handle({"job_id": "j2", "kind": "look", "session": True, "url": "http://localhost:3000/", "device": "desktop"})
+    assert [c["url"] for c in looker.calls] == ["http://localhost:8000/docs"] and looker.calls[0]["port"] == [5173, 8000]
+    assert "not port 3000" in client.reported[1][1]["error"]
+
+
+def test_a_stop_job_with_a_name_stops_only_that_server(app):
+    client, servers = FakeClient(), StubServers(port=4321)
+    runner, _ = make(client, app, servers)
+    runner.handle({"job_id": "j1", "kind": "stop", "server": "api"})
+    assert [name for _, name in servers.stopped] == ["api"]
+    assert client.reported[0][1]["server"] == {"status": "stopped", "name": "api"}
+
+
 def test_a_stop_job_stops_the_projects_server(app):
     client, servers = FakeClient(), StubServers(port=4321)
     runner, _ = make(client, app, servers)
@@ -199,7 +251,7 @@ def test_a_look_in_a_preview_session_must_be_on_the_port_of_the_server_this_runn
     runner, _ = make(client, app, servers, looker)
     runner.handle({"job_id": "j1", "kind": "look", "session": True, "url": "http://localhost:4321/a", "device": "desktop", "port": 9999})
     runner.handle({"job_id": "j2", "kind": "look", "session": True, "url": "http://localhost:3000/", "device": "desktop", "port": 3000})
-    assert [c["url"] for c in looker.calls] == ["http://localhost:4321/a"] and looker.calls[0]["port"] == 4321, "the port the server claims is ignored; the runner's own is used"
+    assert [c["url"] for c in looker.calls] == ["http://localhost:4321/a"] and looker.calls[0]["port"] == [4321], "the port the server claims is ignored; the runner's own is used"
     assert client.reported[0][1]["exit_code"] == 0 and "port 4321" in client.reported[1][1]["error"]
     assert servers.touched, "a look counts as use, so the idle clock restarts"
 

@@ -2385,6 +2385,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "launch_files",
+        "requires": [
+            "runner/src/saapp_runner/servers.py::def load_launch",
+            "backend/utils/runner_jobs.py::def active_sessions",
+        ],
+        "month": "2026-12",
+        "title": "Your project's launch file",
+        "line": (
+            "I can now start the servers your project lists in .sonic/launch.json (or .claude/launch.json), several at once, like a frontend and the backend it calls, and look at either. If none is listed, I can propose one."
+        ),
+        "keywords": ["launch.json", "start my servers", "frontend and backend", "dev server config"],
+        "volunteer": [],
+    },
+    {
         "id": "welcome_goal_wider",
         "requires": [
             "backend/utils/offer_response.py::def question_kind",

@@ -3442,6 +3442,7 @@ class RunnerCommandRequest(BaseModel):
 
 class RunnerStopServerRequest(BaseModel):
     project_id: Optional[str] = Field(default=None, max_length=64)
+    server: Optional[str] = Field(default=None, max_length=32)      # one server by name; none stops every server of the project
 
 
 def _runner_db_or_503():
@@ -3698,7 +3699,7 @@ async def stop_runner_server(runner_id: str, body: RunnerStopServerRequest = Bod
     """The person presses Stop on a running preview session: the runner stops the project's server and everything it started. No card is needed to end something the person started."""
     username = _runner_person(current_user)
     try:
-        return await asyncio.to_thread(runner_jobs.stop_server_job, _runner_db_or_503(), username, runner_id, body.project_id)
+        return await asyncio.to_thread(runner_jobs.stop_server_job, _runner_db_or_503(), username, runner_id, body.project_id, None, body.server)
     except runner_jobs.RunnerError as problem:
         raise _runner_http_error(problem)
 

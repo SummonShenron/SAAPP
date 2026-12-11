@@ -7,7 +7,8 @@ import time
 
 import pytest
 
-from saapp_runner.servers import ServerManager, detect, find_port, says_exposed
+from saapp_runner import servers as servers_module
+from saapp_runner.servers import ServerManager, detect, find_port, load_launch, says_exposed, servers_of
 
 # A stand-in dev server: picks a free port, prints the line a real one prints, and serves until it is killed.
 SERVER = (
@@ -124,14 +125,129 @@ def test_a_server_nobody_uses_is_stopped_after_the_idle_limit_and_using_it_keeps
     assert wait_closed(port)
 
 
-def test_one_server_per_project_a_different_one_replaces_it_and_projects_do_not_touch_each_other(manager, tmp_path):
-    first = manager.start("p1", tmp_path, "dev", words())["port"]
+def test_a_project_keeps_several_servers_running_and_stopping_one_leaves_the_others(manager, tmp_path):
+    front = manager.start("p1", tmp_path, "frontend", words())["port"]
+    back = manager.start("p1", tmp_path, "backend", words())["port"]
     other = manager.start("p2", tmp_path, "dev", words())["port"]
-    assert first != other and listening(first) and listening(other)
-    replaced = manager.start("p1", tmp_path, "start", words())
-    assert replaced["name"] == "start"
-    assert wait_closed(first) and listening(other)
-    assert manager.stop_all() == 2
+    assert len({front, back, other}) == 3 and listening(front) and listening(back) and listening(other), "starting one never stops another"
+    assert sorted(manager.ports_of("p1")) == sorted([front, back]) and manager.ports_of("p2") == [other]
+    assert manager.port_of("p1") == back and manager.port_of("p1", "frontend") == front, "the newest by default, or the one named"
+    assert manager.start("p1", tmp_path, "frontend", words())["port"] == front, "the same one is not started twice"
+    assert manager.stop("p1", "backend") is True and wait_closed(back) and listening(front) and listening(other)
+    assert manager.stop("p1", "backend") is False
+    assert manager.stop("p1") is True and wait_closed(front) and listening(other)
+    assert manager.stop_all() == 1
+
+
+def test_a_project_keeps_at_most_three_servers(manager, tmp_path):
+    for name in ("a", "b", "c"):
+        assert manager.start("p1", tmp_path, name, words())["status"] == "running"
+    refused = manager.start("p1", tmp_path, "d", words())
+    assert refused["status"] == "too_many" and sorted(refused["running"]) == ["a", "b", "c"] and len(manager.ports_of("p1")) == 3
+    assert manager.start("p2", tmp_path, "d", words())["status"] == "running", "the limit is per project"
+
+
+# A stand-in server on a port it is TOLD, printing nothing about it: a launch file's port is what is waited on.
+QUIET = (
+    "import http.server, socketserver, sys, os\n"
+    "class H(http.server.BaseHTTPRequestHandler):\n"
+    "    def do_GET(self):\n"
+    "        self.send_response(200); self.end_headers(); self.wfile.write(os.getcwd().encode())\n"
+    "    def log_message(self, *a): pass\n"
+    "s = socketserver.TCPServer(('127.0.0.1', int(sys.argv[1])), H)\n"
+    "print('cwd=' + os.getcwd(), flush=True)\n"
+    "s.serve_forever()\n"
+)
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_a_named_port_is_waited_on_even_when_the_server_never_prints_it_and_runs_in_its_cwd(manager, tmp_path):
+    (tmp_path / "web").mkdir()
+    port = free_port()
+    result = manager.start("p1", tmp_path, "web", [sys.executable, "-u", "-c", QUIET, str(port)], port=port, cwd="web")
+    assert result["status"] == "running" and result["port"] == port and listening(port)
+    assert "cwd=" + str((tmp_path / "web").resolve()) in result["output_tail"]
+
+
+def test_a_named_port_already_in_use_is_not_started_over_it(manager, tmp_path):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        result = manager.start("p1", tmp_path, "web", [sys.executable, "-u", "-c", QUIET, str(port)], port=port)
+    assert result["status"] == "in_use" and result["port"] == port and manager.ports_of("p1") == []
+
+
+def test_a_program_named_by_a_relative_path_runs_from_the_project_and_one_outside_it_never_runs(manager, tmp_path):
+    venv = __import__("pathlib").Path(sys.executable).parent
+    port = free_port()
+    result = manager.start("p1", venv, "web", ["./" + __import__("pathlib").Path(sys.executable).name, "-u", "-c", QUIET, str(port)], port=port)
+    assert result["status"] == "running"
+    outside = manager.start("p2", tmp_path, "web", ["../escape/python.exe", "-c", "print(1)"], port=free_port())
+    assert outside["status"] == "exited" and "not inside the project" in outside["output_tail"]
+    assert manager.start("p3", tmp_path, "web", [sys.executable, "-c", "print(1)"], cwd="../elsewhere")["status"] == "exited"
+
+
+# ---- the launch file -------------------------------------------------------------------------------------------------------------------------------------
+
+def launch(root, configurations, where=".sonic/launch.json"):
+    path = root / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": "0.0.1", "configurations": configurations}), encoding="utf-8")
+
+
+def test_the_sonic_launch_file_wins_then_the_claude_one_then_the_package_file(tmp_path):
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"dev": "vite"}}), encoding="utf-8")
+    assert servers_of(tmp_path) == {"dev": {"words": ["npm", "run", "dev"], "port": None, "cwd": "", "source": "package.json"}}
+    launch(tmp_path, [{"name": "local-backend", "runtimeExecutable": ".venv/Scripts/python.exe", "runtimeArgs": ["-m", "uvicorn", "app:app", "--port", "8000"], "port": 8000}], ".claude/launch.json")
+    assert servers_of(tmp_path) == {"local-backend": {"words": [".venv/Scripts/python.exe", "-m", "uvicorn", "app:app", "--port", "8000"], "port": 8000, "cwd": "", "source": ".claude/launch.json"}}
+    launch(tmp_path, [{"name": "Web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173, "cwd": "local"}])
+    assert servers_of(tmp_path) == {"web": {"words": ["npm", "run", "dev"], "port": 5173, "cwd": "local", "source": ".sonic/launch.json"}}
+    assert detect(tmp_path) == {"web": ["npm", "run", "dev"]}
+
+
+def test_a_broken_launch_file_gives_no_servers_rather_than_a_guess(tmp_path):
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"dev": "vite"}}), encoding="utf-8")
+    (tmp_path / ".sonic").mkdir()
+    for body in ("not json", "[]", '{"configurations": "oops"}', "{}"):
+        (tmp_path / ".sonic" / "launch.json").write_text(body, encoding="utf-8")
+        assert servers_of(tmp_path) == {} and load_launch(tmp_path)[1] == ".sonic/launch.json", body
+
+
+@pytest.mark.parametrize("bad", [
+    {"name": "", "runtimeExecutable": "npm"},
+    {"name": "has space", "runtimeExecutable": "npm"},
+    {"name": "x" * 33, "runtimeExecutable": "npm"},
+    {"name": "web"},
+    {"name": "web", "runtimeExecutable": "  "},
+    {"name": "web", "runtimeExecutable": "npm", "runtimeArgs": "run dev"},
+    {"name": "web", "runtimeExecutable": "npm", "runtimeArgs": [1]},
+    {"name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["x"] * 41},
+    {"name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["x" * 501]},
+    {"name": "web", "runtimeExecutable": "npm", "port": 0},
+    {"name": "web", "runtimeExecutable": "npm", "port": 70000},
+    {"name": "web", "runtimeExecutable": "npm", "port": "5173"},
+    {"name": "web", "runtimeExecutable": "npm", "port": True},
+    {"name": "web", "runtimeExecutable": "npm", "cwd": "../outside"},
+    {"name": "web", "runtimeExecutable": "npm", "cwd": "C:/Windows"},
+    {"name": "web", "runtimeExecutable": "../outside/run.exe"},
+    "not an object",
+])
+def test_a_configuration_that_is_not_acceptable_is_left_out_and_the_good_ones_stay(tmp_path, bad):
+    launch(tmp_path, [bad, {"name": "good", "runtimeExecutable": "npm", "runtimeArgs": ["start"]}])
+    assert list(servers_of(tmp_path)) == ["good"]
+
+
+def test_at_most_ten_servers_are_listed_and_a_repeated_name_keeps_the_first(tmp_path):
+    launch(tmp_path, [{"name": "web", "runtimeExecutable": "first"}, {"name": "web", "runtimeExecutable": "second"}] + [{"name": f"s{i}", "runtimeExecutable": "npm"} for i in range(20)])
+    found = servers_of(tmp_path)
+    assert len(found) == servers_module.MAX_LISTED and found["web"]["words"] == ["first"]
+
 
 
 def test_the_server_is_told_not_to_open_a_browser_and_does_not_see_ci(manager, tmp_path):

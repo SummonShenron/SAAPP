@@ -73,11 +73,14 @@ def build_address(host: str, port: int, path: str) -> str:
     return f"http://{shown}:{port}{path}"
 
 
-def allowed_address(url: Any, port: Optional[int] = None) -> str:
-    """The address to open, rebuilt from its parts, or a LookRefused. With `port` (the managed server's), any other port is refused. Pure."""
+def allowed_address(url: Any, port: Any = None) -> str:
+    """The address to open, rebuilt from its parts, or a LookRefused. With `port` (the managed server's, or a list of the project's managed servers' ports), any other port is refused. Pure."""
     host, found, path = parse_address(url)
-    if port is not None and found != port:
-        raise LookRefused(f"the approval covers the server on port {port}, not port {found}.")
+    if port is not None:
+        ports = [port] if isinstance(port, int) else [int(p) for p in port]
+        if found not in ports:
+            shown = ", ".join(str(p) for p in ports) or "none"
+            raise LookRefused(f"the approval covers the servers on port {shown}, not port {found}." if len(ports) > 1 else f"the approval covers the server on port {shown}, not port {found}.")
     return build_address(host, found, path)
 
 
