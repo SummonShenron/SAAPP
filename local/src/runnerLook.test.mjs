@@ -142,3 +142,9 @@ test('the look card shows the steps line', () => {
   const card = readFileSync(new URL('./components/RunnerCheckCard.tsx', import.meta.url), 'utf8');
   assert.match(card, /look && lookStepsLine\(job\) && <div className="rcc-note" data-testid="rcc-steps">\{lookStepsLine\(job\)\}<\/div>/);
 });
+
+test('a look that ran out of time before the page loaded says so first', () => {
+  const lines = lookLines({ device: 'desktop', look: { still_loading: true, viewport: [1280, 800] } });
+  assert.match(lines[0], /^Still loading when the look ran out of time/);
+  assert.equal(lookLines({ device: 'desktop', look: { viewport: [1280, 800] } }).some(line => line.startsWith('Still loading')), false);
+});

@@ -16,9 +16,10 @@ CONFIG_PROBLEM = "config_problem"        # the config file in the home folder co
 NO_CHECKS_FOUND = "no_checks_found"      # nothing to run: no tests or type check was found in the folder and none is written in the config
 COMMAND_MISSING = "command_missing"      # at least one check's program (python, npm, npx...) cannot be found on this computer, so that check would fail
 UPDATE_FAILED = "update_failed"          # the last attempt to update this runner failed (it keeps running the version it has)
+UPDATE_UNAVAILABLE = "update_unavailable"  # it cannot update itself at all: it was installed from a folder, not from a release, so the setup file has to be run again
 OK = "ok"
 
-CODES = (FOLDER_MISSING, CONFIG_PROBLEM, NO_CHECKS_FOUND, COMMAND_MISSING, UPDATE_FAILED, OK)
+CODES = (FOLDER_MISSING, CONFIG_PROBLEM, NO_CHECKS_FOUND, COMMAND_MISSING, UPDATE_FAILED, UPDATE_UNAVAILABLE, OK)
 
 
 def program_ready(words: List[str]) -> bool:
@@ -56,6 +57,7 @@ SENTENCES: Dict[str, str] = {
     NO_CHECKS_FOUND: "No tests or type check was found in the project folder, so there is nothing to run yet.",
     COMMAND_MISSING: "A check's program (for example Python or npm) could not be found on this computer, so that check would fail.",
     UPDATE_FAILED: "The last update did not work, so this runner is still on its old version. It will not try again for a few hours; run the setup file again to update it now.",
+    UPDATE_UNAVAILABLE: "This runner was installed from a folder rather than a release, so it cannot update itself. Run the setup file again to update it.",
     OK: "Ready.",
 }
 

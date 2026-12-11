@@ -233,6 +233,30 @@ def test_the_status_says_update_failed_after_a_failure_and_clears_after_the_runn
     assert client.statuses[-1] == ""
 
 
+def test_a_runner_installed_from_a_folder_says_so_once_tells_the_server_and_does_not_try_on_every_request(project, monkeypatch, runner_home):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: None)
+    pip = Pip()
+    done, message = update.attempt(newer(), run=pip.run, verify=pip.verify)
+    assert done is False and "Run the setup file again" in message
+    for _ in range(5):
+        assert update.attempt(newer(), run=pip.run, verify=pip.verify) == (False, "")        # remembered: nothing to log on every request
+    assert pip.commands == [] and update.failure_status() == "update_unavailable"
+    client = Client2([])
+    runner, _ = make(project, client, None)
+    runner.hello()
+    assert client.statuses == ["update_unavailable"]
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    monkeypatch.setattr(update, "__version__", "9.9.9")               # set up again from a release: the new runner is not blamed
+    assert update.failure_status() == ""
+
+
+def test_another_failure_is_still_update_failed(monkeypatch, runner_home):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    update.apply(newer(), run=Pip(code=1).run, verify=Pip().verify)
+    assert update.failure_status() == "update_failed"
+    assert update.failure_status(now=time.time() + 7 * 3600) == ""
+
+
 def test_the_client_keeps_only_a_version_string_from_the_poll(fake):
     fake.routes[("GET", "/api/runner/next")] = (200, {"job": None, "update": "0.1.2"})
     client = Client(fake.url, "abc.def")

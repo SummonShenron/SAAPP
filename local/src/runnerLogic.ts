@@ -155,6 +155,9 @@ export function updateNote(runner: { version: string; connected: boolean; launch
   if (!canSelfUpdate(runner.version)) {
     return { canPress: false, text: `A newer runner is available (${info.wanted}). This older one can't update itself: choose Add a runner, run the setup file in this same project folder, then remove this old entry.` };
   }
+  if (info.blocked) {
+    return { canPress: false, text: `A newer runner is available (${info.wanted}), but this runner could not install it; what to do is said below.` };
+  }
   if (info.pending) {
     return { canPress: false, text: `Updating to ${info.wanted}... the runner installs it when it is idle and then restarts, so this can take a minute or two.` };
   }
@@ -261,6 +264,7 @@ const STATUS_SENTENCES: Record<string, string> = {
   no_checks_found: "No tests or type check was found in the project folder, so there is nothing to run yet. If it has some, add them to the runner's config file: it looks again every minute.",
   command_missing: "A check's program (for example Python or npm) can't be found on that computer, so that check would fail. Install it, or fix the check.",
   update_failed: "The last update didn't work, so this runner is still on its old version. It won't try again for a few hours; run the setup file again to update it now.",
+  update_unavailable: "This runner was installed from a folder rather than a release, so it can't update itself. Choose Add a runner and run the setup file in this same project folder, then remove this old entry.",
 };
 
 export function statusSentence(code: string | null | undefined): string {
@@ -415,6 +419,7 @@ export function lookLines(job: Pick<RunnerJob, 'look' | 'device'>): string[] {
   const look = job.look;
   if (!look) return [];
   const lines: string[] = [];
+  if (look.still_loading) lines.push('Still loading when the look ran out of time, so this is not what the page looks like. Ask Sonic to look again.');
   for (const [index, step] of (look.actions ?? []).entries()) lines.push(`Step ${index + 1}: ${step.step}: ${step.ok ? 'done' : `not done (${step.note || 'no reason given'})`}`);
   const width = look.viewport?.[0] ?? 0;
   if (look.overflow_x) {

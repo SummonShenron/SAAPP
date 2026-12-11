@@ -39,7 +39,7 @@ LAUNCH_SINCE = (0, 2, 4)           # the first runner version that reads .sonic/
 STEPS_SINCE = (0, 2, 5)            # the first runner version that clicks and types on a page inside a preview session, and lets a launch file's allowHosts through
 # THE ONE PLACE THE SERVER SAYS WHICH RUNNER IT WANTS. It must equal runner/pyproject.toml and saapp_runner.__version__ (a test fails when they differ). The install address of the starter script is
 # BUILT from it, and a runner older than it is offered an update. Only this version NUMBER ever reaches a runner, never an address: the runner builds the address itself, from where it was installed.
-WANTED_RUNNER_VERSION = "0.2.5"
+WANTED_RUNNER_VERSION = "0.2.6"
 UPDATE_REQUEST_MINUTES = 60        # a click on Update stays good this long (the runner asks every few seconds, so it is picked up at once when the runner is running)
 MAX_KEYS_PER_PERSON = 5
 PAIRING_MINUTES = 10
@@ -61,7 +61,8 @@ LEGACY_PROJECT_ID = "main"         # an older runner (one folder per key) is sho
 RETENTION_DAYS = 7
 
 # What a runner may say about itself (runner/src/saapp_runner/status.py): a code from this list, never free text. Anything else is stored as "" and the page shows nothing about it.
-RUNNER_STATUS_CODES = ("ok", "no_checks_found", "command_missing", "config_problem", "folder_missing", "update_failed")
+RUNNER_STATUS_CODES = ("ok", "no_checks_found", "command_missing", "config_problem", "folder_missing", "update_failed", "update_unavailable")
+UPDATE_FAILURES = ("update_failed", "update_unavailable")          # the runner said its update did not happen: the page stops saying "Updating..." and says why
 # How a runner was started: "service" (by itself at login, in the background) or "hand" (a person ran it). The page says when one that is meant to start at login was started by hand.
 RUNNER_LAUNCHES = ("service", "hand")
 
@@ -496,7 +497,9 @@ def update_info(runner: Dict[str, Any], now: Optional[datetime] = None) -> Dict[
     now = now or _now()
     available = _older(runner.get("version"))
     asked = _aware(runner.get("update_requested_at"))
-    return {"wanted": WANTED_RUNNER_VERSION, "available": available, "pending": bool(available and asked and (now - asked).total_seconds() <= UPDATE_REQUEST_MINUTES * 60)}
+    blocked = available and runner.get("status") in UPDATE_FAILURES
+    return {"wanted": WANTED_RUNNER_VERSION, "available": available, "blocked": bool(blocked),
+            "pending": bool(available and not blocked and asked and (now - asked).total_seconds() <= UPDATE_REQUEST_MINUTES * 60)}
 
 
 def request_update(db: Any, username: str, runner_id: str, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
@@ -1076,7 +1079,7 @@ def clean_look_result(raw: Any) -> Tuple[Dict[str, Any], str]:
     viewport = raw.get("viewport") if isinstance(raw.get("viewport"), list) and len(raw["viewport"]) == 2 else [0, 0]
     wide = [{"el": _clean_label(i.get("el"), 80), "right": _whole(i.get("right")), "width": _whole(i.get("width"))} for i in raw.get("wide_elements") or [] if isinstance(i, dict)][:6]
     facts: Dict[str, Any] = {
-        "title": _clean_label(raw.get("title"), 120), "final_url": _clean_label(raw.get("final_url"), 400), "text": _clean_text(raw.get("text"), OUTPUT_CHARS), "text_cut": raw.get("text_cut") is True,
+        "title": _clean_label(raw.get("title"), 120), "final_url": _clean_label(raw.get("final_url"), 400), "text": _clean_text(raw.get("text"), OUTPUT_CHARS), "text_cut": raw.get("text_cut") is True, "still_loading": raw.get("still_loading") is True,
         "console": [_clean_label(x, 200) for x in (raw.get("console") if isinstance(raw.get("console"), list) else [])[:10]],
         "failed": [_clean_label(x, 200) for x in (raw.get("failed") if isinstance(raw.get("failed"), list) else [])[:10]],
         "blocked": [_clean_label(x, 80) for x in (raw.get("blocked") if isinstance(raw.get("blocked"), list) else [])[:8]],
@@ -1470,6 +1473,9 @@ def _format_page_result(job: Dict[str, Any]) -> str:
         done = [a for a in look["actions"] if a.get("ok")]
         lines.append(f"Steps done on the page BEFORE what follows ({len(done)} of {len(look['actions'])} done; the facts and the picture are of the page AFTER them):\n"
                      + "\n".join(f"{n}. {a['step']}: " + ("done" if a.get("ok") else f"NOT DONE ({a.get('note') or 'no reason given'})") for n, a in enumerate(look["actions"], 1)))
+    if look.get("still_loading"):
+        lines.append("THE PAGE HAD NOT FINISHED LOADING when the look ran out of time, so what follows may be blank or half drawn; it is NOT what the page looks like. A dev server's first load can be "
+                     "slow (it builds the app first): look again before saying anything about the page.")
     lines.append(f"Title: {look.get('title') or '(none)'}; final address: {look.get('final_url')}")
     viewport = look.get("viewport") or [0, 0]
     lines.append(f"Window: {viewport[0]} x {viewport[1]} px; the page laid itself out {look.get('layout_width')} px wide; its content is {look.get('scroll_width')} px wide and {look.get('scroll_height')} px tall.")

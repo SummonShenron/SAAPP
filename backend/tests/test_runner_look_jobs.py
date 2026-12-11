@@ -376,7 +376,7 @@ def test_a_launch_files_servers_keep_their_port_and_source_and_nothing_else():
     cleaned = rj._clean_servers(TWO + [{"name": "odd", "command": "x", "port": "8000", "source": "/etc/passwd"}, {"name": "bool", "command": "y", "port": True}])
     assert cleaned[:2] == TWO and cleaned[2] == {"name": "odd", "command": "x"} and cleaned[3] == {"name": "bool", "command": "y"}
     assert rj.launch_supported({"version": "0.2.4"}) and not rj.launch_supported({"version": "0.2.3"}) and not rj.launch_supported(None)
-    assert rj.WANTED_RUNNER_VERSION == "0.2.5"
+    assert rj.WANTED_RUNNER_VERSION == "0.2.6"
 
 
 def test_two_servers_of_one_project_each_keep_their_own_session_and_looks_go_to_either():
@@ -607,3 +607,12 @@ def test_a_look_with_steps_is_counted_and_a_failed_step_too_and_the_steps_reach_
     seen = asyncio.run(_drive(monkeypatch, lambda pid: led.decide("jack", pid, "declined"), state_extra={"runner_cards": True}, after=after))
     assert asked == [steps] and "1 of 2 done" in seen["after"]
     assert {"look_done": 1, "look_in_preview": 1, "look_problem_seen": 0, "look_with_steps": 1, "look_step_failed": 1} in counts
+
+
+def test_a_look_that_ran_out_of_time_before_the_page_loaded_says_so_and_tells_sonic_to_look_again():
+    facts, _ = rj.clean_look_result({"title": "local", "text": "", "viewport": [1280, 800], "still_loading": True})
+    assert facts["still_loading"] is True and rj.clean_look_result({"still_loading": "yes"})[0]["still_loading"] is False      # only a real True counts
+    job = {"kind": "look", "status": rj.DONE, "url": "http://localhost:5173/chat", "device": "desktop", "duration": 30, "look": facts}
+    text = rj.format_result(job)
+    assert "THE PAGE HAD NOT FINISHED LOADING" in text and "look again before saying anything about the page" in text
+    assert "NOT FINISHED" not in rj.format_result({**job, "look": {**facts, "still_loading": False}})

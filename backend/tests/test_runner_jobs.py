@@ -644,10 +644,10 @@ def test_the_server_wants_one_version_and_an_older_runner_is_available_for_updat
     db = FakeDB()
     record = old_runner(db, "0.1.1")
     info = rj.runners_for(db, "jack@example.com", NOW)[0]["update"]
-    assert info == {"wanted": "0.1.2", "available": True, "pending": False}
+    assert info == {"wanted": "0.1.2", "available": True, "blocked": False, "pending": False}
     assert rj.api_next(db, record, later(seconds=5)) == {"job": None, "update": None, "add_project": None, "remove_project": None}                       # nobody asked: nothing is sent, however old it is
     current = old_runner(FakeDB(), "0.1.2")
-    assert rj.update_info({"version": "0.1.2"}, NOW) == {"wanted": "0.1.2", "available": False, "pending": False} and current
+    assert rj.update_info({"version": "0.1.2"}, NOW) == {"wanted": "0.1.2", "available": False, "blocked": False, "pending": False} and current
     assert rj.update_info({"version": "0.2.0"})["available"] is False and rj.update_info({"version": "junk"})["available"] is False and rj.update_info({})["available"] is False
 
 
@@ -713,6 +713,20 @@ def test_a_runner_may_report_that_its_last_update_failed_and_the_page_gets_only_
     assert rj.runners_for(db, "jack@example.com", later(seconds=2))[0]["status"] == "update_failed" and "update_failed" in rj.RUNNER_STATUS_CODES
     rj.hello(db, record, {"version": "0.1.1", "projects": [], "status": "<b>x</b>"}, later(seconds=3))
     assert rj.runners_for(db, "jack@example.com", later(seconds=4))[0]["status"] == ""
+
+
+def test_a_runner_that_says_it_cannot_update_stops_the_page_saying_updating(monkeypatch):
+    monkeypatch.setattr(rj, "WANTED_RUNNER_VERSION", "0.2.6")
+    db = FakeDB()
+    record = old_runner(db, "0.2.0")
+    rj.request_update(db, "jack@example.com", record["_id"], NOW)
+    assert rj.runners_for(db, "jack@example.com", later(seconds=1))[0]["update"]["pending"] is True
+    for code in ("update_unavailable", "update_failed"):
+        rj.hello(db, record, {"version": "0.2.0", "projects": [], "status": code}, later(seconds=2))           # it tried, and says why it did not
+        seen = rj.runners_for(db, "jack@example.com", later(seconds=3))[0]
+        assert seen["status"] == code and seen["update"]["pending"] is False and seen["update"]["blocked"] is True
+    rj.hello(db, record, {"version": "0.2.6", "projects": [], "status": ""}, later(seconds=4))                  # set up again from a release
+    assert rj.runners_for(db, "jack@example.com", later(seconds=5))[0]["update"] == {"wanted": "0.2.6", "available": False, "blocked": False, "pending": False}
 
 
 # ---- one runner per computer, serving several projects ----------------------------------------------------------------------------------------

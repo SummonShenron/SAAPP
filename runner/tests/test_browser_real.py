@@ -74,6 +74,23 @@ def site():
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/hang/"):
+                import time
+
+                time.sleep(float(self.path.rsplit("/", 1)[-1]))     # a picture that takes this many seconds: the page's load event waits for it, as a dev server's first build makes it wait
+                self.send_response(200)
+                self.send_header("Content-Type", "image/gif")
+                self.end_headers()
+                self.wfile.write(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;")
+                return
+            if self.path.startswith("/loads/"):
+                seconds = self.path.rsplit("/", 1)[-1]
+                body = f'<!doctype html><title>Loading</title><body><p>Some words</p><img src="/hang/{seconds}"></body>'.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if self.path.startswith("/slowjs"):
                 import time
 
@@ -299,3 +316,16 @@ def test_named_hosts_get_through_both_walls_and_nothing_else_does(monkeypatch, t
     assert not any(a.startswith("--proxy-bypass-list") for a in plain) and rule(plain).endswith("EXCLUDE ::1")
     assert rule(named) == rule(plain) + " , EXCLUDE x.clerk.accounts.dev , EXCLUDE fonts.example.com"
     assert "--proxy-bypass-list=x.clerk.accounts.dev;fonts.example.com" in named and "--proxy-server=socks5://127.0.0.1:9" in named and named[-1] == "about:blank"
+
+
+def test_a_page_still_loading_when_the_look_runs_out_of_time_is_read_but_said_to_be_unfinished(site):
+    result = browser.look(f"http://localhost:{site['port']}/loads/60", "desktop", FOUND, timeout=8.0)
+    assert result["ok"] and result["still_loading"] is True and "Some words" in result["text"]
+    done = browser.look(f"http://localhost:{site['port']}/plain", "desktop", FOUND)
+    assert done["ok"] and done["still_loading"] is False
+
+
+def test_a_slow_first_load_is_waited_for_as_long_as_the_look_allows_not_cut_at_fifteen_seconds(site):
+    result = browser.look(f"http://localhost:{site['port']}/loads/17", "desktop", FOUND)
+    assert result["ok"] and result["still_loading"] is False, "a dev server's first build can take this long"
+    assert result["duration"] < browser.localpage.LOOK_SECONDS + 5

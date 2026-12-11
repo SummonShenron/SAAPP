@@ -84,10 +84,13 @@ def _record_path():
     return home() / "update.json"
 
 
-def record_attempt(version: str, ok: bool) -> None:
+NOT_A_RELEASE = "not_release"      # the reason recorded when this runner cannot update itself at all (installed from a folder)
+
+
+def record_attempt(version: str, ok: bool, reason: str = "") -> None:
     try:
         home().mkdir(parents=True, exist_ok=True)
-        _record_path().write_text(json.dumps({"version": version, "from": __version__, "ok": ok, "at": time.time()}), encoding="utf-8")
+        _record_path().write_text(json.dumps({"version": version, "from": __version__, "ok": ok, "at": time.time(), **({"reason": reason} if reason else {})}), encoding="utf-8")
     except OSError:
         pass
 
@@ -98,6 +101,13 @@ def _last_attempt() -> Dict[str, Any]:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def failure_status(now: Optional[float] = None) -> str:
+    """What the hello says about updating: "update_unavailable" when the last attempt found this runner cannot update itself, "update_failed" for another recent failure, or ""."""
+    if not failed_recently(now=now):
+        return ""
+    return "update_unavailable" if _last_attempt().get("reason") == NOT_A_RELEASE else "update_failed"
 
 
 def failed_recently(version: Optional[str] = None, now: Optional[float] = None) -> bool:
@@ -141,6 +151,7 @@ def apply(offered: Any, run: Run = _pip, verify: Callable[[], str] = _installed_
     else:
         repo = source_repo()
         if repo is None:
+            record_attempt(target, False, NOT_A_RELEASE)       # remembered like any failure: said once, told to SAAPP, and not retried on every request
             return False, "Not updating by itself: this runner was not installed from a SAAPP release archive. Run the setup file again to update it."
         url = archive_url(repo[0], repo[1], target)
     code, output = run([sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check", url])

@@ -2322,7 +2322,11 @@ export type RunnerRequestState = 'waiting' | 'asked' | 'added' | 'shared' | 'dec
 /** A request to add a project, or (kind 'files') to send a project's files to SAAPP so Sonic can read them: a window on the person's computer asks first. `project_id` is the runner's own id for the project. */
 export interface RunnerRequest { id: string; name: string; state: RunnerRequestState; kind?: 'files'; project_id?: string; }
 /** Whether this runner is older than the version the server wants, and whether a click on Update is still waiting for the runner to pick it up. */
-export interface RunnerUpdate { wanted: string; available: boolean; pending: boolean; }
+export interface RunnerUpdate {
+  wanted: string; available: boolean; pending: boolean;
+  /** The runner said its update did not happen (its status says why), so the page stops saying "Updating...". */
+  blocked?: boolean;
+}
 export interface RunnerInfo {
   id: string; name: string; created_at: string; version: string; settings: RunnerSettings; connected: boolean;
   /** The projects this computer's runner serves, and the recent requests to add one. */
@@ -2360,7 +2364,9 @@ export interface RunnerJob {
   http?: { status?: number; reason?: string; ms?: number; size?: number; truncated?: boolean };
 }
 export interface LookFacts {
-  title?: string; final_url?: string; text?: string; text_cut?: boolean; console?: string[]; failed?: string[]; blocked?: string[]; viewport?: number[]; layout_width?: number; scroll_width?: number;
+  title?: string; final_url?: string; text?: string; text_cut?: boolean;
+  /** The page had not finished loading when the look ran out of time: what was read may be blank or half drawn. */
+  still_loading?: boolean; console?: string[]; failed?: string[]; blocked?: string[]; viewport?: number[]; layout_width?: number; scroll_width?: number;
   scroll_height?: number; overflow_x?: boolean; wide_elements?: { el: string; right: number; width: number }[]; viewport_meta?: boolean; device?: string; browser?: string;
   /** The steps done on the page before it was read, as the runner reported them. */
   actions?: { step: string; ok: boolean; note: string }[];

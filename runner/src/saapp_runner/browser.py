@@ -246,6 +246,9 @@ def _do_steps(page: "_Page", steps: List[Dict[str, Any]], deadline: float, cance
     return done
 
 
+LOOK_READ_SECONDS = 4.0      # kept at the end of a look for reading the page and taking its picture
+
+
 def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]] = None, wait_ms: int = 800, timeout: float = localpage.LOOK_SECONDS,
          cancel: Optional[threading.Event] = None, port: Any = None, hosts: Any = None, actions: Any = None) -> Dict[str, Any]:
     """Opens `address` (checked here with the runner's own rules, and against `port` when the approval covered one server) in a hidden browser at the size of `device`, does `actions` (steps checked by
@@ -287,8 +290,10 @@ def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]
         if navigated.get("errorText"):
             result["error"] = localpage.open_error(navigated["errorText"])
             return result
-        page.pump(max(min(deadline - time.monotonic(), 15.0), 1.0), cancel, until=lambda: page.loaded)
+        # A dev server's first load can be slow (Vite rebuilds the app's packages after a change): wait for the page as long as the look allows, keeping time to read it and take the picture.
+        page.pump(max(min(deadline - time.monotonic() - LOOK_READ_SECONDS, 25.0), 1.0), cancel, until=lambda: page.loaded)
         page.pump(max(min(wait_ms / 1000.0, 5.0), 0.2), cancel)
+        result["still_loading"] = not page.loaded            # read anyway, but said: a blank page that never finished loading is not a blank page
         if steps:
             result["actions"] = _do_steps(page, steps, deadline, cancel)
             page.pump(0.4, cancel)

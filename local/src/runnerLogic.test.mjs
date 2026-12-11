@@ -343,3 +343,12 @@ test('the card draws an API request with its own title, label and sentence', () 
   assert.match(card, /isHttp\(job\) \? 'This request can change data\.' : 'This command changes things\.'/);
   assert.match(card, /isHttp\(job\) && <div className="rcc-note">\{httpSentence\(job\.command_class\)\}/);
 });
+
+test('a runner that says it could not update stops the page saying "Updating..." and says what to do', () => {
+  const runner = { version: '0.2.0', connected: true, launch: 'service' };
+  assert.match(updateNote({ ...runner, update: { wanted: '0.2.6', available: true, pending: true } }).text, /^Updating to 0\.2\.6/);
+  const blocked = updateNote({ ...runner, update: { wanted: '0.2.6', available: true, pending: false, blocked: true } });
+  assert.equal(blocked.canPress, false);
+  assert.match(blocked.text, /could not install it/);
+  assert.match(statusSentence('update_unavailable'), /installed from a folder.*setup file/);
+});

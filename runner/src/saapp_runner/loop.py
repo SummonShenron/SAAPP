@@ -113,7 +113,7 @@ class Runner:
                 item["servers"] = [{"name": n, "command": command_shown(e["words"]), **({"port": e["port"]} if e.get("port") else {}), "source": e["source"], **({"hosts": e["hosts"]} if e.get("hosts") else {})}
                                    for n, e in found.items()]
             listed.append(item)
-        return (status.UPDATE_FAILED if update.failed_recently() else ""), listed
+        return update.failure_status(), listed
 
     def hello(self) -> bool:
         """Introduces this runner and what became of the projects SAAPP asked for. False (with the reason said) when the server turns it away: a key that is not valid, or a version it no longer accepts."""
