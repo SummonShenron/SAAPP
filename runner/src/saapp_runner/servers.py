@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import execute
+from . import execute, localpage
 
 IDLE_SECONDS = 30 * 60
 LAUNCH_FILES = (".sonic/launch.json", ".claude/launch.json")
@@ -67,6 +67,10 @@ def _launch_entry(root: Path, item: Any, source: str) -> Optional[Dict[str, Any]
         return None
     name = str(item.get("name") or "").strip().lower()
     program, args, port, cwd = item.get("runtimeExecutable"), item.get("runtimeArgs", []), item.get("port"), item.get("cwd")
+    try:
+        hosts = localpage.clean_hosts(item.get("allowHosts"))        # outside hosts its pages need (a sign-in script, say): reached only in its own preview session, over https
+    except localpage.LookRefused:
+        return None
     if not _NAME_RE.match(name) or not isinstance(program, str) or not program.strip() or len(program) > 300 or "\x00" in program:
         return None
     if not isinstance(args, list) or len(args) > MAX_ARGS or not all(isinstance(a, str) and len(a) <= MAX_ARG_CHARS and "\x00" not in a for a in args):
@@ -77,11 +81,11 @@ def _launch_entry(root: Path, item: Any, source: str) -> Optional[Dict[str, Any]
         return None
     if ("/" in program or "\\" in program) and not _absolute(program.strip()) and inside(root, program) is None:
         return None                                                   # a relative path must stay in the project (an absolute one is the person's own choice, like a name on the PATH)
-    return {"words": [program.strip(), *args], "port": port, "cwd": (cwd or "").strip(), "source": source}
+    return {"words": [program.strip(), *args], "port": port, "cwd": (cwd or "").strip(), "source": source, "hosts": hosts}
 
 
 def load_launch(root: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
-    """({name: {"words", "port", "cwd", "source"}}, the file read) from the first launch file that exists, or ({}, "") when there is none. A file that cannot be read gives no servers (the
+    """({name: {"words", "port", "cwd", "source", "hosts"}}, the file read) from the first launch file that exists, or ({}, "") when there is none. A file that cannot be read gives no servers (the
     package.json is NOT used instead: the person said what to run, so nothing else is guessed). Nothing is run to read it."""
     for relative in LAUNCH_FILES:
         path = Path(root) / relative
@@ -105,11 +109,11 @@ def load_launch(root: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
 
 
 def servers_of(root: Path) -> Dict[str, Dict[str, Any]]:
-    """Every server this project can start, {name: {"words", "port", "cwd", "source"}}: from its launch file when it has one, else from its package.json."""
+    """Every server this project can start, {name: {"words", "port", "cwd", "source", "hosts"}}: from its launch file when it has one, else from its package.json (no hosts)."""
     found, source = load_launch(root)
     if source:
         return found
-    return {name: {"words": words, "port": None, "cwd": "", "source": "package.json"} for name, words in _from_package(root).items()}
+    return {name: {"words": words, "port": None, "cwd": "", "source": "package.json", "hosts": []} for name, words in _from_package(root).items()}
 
 
 def detect(root: Path) -> Dict[str, List[str]]:
@@ -161,6 +165,7 @@ def accepts_connections(port: int) -> bool:
 class _Server:
     def __init__(self, name: str, proc: "subprocess.Popen[bytes]") -> None:
         self.name, self.proc, self.port, self.exposed = name, proc, None, False
+        self.hosts: List[str] = []           # the outside hosts its launch file named when it was STARTED (what the card the person approved showed), not as the file says now
         self.text, self.lock = "", threading.Lock()
         self.started = self.last_used = time.monotonic()
 
@@ -190,7 +195,7 @@ class ServerManager:
     # ---- starting ------------------------------------------------------------------------------------------------------------------------------
 
     def start(self, project_id: str, root: Path, name: str, words: List[str], env: Optional[Dict[str, str]] = None, cancel: Optional[threading.Event] = None, *,
-              port: Optional[int] = None, cwd: str = "") -> Dict[str, Any]:
+              port: Optional[int] = None, cwd: str = "", hosts: Optional[List[str]] = None) -> Dict[str, Any]:
         """Starts the server and waits (up to `port_wait` seconds) until it accepts connections: on `port` when its launch file names one, else on the port its output says. Returns {"status": "running",
         "port", "name", "exposed", "output_tail"}, or {"status": "exited", "exit_code", "output_tail"} when it stopped by itself, {"status": "no_port", "output_tail"} when it never said where it listens
         (it is stopped), {"status": "in_use", "port"} when its named port is already taken before it starts, {"status": "too_many", "running": [names]} when the project already keeps MAX_RUNNING, or
@@ -233,6 +238,7 @@ class ServerManager:
             except OSError as problem:
                 return {"status": "exited", "exit_code": None, "output_tail": f"could not start it: {problem.__class__.__name__}"}
             server = _Server(name, proc)
+            server.hosts = list(hosts or [])
 
             def read() -> None:
                 import codecs
@@ -296,6 +302,13 @@ class ServerManager:
     def port_of(self, project_id: str, name: Optional[str] = None) -> Optional[int]:
         info = self.status(project_id, name)
         return int(info["port"]) if info else None
+
+    def hosts_of(self, project_id: str) -> List[str]:
+        """The outside hosts the project's running servers were started with: what a look inside a preview session may reach, besides this machine."""
+        found: List[str] = []
+        for server in self._live(project_id):
+            found += [host for host in server.hosts if host not in found]
+        return found
 
     def ports_of(self, project_id: str) -> List[int]:
         """The ports of every server the project keeps running: what a look inside a preview session may open."""

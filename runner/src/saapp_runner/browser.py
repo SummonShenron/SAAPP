@@ -3,10 +3,12 @@
 WHAT KEEPS IT ON THIS MACHINE (localpage.py has the address rules; this file enforces the rest):
 - the browser gets a fresh, empty profile in a temp folder (no cookies, logins, extensions or history) that is deleted afterwards, and no visible window;
 - EVERY request the page makes is intercepted (the DevTools Fetch domain) and failed unless it goes to this machine, including redirects, scripts, fonts, images and analytics. As a second wall the browser
-  is started with a proxy that goes nowhere and with name lookups turned off, so even a protocol the interception cannot see (a WebSocket to an outside address) has no way out;
+  is started with a proxy that goes nowhere and with name lookups turned off, so even a protocol the interception cannot see (a WebSocket to an outside address) has no way out. The one exception is a look
+  inside a preview session of a server whose launch file names `allowHosts` (shown on the card the person approved): those exact hosts, over https only, pass both walls (localpage.clean_hosts);
 - the whole look has a time limit, and the browser and everything it started is killed when it ends, is cancelled or runs out of time;
 - what comes back is capped: a JPEG screenshot, the title, the visible text, a few console lines, failed local requests and layout facts.
-It reads the page and changes nothing: no clicking, typing or form submitting.
+Without steps it only reads the page. A look inside a preview session may first do a few steps (localpage.clean_actions): click an element found by its words or a CSS selector, type into it, press a
+key, wait. They are real mouse and key events, so the page does whatever a person's click would do on that local server; nothing else runs in the page.
 """
 import base64
 import json
@@ -51,8 +53,9 @@ def find_browser(environ: Optional[Dict[str, str]] = None, exists: Callable[[str
 class _Page:
     """One DevTools connection to one page, and what it has seen so far."""
 
-    def __init__(self, ws: WebSocket) -> None:
-        self.ws, self.counter = ws, 0
+    def __init__(self, ws: WebSocket, hosts: Any = ()) -> None:
+        self.ws, self.counter, self.hosts = ws, 0, list(hosts or ())
+        self.navigating = False
         self.console: List[str] = []
         self.failed: List[str] = []
         self.blocked: List[str] = []
@@ -100,7 +103,7 @@ class _Page:
             url, request_id = str((params.get("request") or {}).get("url") or ""), params.get("requestId")
             if not request_id:
                 return
-            if localpage.is_loopback_request(url):
+            if localpage.is_allowed_request(url, self.hosts):
                 self._send("Fetch.continueRequest", {"requestId": request_id})
             else:
                 self._send("Fetch.failRequest", {"requestId": request_id, "errorReason": "BlockedByClient"})
@@ -109,6 +112,8 @@ class _Page:
                     self.blocked.append(host)
         elif method == "Page.loadEventFired":
             self.loaded = True
+        elif method in ("Page.frameStartedLoading", "Page.frameRequestedNavigation"):
+            self.navigating = True                      # a step that loads a new document: wait for it before reporting
         elif method == "Network.requestWillBeSent":
             self._urls[str(params.get("requestId"))] = str((params.get("request") or {}).get("url") or "")
         elif method == "Network.responseReceived":
@@ -147,13 +152,17 @@ class _Page:
             self.console.append(localpage.one_line(text))
 
 
-def _launch(path: str, profile: Path) -> "subprocess.Popen[bytes]":
+def _launch(path: str, profile: Path, hosts: Any = ()) -> "subprocess.Popen[bytes]":
+    allowed = [str(host) for host in hosts or ()]
     flags = [
         "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
         "--disable-default-apps", "--mute-audio", "--hide-scrollbars", "--disable-breakpad", f"--user-data-dir={profile}", "--remote-debugging-port=0",
         "--proxy-server=socks5://127.0.0.1:9", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE [::1] , EXCLUDE ::1",      # a second wall: nothing but this machine can be reached, by any protocol. The rule also catches IP literals, so each loopback spelling must be excluded by name (a first version excluded only `localhost` and every http://127.0.0.1 look failed with ERR_NAME_NOT_RESOLVED)
         "about:blank",
     ]
+    if allowed:                    # the hosts the person's approval named, and only those, get through the second wall too
+        flags[flags.index(next(f for f in flags if f.startswith("--host-resolver-rules=")))] += "".join(f" , EXCLUDE {host}" for host in allowed)
+        flags.insert(-1, "--proxy-bypass-list=" + ";".join(allowed))
     env = execute.clean_env()
     env.update({key: os.environ[key] for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME") if key in os.environ})
     kwargs: Dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": env}
@@ -193,11 +202,56 @@ def _page_socket(port: int, deadline: float) -> str:
     raise WebSocketError("the browser did not offer a page in time.")
 
 
+def _do_step(page: "_Page", step: Dict[str, Any], cancel: Optional[threading.Event]) -> str:
+    """Does one step on the page with real mouse and key events; returns "" when it was done, else why not."""
+    if step.get("find") or step.get("selector"):
+        found = (page.call("Runtime.evaluate", {"expression": localpage.find_script(step), "returnByValue": True}, 10, cancel).get("result") or {}).get("value") or {}
+        if not isinstance(found, dict) or not found.get("ok"):
+            return str((found or {}).get("why") or "the element was not found") if isinstance(found, dict) else "the element was not found"
+        x, y = float(found.get("x") or 0), float(found.get("y") or 0)
+        page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}, 10, cancel)
+        page.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1}, 10, cancel)
+        page.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1}, 10, cancel)
+    if step.get("do") == "type":
+        page.call("Input.insertText", {"text": step.get("value") or ""}, 10, cancel)
+    elif step.get("do") == "press":
+        code, number, typed = localpage.KEYS[step["key"]]
+        down: Dict[str, Any] = {"type": "keyDown", "key": " " if step["key"] == "Space" else step["key"], "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number}
+        if typed:
+            down["text"] = typed
+        page.call("Input.dispatchKeyEvent", down, 10, cancel)
+        page.call("Input.dispatchKeyEvent", {**{k: v for k, v in down.items() if k != "text"}, "type": "keyUp"}, 10, cancel)
+    elif step.get("do") == "wait":
+        page.pump(min(int(step.get("ms") or 0), localpage.MAX_WAIT_MS) / 1000.0, cancel)
+    return ""
+
+
+def _do_steps(page: "_Page", steps: List[Dict[str, Any]], deadline: float, cancel: Optional[threading.Event]) -> List[Dict[str, Any]]:
+    """Does the steps in order and says how each went; the first that cannot be done stops the rest (they are reported as not done). After each, the page gets a moment, and longer if it navigated."""
+    done: List[Dict[str, Any]] = []
+    for number, step in enumerate(steps):
+        if time.monotonic() >= deadline - 3:
+            done += [{"step": localpage.describe_action(s), "ok": False, "note": "not done: the look ran out of time"} for s in steps[number:]]
+            break
+        page.loaded, page.navigating = False, False
+        why = _do_step(page, step, cancel)
+        if why:
+            done.append({"step": localpage.describe_action(step), "ok": False, "note": localpage.one_line(why, 120)})
+            done += [{"step": localpage.describe_action(s), "ok": False, "note": "not done: an earlier step failed"} for s in steps[number + 1:]]
+            break
+        page.pump(0.6, cancel)
+        if page.navigating:
+            page.pump(max(min(deadline - time.monotonic() - 3, 8.0), 0.5), cancel, until=lambda: page.loaded)
+        done.append({"step": localpage.describe_action(step), "ok": True, "note": ""})
+    return done
+
+
 def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]] = None, wait_ms: int = 800, timeout: float = localpage.LOOK_SECONDS,
-         cancel: Optional[threading.Event] = None, port: Any = None) -> Dict[str, Any]:
-    """Opens `address` (checked here with the runner's own rules, and against `port` when the approval covered one server) in a hidden browser at the size of `device`, and returns what it saw:
-    {"ok": True, "title", "final_url", "text", "console", "failed", "blocked", "viewport", "scroll_width", "overflow_x", "wide_elements", "screenshot_b64", ...} or {"ok": False, "error"}.
-    Never raises."""
+         cancel: Optional[threading.Event] = None, port: Any = None, hosts: Any = None, actions: Any = None) -> Dict[str, Any]:
+    """Opens `address` (checked here with the runner's own rules, and against `port` when the approval covered one server) in a hidden browser at the size of `device`, does `actions` (steps checked by
+    localpage.clean_actions) if any, and returns what it saw then:
+    {"ok": True, "title", "final_url", "text", "console", "failed", "blocked", "viewport", "scroll_width", "overflow_x", "wide_elements", "screenshot_b64", "actions"?, ...} or {"ok": False, "error"}.
+    `hosts` are outside hosts the page may reach over https (localpage.clean_hosts): only ever the ones a preview session's launch file named. Never raises."""
     started = time.monotonic()
     result: Dict[str, Any] = {"ok": False, "error": "", "device": "", "browser": ""}
     proc: Optional["subprocess.Popen[bytes]"] = None
@@ -207,6 +261,8 @@ def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]
         try:
             url = localpage.allowed_address(address, port)
             device = localpage.clean_device(device)
+            hosts = localpage.clean_hosts(hosts)
+            steps = localpage.clean_actions(actions)
         except localpage.LookRefused as problem:
             result["error"] = f"The runner refused it: {problem}"
             return result
@@ -216,10 +272,10 @@ def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]
             result["error"] = "No Chrome or Edge was found on this computer. Install one (or set SAAPP_RUNNER_BROWSER to its program) to let Sonic look at local pages."
             return result
         result["browser"] = browser["name"]
-        deadline = started + timeout
-        proc = _launch(browser["path"], profile)
+        deadline = started + timeout + (localpage.ACTION_SECONDS if steps else 0)
+        proc = _launch(browser["path"], profile, hosts)
         debug_port = _devtools_port(profile, proc, deadline)
-        page = _Page(WebSocket(_page_socket(debug_port, deadline), timeout=10))
+        page = _Page(WebSocket(_page_socket(debug_port, deadline), timeout=10), hosts)
         width, height, scale, mobile = localpage.DEVICES[device]
         for method, params in (("Page.enable", {}), ("Network.enable", {}), ("Runtime.enable", {}), ("Log.enable", {}), ("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}),
                                ("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": mobile, "screenWidth": width, "screenHeight": height})):
@@ -233,6 +289,9 @@ def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]
             return result
         page.pump(max(min(deadline - time.monotonic(), 15.0), 1.0), cancel, until=lambda: page.loaded)
         page.pump(max(min(wait_ms / 1000.0, 5.0), 0.2), cancel)
+        if steps:
+            result["actions"] = _do_steps(page, steps, deadline, cancel)
+            page.pump(0.4, cancel)
         evaluated = page.call("Runtime.evaluate", {"expression": localpage.facts_script(width), "returnByValue": True}, 10, cancel)
         facts = localpage.shape_facts((evaluated.get("result") or {}).get("value"), (width, height))
         shot = ""

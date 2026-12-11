@@ -2399,6 +2399,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "page_steps",
+        "requires": [
+            "runner/src/saapp_runner/browser.py::def _do_steps",
+            "runner/src/saapp_runner/localpage.py::def clean_hosts",
+        ],
+        "month": "2026-12",
+        "title": "Clicking through your pages",
+        "line": (
+            "I can now click, type and press keys on a page of your project once you have let me start its server, to check a change really works, like a toggle switching. A launch file can also name the few outside hosts its pages need, like a sign-in script."
+        ),
+        "keywords": ["click on the page", "test the toggle", "type into the form", "allowhosts"],
+        "volunteer": [],
+    },
+    {
         "id": "welcome_goal_wider",
         "requires": [
             "backend/utils/offer_response.py::def question_kind",

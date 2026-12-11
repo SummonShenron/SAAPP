@@ -38,8 +38,9 @@ class StubServers:
     def __init__(self, port=None, outcome=None):
         self.port, self.outcome, self.started, self.stopped, self.touched, self.all_stopped = port, outcome, [], [], [], False
 
-    def start(self, project_id, root, name, words, env=None, cancel=None, *, port=None, cwd=""):
+    def start(self, project_id, root, name, words, env=None, cancel=None, *, port=None, cwd="", hosts=None):
         self.started.append({"project": project_id, "name": name, "words": list(words), "env": env, "port": port, "cwd": cwd})
+        self.started_hosts = list(hosts or [])
         if self.outcome:
             return self.outcome
         self.port = 4321
@@ -50,6 +51,9 @@ class StubServers:
 
     def ports_of(self, project_id):
         return list(getattr(self, "ports", None) or ([self.port] if self.port is not None else []))
+
+    def hosts_of(self, project_id):
+        return list(getattr(self, "hosts", None) or [])
 
     def touch(self, project_id):
         self.touched.append(project_id)
@@ -70,8 +74,8 @@ class Looker:
     def __init__(self, result=None):
         self.calls, self.result = [], result or dict(NO_PNG)
 
-    def __call__(self, url, device, browser, cancel=None, port=None):
-        self.calls.append({"url": url, "device": device, "browser": browser, "port": port})
+    def __call__(self, url, device, browser, cancel=None, port=None, hosts=None, actions=None):
+        self.calls.append({"url": url, "device": device, "browser": browser, "port": port, **({"hosts": hosts} if hosts is not None else {}), **({"actions": actions} if actions is not None else {})})
         return dict(self.result)
 
 
@@ -288,3 +292,43 @@ def test_a_look_for_a_project_this_runner_does_not_serve_is_refused(app):
 def test_the_project_id_is_the_one_the_runner_made(app):
     runner, _ = make(FakeClient(), app)
     assert list(runner.projects) == [projects.project_id(app)]
+
+
+# ---- the hosts a launch file names, and steps inside a session -------------------------------------------------------------------------------
+
+def test_a_launch_files_hosts_are_said_in_the_hello_and_the_server_is_started_with_them(app):
+    (app / ".sonic").mkdir()
+    (app / ".sonic" / "launch.json").write_text(json.dumps({"configurations": [
+        {"name": "frontend", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173, "allowHosts": ["x.clerk.accounts.dev"]}]}), encoding="utf-8")
+    client, servers = FakeClient(), StubServers()
+    runner, _ = make(client, app, servers)
+    assert runner.hello() is True
+    assert client.hellos[0][0]["servers"] == [{"name": "frontend", "command": "npm run dev", "port": 5173, "source": ".sonic/launch.json", "hosts": ["x.clerk.accounts.dev"]}]
+    runner.handle({"job_id": "j1", "kind": "serve", "server": "frontend", "hosts": ["evil.example.com"]})
+    assert servers.started_hosts == ["x.clerk.accounts.dev"], "from the project's own file, never from the job"
+
+
+def test_a_session_look_does_its_steps_and_reaches_only_the_hosts_its_servers_were_started_with(app):
+    client, looker, servers = FakeClient(), Looker(), StubServers(port=5173)
+    servers.hosts = ["x.clerk.accounts.dev"]
+    runner, _ = make(client, app, servers, looker)
+    steps = [{"do": "click", "find": "Sign in as Guest"}, {"do": "wait", "ms": 500}]
+    runner.handle({"job_id": "j1", "kind": "look", "session": True, "url": "http://localhost:5173/", "device": "desktop", "actions": steps, "hosts": ["evil.example.com"]})
+    assert looker.calls == [{"url": "http://localhost:5173/", "device": "desktop", "browser": None, "port": [5173], "hosts": ["x.clerk.accounts.dev"], "actions": steps}]
+    assert client.reported[0][1]["exit_code"] == 0
+
+
+def test_steps_outside_a_session_or_against_the_rules_are_refused_and_nothing_is_opened(app):
+    client, looker, servers = FakeClient(), Looker(), StubServers(port=5173)
+    runner, _ = make(client, app, servers, looker)
+    runner.handle({"job_id": "j1", "kind": "look", "url": "http://localhost:5173/", "device": "desktop", "actions": [{"do": "click", "find": "Delete"}]})
+    runner.handle({"job_id": "j2", "kind": "look", "session": True, "url": "http://localhost:5173/", "device": "desktop", "actions": [{"do": "eval", "value": "alert(1)"}]})
+    assert looker.calls == []
+    assert "only done inside a preview session" in client.reported[0][1]["error"] and "do must be click, type, press or wait" in client.reported[1][1]["error"]
+
+
+def test_a_look_with_no_steps_and_no_hosts_passes_neither(app):
+    client, looker, servers = FakeClient(), Looker(), StubServers(port=5173)
+    runner, _ = make(client, app, servers, looker)
+    runner.handle({"job_id": "j1", "kind": "look", "session": True, "url": "http://localhost:5173/", "device": "desktop"})
+    assert "hosts" not in looker.calls[0] and "actions" not in looker.calls[0]

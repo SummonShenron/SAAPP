@@ -203,11 +203,11 @@ def launch(root, configurations, where=".sonic/launch.json"):
 
 def test_the_sonic_launch_file_wins_then_the_claude_one_then_the_package_file(tmp_path):
     (tmp_path / "package.json").write_text(json.dumps({"scripts": {"dev": "vite"}}), encoding="utf-8")
-    assert servers_of(tmp_path) == {"dev": {"words": ["npm", "run", "dev"], "port": None, "cwd": "", "source": "package.json"}}
+    assert servers_of(tmp_path) == {"dev": {"words": ["npm", "run", "dev"], "port": None, "cwd": "", "source": "package.json", "hosts": []}}
     launch(tmp_path, [{"name": "local-backend", "runtimeExecutable": ".venv/Scripts/python.exe", "runtimeArgs": ["-m", "uvicorn", "app:app", "--port", "8000"], "port": 8000}], ".claude/launch.json")
-    assert servers_of(tmp_path) == {"local-backend": {"words": [".venv/Scripts/python.exe", "-m", "uvicorn", "app:app", "--port", "8000"], "port": 8000, "cwd": "", "source": ".claude/launch.json"}}
+    assert servers_of(tmp_path) == {"local-backend": {"words": [".venv/Scripts/python.exe", "-m", "uvicorn", "app:app", "--port", "8000"], "port": 8000, "cwd": "", "source": ".claude/launch.json", "hosts": []}}
     launch(tmp_path, [{"name": "Web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173, "cwd": "local"}])
-    assert servers_of(tmp_path) == {"web": {"words": ["npm", "run", "dev"], "port": 5173, "cwd": "local", "source": ".sonic/launch.json"}}
+    assert servers_of(tmp_path) == {"web": {"words": ["npm", "run", "dev"], "port": 5173, "cwd": "local", "source": ".sonic/launch.json", "hosts": []}}
     assert detect(tmp_path) == {"web": ["npm", "run", "dev"]}
 
 
@@ -236,6 +236,10 @@ def test_a_broken_launch_file_gives_no_servers_rather_than_a_guess(tmp_path):
     {"name": "web", "runtimeExecutable": "npm", "cwd": "../outside"},
     {"name": "web", "runtimeExecutable": "npm", "cwd": "C:/Windows"},
     {"name": "web", "runtimeExecutable": "../outside/run.exe"},
+    {"name": "web", "runtimeExecutable": "npm", "allowHosts": "x.clerk.accounts.dev"},
+    {"name": "web", "runtimeExecutable": "npm", "allowHosts": ["https://x.clerk.accounts.dev"]},
+    {"name": "web", "runtimeExecutable": "npm", "allowHosts": ["*.clerk.accounts.dev"]},
+    {"name": "web", "runtimeExecutable": "npm", "allowHosts": ["a.example.com"] * 6},
     "not an object",
 ])
 def test_a_configuration_that_is_not_acceptable_is_left_out_and_the_good_ones_stay(tmp_path, bad):
@@ -262,3 +266,15 @@ def test_fake_keys_reach_the_server_only_when_asked(manager, tmp_path):
     manager.port_wait = 2
     assert "KEY=test-not-real" in manager.start("p1", tmp_path, "dev", [sys.executable, "-u", "-c", script], {"GOOGLE_API_KEY": "test-not-real"})["output_tail"]
     assert "KEY=none" in manager.start("p2", tmp_path, "dev", [sys.executable, "-u", "-c", script])["output_tail"]
+
+
+def test_a_launch_files_outside_hosts_are_read_and_kept_by_the_server_that_was_started_with_them(manager, tmp_path):
+    launch(tmp_path, [{"name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "allowHosts": ["X.Clerk.Accounts.Dev", "x.clerk.accounts.dev", "fonts.example.com"]}])
+    assert servers_of(tmp_path)["web"]["hosts"] == ["x.clerk.accounts.dev", "fonts.example.com"], "lower-cased, no repeats"
+    manager.start("p1", tmp_path, "front", words(), hosts=["x.clerk.accounts.dev"])
+    manager.start("p1", tmp_path, "back", words())
+    other = manager.start("p2", tmp_path, "dev", words(), hosts=["other.example.com"])
+    assert manager.hosts_of("p1") == ["x.clerk.accounts.dev"] and manager.hosts_of("p2") == ["other.example.com"], "per project, only what each server was started with"
+    manager.stop("p1", "front")
+    assert manager.hosts_of("p1") == [], "a stopped server's hosts go with it"
+    assert other["status"] == "running"

@@ -348,7 +348,7 @@ def test_the_tools_are_declared_offered_only_with_a_capable_runner_and_wired_int
 def test_the_counters_are_known_keys():
     from backend.utils import self_counters
 
-    assert set(self_counters.LOOK_KEYS) <= self_counters.KEYS and {"look_done", "look_in_preview", "look_problem_seen", "look_failed", "server_started", "server_failed"} == set(self_counters.LOOK_KEYS)
+    assert set(self_counters.LOOK_KEYS) <= self_counters.KEYS and {"look_done", "look_in_preview", "look_problem_seen", "look_failed", "server_started", "server_failed", "look_with_steps", "look_step_failed"} == set(self_counters.LOOK_KEYS)
 
 
 def test_the_server_uses_the_runners_own_page_rules_file_and_the_versions_agree():
@@ -376,7 +376,7 @@ def test_a_launch_files_servers_keep_their_port_and_source_and_nothing_else():
     cleaned = rj._clean_servers(TWO + [{"name": "odd", "command": "x", "port": "8000", "source": "/etc/passwd"}, {"name": "bool", "command": "y", "port": True}])
     assert cleaned[:2] == TWO and cleaned[2] == {"name": "odd", "command": "x"} and cleaned[3] == {"name": "bool", "command": "y"}
     assert rj.launch_supported({"version": "0.2.4"}) and not rj.launch_supported({"version": "0.2.3"}) and not rj.launch_supported(None)
-    assert rj.WANTED_RUNNER_VERSION == "0.2.4"
+    assert rj.WANTED_RUNNER_VERSION == "0.2.5"
 
 
 def test_two_servers_of_one_project_each_keep_their_own_session_and_looks_go_to_either():
@@ -457,3 +457,153 @@ def test_sonic_is_told_servers_can_run_together_and_how_to_add_one_only_by_a_run
     from backend.services import native_tools
 
     assert "server" in native_tools.REGISTRY["look_at_local_page"]["properties"] and "server" in native_tools.REGISTRY["stop_local_server"]["properties"]
+
+
+# ---- what Sonic is told about starting servers, through the real tool agent ----------------------------------------------------------------
+
+def _look_description(monkeypatch, version, servers):
+    """Runs tool_agent_node with a connected runner of `version` that found Edge and lists `servers`, and returns the look_at_local_page and start_local_server descriptions the loop was given."""
+    from backend.services import agent_workflow as aw
+    from backend.services import local_edit_decisions as led
+    from backend.tests.test_local_edit_decisions import _drive
+    from backend.tests.test_local_edits import _connect_folder
+    import asyncio
+
+    _connect_folder()
+    view = {"id": "r1", "name": "laptop", "root_name": "local-rag", "project_id": "p1", "version": version, "browser": "edge", "servers": servers,
+            "checks": [{"name": "tests", "command": "pytest -q", "ready": True}], "settings": {"disabled": [], "fake_keys": True}}
+    monkeypatch.setattr(aw.runner_jobs, "connected_runner", lambda *a, **k: view)
+    monkeypatch.setattr(aw, "get_db", lambda: FakeDB())
+    seen = asyncio.run(_drive(monkeypatch, lambda pid: led.decide("jack", pid, "declined"), state_extra={"runner_cards": True}))
+    tools = {t["name"]: t.get("description", "") for t in seen["kwargs"]["tools"]}
+    return tools.get("look_at_local_page", ""), tools.get("start_local_server")
+
+
+def test_a_runner_too_old_for_launch_files_makes_sonic_say_to_update_it_not_that_it_cannot_start_servers(monkeypatch):
+    look, start = _look_description(monkeypatch, "0.2.0", [])
+    assert start is None
+    assert "version 0.2.0, too old to read .sonic/launch.json" in look and f'"Update to {rj.WANTED_RUNNER_VERSION}"' in look and "do not say you cannot start servers" in look
+    assert "propose a .sonic/launch.json" not in look
+
+
+def test_a_new_runner_with_no_server_is_told_to_propose_a_launch_file_and_one_with_servers_gets_neither_line(monkeypatch):
+    look, start = _look_description(monkeypatch, rj.WANTED_RUNNER_VERSION, [])
+    assert start is None and "propose a .sonic/launch.json" in look and "too old" not in look
+    look, start = _look_description(monkeypatch, "0.2.0", [{"name": "dev", "command": "npm run dev"}])
+    assert "dev = npm run dev" in start and "too old" not in look and "propose a .sonic/launch.json" not in look
+
+
+# ---- steps inside a session, and the hosts a launch file names (runner 0.2.5) -----------------------------------------------------------------
+
+STEPS = [{"do": "click", "find": "Sign in as Guest"}, {"do": "wait", "ms": 500}]
+HOSTED = [{"name": "frontend", "command": "npm run dev", "port": 5173, "source": ".sonic/launch.json", "hosts": ["x.clerk.accounts.dev"]}]
+
+
+def test_a_launch_files_hosts_are_kept_only_when_the_runners_own_rule_takes_them():
+    cleaned = rj._clean_servers(HOSTED + [{"name": "bad", "command": "x", "hosts": ["*.example.com"]}, {"name": "none", "command": "y", "hosts": []}])
+    assert cleaned[0]["hosts"] == ["x.clerk.accounts.dev"] and "hosts" not in cleaned[1] and "hosts" not in cleaned[2]
+    assert rj.steps_supported({"version": "0.2.5"}) and not rj.steps_supported({"version": "0.2.4"}) and not rj.steps_supported(None)
+
+
+def test_the_start_card_names_the_hosts_and_says_whether_sonic_may_click_and_the_result_tells_sonic_the_same():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.5", servers=HOSTED)
+    job, _ = rj.start_server_job(db, USER, runner_id, "frontend", project_id, NOW)
+    assert job["hosts"] == ["x.clerk.accounts.dev"] and job["can_act"] is True
+    _, done = run_job(db, key, job, {"exit_code": 0, "output_tail": "", "server": {"status": "running", "name": "frontend", "port": 5173, "exposed": False}})
+    assert "may also reach x.clerk.accounts.dev over https" in rj.format_result(done)
+    old_db = FakeDB()
+    _, old_runner, old_project = setup_runner(old_db, version="0.2.4", servers=SERVERS)
+    old, _ = rj.start_server_job(old_db, USER, old_runner, "dev", old_project, NOW)
+    assert old["hosts"] == [] and old["can_act"] is False
+
+
+def test_steps_ride_on_a_session_look_and_are_handed_to_the_runner():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.5", servers=HOSTED)
+    started(db, key, runner_id, project_id, "frontend", 5173)
+    job, reused = rj.look_job(db, USER, runner_id, "/", "desktop", project_id, NOW, actions=STEPS)
+    assert not reused and job["status"] == rj.APPROVED and job["actions"] == STEPS
+    assert rj.look_job(db, USER, runner_id, "/", "desktop", project_id, NOW, actions=STEPS) == (job, True), "the same look with the same steps is not made twice"
+    with pytest.raises(rj.RunnerError):
+        rj.look_job(db, USER, runner_id, "/", "desktop", project_id, NOW)                  # the same page WITHOUT the steps is another look, so it waits its turn
+    claimed = rj.claim_next(db, key, NOW)
+    assert claimed["kind"] == "look" and claimed["actions"] == STEPS and claimed["session"] is True
+    rj.complete_job(db, key, claimed["job_id"], look_result(actions=[{"step": "click 'Sign in as Guest'", "ok": True, "note": ""}, {"step": "wait 500 ms", "ok": False, "note": "not done: x" * 40}]), NOW)
+    done = rj.get_job(db, USER, claimed["job_id"], NOW)
+    assert done["look"]["actions"][0] == {"step": "click 'Sign in as Guest'", "ok": True, "note": ""} and len(done["look"]["actions"][1]["note"]) <= 160
+    text = rj.format_result(done)
+    assert "Steps done on the page BEFORE what follows (1 of 2 done" in text and "1. click 'Sign in as Guest': done" in text and "2. wait 500 ms: NOT DONE (not done: x" in text
+    plain, reused = rj.look_job(db, USER, runner_id, "/", "desktop", project_id, NOW)
+    assert not reused and "actions" not in rj.claim_next(db, key, NOW)
+
+
+def test_steps_are_refused_outside_a_session_on_an_old_runner_or_against_the_rules():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db, version="0.2.5", servers=HOSTED)
+    with pytest.raises(rj.RunnerError) as outside:
+        rj.look_job(db, USER, runner_id, "http://localhost:3000/", "desktop", project_id, NOW, actions=STEPS)
+    assert outside.value.code == "no_session" and db[rj.JOBS].count_documents({}) == 0
+    started(db, key, runner_id, project_id, "frontend", 5173)
+    with pytest.raises(rj.RunnerError) as bad:
+        rj.look_job(db, USER, runner_id, "/", "desktop", project_id, NOW, actions=[{"do": "eval", "value": "alert(1)"}])
+    assert bad.value.code == "bad_steps"
+    old_db = FakeDB()
+    old_key, old_runner, old_project = setup_runner(old_db, version="0.2.4", servers=SERVERS)
+    started_session(old_db, old_key, old_runner, old_project)
+    with pytest.raises(rj.RunnerError) as old:
+        rj.look_job(old_db, USER, old_runner, "/", "desktop", old_project, NOW, actions=STEPS)
+    assert old.value.code == "old_runner" and "Update" in old.value.message
+    assert rj.look_job(old_db, USER, old_runner, "/", "desktop", old_project, NOW)[0]["status"] == rj.APPROVED, "a plain look still works"
+
+
+def test_sonic_is_offered_steps_only_by_a_runner_that_can_and_told_what_never_to_do_with_them(monkeypatch):
+    look, _ = _look_description(monkeypatch, "0.2.5", [{"name": "dev", "command": "npm run dev"}])
+    assert "INSIDE A PREVIEW SESSION it can also act on the page first" in look and "Never use steps to send a message, buy, delete, sign in" in look
+    look, _ = _look_description(monkeypatch, "0.2.4", [{"name": "dev", "command": "npm run dev"}])
+    assert "act on the page first" not in look
+    from backend.services import native_tools
+
+    assert native_tools.REGISTRY["look_at_local_page"]["properties"]["steps"]["items"]["properties"]["do"]["enum"] == ["click", "type", "press", "wait"]
+
+
+def test_a_look_with_steps_is_counted_and_a_failed_step_too_and_the_steps_reach_the_job(monkeypatch):
+    from backend.services import agent_workflow as aw
+    from backend.services import local_edit_decisions as led
+    from backend.tests.test_local_edit_decisions import _drive
+    from backend.tests.test_local_edits import _connect_folder
+    from backend.utils import look_describe, self_counters
+    import asyncio
+
+    _connect_folder()
+    view = {"id": "r1", "name": "laptop", "root_name": "local-rag", "project_id": "p1", "version": "0.2.5", "browser": "edge", "servers": [{"name": "dev", "command": "npm run dev"}],
+            "checks": [], "settings": {"disabled": [], "fake_keys": True}}
+    asked, counts = [], []
+    finished = {"id": "j1", "kind": "look", "status": rj.DONE, "url": "http://localhost:5173/", "device": "desktop", "session": True, "duration": 3, "has_screenshot": True,
+                "look": {"viewport": [1280, 800], "actions": [{"step": "click 'Agent'", "ok": True, "note": ""}, {"step": "press Enter", "ok": False, "note": "not done"}]}}
+
+    def look_job(db, username, runner_id, target, device, project_id, now, server, actions):
+        asked.append(actions)
+        return {"id": "j1", "status": rj.APPROVED}, False
+
+    async def wait_for_result(*a, **k):
+        return finished
+
+    async def describe(*a, **k):
+        return "a page"
+
+    monkeypatch.setattr(aw.runner_jobs, "connected_runner", lambda *a, **k: view)
+    monkeypatch.setattr(aw, "get_db", lambda: FakeDB())
+    monkeypatch.setattr(aw.runner_jobs, "look_job", look_job)
+    monkeypatch.setattr(aw.runner_jobs, "wait_for_result", wait_for_result)
+    monkeypatch.setattr(aw.runner_jobs, "get_screenshot", lambda *a, **k: JPEG)
+    monkeypatch.setattr(look_describe, "describe", describe)
+    monkeypatch.setattr(self_counters, "record_turn_counts", lambda c, *a, **k: counts.append(dict(c)))
+    steps = [{"do": "click", "find": "Agent"}, {"do": "press", "key": "Enter"}]
+
+    async def after(act, kwargs):
+        return await act({"tool_action": "look_at_local_page", "args": {"path": "/", "steps": steps}})
+
+    seen = asyncio.run(_drive(monkeypatch, lambda pid: led.decide("jack", pid, "declined"), state_extra={"runner_cards": True}, after=after))
+    assert asked == [steps] and "1 of 2 done" in seen["after"]
+    assert {"look_done": 1, "look_in_preview": 1, "look_problem_seen": 0, "look_with_steps": 1, "look_step_failed": 1} in counts

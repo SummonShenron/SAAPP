@@ -180,3 +180,161 @@ def open_error(error_text: Any) -> str:
     if "ERR_TIMED_OUT" in code or "ERR_CONNECTION_TIMED_OUT" in code:
         return f"The page could not be opened ({code}): the server did not answer in time."
     return f"The page could not be opened ({code}). The server may not be running on that port, or the address may be wrong."
+
+
+# ---- outside hosts a project's own pages need --------------------------------------------------------------------------------------------------
+# A launch file may name, per server, the few outside hosts its pages cannot work without (a sign-in service's script, say): `"allowHosts": ["example.clerk.accounts.dev"]`. The start card shows them,
+# and only a look inside THAT server's preview session may reach them, over https only. Everything else stays blocked. Exact names only: no wildcard, scheme, port, path or IP address.
+
+MAX_HOSTS = 5
+_HOST_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def clean_hosts(items: Any) -> List[str]:
+    """The outside hosts a launch file names for one server, lower-cased and without repeats, or LookRefused for anything that is not a plain host name. None means none. Pure."""
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise LookRefused("allowHosts must be a list of host names.")
+    if len(items) > MAX_HOSTS:
+        raise LookRefused(f"allowHosts may name at most {MAX_HOSTS} hosts.")
+    hosts: List[str] = []
+    for item in items:
+        text = item.strip().lower() if isinstance(item, str) else ""
+        if not _HOST_RE.match(text) or text in LOOPBACK_HOSTS or text.endswith(".localhost"):
+            raise LookRefused(f"{one_line(item, 60)!r} is not a plain host name like example.clerk.accounts.dev (no scheme, port, path, wildcard or IP address).")
+        if text not in hosts:
+            hosts.append(text)
+    return hosts
+
+
+def is_allowed_request(url: str, hosts: Any = ()) -> bool:
+    """Whether a look lets a request through: anything on this machine (is_loopback_request), or https/wss to one of `hosts` exactly (never plain http, never a subdomain of one). Pure."""
+    if is_loopback_request(url):
+        return True
+    if not hosts:
+        return False
+    try:
+        parts = urlsplit(str(url or ""))
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    return parts.scheme in ("https", "wss") and host in hosts
+
+
+# ---- clicking and typing inside a preview session ----------------------------------------------------------------------------------------------
+# A look inside a preview session (the person approved starting the server on a card) may first do a few steps on the page, then report what it saw. Each step finds ONE element by the words it shows
+# (its text, label, placeholder, aria-label or title) or by a CSS selector, and clicks it, types into it, presses a key, or waits. Nothing else: no scripts of Sonic's own run in the page.
+
+MAX_ACTIONS = 8
+FIND_CHARS = 200
+VALUE_CHARS = 500
+MAX_WAIT_MS = 5000
+ACTION_SECONDS = 20.0                 # added to the look's time limit when it has steps
+# key name -> (code, Windows virtual key code, the character it types or "")
+KEYS: Dict[str, Tuple[str, int, str]] = {"Enter": ("Enter", 13, "\r"), "Tab": ("Tab", 9, ""), "Escape": ("Escape", 27, ""), "Backspace": ("Backspace", 8, ""), "Space": ("Space", 32, " "),
+                                         "ArrowUp": ("ArrowUp", 38, ""), "ArrowDown": ("ArrowDown", 40, ""), "ArrowLeft": ("ArrowLeft", 37, ""), "ArrowRight": ("ArrowRight", 39, "")}
+
+
+def _short(value: Any, limit: int, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise LookRefused(f"{what} must be some text.")
+    if len(value) > limit or re.search(r"[\x00-\x1f\x7f]", value):
+        raise LookRefused(f"{what} must be at most {limit} characters on one line, with no control characters.")
+    return value
+
+
+def clean_actions(items: Any) -> List[Dict[str, Any]]:
+    """The steps a look does before it reports, checked: [{"do": "click", "find" | "selector"}, {"do": "type", "value", "find"? | "selector"?}, {"do": "press", "key"}, {"do": "wait", "ms"}], at most
+    MAX_ACTIONS. Anything else raises LookRefused. None means none. Pure."""
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise LookRefused("the steps must be a list.")
+    if len(items) > MAX_ACTIONS:
+        raise LookRefused(f"at most {MAX_ACTIONS} steps in one look.")
+    steps: List[Dict[str, Any]] = []
+    for number, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            raise LookRefused(f"step {number} is not a step.")
+        do = item.get("do")
+        step: Dict[str, Any] = {"do": do}
+        if do in ("click", "type"):
+            find, selector = item.get("find"), item.get("selector")
+            if find is not None and selector is not None:
+                raise LookRefused(f"step {number}: give find or selector, not both.")
+            if find is not None:
+                step["find"] = _short(find, FIND_CHARS, f"step {number}'s find").strip()
+            elif selector is not None:
+                step["selector"] = _short(selector, FIND_CHARS, f"step {number}'s selector").strip()
+            elif do == "click":
+                raise LookRefused(f"step {number}: a click needs find (the words on the element) or selector.")
+            if do == "type":
+                value = item.get("value")
+                if not isinstance(value, str) or len(value) > VALUE_CHARS or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", value):
+                    raise LookRefused(f"step {number}: type needs value, at most {VALUE_CHARS} characters with no control characters.")
+                step["value"] = value
+        elif do == "press":
+            if item.get("key") not in KEYS:
+                raise LookRefused(f"step {number}: key must be one of {', '.join(KEYS)}.")
+            step["key"] = item["key"]
+        elif do == "wait":
+            ms = item.get("ms")
+            if isinstance(ms, bool) or not isinstance(ms, int) or not 0 < ms <= MAX_WAIT_MS:
+                raise LookRefused(f"step {number}: wait needs ms, a whole number from 1 to {MAX_WAIT_MS}.")
+            step["ms"] = ms
+        else:
+            raise LookRefused(f"step {number}: do must be click, type, press or wait.")
+        steps.append(step)
+    return steps
+
+
+def describe_action(step: Dict[str, Any]) -> str:
+    """One step in a few words, for the card and the report. Pure."""
+    where = f" {one_line(step['find'], 60)!r}" if step.get("find") else f" {one_line(step['selector'], 60)}" if step.get("selector") else ""
+    if step.get("do") == "type":
+        return f"type {one_line(step.get('value'), 60)!r}" + (f" into{where}" if where else "")
+    if step.get("do") == "press":
+        return f"press {step.get('key')}"
+    if step.get("do") == "wait":
+        return f"wait {step.get('ms')} ms"
+    return f"click{where}"
+
+
+# Finds ONE element for a step and returns where to click it: {"ok", "x", "y", "tag", "label", "matches"} or {"ok": false, "why"}. Words are matched against what a person sees on the element (its text,
+# label, placeholder, aria-label, title, alt or value), exact before contained, case-insensitively, visible elements only; a selector is used as it is. The element is scrolled into view first.
+FIND_SCRIPT = """((find, selector) => {
+  const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const words = (el) => {
+    const parts = [el.innerText, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'), el.getAttribute('alt'), el.value];
+    if (el.id) { const label = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (label) parts.push(label.innerText); }
+    return parts.filter((p) => typeof p === 'string' && p.trim()).map((p) => p.replace(/\\s+/g, ' ').trim().toLowerCase());
+  };
+  let candidates = [];
+  if (selector) {
+    try { candidates = Array.from(document.querySelectorAll(selector)).filter(visible); } catch (e) { return { ok: false, why: 'that selector is not valid CSS' }; }
+  } else {
+    const want = find.replace(/\\s+/g, ' ').trim().toLowerCase();
+    const pool = Array.from(document.querySelectorAll('button, a, input, textarea, select, label, summary, option, [role], [tabindex], [contenteditable=""], [contenteditable="true"], [aria-label], [title], [placeholder]')).filter(visible);
+    const exact = pool.filter((el) => words(el).some((w) => w === want));
+    candidates = exact.length ? exact : pool.filter((el) => words(el).some((w) => w.includes(want)));
+    if (!candidates.length) {
+      const leaves = Array.from(document.querySelectorAll('body *')).filter((el) => el.children.length === 0 && visible(el) && (el.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase() === want);
+      candidates = leaves;
+    }
+    candidates = candidates.filter((el) => !candidates.some((other) => other !== el && el.contains(other)));     // the innermost match, not every wrapper around it
+  }
+  if (!candidates.length) return { ok: false, why: 'nothing visible on the page matches it' };
+  const el = candidates[0];
+  el.scrollIntoView({ block: 'center', inline: 'center' });
+  const r = el.getBoundingClientRect();
+  const label = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+  return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tag: el.tagName.toLowerCase(), label: label, matches: candidates.length };
+})"""
+
+
+def find_script(step: Dict[str, Any]) -> str:
+    """The FIND_SCRIPT call for one step, its words or selector passed as JSON string literals (never pasted into the code). Pure."""
+    import json
+
+    return f"{FIND_SCRIPT}({json.dumps(step.get('find') or '')}, {json.dumps(step.get('selector') or '')})"

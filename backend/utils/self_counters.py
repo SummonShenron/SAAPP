@@ -143,7 +143,7 @@ CONVSUM_KEYS = ("convsum_forgot", "convsum_forgot_summarized", "convsum_summariz
                 "convsum_person_edits")
 # Looking at the person's own pages through their runner (backend/utils/runner_jobs.py, runner/): servers started and ones that did not come up, looks made, looks inside a preview session (no click),
 # looks where a problem showed (horizontal overflow or console errors), and looks that failed. Counts only: no address, page or picture.
-LOOK_KEYS = ("server_started", "server_failed", "look_done", "look_in_preview", "look_problem_seen", "look_failed")
+LOOK_KEYS = ("server_started", "server_failed", "look_done", "look_in_preview", "look_problem_seen", "look_failed", "look_with_steps", "look_step_failed")
 # The cloud page-driving tools run on the native engine (backend/services/native_tools.py, native_loop.py): calls of each. Counts only: no address, page or text.
 BROWSER_KEYS = ("browser_navigate_native", "browser_read_native", "browser_click_native", "browser_type_native", "browser_screenshot_native")
 # The admin datastore query on the native engine (backend/services/native_tools.py, native_loop.py): calls made. Counts only: no query, collection or result.

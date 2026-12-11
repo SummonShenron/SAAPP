@@ -2354,13 +2354,19 @@ export interface RunnerJob {
   server?: { status?: string; name?: string; port?: number | null; exposed?: boolean }; session_looks_left?: number | null; /** true once the server of this session was stopped */ session_stopped?: boolean;
   /** A look (kind 'look'): the address, the window size, whether it rides on a preview session (no click), and what the runner read (the picture is fetched separately: see `getLookPicture`). */
   url?: string; device?: 'phone' | 'tablet' | 'desktop' | ''; session?: boolean; has_screenshot?: boolean; look?: LookFacts;
+  /** A server card: the outside hosts its launch file lets its pages reach in this session, and whether the approval also lets Sonic click and type on them (runner 0.2.5+). A look: the steps asked for. */
+  hosts?: string[]; can_act?: boolean; actions?: LookStep[];
   /** An API request to a server on the person's computer (kind 'http', Sonic's request tool): what came back. The full answer goes to Sonic, not the card. */
   http?: { status?: number; reason?: string; ms?: number; size?: number; truncated?: boolean };
 }
 export interface LookFacts {
   title?: string; final_url?: string; text?: string; text_cut?: boolean; console?: string[]; failed?: string[]; blocked?: string[]; viewport?: number[]; layout_width?: number; scroll_width?: number;
   scroll_height?: number; overflow_x?: boolean; wide_elements?: { el: string; right: number; width: number }[]; viewport_meta?: boolean; device?: string; browser?: string;
+  /** The steps done on the page before it was read, as the runner reported them. */
+  actions?: { step: string; ok: boolean; note: string }[];
 }
+/** One step a look does on the page first (the runner's localpage.clean_actions). */
+export interface LookStep { do: 'click' | 'type' | 'press' | 'wait'; find?: string; selector?: string; value?: string; key?: string; ms?: number; }
 export interface RunnerScript { filename: string; text: string; }
 export interface RunnerPairing {
   code: string; expires_at: string; version: string; install_configured: boolean; install_problem: string;

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { SESSION_IDLE_MINUTES, SESSION_LOOKS, browserLine, canStopServer, deviceLabel, headline, isLook, isServe, lookLines, lookNote, pageHeadline, serveNote, serverExposed, verdict } from './runnerLogic.ts';
+import { SESSION_IDLE_MINUTES, SESSION_LOOKS, browserLine, canStopServer, deviceLabel, headline, isLook, isServe, lookLines, lookNote, lookStepsLine, pageHeadline, serveNote, serverExposed, verdict } from './runnerLogic.ts';
 
 const base = { id: 'j1', runner_id: 'r1', check: 'dev', command_shown: 'npm run dev', files: [], status: 'awaiting_approval', created_at: null, expires_at: null, finished_at: null, exit_code: null, output_tail: '', truncated: false, timed_out: false, duration: null, error: '' };
 const serve = (over = {}) => ({ ...base, kind: 'serve', ...over });
@@ -118,4 +118,27 @@ test('Stop on a server card stops only that server, so a frontend can be stopped
   const api = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
   assert.match(card, /api\.stopRunnerServer\(job\.runner_id, job\.project_id, job\.check\)/);
   assert.match(api, /JSON\.stringify\(\{ project_id: projectId \?\? null, \.\.\.\(server \? \{ server \} : \{\}\) \}\)/);
+});
+
+
+test('a start card says Sonic may click and type only when the runner can, and names the outside hosts its launch file lets through', () => {
+  const plain = serveNote(serve());
+  assert.doesNotMatch(plain, /click/);
+  assert.doesNotMatch(plain, /reach/);
+  const full = serveNote(serve({ can_act: true, hosts: ['x.clerk.accounts.dev'] }));
+  assert.match(full, /look at its pages, and click, type and press keys on them as you would/);
+  assert.match(full, /lets its pages reach x\.clerk\.accounts\.dev during this session; every other outside address stays blocked\./);
+});
+
+test('a look card says which steps it does first, and afterwards how each went', () => {
+  assert.equal(lookStepsLine(look()), '');
+  assert.equal(lookStepsLine(look({ actions: [{ do: 'click', find: 'Agent' }, { do: 'type', selector: 'textarea', value: 'hi' }, { do: 'press', key: 'Enter' }, { do: 'wait', ms: 500 }] })),
+    "First, on the page: click 'Agent', then type 'hi' into textarea, then press Enter, then wait 500 ms.");
+  const lines = lookLines(look({ device: 'desktop', look: { viewport: [1280, 800], actions: [{ step: "click 'Agent'", ok: true, note: '' }, { step: 'press Enter', ok: false, note: '' }] } }));
+  assert.deepEqual(lines.slice(0, 2), ["Step 1: click 'Agent': done", 'Step 2: press Enter: not done (no reason given)']);
+});
+
+test('the look card shows the steps line', () => {
+  const card = readFileSync(new URL('./components/RunnerCheckCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /look && lookStepsLine\(job\) && <div className="rcc-note" data-testid="rcc-steps">\{lookStepsLine\(job\)\}<\/div>/);
 });
