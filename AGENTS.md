@@ -37,4 +37,5 @@ SAAPP is a FastAPI backend (`app.py`, `backend/`) with a React frontend (`local/
 - **Every counter you add is recorded and tested.** A key nothing increments, or a test of only its name, is dead.
 - **A test must fail without your change.** Undo the change, watch it fail, restore it.
 - **Tools that share state (page tools, the datastore) run in order**, never at once.
+- **Check a UI change in the page with the guest sign-in, so you do not get stuck at a login.** Start the `frontend` (and the `backend` it needs) from `.sonic/launch.json`, look at the root address (`/`), and use look steps to click "Sign in as Guest (One-Click Sandbox)"; the app uses hash routes, so the chat is at `/#/chat` and a plain `/chat` only shows the landing page. The frontend entry lists the Clerk host in `allowHosts` because the page waits on it. Never ask for or type a real account's password, and do not use a person's own account to test. If a page still looks blank, look again once (a cold start can run past the first look) before saying it is broken.
 - **End by saying what you checked and what you did not.**

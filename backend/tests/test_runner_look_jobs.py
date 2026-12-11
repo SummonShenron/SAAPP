@@ -376,7 +376,7 @@ def test_a_launch_files_servers_keep_their_port_and_source_and_nothing_else():
     cleaned = rj._clean_servers(TWO + [{"name": "odd", "command": "x", "port": "8000", "source": "/etc/passwd"}, {"name": "bool", "command": "y", "port": True}])
     assert cleaned[:2] == TWO and cleaned[2] == {"name": "odd", "command": "x"} and cleaned[3] == {"name": "bool", "command": "y"}
     assert rj.launch_supported({"version": "0.2.4"}) and not rj.launch_supported({"version": "0.2.3"}) and not rj.launch_supported(None)
-    assert rj.WANTED_RUNNER_VERSION == "0.2.6"
+    assert rj.WANTED_RUNNER_VERSION == "0.2.7"
 
 
 def test_two_servers_of_one_project_each_keep_their_own_session_and_looks_go_to_either():

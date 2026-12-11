@@ -9,6 +9,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 
 import pytest
 
@@ -30,6 +31,14 @@ STEPS = b"""<!doctype html><html><head><title>Steps page</title></head><body>
 <form onsubmit="event.preventDefault(); document.getElementById('said').textContent = 'Sent: ' + document.getElementById('box').value;">
 <label for="box">Message</label><input id="box" placeholder="Ask Sonic"></form>
 <p id="said">Nothing sent</p><a href="/late">Slow page</a></body></html>"""
+# Pages that stop and ask with a browser dialog, as SAAPP's own sign-in does (alert) and its delete buttons do (confirm): an open dialog freezes the page, so nothing could be read until it is dealt with.
+DIALOGS = b"""<!doctype html><html><head><title>Dialog page</title></head><body>
+<button onclick="var yes = confirm('Delete everything?'); document.getElementById('out').textContent = yes ? 'DELETED' : 'kept'; alert('Finished the question');">Delete it</button>
+<p id="out">untouched</p></body></html>"""
+# A button the page draws a moment after it loads (a sign-in page with an intro does this).
+APPEARS_LATER = b"""<!doctype html><title>Appears later</title><body><p id="out">waiting</p>
+<script>setTimeout(function () { var b = document.createElement('button'); b.textContent = 'Come in'; b.onclick = function () { document.getElementById('out').textContent = 'came in'; }; document.body.appendChild(b); }, 1500);</script></body>"""
+ALERT_ON_LOAD = b"<!doctype html><title>Alert page</title><body><p>the body text</p><script>alert('Authorization failed: unknown profile.');</script></body></html>"
 LATE = b'<!doctype html><title>Late parts</title><body><p>before</p><script src="/slowjs"></script><p>after the slow script</p></body>'
 
 
@@ -109,7 +118,7 @@ def site():
                 self.send_header("Location", "http://example.com/")
                 self.end_headers()
                 return
-            body = NO_VIEWPORT if self.path.startswith("/plain") else LATE if self.path.startswith("/late") else STEPS if self.path.startswith("/steps") else PAGE
+            body = NO_VIEWPORT if self.path.startswith("/plain") else APPEARS_LATER if self.path.startswith("/later") else DIALOGS if self.path.startswith("/dialogs") else ALERT_ON_LOAD if self.path.startswith("/alertload") else LATE if self.path.startswith("/late") else STEPS if self.path.startswith("/steps") else PAGE
             if self.path.startswith("/leaky") and outside_host:
                 body = (f'<!doctype html><title>Leaky</title><body><img src="http://{outside_host}:{outside.port}/leak.png">'
                         f'<script>fetch("http://{outside_host}:{outside.port}/fetch").catch(() => {{}}); try {{ new WebSocket("ws://{outside_host}:{outside.port}/ws"); }} catch (e) {{}}</script>'
@@ -274,6 +283,35 @@ def test_steps_click_type_and_press_like_a_person_and_the_report_is_of_the_page_
     assert result["ok"], result.get("error")
     assert [a["ok"] for a in result["actions"]] == [True, True, True]
     assert "Plan" in result["text"] and "Sent: hello there" in result["text"] and "Agent" not in result["text"]
+
+
+def test_a_dialog_the_page_opens_is_dismissed_never_accepted_and_what_it_said_is_reported(site):
+    result = browser.look(f"http://localhost:{site['port']}/dialogs", "desktop", FOUND, wait_ms=300, actions=[{"do": "click", "find": "Delete it"}])
+    assert result["ok"], result.get("error")
+    assert "kept" in result["text"] and "DELETED" not in result["text"], "a confirm is answered No: a delete button must never be pressed through by a look"
+    said = " | ".join(result["console"])
+    assert "Delete everything?" in said and "Finished the question" in said and "dismissed" in said
+
+
+def test_a_step_waits_for_a_button_the_page_draws_a_moment_after_it_loads(site):
+    result = browser.look(f"http://localhost:{site['port']}/later", "desktop", FOUND, wait_ms=200, actions=[{"do": "click", "find": "Come in"}])
+    assert result["ok"], result.get("error")
+    assert result["actions"][0]["ok"], result["actions"]
+    assert "came in" in result["text"]
+
+
+def test_a_step_that_can_never_work_does_not_wait_for_the_element_a_bad_selector_fails_at_once(site):
+    started = time.monotonic()
+    result = browser.look(f"http://localhost:{site['port']}/later", "desktop", FOUND, wait_ms=200, actions=[{"do": "click", "selector": "div["}])
+    assert result["ok"] and not result["actions"][0]["ok"] and "not valid" in result["actions"][0]["note"]
+    assert time.monotonic() - started < browser.FIND_WAIT_SECONDS + 3, "a bad selector is not something that appears later"
+
+
+def test_a_page_that_opens_a_dialog_while_it_loads_is_still_read_and_says_what_the_dialog_said(site):
+    result = browser.look(f"http://localhost:{site['port']}/alertload", "desktop", FOUND, wait_ms=300)
+    assert result["ok"], result.get("error")
+    assert "the body text" in result["text"]
+    assert any("Authorization failed: unknown profile." in line for line in result["console"])
 
 
 def test_a_step_that_finds_nothing_stops_the_rest_and_says_why(site):

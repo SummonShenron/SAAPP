@@ -110,6 +110,8 @@ class _Page:
                 host = localpage.blocked_host(url)
                 if host not in self.blocked and len(self.blocked) < 8:
                     self.blocked.append(host)
+        elif method == "Page.javascriptDialogOpening":
+            self._dialog(params)
         elif method == "Page.loadEventFired":
             self.loaded = True
         elif method in ("Page.frameStartedLoading", "Page.frameRequestedNavigation"):
@@ -146,6 +148,19 @@ class _Page:
             return localpage.one_line(parts.path or "/", 100)
         except ValueError:
             return "(a request)"
+
+    def _dialog(self, params: Dict[str, Any]) -> None:
+        """A page opened a browser dialog (an alert, a confirm, a prompt). Until it is answered the page is frozen and nothing can be read from it, which looked like a browser that stopped answering. It is
+        dismissed, never accepted: a confirm is answered No and a prompt is left empty, so a look can never press through a "Delete this?". The one exception is the "leave this page?" question, which
+        only lets the page go. What it said is kept first among the console lines: it is often the reason the page looks the way it does (a sign-in that failed, for one)."""
+        kind = str(params.get("type") or "alert")
+        try:
+            self._send("Page.handleJavaScriptDialog", {"accept": kind == "beforeunload"})
+        except WebSocketError:
+            return
+        line = localpage.one_line(f"dialog ({kind}, dismissed): {params.get('message') or ''}")
+        self.console.insert(0, line)
+        del self.console[localpage.CONSOLE_LINES:]
 
     def _console(self, text: str) -> None:
         if len(self.console) < localpage.CONSOLE_LINES:
@@ -202,10 +217,21 @@ def _page_socket(port: int, deadline: float) -> str:
     raise WebSocketError("the browser did not offer a page in time.")
 
 
-def _do_step(page: "_Page", step: Dict[str, Any], cancel: Optional[threading.Event]) -> str:
+def _find_element(page: "_Page", step: Dict[str, Any], deadline: float, cancel: Optional[threading.Event]) -> Any:
+    """Where the step's element is. An element that is not there yet is waited for (FIND_WAIT_SECONDS, never past `deadline`); any other answer (a bad selector, several matches) is final at once."""
+    give_up = min(time.monotonic() + FIND_WAIT_SECONDS, deadline - 3)
+    while True:
+        found = (page.call("Runtime.evaluate", {"expression": localpage.find_script(step), "returnByValue": True}, 10, cancel).get("result") or {}).get("value") or {}
+        missing = isinstance(found, dict) and not found.get("ok") and str(found.get("why") or "").startswith("nothing visible")
+        if not missing or time.monotonic() >= give_up:
+            return found
+        page.pump(0.4, cancel)
+
+
+def _do_step(page: "_Page", step: Dict[str, Any], cancel: Optional[threading.Event], deadline: float = float("inf")) -> str:
     """Does one step on the page with real mouse and key events; returns "" when it was done, else why not."""
     if step.get("find") or step.get("selector"):
-        found = (page.call("Runtime.evaluate", {"expression": localpage.find_script(step), "returnByValue": True}, 10, cancel).get("result") or {}).get("value") or {}
+        found = _find_element(page, step, deadline, cancel)
         if not isinstance(found, dict) or not found.get("ok"):
             return str((found or {}).get("why") or "the element was not found") if isinstance(found, dict) else "the element was not found"
         x, y = float(found.get("x") or 0), float(found.get("y") or 0)
@@ -234,7 +260,7 @@ def _do_steps(page: "_Page", steps: List[Dict[str, Any]], deadline: float, cance
             done += [{"step": localpage.describe_action(s), "ok": False, "note": "not done: the look ran out of time"} for s in steps[number:]]
             break
         page.loaded, page.navigating = False, False
-        why = _do_step(page, step, cancel)
+        why = _do_step(page, step, cancel, deadline)
         if why:
             done.append({"step": localpage.describe_action(step), "ok": False, "note": localpage.one_line(why, 120)})
             done += [{"step": localpage.describe_action(s), "ok": False, "note": "not done: an earlier step failed"} for s in steps[number + 1:]]
@@ -246,7 +272,8 @@ def _do_steps(page: "_Page", steps: List[Dict[str, Any]], deadline: float, cance
     return done
 
 
-LOOK_READ_SECONDS = 4.0      # kept at the end of a look for reading the page and taking its picture
+LOOK_READ_SECONDS = 4.0
+FIND_WAIT_SECONDS = 6.0               # a step looks for its element this long before saying it is not there: a page often draws a button a moment after it loads, and a person would wait for it too      # kept at the end of a look for reading the page and taking its picture
 
 
 def look(address: str, device: str = "desktop", browser: Optional[Dict[str, str]] = None, wait_ms: int = 800, timeout: float = localpage.LOOK_SECONDS,

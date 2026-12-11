@@ -2131,3 +2131,6 @@ select:not(:-internal-list-box):not([multiple]) option {
 .research-switch, .research-switch:hover, .research-switch:focus-visible, .research-switch.is-on, .research-switch.is-on:hover { background: transparent !important; box-shadow: none !important; }
 .research-switch svg, .research-switch svg * { stroke: var(--text-muted) !important; }
 .research-switch.is-on svg, .research-switch.is-on svg * { stroke: var(--accent-primary) !important; }
+.chat-page .research-switch.is-on svg, .chat-page .research-switch.is-on svg * { stroke: var(--accent-primary) !important; }
+.chat-page .circle-icon-button.research-switch.is-on:not(.send-button):not(.trace-active) svg, .chat-page .circle-icon-button.research-switch.is-on:not(.send-button):not(.trace-active) svg * { stroke: var(--accent-primary) !important; }
+.chat-page .research-switch.is-on, .chat-page .research-switch.is-on svg { color: var(--accent-primary) !important; }
