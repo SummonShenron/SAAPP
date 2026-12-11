@@ -458,7 +458,7 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
                 <span className="sc-row-title">{row.title}</span>
                 {row.detail && <span className="sc-row-detail">{row.detail}</span>}
               </span>
-              <button type="button" className="sc-btn sc-task-stop" onClick={() => background.onStop(row)} disabled={background.busy || row.detail === 'Stopping...' || row.detail === 'Closing...'} aria-label={`${row.stopLabel} ${row.title}`}>{row.stopLabel}</button>
+              <button type="button" className="sc-btn sc-task-stop" onClick={() => background.onStop(row)} disabled={background.busy || row.detail === 'Stopping...' || row.detail === 'Closing...' || row.detail === 'Cancelling...'} aria-label={`${row.stopLabel} ${row.title}`}>{row.stopLabel}</button>
             </div>
           ))}
           {background.rows.length > 1 && <div className="sc-actions"><button type="button" className="sc-btn sc-btn-primary" onClick={background.onStopAll} disabled={background.busy}>Stop everything</button></div>}

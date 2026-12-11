@@ -850,7 +850,7 @@ MAX_BACKGROUND_COMMANDS = 10
 
 def background_tasks(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, List[Dict[str, Any]]]:
     """What of the person's is running on their computers right now, for the side panel's Background tasks card: {"servers": the preview servers (one per project and name), "commands": the checks
-    and command lines that are running}. Every item carries what the existing stop and cancel calls need (runner_id, project_id and name; or the job id). Jobs that only look, stop, send files or
+    and command lines that are running, "waiting": the server starts, checks and commands whose card is still waiting for the person's Run}. Every item carries what the existing stop and cancel calls need (runner_id, project_id and name; or the job id). Jobs that only look, stop, send files or
     wait for a card are not processes and are left out. A runner that stopped answering is still listed: its server may well still be running, and the person can ask to stop it. Blocking."""
     now = now or _now()
     ensure_indexes(db)
@@ -869,7 +869,16 @@ def background_tasks(db: Any, username: str, now: Optional[datetime] = None) -> 
                          "project_name": doc.get("project_name") or "", "started_at": (_aware(doc.get("started_at")) or now).isoformat(), "cancelling": bool(doc.get("cancel_requested"))})
         if len(commands) >= MAX_BACKGROUND_COMMANDS:
             break
-    return {"servers": servers, "commands": commands}
+    waiting: List[Dict[str, Any]] = []
+    for doc in db[JOBS].find({"username": username, "status": AWAITING}).sort("created_at", 1).limit(50):
+        kind = doc.get("kind") or KIND_CHECK          # a plain check stores no kind
+        if kind not in (KIND_CHECK, KIND_COMMAND, KIND_SERVE):
+            continue                                  # a look, a stop or a request to send files is not something that would run
+        what = _clean_label(doc.get("command_shown") or doc.get("check"), 120) or "a command"
+        waiting.append({"job_id": doc["_id"], "kind": kind, "label": f"Start {what}" if kind == KIND_SERVE else what, "project_name": doc.get("project_name") or ""})
+        if len(waiting) >= MAX_BACKGROUND_COMMANDS:
+            break
+    return {"servers": servers, "commands": commands, "waiting": waiting}
 
 
 def active_session(db: Any, username: str, runner_id: str, project_id: str, now: Optional[datetime] = None, name: Optional[str] = None) -> Optional[Dict[str, Any]]:

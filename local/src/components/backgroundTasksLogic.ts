@@ -10,7 +10,7 @@ export type TaskTarget =
 
 export interface TaskRow {
   id: string;
-  kind: TaskTarget['kind'];
+  kind: TaskTarget['kind'] | 'waiting';
   title: string;
   detail: string;
   /** The button's words: Stop for a process, Close for the browser. */
@@ -20,7 +20,7 @@ export interface TaskRow {
   target: TaskTarget;
 }
 
-/** Everything running, servers first, then commands, then the browser. `stopping` holds the ids of rows the person already pressed Stop on. */
+/** Everything running, servers first, then commands, then the cards still waiting for a Run, then the browser. `stopping` holds the ids of rows the person already pressed Stop on. */
 export function taskRows(tasks: BackgroundTasks | null | undefined, pane: BrowserPaneState | null | undefined, stopping: ReadonlySet<string> = new Set()): TaskRow[] {
   const rows: TaskRow[] = [];
   for (const s of tasks?.servers ?? []) {
@@ -36,6 +36,11 @@ export function taskRows(tasks: BackgroundTasks | null | undefined, pane: Browse
     rows.push({ id, kind: 'command', title: c.label, detail: stopping.has(id) || c.cancelling ? 'Stopping...' : [c.project_name, 'running now'].filter(Boolean).join(' · '), stopLabel: 'Stop', warn: false,
       target: { kind: 'command', jobId: c.job_id } });
   }
+  for (const w of tasks?.waiting ?? []) {
+    const id = `waiting:${w.job_id}`;
+    rows.push({ id, kind: 'waiting', title: w.label, detail: stopping.has(id) ? 'Cancelling...' : [w.project_name, 'waiting for your Run in the chat'].filter(Boolean).join(' · '), stopLabel: 'Cancel', warn: true,
+      target: { kind: 'command', jobId: w.job_id } });
+  }
   if (pane?.open) {
     rows.push({ id: 'browser', kind: 'browser', title: 'Browser', detail: stopping.has('browser') ? 'Closing...' : [shownAddress(pane.address) || 'a blank page', idleText(pane.seconds_left)].filter(Boolean).join(' · '), stopLabel: 'Close', warn: false,
       target: { kind: 'browser' } });
@@ -45,7 +50,10 @@ export function taskRows(tasks: BackgroundTasks | null | undefined, pane: Browse
 
 /** The card's one-line summary when it is folded. */
 export function backgroundSummary(rows: readonly TaskRow[]): string {
-  return rows.length === 0 ? 'none running' : `${rows.length} running`;
+  const waiting = rows.filter(r => r.kind === 'waiting').length;
+  const running = rows.length - waiting;
+  if (rows.length === 0) return 'none running';
+  return [running > 0 ? `${running} running` : '', waiting > 0 ? `${waiting} waiting for you` : ''].filter(Boolean).join(', ');
 }
 
 export const BACKGROUND_EMPTY = 'Nothing is running that Sonic or you started. A server Sonic starts for a preview, a check or command that is running, and the Browser all show up here.';

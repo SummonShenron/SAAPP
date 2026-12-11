@@ -40,6 +40,21 @@ test('a server other computers can reach, or whose runner went quiet, is marked,
   assert.equal(taskRows(null, { available: true, open: true, address: '' }, new Set(['browser']))[0].detail, 'Closing...');
 });
 
+test('a card still waiting for the persons Run is a row they can cancel, and the summary counts it apart from what runs', () => {
+  const waiting = { job_id: 'w1', kind: 'serve', label: 'Start npm run dev', project_name: 'local-rag' };
+  const rows = taskRows({ servers: [server], commands: [], waiting: [waiting] }, null);
+  assert.deepEqual(rows.map(r => r.kind), ['server', 'waiting']);
+  assert.equal(rows[1].title, 'Start npm run dev');
+  assert.equal(rows[1].detail, 'local-rag · waiting for your Run in the chat');
+  assert.equal(rows[1].stopLabel, 'Cancel');
+  assert.equal(rows[1].warn, true);
+  assert.deepEqual(rows[1].target, { kind: 'command', jobId: 'w1' });
+  assert.equal(backgroundSummary(rows), '1 running, 1 waiting for you');
+  assert.equal(backgroundSummary(taskRows({ servers: [], commands: [], waiting: [waiting] }, null)), '1 waiting for you');
+  assert.equal(taskRows({ servers: [], commands: [], waiting: [waiting] }, null, new Set(['waiting:w1']))[0].detail, 'Cancelling...');
+  assert.deepEqual(taskRows({ servers: [], commands: [] }, null), [], 'an older server that does not send waiting still works');
+});
+
 test('the card is drawn only for an account that can start these things', () => {
   assert.equal(backgroundCardShown(false, false), false);
   assert.equal(backgroundCardShown(true, false), true);

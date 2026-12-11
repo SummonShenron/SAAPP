@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 def test_a_running_server_is_listed_with_what_stop_needs_and_goes_when_it_is_stopped():
     db = FakeDB()
     key, runner_id, project_id = setup_runner(db)
-    assert rj.background_tasks(db, USER, NOW) == {"servers": [], "commands": []}
+    assert rj.background_tasks(db, USER, NOW) == {"servers": [], "commands": [], "waiting": []}
     started_session(db, key, runner_id, project_id)
     listed = rj.background_tasks(db, USER, later(seconds=5))["servers"]
     assert listed == [{"runner_id": runner_id, "runner_name": "laptop", "project_id": project_id, "project_name": "myapp", "name": "dev", "port": 5173, "exposed": False, "connected": True}]
@@ -43,7 +43,7 @@ def test_only_the_persons_own_servers_and_commands_are_listed():
     job = rj.create_job(db, USER, runner_id, "tests", None, later(seconds=1))
     assert rj.approve_job(db, USER, job["id"], later(seconds=2)) and rj.claim_next(db, key, later(seconds=3))["job_id"] == job["id"]
     assert len(rj.background_tasks(db, USER, later(seconds=5))["commands"]) == 1
-    assert rj.background_tasks(db, "someone@else.com", later(seconds=5)) == {"servers": [], "commands": []}
+    assert rj.background_tasks(db, "someone@else.com", later(seconds=5)) == {"servers": [], "commands": [], "waiting": []}
 
 
 def test_no_more_than_ten_running_commands_are_listed():
@@ -92,3 +92,49 @@ def test_a_command_whose_runner_stopped_answering_mid_run_is_not_listed_as_runni
     assert rj.approve_job(db, USER, job["id"], later(seconds=1)) and rj.claim_next(db, key, later(seconds=2))["job_id"] == job["id"]
     assert len(rj.background_tasks(db, USER, later(seconds=10))["commands"]) == 1
     assert rj.background_tasks(db, USER, later(seconds=rj.RUN_SILENCE_SECONDS + 10))["commands"] == []
+
+
+def test_a_card_still_waiting_for_the_persons_run_is_listed_until_it_is_pressed_or_cancelled():
+    db = FakeDB()
+    key, runner_id, project_id = setup_runner(db)
+    check = rj.create_job(db, USER, runner_id, "tests", None, NOW)
+    # Sonic can ask for two things in one breath, and both cards then wait at once (the busy check runs before either is stored): store the second the way start_server_job does.
+    db[rj.JOBS].insert_one({"_id": "serve2", "username": USER, "runner_id": runner_id, "project_id": project_id, "project_name": "myapp", "kind": rj.KIND_SERVE, "check": "dev",
+                            "command_shown": "npm run dev", "status": rj.AWAITING, "created_at": later(seconds=1), "expires_at": later(minutes=10)})
+    server = {"id": "serve2"}
+    waiting = rj.background_tasks(db, USER, later(seconds=2))["waiting"]
+    assert [w["job_id"] for w in waiting] == [check["id"], server["id"]]
+    assert waiting[1]["kind"] == "serve" and waiting[1]["label"] == "Start npm run dev" and waiting[1]["project_name"] == "myapp"
+    assert waiting[0]["label"] == "pytest" and waiting[0]["kind"] == "check"
+    assert rj.background_tasks(db, "someone@else.com", later(seconds=2))["waiting"] == [], "another person never sees these"
+    assert rj.background_tasks(db, USER, later(seconds=2))["servers"] == [] and rj.background_tasks(db, USER, later(seconds=2))["commands"] == []
+    assert rj.approve_job(db, USER, server["id"], later(seconds=3))
+    rj.cancel_job(db, USER, check["id"], later(seconds=4))
+    assert rj.background_tasks(db, USER, later(seconds=5))["waiting"] == []
+    assert rj.background_tasks(db, "someone@else.com", later(seconds=5))["waiting"] == []
+
+
+def test_a_card_nobody_pressed_in_time_is_no_longer_listed_as_waiting():
+    db = FakeDB()
+    _, runner_id, project_id = setup_runner(db)
+    rj.start_server_job(db, USER, runner_id, "dev", project_id, NOW)
+    assert len(rj.background_tasks(db, USER, later(seconds=5))["waiting"]) == 1
+    assert rj.background_tasks(db, USER, later(hours=3))["waiting"] == []
+
+
+def test_a_waiting_look_or_request_for_files_is_not_listed_as_something_that_would_run():
+    db = FakeDB()
+    _, runner_id, project_id = setup_runner(db)
+    for n, kind in enumerate(("look", "stop", "http", "files")):
+        db[rj.JOBS].insert_one({"_id": f"other{n}", "username": USER, "runner_id": runner_id, "project_id": project_id, "project_name": "myapp", "kind": kind, "check": kind,
+                                "status": rj.AWAITING, "created_at": later(seconds=n), "expires_at": later(minutes=10)})
+    assert rj.background_tasks(db, USER, later(seconds=10))["waiting"] == []
+
+
+def test_no_more_than_ten_waiting_cards_are_listed():
+    db = FakeDB()
+    _, runner_id, project_id = setup_runner(db)
+    for n in range(rj.MAX_BACKGROUND_COMMANDS + 3):
+        db[rj.JOBS].insert_one({"_id": f"w{n}", "username": USER, "runner_id": runner_id, "project_id": project_id, "project_name": "myapp", "kind": "command", "check": "command",
+                                "command_shown": f"echo {n}", "status": rj.AWAITING, "created_at": later(seconds=n), "expires_at": later(minutes=10)})
+    assert len(rj.background_tasks(db, USER, later(seconds=20))["waiting"]) == rj.MAX_BACKGROUND_COMMANDS

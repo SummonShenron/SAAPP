@@ -6,6 +6,7 @@ import { useLocalWorkspace } from '../hooks/useLocalWorkspace';
 import { useRunnerPing } from '../hooks/useRunnerPing';
 import LocalEditCard from '../components/LocalEditCard';
 import RunnerCheckCard from '../components/RunnerCheckCard';
+import { withRunnerCard, type RunnerCardEntry } from '../runnerLogic';
 import ChoiceCard from '../components/ChoiceCard';
 import ChangeCard from '../components/ChangeCard';
 import { LetterReply } from '../components/LetterReply';
@@ -134,7 +135,7 @@ interface Message {
   hadFiles?: boolean; // this message carried a file or photo (editing it would drop that, so Edit is not offered: components/editMessageLogic.ts)
   liveBrowserUrl?: string; // view-only browserless.io LiveURL — see browser_live_view handling
   editProposals?: EditProposal[]; // diff cards for edits proposed to the connected local folder: one per proposal, in the order they came (a reply can carry several)
-  runnerCheck?: { job: RunnerJob; runner?: { name?: string | null; root_name?: string | null } }; // a check Sonic asked to run on the person's own machine (Run / Cancel card)
+  runnerChecks?: RunnerCardEntry[]; // the checks, commands and servers Sonic asked to run on the person's own machine (a Run / Cancel card each; one turn can ask for several)
   changeCard?: ChangeCardData; // one change to the person's Google Calendar (its propose_calendar_change tool): Apply / Decline, the turn is waiting for the press
   memoryProposals?: MemoryProposal[]; // changes Sonic proposes to their .sonic/memory.md (its save_note tool): a diff card each, saved only on Apply (or their edit-approval setting)
   choiceCard?: ChoiceCardData; // one question from Sonic with a few options (its ask_choice tool): the card answers it straight back to the turn that is waiting
@@ -478,7 +479,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {memoryCards(false)}
-              {msg.runnerCheck && <RunnerCheckCard key={msg.runnerCheck.job.id} job={msg.runnerCheck.job} runner={msg.runnerCheck.runner} />}
+              {msg.runnerChecks?.map(card => <RunnerCheckCard key={card.job.id} job={card.job} runner={card.runner} />)}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
               {msg.editProposals?.map(proposal => (
                 // Keyed by the proposal: a card keeps its own Apply/Undo state, so a second proposal in the same reply must be a new card, not the first one showing different files.
@@ -2234,7 +2235,7 @@ useEffect(() => {
                   const updated = [...prev];
                   const lastIndex = updated.length - 1;
                   if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                    updated[lastIndex] = { ...updated[lastIndex], runnerCheck: { job: payload.job as RunnerJob, runner: payload.runner } };
+                    updated[lastIndex] = { ...updated[lastIndex], runnerChecks: withRunnerCard(updated[lastIndex].runnerChecks, { job: payload.job as RunnerJob, runner: payload.runner }) };
                   }
                   return updated;
                 });

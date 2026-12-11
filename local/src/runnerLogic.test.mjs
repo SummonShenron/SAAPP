@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { OS_LABEL, agoText, checkIsOn, detectOs, filesLine, followUpLine, headline, isFinal, isOlderVersion, canSelfUpdate, launchHint, minutesLeft, noChecksLine, notConnectedReason, parseVersion, requestSentence, requestsOpen, requestsToShow, runHint, statusSentence, updateNote, verdict, withAutoUpdate, withCheck, withFakeKeys, classSentence, isCommand, needsSecondStep, isHttp, httpSentence, withReadOnlyAuto, withAfterEditAuto } from './runnerLogic.ts';
+import { withRunnerCard, OS_LABEL, agoText, checkIsOn, detectOs, filesLine, followUpLine, headline, isFinal, isOlderVersion, canSelfUpdate, launchHint, minutesLeft, noChecksLine, notConnectedReason, parseVersion, requestSentence, requestsOpen, requestsToShow, runHint, statusSentence, updateNote, verdict, withAutoUpdate, withCheck, withFakeKeys, classSentence, isCommand, needsSecondStep, isHttp, httpSentence, withReadOnlyAuto, withAfterEditAuto } from './runnerLogic.ts';
 
 const job = (over = {}) => ({ id: 'j1', runner_id: 'r1', check: 'tests', command_shown: 'pytest -q {files}', files: [], status: 'done', created_at: null, expires_at: null, finished_at: null, exit_code: 0, output_tail: '', truncated: false, timed_out: false, duration: 1.5, error: '', ...over });
 
@@ -74,7 +74,7 @@ test('this page tells the server it can show a check card, and shows one on the 
   const chat = readFileSync(new URL('./pages/Chat.tsx', import.meta.url), 'utf8');
   assert.match(api, /runner_cards: runnerCards/);
   assert.match(chat, /payload\.event === 'runner_check'/);
-  assert.match(chat, /runnerCheck: \{ job: payload\.job/);
+  assert.match(chat, /runnerChecks: withRunnerCard\(updated\[lastIndex\]\.runnerChecks, \{ job: payload\.job/);
   assert.match(chat, /<RunnerCheckCard/);
   assert.match(chat, /gitBranch,\s*true,\s*demoProjectRef\.current,\s*replyBrowserOnly \? replyModel : null,\s*supportChoice \?\? null,\s*runnerPick,\s*research\s*\n\s*\)/);      // the check-card flag, whether the guest is on a demo card, a guest's base-model choice, then a support-card pick
 });
@@ -351,4 +351,16 @@ test('a runner that says it could not update stops the page saying "Updating..."
   assert.equal(blocked.canPress, false);
   assert.match(blocked.text, /could not install it/);
   assert.match(statusSentence('update_unavailable'), /installed from a folder.*setup file/);
+});
+
+
+test('two cards asked for in one turn are both kept, in order, and the same job described again replaces its own card', () => {
+  const backend = { job: { id: 'j-backend', status: 'awaiting_approval' }, runner: { name: 'laptop' } };
+  const frontend = { job: { id: 'j-frontend', status: 'awaiting_approval' }, runner: { name: 'laptop' } };
+  const both = withRunnerCard(withRunnerCard(undefined, backend), frontend);
+  assert.deepEqual(both.map(c => c.job.id), ['j-backend', 'j-frontend']);
+  const approved = { job: { id: 'j-backend', status: 'running' }, runner: { name: 'laptop' } };
+  const again = withRunnerCard(both, approved);
+  assert.deepEqual(again.map(c => c.job.status), ['running', 'awaiting_approval']);
+  assert.equal(both[0].job.status, 'awaiting_approval', 'the list passed in is not changed');
 });

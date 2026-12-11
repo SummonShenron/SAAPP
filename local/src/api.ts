@@ -2781,7 +2781,9 @@ export interface BackgroundServer {
   connected: boolean;
 }
 export interface BackgroundCommand { job_id: string; kind: 'check' | 'command'; label: string; project_name: string; started_at: string; cancelling: boolean; }
-export interface BackgroundTasks { servers: BackgroundServer[]; commands: BackgroundCommand[]; }
+/** A server start, check or command whose card is still waiting for the person's Run (cancelling it closes the card). */
+export interface BackgroundWaiting { job_id: string; kind: 'check' | 'command' | 'serve'; label: string; project_name: string; }
+export interface BackgroundTasks { servers: BackgroundServer[]; commands: BackgroundCommand[]; waiting?: BackgroundWaiting[]; }
 export const getBackgroundTasks = (): Promise<BackgroundTasks> => taskRequest('/api/runner/background', {}, 'Failed to load the background tasks.');
 
 /** The person's Browser pane (backend/services/browser_pane.py): a cloud browser they drive through its live view, which Sonic can read when they ask. */

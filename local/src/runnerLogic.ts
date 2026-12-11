@@ -459,3 +459,15 @@ export function browserLine(runner: { browser?: string; looks?: boolean; version
 
 /** The first runner version that can keep a server running and look at a page. */
 export const LOOK_FROM = '0.2.0';
+
+/** One runner card on a message: the job as the server described it, and which runner it goes to. */
+export interface RunnerCardEntry { job: RunnerJob; runner?: { name?: string | null; root_name?: string | null } }
+
+/**
+ * The cards a message shows once `card` arrives. A turn can ask for several things in one breath (the backend and the frontend server), and each has its own card and its own Run: a card for a job
+ * already shown replaces that one (the same job described again), any other is added after the rest. The list passed in is not changed.
+ */
+export function withRunnerCard(cards: readonly RunnerCardEntry[] | undefined, card: RunnerCardEntry): RunnerCardEntry[] {
+  const list = cards ?? [];
+  return list.some(c => c.job.id === card.job.id) ? list.map(c => (c.job.id === card.job.id ? card : c)) : [...list, card];
+}
