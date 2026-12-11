@@ -110,7 +110,8 @@ class Runner:
             found = servers_module.servers_of(project.root)
             if found:
                 # only when there are some: what SAAPP may ask this runner to keep running, by name (with the port its launch file names, if it does)
-                item["servers"] = [{"name": n, "command": command_shown(e["words"]), **({"port": e["port"]} if e.get("port") else {}), "source": e["source"]} for n, e in found.items()]
+                item["servers"] = [{"name": n, "command": command_shown(e["words"]), **({"port": e["port"]} if e.get("port") else {}), "source": e["source"], **({"hosts": e["hosts"]} if e.get("hosts") else {})}
+                                   for n, e in found.items()]
             listed.append(item)
         return (status.UPDATE_FAILED if update.failed_recently() else ""), listed
 
@@ -446,7 +447,8 @@ class Runner:
         fake_keys = (job.get("settings") or {}).get("fake_keys") is True
         env = {key: presets.FAKE_KEY_VALUE for key in presets.FAKE_KEY_NAMES} if fake_keys else None
         self.say(f"Starting {name} ({command_shown(words)}) in {project.name}...")
-        result = self._supervise(job_id, lambda cancel: self.servers.start(project.id, project.root, name, words, env, cancel, port=entry.get("port"), cwd=entry.get("cwd") or ""))
+        result = self._supervise(job_id, lambda cancel: self.servers.start(project.id, project.root, name, words, env, cancel, port=entry.get("port"), cwd=entry.get("cwd") or "",
+                                                                           hosts=entry.get("hosts") or []))
         status_word = str(result.get("status") or "")
         info = {key: result.get(key) for key in ("status", "name", "port", "exposed") if result.get(key) is not None}
         if status_word == "running":
@@ -510,18 +512,28 @@ class Runner:
         try:
             device = localpage.clean_device(job.get("device"))
             port: Optional[List[int]] = None
+            hosts: List[str] = []
+            steps = localpage.clean_actions(job.get("actions"))
             if job.get("session") is True:
                 port = self.servers.ports_of(project.id)             # any server this runner keeps for the project: a frontend's page may be looked at while its backend runs too
                 if not port:
                     raise localpage.LookRefused("no server is running for this project on this computer (it may have stopped or been idle too long). Start it again.")
+                hosts = self.servers.hosts_of(project.id)            # only what the servers' own launch file named when they were started, never what the job says
+            elif steps:
+                raise localpage.LookRefused("clicking and typing is only done inside a preview session (a server of the project started from a card). Start the server first.")
             url = localpage.allowed_address(job.get("url"), port)
         except localpage.LookRefused as problem:
             self.say("Refused a look (the reason is shown in SAAPP).")
             self._report(job_id, {"exit_code": None, "error": f"The runner refused it: {problem}"})
             return
-        self.say(f"Looking at a page in {project.name} ({device})...")
+        self.say(f"Looking at a page in {project.name} ({device})" + (f" after {len(steps)} step(s)" if steps else "") + "...")
         self.servers.touch(project.id)
-        result = self._supervise(job_id, lambda cancel: self._looker(url, device, self._browser, cancel=cancel, port=port))
+        extra: Dict[str, Any] = {}
+        if hosts:
+            extra["hosts"] = hosts
+        if steps:
+            extra["actions"] = steps
+        result = self._supervise(job_id, lambda cancel: self._looker(url, device, self._browser, cancel=cancel, port=port, **extra))
         self.servers.touch(project.id)
         if result.get("ok"):
             self.say(f"Looked at the page ({result.get('duration')} s).")

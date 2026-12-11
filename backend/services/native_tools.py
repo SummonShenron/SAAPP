@@ -298,6 +298,15 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "url": {"type": "string", "description": "instead of a path: a full http://localhost:PORT/... address of a page the person already runs themselves"},
         "server": {"type": "string", "description": "optional: which running server a path is on, when more than one is running (default the newest)"},
         "device": {"type": "string", "enum": ["phone", "tablet", "desktop"], "description": "the window size: phone is 390 x 844, tablet 820 x 1180, desktop 1280 x 800 (default desktop)"},
+        "steps": {"type": "array", "description": "optional, only inside a preview session and only when this tool's description offers it: at most 8 steps done on the page, in order, BEFORE it is read and pictured",
+                  "items": {"type": "object", "properties": {
+                      "do": {"type": "string", "enum": ["click", "type", "press", "wait"], "description": "click an element, type into one, press a key, or wait"},
+                      "find": {"type": "string", "description": "for click or type: the words a person sees on the element (its text, label, placeholder or aria-label), for example Agent or Ask Sonic"},
+                      "selector": {"type": "string", "description": "for click or type, instead of find: a CSS selector, for example textarea or button[aria-label='Plan']"},
+                      "value": {"type": "string", "description": "for type: the text to type (at most 500 characters)"},
+                      "key": {"type": "string", "enum": ["Enter", "Tab", "Escape", "Backspace", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"], "description": "for press: the key"},
+                      "ms": {"type": "integer", "description": "for wait: milliseconds, 1 to 5000"},
+                  }, "required": ["do"]}},
     }),
     "stop_local_server": _object({"server": {"type": "string", "description": "optional: the name of the one server to stop; default every server of the project"}}),
     # the cloud page-driving tools (backend/services/browser_tool.py): one page session per turn, driven in order. Argument names are the ones the menu lines and _act read.

@@ -108,3 +108,80 @@ def test_each_way_a_page_fails_to_open_is_said_for_what_it_is_and_a_lookup_failu
     message = lp.open_error(code)
     assert must in message and must_not not in message and message.startswith("The page could not be opened")
     assert len(message) < 400
+
+
+# ---- outside hosts a launch file names, and steps a session look may do ----------------------------------------------------------------------
+
+def test_a_launch_files_hosts_are_plain_names_lower_cased_without_repeats():
+    assert lp.clean_hosts(None) == [] and lp.clean_hosts([]) == []
+    assert lp.clean_hosts(["X.Clerk.Accounts.Dev", "x.clerk.accounts.dev", "fonts.gstatic.com"]) == ["x.clerk.accounts.dev", "fonts.gstatic.com"]
+    assert lp.clean_hosts(["a.example.com"] * lp.MAX_HOSTS) == ["a.example.com"]
+
+
+@pytest.mark.parametrize("hosts", [
+    "x.example.com", [1], ["https://x.example.com"], ["x.example.com:443"], ["x.example.com/path"], ["*.example.com"], ["example"], ["1.2.3.4"], ["localhost"], ["app.localhost"],
+    ["-x.example.com"], ["x..example.com"], ["x.example.com "  * 0 + "x" * 254 + ".com"], [f"h{i}.example.com" for i in range(lp.MAX_HOSTS + 1)],
+])
+def test_anything_else_in_allow_hosts_is_refused(hosts):
+    with pytest.raises(lp.LookRefused):
+        lp.clean_hosts(hosts)
+
+
+@pytest.mark.parametrize("url, allowed", [
+    ("https://x.clerk.accounts.dev/npm/clerk.js", True),
+    ("wss://x.clerk.accounts.dev/socket", True),
+    ("http://x.clerk.accounts.dev/npm/clerk.js", False),         # never plain http to the outside
+    ("https://evil.x.clerk.accounts.dev/", False),               # never a name under it
+    ("https://x.clerk.accounts.dev.evil.com/", False),
+    ("https://other.example.com/", False),
+    ("http://localhost:8000/api", True),                          # this machine is always fine
+])
+def test_a_session_look_lets_through_exactly_the_named_hosts_over_https(url, allowed):
+    assert lp.is_allowed_request(url, ["x.clerk.accounts.dev"]) is allowed
+    assert lp.is_allowed_request(url, []) is url.startswith("http://localhost"), "with no hosts only this machine"
+
+
+def test_steps_are_checked_and_kept_in_order():
+    steps = [{"do": "click", "find": " Agent "}, {"do": "type", "selector": "textarea", "value": "hello"}, {"do": "type", "value": ""}, {"do": "press", "key": "Enter"}, {"do": "wait", "ms": 5000},
+             {"do": "click", "selector": "button[aria-label='Plan']", "extra": "ignored"}]
+    assert lp.clean_actions(steps) == [{"do": "click", "find": "Agent"}, {"do": "type", "selector": "textarea", "value": "hello"}, {"do": "type", "value": ""}, {"do": "press", "key": "Enter"},
+                                       {"do": "wait", "ms": 5000}, {"do": "click", "selector": "button[aria-label='Plan']"}]
+    assert lp.clean_actions(None) == [] and lp.clean_actions([]) == []
+    assert [lp.describe_action(s) for s in lp.clean_actions(steps[:5])] == ["click 'Agent'", "type 'hello' into textarea", "type ''", "press Enter", "wait 5000 ms"]
+
+
+@pytest.mark.parametrize("steps", [
+    "click Agent", [{"do": "click"}], [{"do": "click", "find": ""}], [{"do": "click", "find": "a", "selector": "b"}], [{"do": "click", "find": "x" * (lp.FIND_CHARS + 1)}],
+    [{"do": "click", "find": "line\nbreak"}], [{"do": "type", "find": "box"}], [{"do": "type", "value": "x" * (lp.VALUE_CHARS + 1)}], [{"do": "type", "value": "a\x00b"}],
+    [{"do": "press", "key": "F5"}], [{"do": "press"}], [{"do": "wait", "ms": 0}], [{"do": "wait", "ms": lp.MAX_WAIT_MS + 1}], [{"do": "wait", "ms": True}], [{"do": "wait", "ms": "500"}],
+    [{"do": "scroll"}], [{"do": "eval", "value": "alert(1)"}], ["click"], [{"do": "wait", "ms": 10}] * (lp.MAX_ACTIONS + 1),
+])
+def test_anything_else_as_steps_is_refused(steps):
+    with pytest.raises(lp.LookRefused):
+        lp.clean_actions(steps)
+
+
+def test_the_words_or_selector_of_a_step_go_into_the_page_as_json_strings_never_as_code():
+    script = lp.find_script({"do": "click", "find": "'); alert(1); ('"})
+    assert script.startswith(lp.FIND_SCRIPT) and script.endswith('''("'); alert(1); ('", "")''')
+    assert lp.find_script({"do": "click", "selector": 'a"b'}).endswith(f'({json.dumps("")}, {json.dumps('a"b')})')
+
+
+def test_the_browser_connection_lets_through_only_this_machine_and_its_named_hosts():
+    import json as _json
+
+    from saapp_runner import browser
+
+    class Socket:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, text):
+            self.sent.append(_json.loads(text))
+
+    for hosts, outcome in (([], ["Fetch.continueRequest", "Fetch.failRequest", "Fetch.failRequest"]), (["x.clerk.accounts.dev"], ["Fetch.continueRequest", "Fetch.continueRequest", "Fetch.failRequest"])):
+        page = browser._Page(Socket(), hosts)
+        for n, url in enumerate(("http://localhost:5173/app.js", "https://x.clerk.accounts.dev/npm/clerk.js", "https://other.example.com/t.js")):
+            page.handle({"method": "Fetch.requestPaused", "params": {"requestId": f"r{n}", "request": {"url": url}}})
+        assert [m["method"] for m in page.ws.sent] == outcome
+        assert page.blocked == (["x.clerk.accounts.dev", "other.example.com"] if not hosts else ["other.example.com"])

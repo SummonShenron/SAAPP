@@ -4,14 +4,26 @@
     {
       "name": "frontend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "cwd": "local",
-      "port": 5173
+      "port": 5173,
+      "allowHosts": [
+        "relative-raven-27.clerk.accounts.dev"
+      ]
     },
     {
       "name": "backend",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "app:app", "--port", "8000"],
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "app:app",
+        "--port",
+        "8000"
+      ],
       "port": 8000
     }
   ]

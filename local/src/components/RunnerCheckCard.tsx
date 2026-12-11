@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type RunnerJob } from '../api';
 import { theyAnswered } from './turnWaiting';
-import { SESSION_IDLE_MINUTES, canStopServer, classSentence, deviceLabel, filesLine, followUpLine, headline, httpSentence, isCommand, isFinal, isHttp, isLook, isServe, lookLines, lookNote, needsSecondStep, serveNote, serverExposed, verdict } from '../runnerLogic';
+import { SESSION_IDLE_MINUTES, canStopServer, classSentence, deviceLabel, filesLine, followUpLine, headline, httpSentence, isCommand, isFinal, isHttp, isLook, isServe, lookLines, lookNote, lookStepsLine, needsSecondStep, serveNote, serverExposed, verdict } from '../runnerLogic';
 import './__styles__/RunnerCheckCard.css';
 
 interface RunnerCheckCardProps {
@@ -122,6 +122,7 @@ export default function RunnerCheckCard({ job: first, runner }: RunnerCheckCardP
       {files && <div className="rcc-files"><span className="rcc-label">On these files:</span> {files}</div>}
       {kind === 'waiting' && serve && <div className="rcc-note">{serveNote(job)}</div>}
       {(kind === 'waiting' || kind === 'running') && look && <div className="rcc-note">{lookNote(job)}</div>}
+      {look && lookStepsLine(job) && <div className="rcc-note" data-testid="rcc-steps">{lookStepsLine(job)}</div>}
       {kind === 'waiting' && !serve && !look && !isHttp(job) && <div className="rcc-note">This runs on your own computer, with your own privileges. Read the command before you press Run.</div>}
       {kind === 'waiting' && second && confirming && (
         <div className="rcc-strong" role="alert">

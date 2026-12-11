@@ -364,14 +364,28 @@ export function deviceLabel(device: string | undefined): string {
 }
 
 /** What approving a server card means: the one sentence the person reads before pressing Run. */
-export function serveNote(job: Pick<RunnerJob, 'session_looks_left'>): string {
-  return `This starts your project's own server on your computer and keeps it running. That one approval also lets Sonic look at its pages up to ${SESSION_LOOKS} times without asking again, until it has gone ${SESSION_IDLE_MINUTES} minutes unused or you stop it. It runs with your own privileges: read the command above first.`;
+export function serveNote(job: Pick<RunnerJob, 'session_looks_left' | 'hosts' | 'can_act'>): string {
+  const act = job.can_act ? ', and click, type and press keys on them as you would (to check a change works),' : '';
+  const hosts = (job.hosts ?? []).length > 0 ? ` Its launch file lets its pages reach ${(job.hosts ?? []).join(', ')} during this session; every other outside address stays blocked.` : '';
+  return `This starts your project's own server on your computer and keeps it running. That one approval also lets Sonic look at its pages${act} up to ${SESSION_LOOKS} times without asking again, until it has gone ${SESSION_IDLE_MINUTES} minutes unused or you stop it.${hosts} It runs with your own privileges: read the command above first.`;
 }
 
 /** What a look will do, said before it runs: where it goes, and where the picture and text go. */
 export function lookNote(job: Pick<RunnerJob, 'session' | 'device'>): string {
   const sent = "A hidden browser on your computer opens only this address (every request to anywhere else is blocked). The screenshot and the page's text are sent to Sonic and its AI model.";
   return job.session ? `Part of the preview session you approved. ${sent}` : sent;
+}
+
+/** The steps a look does on the page before reading it, in words (the runner's localpage.describe_action); "" when there are none. */
+export function lookStepsLine(job: Pick<RunnerJob, 'actions'>): string {
+  const said = (job.actions ?? []).map(step => {
+    const where = step.find ? ` '${step.find}'` : step.selector ? ` ${step.selector}` : '';
+    if (step.do === 'type') return `type '${step.value ?? ''}'${where ? ` into${where}` : ''}`;
+    if (step.do === 'press') return `press ${step.key ?? ''}`;
+    if (step.do === 'wait') return `wait ${step.ms ?? 0} ms`;
+    return `click${where}`;
+  });
+  return said.length ? `First, on the page: ${said.join(', then ')}.` : '';
 }
 
 /** The card's lead line for a server or a look; "" for anything else (the caller uses `headline`). */
@@ -401,6 +415,7 @@ export function lookLines(job: Pick<RunnerJob, 'look' | 'device'>): string[] {
   const look = job.look;
   if (!look) return [];
   const lines: string[] = [];
+  for (const [index, step] of (look.actions ?? []).entries()) lines.push(`Step ${index + 1}: ${step.step}: ${step.ok ? 'done' : `not done (${step.note || 'no reason given'})`}`);
   const width = look.viewport?.[0] ?? 0;
   if (look.overflow_x) {
     const wide = (look.wide_elements ?? []).slice(0, 3).map(item => `${item.el} reaches ${item.right} px`).join('; ');

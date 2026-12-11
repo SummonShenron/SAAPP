@@ -24,6 +24,13 @@ PAGE = b"""<!doctype html><html><head><title>Look test page</title><meta name="v
 
 NO_VIEWPORT = b"<!doctype html><html><head><title>No viewport</title></head><body><p>plain</p></body></html>"
 
+# A page to act on: a toggle, a labelled box in a form that answers on Enter, and a link to another page of the same server.
+STEPS = b"""<!doctype html><html><head><title>Steps page</title></head><body>
+<button onclick="this.textContent = this.textContent === 'Agent' ? 'Plan' : 'Agent'">Agent</button>
+<form onsubmit="event.preventDefault(); document.getElementById('said').textContent = 'Sent: ' + document.getElementById('box').value;">
+<label for="box">Message</label><input id="box" placeholder="Ask Sonic"></form>
+<p id="said">Nothing sent</p><a href="/slow">Slow page</a></body></html>"""
+
 
 class Outside:
     """A server on a non-loopback address of this machine that records every request: a stand-in for the rest of the person's network."""
@@ -66,6 +73,10 @@ def site():
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/slow"):
+                import time
+
+                time.sleep(2.5)                      # a page that takes a while: a look must wait for it after the click that opened it
             if self.path.startswith("/missing"):
                 self.send_response(404)
                 self.end_headers()
@@ -75,7 +86,7 @@ def site():
                 self.send_header("Location", "http://example.com/")
                 self.end_headers()
                 return
-            body = NO_VIEWPORT if self.path.startswith("/plain") else PAGE
+            body = NO_VIEWPORT if self.path.startswith(("/plain", "/slow")) else STEPS if self.path.startswith("/steps") else PAGE
             if self.path.startswith("/leaky") and outside_host:
                 body = (f'<!doctype html><title>Leaky</title><body><img src="http://{outside_host}:{outside.port}/leak.png">'
                         f'<script>fetch("http://{outside_host}:{outside.port}/fetch").catch(() => {{}}); try {{ new WebSocket("ws://{outside_host}:{outside.port}/ws"); }} catch (e) {{}}</script>'
@@ -230,3 +241,54 @@ def test_the_launch_flags_exclude_exactly_the_loopback_spellings_and_nothing_els
     rule = source[source.index("--host-resolver-rules="):].split('"')[0]
     assert rule == "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE [::1] , EXCLUDE ::1"
     assert "--proxy-server=socks5://127.0.0.1:9" in source
+
+
+# ---- steps on the page inside a session, and the hosts a launch file names --------------------------------------------------------------------
+
+def test_steps_click_type_and_press_like_a_person_and_the_report_is_of_the_page_after_them(site):
+    steps = [{"do": "click", "find": "Agent"}, {"do": "type", "find": "Message", "value": "hello there"}, {"do": "press", "key": "Enter"}]
+    result = browser.look(f"http://localhost:{site['port']}/steps", "desktop", FOUND, wait_ms=300, actions=steps)
+    assert result["ok"], result.get("error")
+    assert [a["ok"] for a in result["actions"]] == [True, True, True]
+    assert "Plan" in result["text"] and "Sent: hello there" in result["text"] and "Agent" not in result["text"]
+
+
+def test_a_step_that_finds_nothing_stops_the_rest_and_says_why(site):
+    steps = [{"do": "click", "find": "No such button"}, {"do": "click", "find": "Agent"}]
+    result = browser.look(f"http://localhost:{site['port']}/steps", "desktop", FOUND, wait_ms=300, actions=steps)
+    assert result["ok"] and result["actions"][0] == {"step": "click 'No such button'", "ok": False, "note": "nothing visible on the page matches it"}
+    assert result["actions"][1]["ok"] is False and "earlier step failed" in result["actions"][1]["note"] and "Agent" in result["text"], "the second click never happened"
+
+
+def test_a_click_that_opens_another_page_waits_for_it_and_reports_that_page(site):
+    result = browser.look(f"http://localhost:{site['port']}/steps", "desktop", FOUND, wait_ms=200, actions=[{"do": "click", "find": "Slow page"}])
+    assert result["ok"] and result["actions"][0]["ok"] and result["title"] == "No viewport" and result["final_url"].endswith("/slow")
+
+
+def test_steps_that_break_the_rules_never_start_a_browser(monkeypatch, site):
+    monkeypatch.setattr(browser, "_launch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a browser was started")))
+    result = browser.look(f"http://localhost:{site['port']}/steps", "desktop", FOUND, actions=[{"do": "eval", "value": "alert(1)"}])
+    assert result["ok"] is False and result["error"].startswith("The runner refused it:")
+    result = browser.look(f"http://localhost:{site['port']}/steps", "desktop", FOUND, hosts=["*.example.com"])
+    assert result["ok"] is False and result["error"].startswith("The runner refused it:")
+
+
+def test_named_hosts_get_through_both_walls_and_nothing_else_does(monkeypatch, tmp_path):
+    started = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(args, **kwargs):
+        started.append(args)
+        raise Stop()
+
+    monkeypatch.setattr(browser.subprocess, "Popen", popen)
+    for hosts in ([], ["x.clerk.accounts.dev", "fonts.example.com"]):
+        with pytest.raises(Stop):
+            browser._launch("chrome", tmp_path, hosts)
+    plain, named = started
+    rule = lambda args: next(a for a in args if a.startswith("--host-resolver-rules="))
+    assert not any(a.startswith("--proxy-bypass-list") for a in plain) and rule(plain).endswith("EXCLUDE ::1")
+    assert rule(named) == rule(plain) + " , EXCLUDE x.clerk.accounts.dev , EXCLUDE fonts.example.com"
+    assert "--proxy-bypass-list=x.clerk.accounts.dev;fonts.example.com" in named and "--proxy-server=socks5://127.0.0.1:9" in named and named[-1] == "about:blank"
