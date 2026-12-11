@@ -3765,6 +3765,14 @@ async def get_runner_job_screenshot(job_id: str, current_user = Depends(get_curr
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
+@app.get("/api/runner/background")
+async def get_runner_background(current_user = Depends(get_member_user)):
+    """What is running on the person's computers because Sonic or they started it (preview servers, running checks and commands), for the side panel's Background tasks card. Stopping goes through
+    stop-server and the job's cancel, as before."""
+    username = _runner_person(current_user)
+    return await asyncio.to_thread(runner_jobs.background_tasks, _runner_db_or_503(), username)
+
+
 @app.post("/api/runner/runners/{runner_id}/stop-server")
 async def stop_runner_server(runner_id: str, body: RunnerStopServerRequest = Body(...), current_user = Depends(get_member_user)):
     """The person presses Stop on a running preview session: the runner stops the project's server and everything it started. No card is needed to end something the person started."""

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { BACKGROUND_EMPTY, backgroundSummary, type TaskRow } from './backgroundTasksLogic';
 import { api, createRunnerPairing, type CodePlan, type MemorySources, type RunnerInfo } from '../api';
 import type { RingView } from './budgetText';
 import Ring from './Ring';
@@ -30,6 +31,14 @@ export interface RepoControls { value: string; input: string; saving: boolean; o
 
 /** The scope Sonic answers from, as a dropdown. */
 export interface ScopeControls { value: string; choices: ScopeChoice[]; busy: boolean; onChange: (value: string) => void; }
+
+export interface BackgroundControls {
+  rows: TaskRow[];
+  error: string;
+  busy: boolean;
+  onStop: (row: TaskRow) => void;
+  onStopAll: () => void;
+}
 
 interface Props {
   /** The connected folder, from the page's workspace. */
@@ -68,6 +77,8 @@ interface Props {
   folderControls: FolderControls | null;
   /** The target repo; null where it is not offered. */
   repo: RepoControls | null;
+  /** The Background tasks card: what is running because Sonic or the person started it, each with Stop. null where there is nothing the account could have started (a guest). */
+  background?: BackgroundControls | null;
   /** The chat settings (model, mode, thinking, answers, export, help: components/ComposerChips.tsx in its panel layout), drawn as a card below "This conversation". They sit under the message box
    *  when this column is not showing. */
   controls?: React.ReactNode;
@@ -172,7 +183,7 @@ function Row({ line }: { line: Line }) {
 
 // The tip each card opens in Help Mode (components/helpTips.ts).
 const HELP_CARD: Record<string, string> = {
-  connection: 'session.connection', github: 'session.github', gauges: 'session.gauges', plan: 'session.plan', conversation: 'session.conversation', controls: 'session.controls',
+  connection: 'session.connection', github: 'session.github', gauges: 'session.gauges', plan: 'session.plan', conversation: 'session.conversation', controls: 'session.controls', background: 'session.background',
 };
 
 /**
@@ -380,7 +391,7 @@ export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, f
  * controls, the gauges, the plan while there is one, and what this conversation is scoped to. It only shows what the page already knows; settings stay in the "..." menu (the scope row
  * opens that menu's own picker). A card with nothing to show is not drawn, and any card can be folded (remembered in this browser).
  */
-const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, tokens, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls }) => {
+const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, tokens, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls, background }) => {
   // "2s ago" goes stale on its own: redraw the times every few seconds.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -430,6 +441,28 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
       {repo && (
         <Card id="github" label="GitHub" title="GitHub" collapsed={folded.has('github')} onToggle={toggle} summary={repo.value ? <span className="sc-summary">{repo.value}</span> : undefined}>
           <RepoFields repo={repo} />
+        </Card>
+      )}
+
+      {background && (
+        <Card
+          id="background" label="Background tasks" title="Background tasks" collapsed={folded.has('background')} onToggle={toggle}
+          badge={background.rows.length > 0 ? <span className="sc-badge">{background.rows.length}</span> : undefined}
+          summary={<span className="sc-summary">{backgroundSummary(background.rows)}</span>}
+        >
+          {background.rows.length === 0 && <p className="sc-tokens-note">{BACKGROUND_EMPTY}</p>}
+          {background.rows.map(row => (
+            <div className="sc-row sc-task" key={row.id}>
+              <span className={`sc-dot sc-dot-${row.warn ? 'warn' : 'ok'}`} aria-hidden="true" />
+              <span className="sc-row-text">
+                <span className="sc-row-title">{row.title}</span>
+                {row.detail && <span className="sc-row-detail">{row.detail}</span>}
+              </span>
+              <button type="button" className="sc-btn sc-task-stop" onClick={() => background.onStop(row)} disabled={background.busy || row.detail === 'Stopping...' || row.detail === 'Closing...'} aria-label={`${row.stopLabel} ${row.title}`}>{row.stopLabel}</button>
+            </div>
+          ))}
+          {background.rows.length > 1 && <div className="sc-actions"><button type="button" className="sc-btn sc-btn-primary" onClick={background.onStopAll} disabled={background.busy}>Stop everything</button></div>}
+          {background.error && <p className="sc-option-hint" role="alert">{background.error}</p>}
         </Card>
       )}
 

@@ -167,3 +167,9 @@ div.chat-page.chat-page { position: relative; container: chatpage / inline-size;
 .runner-pairing-panel code { overflow-wrap: anywhere; }
 .runner-pairing-panel .runner-details pre { max-height: 10rem; font-size: 0.68rem; }
 .runner-pairing-panel .runner-code-line, .runner-pairing-panel .runner-os, .runner-pairing-panel .runner-done { gap: 6px; }
+
+/* The Background tasks card: a row per running thing, with its Stop button at the right. */
+.sc-task { align-items: center; }
+.sc-task .sc-row-text { flex: 1 1 auto; }
+.sc-task-stop { flex: 0 0 auto; }
+.sc-task-stop:disabled { opacity: 0.6; cursor: default; }

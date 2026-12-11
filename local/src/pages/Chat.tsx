@@ -54,6 +54,8 @@ import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
 import BrowserPane from '../components/BrowserPane';
+import { useBackgroundTasks } from '../hooks/useBackgroundTasks';
+import { backgroundCardShown } from '../components/backgroundTasksLogic';
 import PagePanel from '../components/PagePanel';
 import { pagePanel, usePagePanel, usePagesAvailable } from '../components/pagePanelStore';
 import { firstPageIn, pageKind, pageTitle } from '../pageSandbox';
@@ -1207,6 +1209,9 @@ useEffect(() => {
   }, [routeLocation.state, routeLocation.pathname, routeNavigate]);
   const meetingStartedRef = useRef<(name: string) => void>(() => {});
   const [loading, setLoading] = useState<boolean>(false);
+  // The side panel's Background tasks card (components/SessionColumn.tsx): what is running because Sonic or they started it, each with Stop. Read again whenever a reply finishes.
+  const backgroundShown = !isGuestPrincipal(principal) && backgroundCardShown(true, paneAvailable);
+  const background = useBackgroundTasks(!isEmbedded && backgroundShown && columnVisible, !isGuestPrincipal(principal), paneAvailable, loading);
   const [currentExampleQuestions, setCurrentExampleQuestions] = useState<WelcomeCard[]>([]);
   // The shared guest's two lanes of welcome cards (welcomeCards.ts): Sonic at work first, then the answers about the builder.
   const [guestLane, setGuestLane] = useState<GuestLane>('demo');
@@ -3766,6 +3771,11 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
         <SessionColumn
           folder={{ status: workspace.status, name: workspace.folderName, fileCount: workspace.fileCount, branch: workspace.status === 'disconnected' ? null : folderBranch }}
           runnerEnabled={!isGuestPrincipal(principal)}
+          background={backgroundShown ? {
+            rows: background.rows, error: background.error, busy: background.busy,
+            onStop: (row) => { if (row.kind === 'browser') setShowBrowser(false); void background.stop(row); },
+            onStopAll: () => { setShowBrowser(false); void background.stopAll(); },
+          } : null}
           runners={runnerList} runnerLimit={runnerLimit}
           runnerStart={runnerStart}
           runnerSetup={runnerSetup}

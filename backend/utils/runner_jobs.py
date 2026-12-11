@@ -845,6 +845,33 @@ def active_sessions(db: Any, username: str, runner_id: str, project_id: str, now
     return sessions
 
 
+MAX_BACKGROUND_COMMANDS = 10
+
+
+def background_tasks(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, List[Dict[str, Any]]]:
+    """What of the person's is running on their computers right now, for the side panel's Background tasks card: {"servers": the preview servers (one per project and name), "commands": the checks
+    and command lines that are running}. Every item carries what the existing stop and cancel calls need (runner_id, project_id and name; or the job id). Jobs that only look, stop, send files or
+    wait for a card are not processes and are left out. A runner that stopped answering is still listed: its server may well still be running, and the person can ask to stop it. Blocking."""
+    now = now or _now()
+    ensure_indexes(db)
+    sweep(db, username, now)
+    servers: List[Dict[str, Any]] = []
+    for runner in runners_for(db, username, now):
+        for project in runner["projects"]:
+            for session in active_sessions(db, username, runner["id"], project["id"], now):
+                servers.append({"runner_id": runner["id"], "runner_name": runner["name"], "project_id": project["id"], "project_name": project["name"], "name": session["name"],
+                                "port": session["port"], "exposed": session["exposed"], "connected": runner["connected"]})
+    commands: List[Dict[str, Any]] = []
+    for doc in db[JOBS].find({"username": username, "status": RUNNING}).sort("started_at", -1).limit(50):
+        if doc.get("kind") not in (None, KIND_CHECK, KIND_COMMAND):
+            continue
+        commands.append({"job_id": doc["_id"], "kind": doc.get("kind") or KIND_CHECK, "label": _clean_label(doc.get("command_shown") or doc.get("check"), 120) or "a command",
+                         "project_name": doc.get("project_name") or "", "started_at": (_aware(doc.get("started_at")) or now).isoformat(), "cancelling": bool(doc.get("cancel_requested"))})
+        if len(commands) >= MAX_BACKGROUND_COMMANDS:
+            break
+    return {"servers": servers, "commands": commands}
+
+
 def active_session(db: Any, username: str, runner_id: str, project_id: str, now: Optional[datetime] = None, name: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The preview session of the named server, or the newest one of the project, or None. Blocking."""
     for session in active_sessions(db, username, runner_id, project_id, now):

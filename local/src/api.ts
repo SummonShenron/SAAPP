@@ -2772,6 +2772,18 @@ export interface SharedMoment {
   source?: string; uses?: number; last_used_at?: string | null;
 }
 
+/** What is running on the person's computers because Sonic or they started it (backend/utils/runner_jobs.py background_tasks): preview servers, and checks or commands that are running. */
+export interface BackgroundServer {
+  runner_id: string; runner_name: string; project_id: string; project_name: string; name: string; port: number;
+  /** Reachable from other computers on their network, not just theirs. */
+  exposed: boolean;
+  /** Whether the runner that started it is answering now (a server of a runner that went quiet may still be running). */
+  connected: boolean;
+}
+export interface BackgroundCommand { job_id: string; kind: 'check' | 'command'; label: string; project_name: string; started_at: string; cancelling: boolean; }
+export interface BackgroundTasks { servers: BackgroundServer[]; commands: BackgroundCommand[]; }
+export const getBackgroundTasks = (): Promise<BackgroundTasks> => taskRequest('/api/runner/background', {}, 'Failed to load the background tasks.');
+
 /** The person's Browser pane (backend/services/browser_pane.py): a cloud browser they drive through its live view, which Sonic can read when they ask. */
 export interface BrowserPaneState {
   available: boolean;
@@ -3087,6 +3099,7 @@ export const api = {
   sendChatMessage,
   steerChat,
   stopChat,
+  getBackgroundTasks,
   getBrowserPane,
   openBrowserPane,
   goBrowserPane,
