@@ -2127,6 +2127,7 @@ select:not(:-internal-list-box):not([multiple]) option {
 @media (hover: none) { .message-branch-btn { opacity: 0.6; } }
 .message-branch-note { font-size: 0.75rem; color: #b91c1c; align-self: center; }
 /* The Research switch beside Send: an icon button, quiet by default and filled while on for the next message (it goes back off after sending). */
-.research-switch.is-on { background: var(--accent-primary); }
-/* The icon is --accent-primary like the hearts (the generic rule forces it); while on, the button is filled with that colour, so the icon is drawn in the page's surface colour instead. */
-.research-switch.is-on svg, .research-switch.is-on svg * { stroke: var(--bg-surface, #fff) !important; }
+/* Off: the binoculars sit in the muted text colour. On: they turn the accent colour, with no filled bubble behind them. The .is-on selector is more specific, so it wins over the generic .circle-icon-button svg rule. */
+.research-switch { background: transparent; }
+.research-switch svg, .research-switch svg * { stroke: var(--text-muted) !important; }
+.research-switch.is-on svg, .research-switch.is-on svg * { stroke: var(--accent-primary) !important; }

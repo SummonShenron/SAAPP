@@ -210,6 +210,8 @@ from backend.utils import curiosity as curiosity_utils
 from backend.utils import paperwork_utils
 from backend.utils import profile_utils
 from backend.services import choice_cards, change_cards
+from backend.services import browser_pane
+from backend.utils import pane_questions
 from backend.services import local_edit_decisions
 from backend.utils import reading_shelf as shelf_utils
 from backend.utils import knowledge_base as knowledge_base_utils
@@ -366,6 +368,8 @@ async def lifespan(app: FastAPI):
     pattern_notes_task = spawn_background_task(pattern_notes.run_schedule(get_db))
     # Whether applied code changes reached the person's default branch on GitHub, read with their own token about once a day (backend/services/edit_landing_check.py).
     edit_landing_task = spawn_background_task(edit_landing_check.run_schedule(get_db))
+    # Closes Browser panes left idle or open too long (backend/services/browser_pane.py): their cloud browser is billed by the minute.
+    pane_sweep_task = spawn_background_task(browser_pane.sweep_forever())
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
     if single_process_notice:
@@ -393,6 +397,9 @@ async def lifespan(app: FastAPI):
     meeting_sweep_task.cancel()
     pattern_notes_task.cancel()
     edit_landing_task.cancel()
+    pane_sweep_task.cancel()
+    for pane_owner in list(browser_pane.panes._panes):
+        await browser_pane.panes.close(pane_owner, "server_stopped")
     watchdog_task.cancel()
     await asyncio.to_thread(llm_usage.flush)  # whatever the last calls used, before the process goes
     chat_sessions = {}
@@ -1014,6 +1021,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         "edit_decisions": bool(request.edit_decisions),
         "code_followup": code_followup,
         "runner_cards": bool(request.runner_cards),
+        "browser_pane_line": "" if is_guest_username(username) else browser_pane.panes.context_line(username),     # one line while their Browser pane is open: that it is, and where (backend/services/browser_pane.py)
         "runner_id": (request.runner_id or "").strip() or None,     # set every turn, so a choice they cleared does not stay in the conversation's state
         "choice_cards": bool(request.choice_cards),
         "research": bool(request.research),         # set every turn: it is one message's switch, never kept in the conversation's state
@@ -2577,7 +2585,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     yield f"data: {json.dumps({'event': 'tokens', **token_figures})}\n\n"
             # A false "I can't edit files" reply would otherwise be remembered and recalled into
             # later prompts as if it were a fact (a real memory chunk did exactly that).
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)):
+            # A turn that read their Browser pane is kept out of memory unless the message asks to remember: the pane often shows other people's words (backend/utils/pane_questions.py).
+            pane_unremembered = "read_browser_pane" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)
+            if pane_unremembered:
+                tally(turn_counts, "pane_turn_not_remembered")
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not pane_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, full_response, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.
@@ -2766,6 +2778,65 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
 
 class SharedMomentStatus(BaseModel):
     status: str
+
+
+class BrowserPaneAddress(BaseModel):
+    url: Optional[str] = None
+
+
+class BrowserPanePing(BaseModel):
+    active: bool = False
+
+
+def _pane_user(current_user) -> str:
+    username = current_user.get("sub")
+    if not browser_pane.allowed(is_global_admin(load_directory(), username)):
+        raise HTTPException(status_code=403, detail="The Browser pane is not available on this account.")
+    return username
+
+
+@app.get("/api/browser-pane")
+async def browser_pane_status(current_user = Depends(get_member_user)):
+    """Whether this person may use the Browser pane, and their pane as it stands (backend/services/browser_pane.py)."""
+    username = current_user.get("sub")
+    if not browser_pane.allowed(is_global_admin(load_directory(), username)):
+        return {"available": False, "open": False}
+    return {"available": True, **browser_pane.panes.status(username)}
+
+
+@app.post("/api/browser-pane/open")
+async def browser_pane_open(request: BrowserPaneAddress, current_user = Depends(get_member_user)):
+    """Opens their pane (one cloud browser, held while it is open), loading the address when one is given."""
+    username = _pane_user(current_user)
+    try:
+        return {"available": True, **await browser_pane.panes.open(username, request.url)}
+    except browser_pane.PaneRefused as refused:
+        raise HTTPException(status_code=409, detail=str(refused))
+
+
+@app.post("/api/browser-pane/go")
+async def browser_pane_go(request: BrowserPaneAddress, current_user = Depends(get_member_user)):
+    """Loads an address typed into the pane's address bar."""
+    username = _pane_user(current_user)
+    try:
+        return {"available": True, **await browser_pane.panes.go(username, request.url or "")}
+    except browser_pane.PaneRefused as refused:
+        raise HTTPException(status_code=409, detail=str(refused))
+
+
+@app.post("/api/browser-pane/ping")
+async def browser_pane_ping(request: BrowserPanePing, current_user = Depends(get_member_user)):
+    """The pane is still on screen; `active` when they did something in it lately (only that keeps it from closing when idle)."""
+    username = _pane_user(current_user)
+    return {"available": True, **browser_pane.panes.ping(username, request.active)}
+
+
+@app.post("/api/browser-pane/close")
+async def browser_pane_close(current_user = Depends(get_member_user)):
+    """Closes their pane and ends its browser, sign-ins and all."""
+    username = current_user.get("sub")
+    await browser_pane.panes.close(username)
+    return {"available": True, "open": False}
 
 
 @app.get("/api/shared-moments")

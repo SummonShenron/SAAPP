@@ -29,7 +29,8 @@ STEPS = b"""<!doctype html><html><head><title>Steps page</title></head><body>
 <button onclick="this.textContent = this.textContent === 'Agent' ? 'Plan' : 'Agent'">Agent</button>
 <form onsubmit="event.preventDefault(); document.getElementById('said').textContent = 'Sent: ' + document.getElementById('box').value;">
 <label for="box">Message</label><input id="box" placeholder="Ask Sonic"></form>
-<p id="said">Nothing sent</p><a href="/slow">Slow page</a></body></html>"""
+<p id="said">Nothing sent</p><a href="/late">Slow page</a></body></html>"""
+LATE = b'<!doctype html><title>Late parts</title><body><p>before</p><script src="/slowjs"></script><p>after the slow script</p></body>'
 
 
 class Outside:
@@ -73,10 +74,15 @@ def site():
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.startswith("/slow"):
+            if self.path.startswith("/slowjs"):
                 import time
 
-                time.sleep(2.5)                      # a page that takes a while: a look must wait for it after the click that opened it
+                time.sleep(2.5)                      # a script that arrives late: a look must wait for the page a click opened to FINISH loading, not just to start
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript")
+                self.end_headers()
+                self.wfile.write(b"document.title = 'Script ran';")
+                return
             if self.path.startswith("/missing"):
                 self.send_response(404)
                 self.end_headers()
@@ -86,7 +92,7 @@ def site():
                 self.send_header("Location", "http://example.com/")
                 self.end_headers()
                 return
-            body = NO_VIEWPORT if self.path.startswith(("/plain", "/slow")) else STEPS if self.path.startswith("/steps") else PAGE
+            body = NO_VIEWPORT if self.path.startswith("/plain") else LATE if self.path.startswith("/late") else STEPS if self.path.startswith("/steps") else PAGE
             if self.path.startswith("/leaky") and outside_host:
                 body = (f'<!doctype html><title>Leaky</title><body><img src="http://{outside_host}:{outside.port}/leak.png">'
                         f'<script>fetch("http://{outside_host}:{outside.port}/fetch").catch(() => {{}}); try {{ new WebSocket("ws://{outside_host}:{outside.port}/ws"); }} catch (e) {{}}</script>'
@@ -262,7 +268,8 @@ def test_a_step_that_finds_nothing_stops_the_rest_and_says_why(site):
 
 def test_a_click_that_opens_another_page_waits_for_it_and_reports_that_page(site):
     result = browser.look(f"http://localhost:{site['port']}/steps", "desktop", FOUND, wait_ms=200, actions=[{"do": "click", "find": "Slow page"}])
-    assert result["ok"] and result["actions"][0]["ok"] and result["title"] == "No viewport" and result["final_url"].endswith("/slow")
+    assert result["ok"] and result["actions"][0]["ok"] and result["final_url"].endswith("/late")
+    assert result["title"] == "Script ran" and "after the slow script" in result["text"], "the page the click opened is reported once it has finished loading"
 
 
 def test_steps_that_break_the_rules_never_start_a_browser(monkeypatch, site):

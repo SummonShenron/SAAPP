@@ -2766,6 +2766,38 @@ export interface SharedMoment {
   source?: string; uses?: number; last_used_at?: string | null;
 }
 
+/** The person's Browser pane (backend/services/browser_pane.py): a cloud browser they drive through its live view, which Sonic can read when they ask. */
+export interface BrowserPaneState {
+  available: boolean;
+  open: boolean;
+  /** Scheme, host and path of the page it shows (no query). */
+  address?: string;
+  /** Browserless's interactive live view, framed in the pane. */
+  live_url?: string;
+  /** Seconds until it closes on its own, if nothing is done in it. */
+  seconds_left?: number;
+  /** Why their last pane closed on its own: idle, time_limit, ended or server_stopped. */
+  closed_reason?: string;
+}
+
+async function paneCall(path: string, body?: unknown): Promise<BrowserPaneState> {
+  const res = await fetch(`${BASE_URL}/api/browser-pane${path}`, body === undefined
+    ? { headers: { ...(await getAuthHeaders()) } }
+    : { method: "POST", headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let detail = "The browser pane could not be reached.";
+    try { const data = await res.json(); if (typeof data?.detail === "string") detail = data.detail; } catch { /* keep the plain sentence */ }
+    throw new Error(detail);
+  }
+  return (await res.json()) as BrowserPaneState;
+}
+
+export const getBrowserPane = () => paneCall("");
+export const openBrowserPane = (url?: string) => paneCall("/open", { url: url || null });
+export const goBrowserPane = (url: string) => paneCall("/go", { url });
+export const pingBrowserPane = (active: boolean) => paneCall("/ping", { active });
+export const closeBrowserPane = () => paneCall("/close", {});
+
 export async function listSharedMoments(): Promise<SharedMoment[]> {
   const res = await fetch(`${BASE_URL}/api/shared-moments`, { headers: { ...(await getAuthHeaders()) } });
   if (!res.ok) throw new Error("Failed to load shared moments.");
@@ -3049,6 +3081,11 @@ export const api = {
   sendChatMessage,
   steerChat,
   stopChat,
+  getBrowserPane,
+  openBrowserPane,
+  goBrowserPane,
+  pingBrowserPane,
+  closeBrowserPane,
   listSharedMoments,
   setSharedMomentStatus,
   deleteSharedMoment,

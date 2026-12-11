@@ -146,6 +146,9 @@ CONVSUM_KEYS = ("convsum_forgot", "convsum_forgot_summarized", "convsum_summariz
 LOOK_KEYS = ("server_started", "server_failed", "look_done", "look_in_preview", "look_problem_seen", "look_failed", "look_with_steps", "look_step_failed")
 # The cloud page-driving tools run on the native engine (backend/services/native_tools.py, native_loop.py): calls of each. Counts only: no address, page or text.
 BROWSER_KEYS = ("browser_navigate_native", "browser_read_native", "browser_click_native", "browser_type_native", "browser_screenshot_native")
+# The person's Browser pane (backend/services/browser_pane.py): panes opened, closed by the idle timer or the time limit, Sonic's reads and loads there, and turns kept out of memory because they
+# read the pane without being asked to remember. Counts only: no address, page or text.
+PANE_KEYS = ("pane_opened", "pane_closed_idle", "pane_closed_time_limit", "pane_read", "pane_read_failed", "pane_go", "pane_turn_not_remembered")
 # The admin datastore query on the native engine (backend/services/native_tools.py, native_loop.py): calls made. Counts only: no query, collection or result.
 MONGO_KEYS = ("run_mongo_query_native",)
 # Sonic's own knowledge base (backend/utils/knowledge_base.py), counts only: pages proposed and refused, cards approved / rejected / removed, cards pushed out by the ceiling or by age, searches (and the ones
@@ -195,7 +198,7 @@ PROACTIVE_KEYS = ("relatable_by_meaning",
                   # written by the capped stronger voice (top_tier.py); and a reply that really used a people note it was shown (people_notes.used). Counts only.
                   "view_asked", "view_stated", "view_handed_back", "own_view_kept", "own_view_recalled", "stance_offered", "stance_used", "volunteer_placed", "lands_recorded", "lands_lift",
                   "lands_ordered", "low_move_read", "reply_top_tier_used", "people_notes_used", "reply_safety_haiku_revised")
-_PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")
 _PLAIN_KEYS = _PLAIN_KEYS + PROVIDER_KEYS
