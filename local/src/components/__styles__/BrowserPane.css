@@ -1,0 +1,41 @@
+/* The Browser pane (components/BrowserPane.tsx): sits at the right edge of the page as a flex item, like the terminal blade, and covers the page on a phone. Wider than the terminal: it shows a website. */
+
+.browser-pane {
+  --bp-w: clamp(420px, 48vw, 900px);
+  flex: 0 0 auto;
+  width: var(--bp-w);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-main);
+  color: var(--text-main);
+  border-left: 1px solid var(--border-color);
+  min-height: 0;
+}
+@keyframes browserPaneSlideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+
+.bp-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-color); background: var(--bg-surface); }
+.bp-title { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 0.85rem; }
+.bp-bar { flex: 1 1 auto; min-width: 0; display: flex; gap: 6px; }
+.bp-bar input { flex: 1 1 auto; min-width: 0; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 999px; background: var(--bg-main); color: var(--text-main); font: inherit; font-size: 0.85rem; }
+.bp-bar input:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 0; }
+.bp-bar button { flex: 0 0 auto; padding: 6px 12px; border: 0; border-radius: 999px; background: var(--accent-primary); color: #fff; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.bp-bar button:disabled { opacity: 0.6; cursor: default; }
+.bp-close { flex: 0 0 auto; display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.bp-close:hover { background: var(--bg-surface-hover); color: var(--text-main); }
+.bp-close:focus-visible, .bp-bar button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+
+.bp-error { margin: 0; padding: 8px 12px; font-size: 0.8rem; color: #c2410c; border-bottom: 1px solid var(--border-color); }
+.bp-frame { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; background: #fff; }
+.bp-foot { flex: 0 0 auto; margin: 0; padding: 6px 12px; font-size: 0.72rem; color: var(--text-muted); border-top: 1px solid var(--border-color); }
+
+.bp-start { flex: 1 1 auto; overflow-y: auto; padding: 18px 20px; font-size: 0.88rem; line-height: 1.55; color: var(--text-main); }
+.bp-start p { margin: 0 0 10px; }
+.bp-start ul { margin: 0; padding-left: 18px; color: var(--text-muted); }
+.bp-start li { margin-bottom: 6px; }
+.bp-reason { padding: 8px 10px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); }
+
+@media (max-width: 768px) {
+  .browser-pane { position: fixed; top: 0; right: 0; bottom: 0; z-index: 900; width: 100vw; border-left: 0; box-shadow: -4px 0 18px rgba(0, 0, 0, 0.35); animation: browserPaneSlideIn 0.22s ease-out; }
+  .bp-bar input { font-size: 16px; }   /* 16px stops phones zooming in on the address bar */
+}
+@media (prefers-reduced-motion: reduce) { .browser-pane { animation: none; } }

@@ -82,6 +82,7 @@ class GraphState(TypedDict):
     research: Optional[bool]                      # this message is marked "Research": longer budget, research tools, and a table of confirmed rows at the end (backend/utils/research.py)
     choice_cards: Optional[bool]                  # the page can show a choice card and report the answer (POST /api/chat/choice/{id}), so the ask_choice tool may be offered (backend/services/choice_cards.py)
     change_cards: Optional[bool]                # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so propose_calendar_change may be offered (backend/services/change_cards.py)
+    browser_pane_line: Optional[str]            # while their Browser pane is open: one line saying so and where (backend/services/browser_pane.py); empty otherwise
     runner_cards: Optional[bool]                # the page can show a local-runner check card (Run / Cancel), so the run_local_check tool may be offered (backend/utils/runner_jobs.py)
     runner_id: Optional[str]                      # the computer they picked for checks (ChatRequest.runner_id); None: the server picks (runner_jobs.connected_runner)
     tool_model: Optional[str]                     # "claude" | "sonnet" | "gpt" | "gemini": the person's choice for the tool agent's reasoning steps; None = the server's default

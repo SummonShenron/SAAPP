@@ -2413,6 +2413,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "browser_pane",
+        "requires": [
+            "backend/services/browser_pane.py::class PaneManager",
+            "local/src/components/BrowserPane.tsx",
+        ],
+        "month": "2026-12",
+        "title": "A browser beside the chat",
+        "line": (
+            "I can now read the page you have open in the Browser pane beside our conversation, when you ask about it. You browse and sign in there yourself; a sign-in lasts only while the pane is open, and I never click or type on it."
+        ),
+        "keywords": ["browser pane", "read this page", "what's on my screen", "what does this say"],
+        "volunteer": [],
+    },
+    {
         "id": "welcome_goal_wider",
         "requires": [
             "backend/utils/offer_response.py::def question_kind",

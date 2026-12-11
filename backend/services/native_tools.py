@@ -319,6 +319,12 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "submit": {"type": "boolean", "description": "optional: press Enter after typing"},
     }, ["label", "value"]),
     "browser_screenshot": _object({}),
+    # the person's own Browser pane (backend/services/browser_pane.py): read the page they have open, or load an address there. No clicking or typing.
+    "read_browser_pane": _object({
+        "find": {"type": "string", "description": "optional: words or a phrase to find on the page, several separated by commas; only the parts around them are returned"},
+        "picture": {"type": "boolean", "description": "optional: also describe how the page looks (one image call)"},
+    }),
+    "browser_pane_go": _object({"url": {"type": "string", "description": "a public web address, such as reddit.com/r/python"}}, ["url"]),
     # Sonic looking at the page it wrote, sealed off from the internet (backend/services/page_look.py). No arguments: the server takes the page from the conversation.
     "check_my_page": _object({}),
     # the admin datastore query (agent_workflow.py _act refuses non-admins): one Python snippet that assigns its answer to `result`.

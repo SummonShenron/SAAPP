@@ -53,6 +53,7 @@ import { theyAnswered, turnAsked, turnMovedOn } from '../components/turnWaiting'
 import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
+import BrowserPane from '../components/BrowserPane';
 import PagePanel from '../components/PagePanel';
 import { pagePanel, usePagePanel, usePagesAvailable } from '../components/pagePanelStore';
 import { firstPageIn, pageKind, pageTitle } from '../pageSandbox';
@@ -825,6 +826,15 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
     return { ...(picked ?? choices[0]), choices };
   }, [pickedChoice, runnerList, workspace.folderName, runnerPick]);
   const [showTerminal, setShowTerminal] = useState(false);
+  // The Browser pane (components/BrowserPane.tsx): a cloud browser they drive themselves and Sonic can read. The globe button shows only where the account may use it (the server decides).
+  const [paneAvailable, setPaneAvailable] = useState(false);
+  const [showBrowser, setShowBrowser] = useState(false);
+  useEffect(() => {
+    if (isEmbedded || isGuestPrincipal(principal)) { setPaneAvailable(false); return; }
+    let live = true;
+    api.getBrowserPane().then((pane) => { if (live) { setPaneAvailable(pane.available); if (pane.open) setShowBrowser(true); } }).catch(() => { if (live) setPaneAvailable(false); });
+    return () => { live = false; };
+  }, [isEmbedded, principal]);
   // The reply that has just finished in front of the person, so that a whole page in it can open by itself.
   const [replyToOpen, setReplyToOpen] = useState<string | null>(null);
   // "Start runner": opens the link the runner registered with Windows (it starts the runner with no window), then watches for it to connect. Only offered where that link can exist.
@@ -1598,6 +1608,18 @@ useEffect(() => {
         {!isGuestPrincipal(principal) && <MeetingControl sessionId={sessionId} onStarted={(name) => meetingStartedRef.current(name)} />}
         {!isGuestPrincipal(principal) && <WorkingNotesControl sessionId={sessionId} busy={loading} turns={userTurnCount} />}
         {!isGuestPrincipal(principal) && <ConversationSummaryControl sessionId={sessionId} busy={loading} turns={userTurnCount} />}
+        {paneAvailable && (
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={() => setShowBrowser(open => !open)}
+            aria-pressed={showBrowser}
+            aria-label="Toggle the browser" data-help="chat.browserPane"
+            title={showBrowser ? 'Hide the browser (it stays open until you close it)' : 'Open the browser: browse beside the chat, and ask Sonic about the page'}
+          >
+            <Icon name="globe" size={18} />
+          </button>
+        )}
         {terminal && (
           <button
             type="button"
@@ -1623,7 +1645,7 @@ useEffect(() => {
       </>
     );
     return () => shell.setTopBarActions(null);
-  }, [isEmbedded, showSessionColumn, loading, sessionId, principal, userTurnCount, terminal, showTerminal]);
+  }, [isEmbedded, showSessionColumn, loading, sessionId, principal, userTurnCount, terminal, showTerminal, paneAvailable, showBrowser]);
 
   // Prepends the page of saved messages just before the ones on screen. The smooth scroll-to-bottom
   // that normally fires when the message count changes is skipped here, and the viewport is held
@@ -2606,8 +2628,9 @@ const { content: pageContent } = usePagePanel();
 const getPageFolder = useCallback(() => localEditActionsRef.current.getFolderHandle(), []);
 useEffect(() => { pagePanel.setAvailable(!isEmbedded); return () => pagePanel.setAvailable(false); }, [isEmbedded]);
 useEffect(() => { pagePanel.close(); }, [sessionId]);        // a page belongs to the conversation it was opened in
-useEffect(() => pagePanel.subscribe(() => { if (pagePanel.get().content) setShowTerminal(false); }), []);        // one blade at a time: a page closes the terminal...
-useEffect(() => { if (showTerminal) pagePanel.close(); }, [showTerminal]);        // ...and the terminal closes a page
+useEffect(() => pagePanel.subscribe(() => { if (pagePanel.get().content) { setShowTerminal(false); setShowBrowser(false); } }), []);        // one blade at a time: a page hides the terminal and the browser...
+useEffect(() => { if (showTerminal) { pagePanel.close(); setShowBrowser(false); } }, [showTerminal]);        // ...the terminal hides a page and the browser...
+useEffect(() => { if (showBrowser) { pagePanel.close(); setShowTerminal(false); } }, [showBrowser]);        // ...and the browser hides both (hiding it keeps its page open: only its close button ends it)
 // A reply that arrived with a whole page in it opens it by itself (scripts off), except on a phone, where the panel would cover the chat.
 useEffect(() => {
   const reply = replyToOpen ? messages.find(m => m.id === replyToOpen) : undefined;
@@ -3767,6 +3790,12 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           a blade measure itself against the page instead of the window, and it must sit beside the page as a flex item. Not drawn when the runner goes away. */}
       {showTerminal && terminal && createPortal(
         <TerminalBlade runnerId={terminal.runnerId} projectId={terminal.projectId} projectName={terminal.projectName} choices={terminal.choices} onPick={setPickedChoice} onClose={() => setShowTerminal(false)} onSendToChat={putInComposer} />,
+        document.querySelector('.app-shell') ?? document.body,
+      )}
+
+      {/* The Browser pane sits where the terminal does (components/BrowserPane.tsx). Hidden, its browser stays open on the server until they close it or it goes idle. */}
+      {showBrowser && paneAvailable && createPortal(
+        <BrowserPane onClose={() => setShowBrowser(false)} />,
         document.querySelector('.app-shell') ?? document.body,
       )}
 

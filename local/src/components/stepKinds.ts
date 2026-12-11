@@ -21,6 +21,8 @@ const TOOL_KIND: Readonly<Record<string, StepKind>> = {
   web_search: 'web', read_url: 'web', find_tabs: 'web', http_request: 'web', api_saved: 'web',
   // Sonic looking at the page it wrote
   check_my_page: 'browser',
+  // the person's own Browser pane
+  read_browser_pane: 'browser', browser_pane_go: 'browser',
   // a database: the person's memory, knowledge base and documents, and the app's own records
   run_mongo_query: 'database', search_memory: 'database', search_my_knowledge: 'database', search_library: 'database', propose_kb_entry: 'database',
   // reading one thing
