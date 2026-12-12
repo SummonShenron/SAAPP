@@ -38,14 +38,14 @@ test('the idle countdown and the address read the way a person would type them',
 test('the pane frames the live view, pings only while visible, and closing it ends the browser', () => {
   assert.match(pane, /<iframe ref=\{frameRef\} className="bp-frame" src=\{state\.live_url\}/);
   assert.match(pane, /if \(document\.visibilityState !== 'visible'\) return;/);
-  assert.match(pane, /const close = async \(\) => \{\s*try \{ await closeBrowserPane\(\); \}/);
+  assert.match(pane, /const close = async \(\) => \{\s*if \(!cloud\) \{ onClose\(\); return; \}\s*try \{ await closeBrowserPane\(\); \}/);
   assert.doesNotMatch(pane, /event\.key === 'Escape'/, 'Escape must not end a sign-in');
 });
 
 test('the chat page shows the globe button only where the server allows the pane, and one blade at a time', () => {
-  assert.match(chat, /\{paneAvailable && \(\s*<button/);
+  assert.match(chat, /\{\(paneAvailable \|\| extension\.available\) && \(\s*<button/);
   assert.match(chat, /if \(isEmbedded \|\| isGuestPrincipal\(principal\)\) \{ setPaneAvailable\(false\); return; \}/);
   assert.match(chat, /if \(showBrowser\) \{ pagePanel\.close\(\); setShowTerminal\(false\); \}/);
   assert.match(chat, /if \(showTerminal\) \{ pagePanel\.close\(\); setShowBrowser\(false\); \}/);
-  assert.match(chat, /<BrowserPane onClose=\{\(\) => setShowBrowser\(false\)\} \/>/);
+  assert.match(chat, /<BrowserPane onClose=\{\(\) => setShowBrowser\(false\)\} cloud=\{paneAvailable\} extension=\{extension\.available \? extension : null\} \/>/);
 });

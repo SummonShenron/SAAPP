@@ -324,6 +324,8 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "find": {"type": "string", "description": "optional: words or a phrase to find on the page, several separated by commas; only the parts around them are returned"},
         "picture": {"type": "boolean", "description": "optional: also describe how the page looks (one image call)"},
     }),
+    # the one tab of their OWN browser they let Sonic look at (backend/services/tab_look.py). No arguments: which tab is theirs to choose.
+    "look_at_my_tab": _object({}),
     "browser_pane_go": _object({"url": {"type": "string", "description": "a public web address, such as reddit.com/r/python"}}, ["url"]),
     # Sonic looking at the page it wrote, sealed off from the internet (backend/services/page_look.py). No arguments: the server takes the page from the conversation.
     "check_my_page": _object({}),

@@ -2820,6 +2820,33 @@ export const goBrowserPane = (url: string) => paneCall("/go", { url });
 export const pingBrowserPane = (active: boolean) => paneCall("/ping", { active });
 export const closeBrowserPane = () => paneCall("/close", {});
 
+/** A page shared from the person's own browser with the extension, as the chat is told about it: never its words. */
+export interface SharedPage { id: string; url: string; title: string; question: string; chars: number; shared_at: string }
+export interface ExtensionState { available: boolean; browsers: string[]; page: SharedPage | null }
+
+async function extensionCall<T>(path: string, method = "GET"): Promise<T> {
+  const res = await fetch(`${BASE_URL}/api/extension${path}`, { method, headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) {
+    let detail = "The browser extension could not be reached.";
+    try { const data = await res.json(); if (typeof data?.detail === "string") detail = data.detail; } catch { /* keep the plain sentence */ }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const getExtension = () => extensionCall<ExtensionState>("");
+export const createExtensionCode = () => extensionCall<{ code: string }>("/pairing", "POST");
+export const dismissSharedPage = () => extensionCall<unknown>("/page", "DELETE");
+export const disconnectExtension = () => extensionCall<unknown>("/disconnect", "POST");
+
+/** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
+export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {
+  const res = await fetch(`${BASE_URL}/api/extension/look/${encodeURIComponent(lookId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) }, body: JSON.stringify(reading),
+  });
+  if (!res.ok) throw new Error("The page could not be handed over.");
+}
+
 export async function listSharedMoments(): Promise<SharedMoment[]> {
   const res = await fetch(`${BASE_URL}/api/shared-moments`, { headers: { ...(await getAuthHeaders()) } });
   if (!res.ok) throw new Error("Failed to load shared moments.");
@@ -2942,7 +2969,9 @@ export async function sendChatMessage(
   guestReplyModel: ReplyModel | null = null,
   supportChoice: string | null = null,
   runnerId: string | null = null,
-  research = false
+  research = false,
+  sharedPage: string | null = null,
+  openTab: string | null = null
 ): Promise<void> {
   const authHeaders = await getAuthHeaders();
   // A deliberate Stop surfaces as an AbortError and is the caller's to handle; every other failure is a ChatSendError that says what is
@@ -2984,6 +3013,10 @@ export async function sendChatMessage(
         runner_id: runnerId,
         // This message is marked Research (the switch beside Send, for this one message): a longer budget, the research tools, and a table of what was confirmed (backend/utils/research.py).
         research,
+        // The page shared from their own browser that they chose to use with this message (backend/utils/browser_extension.py). Null for an ordinary message.
+        shared_page: sharedPage,
+        // The address of the tab of their own browser they let Sonic look at, or null. Its text is fetched by this page only if the turn asks (tab_look).
+        open_tab: openTab,
       }),
       signal,
     });

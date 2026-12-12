@@ -49,6 +49,7 @@ ROUTE_REASONS = (
     "pr_details",              # a question about a pull request's comments, reviews, approval, checks or one file (backend/utils/pr_questions.py): the agent reads it, not the one-shot overview
     "library_review",          # how the person's own work has gone over a stretch of time, with a library to read (backend/utils/library_questions.py): the agent lists and reads the files, not three nearest passages
     "own_notes",               # asked to save something to their notes, or what is in them (backend/utils/note_requests.py): the note tools are the tool agent's
+    "browser_tab",             # talked about the tab they let Sonic look at, in their own browser (backend/utils/pane_questions.py asks_about_tab)
     "page_check",              # asked to check the page Sonic wrote, or told it looks wrong (backend/utils/page_requests.py asks_to_check): check_my_page is the tool agent's
     "accepted_offer",          # a yes to Sonic's own offer to open a page or look something up, which the router had not flagged (backend/utils/accepted_offers.py)
 )

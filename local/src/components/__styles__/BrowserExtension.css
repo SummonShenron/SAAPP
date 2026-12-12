@@ -1,0 +1,18 @@
+/* The browser extension in the chat: the Connect section on the Browser panel's opening screen (ExtensionConnect) and the chip for a page it shared (SharedPageChip). */
+.bp-ext { margin-top: 18px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-surface); }
+.bp-ext h3 { margin: 0 0 6px; font-size: 0.9rem; font-weight: 600; }
+.bp-ext p { margin: 0 0 8px; color: var(--text-muted); }
+.bp-ext-btn { padding: 6px 16px; border: 0; border-radius: 999px; background: var(--accent-primary); color: #fff; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.bp-ext-btn + .bp-ext-off { margin-left: 12px; }
+.bp-ext-off { padding: 4px 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.78rem; text-decoration: underline; cursor: pointer; }
+.bp-ext-btn:disabled, .bp-ext-off:disabled { opacity: 0.6; cursor: default; }
+
+.shared-page { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 8px 6px 12px; border: 1px solid var(--accent-primary); border-radius: 10px; background: var(--bg-surface); color: var(--text-main); font-size: 0.82rem; }
+.shared-page-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shared-page-use { flex: 0 0 auto; padding: 4px 12px; border: 0; border-radius: 999px; background: var(--accent-primary); color: #fff; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.shared-page-drop { flex: 0 0 auto; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.watched-tab { border-color: var(--border-color); color: var(--text-muted); }
+.watched-tab strong { color: var(--text-main); }
+.watched-tab-stop { flex: 0 0 auto; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 999px; background: none; color: var(--text-main); font: inherit; font-size: 0.78rem; cursor: pointer; }
+.watched-tab-stop:focus-visible,
+.bp-ext-btn:focus-visible, .bp-ext-off:focus-visible, .shared-page-use:focus-visible, .shared-page-drop:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }

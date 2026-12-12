@@ -7,7 +7,7 @@ worker on ONE instance, so a flood from one address can slow it for everybody.
 HOW. A plain ASGI middleware (it looks at headers only, never at the body), one counter per (rule, address) in memory. The app is one process, so memory is the right place: nothing to share, nothing stored, nothing that
 could be traced to a person after a restart. Three rules, each with TWO limits:
 
-  auth     POST /api/login, /api/runner/pair   10 a minute per address, 200 a minute across everyone
+  auth     POST /api/login, /api/runner/pair, /api/extension/pair   10 a minute per address, 200 a minute across everyone
   webhook  the three webhook endpoints         120 a minute per address, 1000 across everyone (GitHub sends from a few addresses and a busy repo sends bursts)
   guest    any other request that claims the shared guest identity   120 a minute per address, 1500 across everyone (a page load is a dozen requests, and an office shares one address)
 
@@ -46,7 +46,7 @@ RULES: Dict[str, Tuple[str, int, str, int]] = {
     "webhook": ("RATE_WEBHOOK_PER_MIN", 120, "RATE_WEBHOOK_ALL_PER_MIN", 1000),
     "guest": ("RATE_GUEST_PER_MIN", 120, "RATE_GUEST_ALL_PER_MIN", 1500),
 }
-AUTH_PATHS = frozenset({"/api/login", "/api/runner/pair"})
+AUTH_PATHS = frozenset({"/api/login", "/api/runner/pair", "/api/extension/pair"})
 WEBHOOK_PATHS = frozenset({"/webhooks/github", "/api/v1/webhooks/ingest", "/api/billing/webhook"})
 KEYS = tuple(f"rate_limited_{rule}{suffix}" for rule in RULES for suffix in ("", "_all"))    # the Sonic Health counters (backend/utils/self_counters.py lists the same)
 

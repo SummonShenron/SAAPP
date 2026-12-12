@@ -202,6 +202,10 @@ _PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KE
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")
 _PLAIN_KEYS = _PLAIN_KEYS + PROVIDER_KEYS
+# The browser extension (backend/utils/browser_extension.py): a browser connected, a page shared from one, a share that was refused, a shared page used in a message, and such a turn kept out of memory. Counts only.
+EXTENSION_KEYS = ("extension_paired", "extension_page_shared", "extension_page_refused", "extension_page_used", "extension_turn_not_remembered",
+                  "extension_tab_looked", "extension_tab_missed")          # Sonic reading the tab they let it look at: it saw it, or it did not (backend/services/tab_look.py)
+_PLAIN_KEYS = _PLAIN_KEYS + EXTENSION_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)
 # Commit, push and pull request on ONE runner card (backend/utils/pr_followup.py): cards shown with a pull request on them, pull requests opened after the push, and ones that could not be (the push worked). Counts only.

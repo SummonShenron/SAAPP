@@ -54,6 +54,7 @@ GUEST_WRITES: FrozenSet[Route] = GUEST_HANDLED | GUEST_DEMO_WRITES
 PUBLIC_WRITES: FrozenSet[Route] = frozenset({
     ("POST", "/api/login"),
     ("POST", "/api/runner/pair"),
+    ("POST", "/api/extension/pair"),          # the single-use code the chat page hands the extension is the proof
     ("POST", "/api/v1/webhooks/ingest"),
     ("POST", "/webhooks/github"),
     ("POST", "/api/billing/webhook"),

@@ -78,13 +78,15 @@ from backend.utils.app_utils import (
     index_conversation_turn,
     collect_kb_images
 )
-from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, process_chat_attachments
+from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
 from backend.utils import conversation_search
 from backend.utils import http_hosts as http_hosts_utils
+from backend.utils import browser_extension
+from backend.services import tab_look
 from backend.utils import api_collection as api_collection_utils
 from backend.utils import conversation_edit
 from backend.utils import conversation_fork
@@ -482,6 +484,8 @@ class ChatRequest(BaseModel):
     runner_id: Optional[str] = Field(default=None, max_length=64)   # the computer the person picked in the Connection card's "Runner for checks"; the checks go only to it (no fallback). None: the server picks, as before
     reply_model: Optional[str] = None        # the shared guest's base-model choice ("gemini", "lite" or "auto"), kept in their browser because the guests share one settings record; honoured for the guest only (backend/utils/user_settings_utils.py reply_choice_for_turn)
     demo_project: Optional[bool] = None      # the shared guest chose a demo card, so this turn works on the server's demo project (backend/utils/demo_project.py); ignored for anyone else
+    open_tab: Optional[str] = Field(default=None, max_length=4000)    # the address of the tab of their own browser they let Sonic look at; the page hands its text over when a turn asks (backend/services/tab_look.py)
+    shared_page: Optional[str] = Field(default=None, max_length=40)   # the id of the page shared from their own browser that they chose to use with this message (backend/utils/browser_extension.py)
     research: bool = False          # this message is marked "Research" (a per-message switch next to the message box): the tool agent gets a longer budget and the research tools, and the reply ends with a table of what was confirmed against pages it opened (backend/utils/research.py). Ignored for guests
     folder_expected: Optional[bool] = None   # the browser has a local folder connected (and may write to it), so a turn that finds none on the server can say so (the answer then used GitHub), and so an edit is only proposed where it can be applied. None: an older page that does not say
 
@@ -1055,6 +1059,23 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     if request.attachments:
         chat_sessions[history_key][-1].additional_kwargs["attachment_names"] = [sent.filename for sent in request.attachments][:10]      # so a later turn knows to look this file's text up (attachment_utils)
 
+    # A page they shared from their own browser with the extension, chosen on the chat page: read like an attached text file and kept with the conversation's attachments so a follow-up can look
+    # it up. It is other people's words, so the turn is marked (no commit or pull request in it) and is not put into memory unless the message asks.
+    shared_page = None
+    if request.shared_page and not is_guest_username(username) and get_db() is not None and _extension_allowed(username):
+        shared_page = await asyncio.to_thread(browser_extension.take_page, get_db(), username, request.shared_page)
+        attachment_summaries.append(browser_extension.page_note(shared_page) if shared_page else browser_extension.GONE_NOTE)
+        if shared_page:
+            page_name = browser_extension.page_filename(shared_page)
+            page_file = Attachment(filename=page_name, content=base64.b64encode(shared_page["text"].encode("utf-8")).decode("ascii"))
+            await asyncio.to_thread(ingest_doc_to_session, username, session_id, page_file, browser_extension.page_note(shared_page))
+            named = chat_sessions[history_key][-1].additional_kwargs.get("attachment_names") or []
+            chat_sessions[history_key][-1].additional_kwargs["attachment_names"] = [*named, page_name][:10]
+    initial_state["shared_page_used"] = bool(shared_page)
+    initial_state["open_tab_line"] = ""
+    if request.open_tab and not is_guest_username(username) and _extension_allowed(username):
+        initial_state["open_tab_line"] = browser_extension.tab_line(request.open_tab)
+
     initial_state["attachment_summaries"] = attachment_summaries
     initial_state["image_refs"] = attachment_refs      # the photos attached to THIS message, for putting words on one (backend/services/photo_cards.py)
     if attachment_summaries:
@@ -1074,6 +1095,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         final_state = {}
         # Aggregate counts about how Sonic itself behaved this turn (no user, no text): backend/utils/self_counters.py.
         turn_counts = new_turn_counts()
+        if shared_page:
+            tally(turn_counts, "extension_page_used")
         facts_shown: list = []          # the facts this reply is given for the question, marked on it so a short follow-up keeps them (backend/utils/recent_facts.py)
         llm_turn = llm_turns.begin(username)  # counts this turn's model calls, and adds them to this person's own count (backend/utils/llm_turns.py)
         if budget_state.get("paid") and budget_state.get("level") != budget_guard.BLOCKED:
@@ -1245,6 +1268,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     # One question with a few options (backend/services/choice_cards.py): the page shows a card, and the answer goes back to the loop that is waiting for it.
                     if kind == "on_custom_event" and event.get("name") == "choice_card":
                         yield f"data: {json.dumps({'event': 'choice_card', **event.get('data', {})})}\n\n"
+                        await asyncio.sleep(0.01)
+
+                    # Sonic is looking at the tab of their own browser they chose (backend/services/tab_look.py): the page asks the extension and posts back what it read.
+                    if kind == "on_custom_event" and event.get("name") == "tab_look":
+                        yield f"data: {json.dumps({'event': 'tab_look', **event.get('data', {})})}\n\n"
                         await asyncio.sleep(0.01)
 
                     # A change to the person's Google Calendar (backend/services/change_cards.py): the page shows a card with what will change and Apply / Decline; the turn waits for the press.
@@ -2520,7 +2548,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         guest=False, risk_active=risk_level != RISK_NONE, energy_tier=own_tier,
                         tools_used=list(llm_turn.tools),
                     ))
-            if set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
+            if shared_page or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
                 ai_message.additional_kwargs[experience_capture.UNTRUSTED_MARK] = True       # text someone else wrote went into this turn: no note is ever written from a signal about it
             if llm_turn.leanings and code_outcomes.LEANINGS_MARK not in ai_message.additional_kwargs:
                 # A plain conversation turn that used working leanings: stamped the same way, so the next message is counted against them.
@@ -2592,7 +2620,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             pane_unremembered = "read_browser_pane" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)
             if pane_unremembered:
                 tally(turn_counts, "pane_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not pane_unremembered:
+            page_unremembered = bool(shared_page or "look_at_my_tab" in set(llm_turn.tools)) and not pane_questions.asks_to_remember(question)       # the same rule for their own browser: a page they shared, or their tab
+            if page_unremembered:
+                tally(turn_counts, "extension_turn_not_remembered")
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, full_response, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.
@@ -2641,7 +2672,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             memory_update_task = None
             if get_db() is not None and budget_guard.allows("memory.md updates", budget_state) and memory_milestones.worth_a_look(
                     question, guest=is_guest_username(username), risk_active=risk_level != RISK_NONE or safety_plan.active, mood=final_state.get("emotional_state"),
-                    plain_turn=source_type == "conversational" and not llm_turn.tools, attachments=bool(request.attachments)):
+                    plain_turn=source_type == "conversational" and not llm_turn.tools, attachments=bool(request.attachments or shared_page)):
                 memory_update_task = spawn_background_task(memory_milestones.propose_update(
                     username=username, key=history_key, message=question, previous_reply=previous_reply, messages_now=len(chat_sessions[history_key]),
                     untrusted=bool(previous_marks.get(experience_capture.UNTRUSTED_MARK)), user_tz=user_tz, llm=reasoner_llm_for(reply_choice)[0], get_db=get_db,
@@ -2840,6 +2871,118 @@ async def browser_pane_close(current_user = Depends(get_member_user)):
     username = current_user.get("sub")
     await browser_pane.panes.close(username)
     return {"available": True, "open": False}
+
+
+# --- The browser extension (backend/utils/browser_extension.py): the person's own Edge or Chrome shares the page they are on. The chat page connects it; the extension calls with its own key. ---
+
+class ExtensionPairRequest(BaseModel):
+    code: str = Field(default="", max_length=200)
+
+
+class ExtensionPageRequest(BaseModel):
+    url: str = Field(default="", max_length=4000)
+    title: str = Field(default="", max_length=2000)
+    text: str = Field(default="", max_length=200_000)          # cut to browser_extension.TEXT_CHARS when kept
+    question: str = Field(default="", max_length=4000)
+
+
+class ExtensionLookRequest(BaseModel):
+    url: str = Field(default="", max_length=4000)
+    title: str = Field(default="", max_length=2000)
+    text: str = Field(default="", max_length=200_000)
+    problem: str = Field(default="", max_length=40)
+
+
+def _extension_db_or_503():
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="The browser extension is not available right now.")
+    return db
+
+
+def _extension_allowed(username: str) -> bool:
+    return browser_extension.allowed(is_global_admin(load_directory(), username))
+
+
+def _extension_person(current_user) -> str:
+    username = current_user.get("sub")
+    if not _extension_allowed(username):
+        raise HTTPException(status_code=403, detail="The browser extension is not available on this account.")
+    return username
+
+
+async def get_extension_key(request: Request):
+    """Dependency for the extension's own calls: the key it got when it was connected, sent as a Bearer token. A runner key is not one. Returns the key's record."""
+    db = _extension_db_or_503()
+    presented = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    key = await asyncio.to_thread(browser_extension.authenticate, db, presented)
+    if key is None:
+        raise HTTPException(status_code=401, detail="This browser is not connected any more. Connect it again from the chat page.")
+    return key
+
+
+@app.get("/api/extension")
+async def extension_status(current_user = Depends(get_member_user)):
+    """Whether this person may use the extension, which of their browsers are connected, and the page waiting to be used."""
+    username = current_user.get("sub")
+    if not _extension_allowed(username):
+        return {"available": False, "browsers": [], "page": None}
+    db = _extension_db_or_503()
+    browsers, page = await asyncio.to_thread(lambda: (browser_extension.key_ids(db, username), browser_extension.waiting_page(db, username)))
+    return {"available": True, "browsers": browsers, "page": page}
+
+
+@app.post("/api/extension/pairing")
+async def extension_pairing(current_user = Depends(get_member_user)):
+    """A single-use code for the chat page to hand to the extension (the Connect button)."""
+    username = _extension_person(current_user)
+    return await asyncio.to_thread(browser_extension.create_code, _extension_db_or_503(), username)
+
+
+@app.post("/api/extension/pair")
+async def extension_pair(request: ExtensionPairRequest):
+    """The extension trades that code for its key. Not signed in: the single-use code is the proof."""
+    try:
+        made = await asyncio.to_thread(browser_extension.exchange_code, _extension_db_or_503(), request.code)
+    except browser_extension.Refused as refused:
+        raise HTTPException(status_code=browser_extension.STATUS_FOR.get(refused.code, 400), detail=refused.message)
+    await asyncio.to_thread(record_turn_counts, {"extension_paired": 1})
+    return made
+
+
+@app.post("/api/extension/page")
+async def extension_share_page(request: ExtensionPageRequest, key = Depends(get_extension_key)):
+    """The page the person pressed the button on. It waits in their inbox; nothing reaches a model until they use it in the chat."""
+    try:
+        if not _extension_allowed(key["username"]):
+            raise HTTPException(status_code=403, detail="The browser extension is not available on this account.")
+        page = await asyncio.to_thread(browser_extension.share_page, _extension_db_or_503(), key, request.model_dump())
+    except browser_extension.Refused as refused:
+        await asyncio.to_thread(record_turn_counts, {"extension_page_refused": 1})
+        raise HTTPException(status_code=browser_extension.STATUS_FOR.get(refused.code, 400), detail=refused.message)
+    await asyncio.to_thread(record_turn_counts, {"extension_page_shared": 1})
+    return {"shared": True, "page": page}
+
+
+@app.delete("/api/extension/page")
+async def extension_dismiss_page(current_user = Depends(get_member_user)):
+    """Throws away the waiting page."""
+    await asyncio.to_thread(browser_extension.dismiss_page, _extension_db_or_503(), current_user.get("sub"))
+    return {"page": None}
+
+
+@app.post("/api/extension/look/{look_id}")
+async def extension_tab_look(look_id: str, request: ExtensionLookRequest, current_user = Depends(get_member_user)):
+    """What the chat page read from the tab Sonic asked to look at. "no_waiter" means the turn is no longer waiting."""
+    username = _extension_person(current_user)
+    return {"status": tab_look.answer(username, look_id.strip(), request.url, request.title, request.text, request.problem)}
+
+
+@app.post("/api/extension/disconnect")
+async def extension_disconnect(current_user = Depends(get_member_user)):
+    """Revokes every browser they connected. Open to them even when the extension has since been switched off for their account."""
+    await asyncio.to_thread(browser_extension.disconnect, _extension_db_or_503(), current_user.get("sub"))
+    return {"browsers": [], "page": None}
 
 
 @app.get("/api/shared-moments")
