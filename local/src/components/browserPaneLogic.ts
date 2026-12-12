@@ -21,9 +21,13 @@ export function closedReasonText(reason: string | undefined): string {
   }
 }
 
-/** "Closes in 9 min if idle", shown under the address bar; '' when not known. */
-export function idleText(secondsLeft: number | undefined): string {
+/** "Closes in 9 min if idle", shown under the address bar, or when the session limit comes first, that it will close whatever is done; '' when not known. */
+export function idleText(secondsLeft: number | undefined, endsBy?: string): string {
   if (secondsLeft == null || !Number.isFinite(secondsLeft)) return '';
+  if (endsBy === 'time_limit') {
+    const when = secondsLeft < 60 ? 'under a minute' : `${Math.floor(secondsLeft / 60)} min`;
+    return `Session limit: closes in ${when}`;
+  }
   if (secondsLeft < 60) return 'Closes in under a minute if nothing is done';
   return `Closes in ${Math.floor(secondsLeft / 60)} min if nothing is done`;
 }

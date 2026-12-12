@@ -2191,7 +2191,7 @@ def extract_pr_request_details(text: str | None, fallback_repo: str = "SummonShe
 
 async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[str, Any]:
     """Unified read-only research agent: Mongo (admin-only), GitHub, and web search all live
-    as actions in one ReAct loop, so the model can reach for whichever tool (or sequence of
+    as tools in one tool-calling loop, so the model can reach for whichever tool (or sequence of
     tools) a question actually needs — e.g. check the repo, then search the web if the repo
     alone wasn't conclusive — instead of being confined to one tool per turn.
 
@@ -4090,7 +4090,9 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             else:
                 from backend.utils.self_counters import record_turn_counts
 
-                await asyncio.to_thread(record_turn_counts, {"look_failed": 1})
+                # A look nobody pressed Run for in time, or that the person cancelled, never ran: it is not a failure of the look (the card says "Not looked at" and "Cancelled", not "Could not look").
+                not_run = finished.get("status") in (runner_jobs.EXPIRED, runner_jobs.CANCELLED)
+                await asyncio.to_thread(record_turn_counts, {"look_not_run" if not_run else "look_failed": 1})
             return text
 
         async def _stop_local_server(args: dict) -> str:
@@ -6451,7 +6453,7 @@ WRITE_ACTIONS = {
     },
     "run_mongo_write": {
         "required_role": "Global_Admins",
-        # No "draft": this action is proposed inline by tool_agent_node's own ReAct loop
+        # No "draft": this action is proposed inline by tool_agent_node's own tool loop
         # (discovered mid-reasoning, not via an upfront intent), never via propose_write_node.
         "draft": None,
         "execute": _execute_run_mongo_write,
@@ -6498,7 +6500,7 @@ WRITE_ACTIONS = {
     },
     "append_target_doc": {
         "required_role": None,
-        # No "draft": proposed inline by tool_agent_node's own ReAct loop (same pattern as
+        # No "draft": proposed inline by tool_agent_node's own tool loop (same pattern as
         # run_mongo_write) — the model doesn't know what to append until it's already gathered
         # and summarized content itself via other actions.
         "draft": None,

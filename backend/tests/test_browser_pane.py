@@ -92,6 +92,7 @@ def _public_addresses(monkeypatch):
     checked = []
     monkeypatch.setattr(url_reader, "check_url_allowed", lambda url: checked.append(url) or None)
     monkeypatch.setattr(bp, "_record", lambda counts: None)
+    monkeypatch.setattr(bp, "_plan_seconds", None)          # learned from a refusal, so no test inherits another's
     return checked
 
 
@@ -487,7 +488,7 @@ def test_the_connection_gives_browserless_the_time_limit_and_asks_for_a_live_vie
     _, _, _, live = asyncio.run(bp.connect_browserless())
     assert live == LIVE
     assert playwright.chromium.endpoints == [f"wss://production-sfo.browserless.io?token=abc&timeout={bp.max_seconds() * 1000}"]
-    assert cdp.sent == [("Browserless.liveURL", {"interactable": True, "timeout": bp.max_seconds() * 1000})]
+    assert cdp.sent == [("Browserless.liveURL", {"interactable": True, "timeout": (bp.max_seconds() - bp.END_SLACK_SECONDS) * 1000})]
 
 
 def test_a_browser_with_no_live_view_is_closed_at_once_and_says_so(monkeypatch):
@@ -495,3 +496,91 @@ def test_a_browser_with_no_live_view_is_closed_at_once_and_says_so(monkeypatch):
     with pytest.raises(bp.PaneRefused, match="live view did not"):
         asyncio.run(bp.connect_browserless())
     assert browser.closed == 1 and playwright.stopped == 1
+
+
+# ---- a plan that allows only short sessions (found live 2026-12-12: the free plan's limit is 2 minutes and 30 were asked) -------------------------------------
+
+# Browserless's own words, as Playwright raised them.
+REFUSAL = ("BrowserType.connect_over_cdp: WebSocket error: wss://production-sfo.browserless.io/ 400 Bad Request\n\n"
+           "The 'timeout' value must be a whole number of milliseconds between 1 and 120,000 (your plan's maximum session time, 2 minutes). "
+           'Received "1800000". Use a smaller timeout, or upgrade your plan for a longer session.')
+
+
+class _PlanLimitedChromium:
+    """Refuses a session longer than the plan's, the way Browserless does."""
+
+    def __init__(self, browser, error=REFUSAL, limit_ms=120_000):
+        self.browser, self.error, self.limit_ms, self.endpoints = browser, error, limit_ms, []
+
+    async def connect_over_cdp(self, endpoint):
+        self.endpoints.append(endpoint)
+        if int(endpoint.rsplit("timeout=", 1)[1]) > self.limit_ms:
+            raise RuntimeError(self.error)
+        return self.browser
+
+
+def test_the_plans_limit_is_read_from_the_refusal_and_nothing_else():
+    assert bp.plan_limit_seconds(REFUSAL) == 120
+    assert bp.plan_limit_seconds(REFUSAL.replace("120,000", "900,000")) == 900
+    for other in ("", None, "WebSocket error: 401 Unauthorized", "between 1 and 120,000 characters"):
+        assert bp.plan_limit_seconds(other) is None, other
+
+
+def test_a_plan_that_allows_less_is_asked_again_for_what_it_allows(monkeypatch):
+    playwright, browser, cdp = _fake_playwright(monkeypatch, {"liveURL": LIVE})
+    playwright.chromium = chromium = _PlanLimitedChromium(browser)
+    _, _, _, live = asyncio.run(bp.connect_browserless())
+    assert live == LIVE
+    assert [e.rsplit("timeout=", 1)[1] for e in chromium.endpoints] == ["1800000", "120000"]
+    assert cdp.sent == [("Browserless.liveURL", {"interactable": True, "timeout": (120 - bp.END_SLACK_SECONDS) * 1000})]
+    assert bp.max_seconds() == 120 and playwright.stopped == 0
+    asyncio.run(bp.connect_browserless())                                        # the next pane asks for the right length straight away
+    assert chromium.endpoints[-1].endswith("timeout=120000") and len(chromium.endpoints) == 3
+
+
+def test_any_other_refusal_is_not_retried(monkeypatch):
+    playwright, browser, _ = _fake_playwright(monkeypatch, {"liveURL": LIVE})
+    playwright.chromium = chromium = _PlanLimitedChromium(browser, error="WebSocket error: 429 Too Many Requests", limit_ms=1)
+    with pytest.raises(RuntimeError, match="429"):
+        asyncio.run(bp.connect_browserless())
+    assert len(chromium.endpoints) == 1 and playwright.stopped == 1 and bp.max_seconds() == 30 * 60
+
+
+def test_a_limit_no_shorter_than_what_was_asked_is_not_retried(monkeypatch):
+    playwright, browser, _ = _fake_playwright(monkeypatch, {"liveURL": LIVE})
+    refusal = REFUSAL.replace("120,000", "1,800,000")
+    playwright.chromium = chromium = _PlanLimitedChromium(browser, error=refusal, limit_ms=1)
+    with pytest.raises(RuntimeError):
+        asyncio.run(bp.connect_browserless())
+    assert len(chromium.endpoints) == 1
+
+
+def test_a_short_session_is_shown_as_a_session_limit_not_as_idle_time(monkeypatch):
+    manager, _, clock = _manager()
+
+    async def run():
+        long = dict(await manager.open("jack"))
+        monkeypatch.setattr(bp, "_plan_seconds", 120)
+        return long, manager.status("jack")
+
+    long, short = asyncio.run(run())
+    assert (long["ends_by"], long["seconds_left"]) == ("idle", bp.IDLE_SECONDS)
+    assert (short["ends_by"], short["seconds_left"]) == ("time_limit", 120)
+
+
+def test_browserless_ending_a_session_at_the_limit_is_told_apart_from_one_that_just_died(monkeypatch):
+    monkeypatch.setattr(bp, "_plan_seconds", 120)
+    counted = []
+    monkeypatch.setattr(bp, "_record", lambda counts: counted.append(counts))
+
+    async def end_after(seconds):
+        manager, _, clock = _manager()
+        await manager.open("jack")
+        clock.now += seconds
+        await manager._ended(manager._panes["jack"])
+        return manager.status("jack")["closed_reason"]
+
+    assert asyncio.run(end_after(120 - bp.END_SLACK_SECONDS)) == "time_limit"
+    assert counted.count({"pane_closed_time_limit": 1}) == 1
+    assert asyncio.run(end_after(120 - bp.END_SLACK_SECONDS - 1)) == "ended"
+    assert counted.count({"pane_closed_time_limit": 1}) == 1

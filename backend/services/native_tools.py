@@ -460,7 +460,7 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     }, ["to", "subject", "body"]),
 }
 
-# Descriptions that replace the menu line's text for the native engine. The old menu line describes the OLD engine's way of calling a tool ("as a query step ... never a field
+# Descriptions that replace the menu line's text for the native tool calls. The menu lines were written for the deleted text-action loop, which called a tool ("as a query step ... never a field
 # inside a final answer"), which would mislead a model that makes real function calls.
 NATIVE_DESCRIPTIONS: Dict[str, str] = {
     "list_google_calendar_events": (

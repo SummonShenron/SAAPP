@@ -1,6 +1,6 @@
 # Capability plan (2026-12-04)
 
-Status: a plan, nothing built. It comes from the capability audit of 2026-12-04 and Jack's answers to it.
+Status (checked against the code on 2026-12-11; "built" means the code exists, not that it was tried live): **built:** message storage (`backend/utils/message_store.py`; whether the move of the existing database was run is not checked here), A1 edit a sent message (`rewindConversation` in `local/src/api.ts`, `editMessageLogic.ts`), A2 search past conversations (`/api/conversations/search`, `backend/utils/conversation_search.py`), A3 the page panel (`local/src/components/PagePanel.tsx`). **Not built:** A4 email through Resend (nothing in the code uses Resend), A5 Home Screen app (no web app manifest and no service worker), A6 mood and timeline view, A7 dictation. **Not checked:** Part B (the cost fixes). It comes from the capability audit of 2026-12-04 and Jack's answers to it.
 
 ## The constraint
 

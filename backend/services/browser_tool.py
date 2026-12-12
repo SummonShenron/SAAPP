@@ -1,4 +1,4 @@
-"""Headless-browser actions for tool_agent_node's ReAct loop, backed by browserless.io over CDP
+"""Headless-browser actions for tool_agent_node's tool loop, backed by browserless.io over CDP
 (no local Chromium/Firefox/WebKit binaries — see requirements.txt for why that matters on Render).
 
 Every public function here returns a plain string and never raises: failures come back as
@@ -8,7 +8,7 @@ picks up a failed/hung browser step exactly like a failed GitHub call, with no n
 
 BrowserSession is deliberately dumb: one CDP connection, one context, one page, reused across
 every browser_* action within a single tool_agent_node call and closed exactly once when that
-call's ReAct loop ends (see agent_workflow.py's finally block around the tool loop). It cannot be
+call's tool loop ends (see agent_workflow.py's finally block around the tool loop). It cannot be
 checkpointed between turns: the next turn that needs a page connects a fresh session.
 """
 import base64
@@ -43,8 +43,8 @@ window.localStorage.setItem('guest_token', 'guest-sandbox-token');
 
 class BrowserSession:
     """One CDP connection, one context, one page — lazily created on first use, reused after
-    that. Not safe for concurrent use from multiple tasks at once; tool_agent_node's ReAct loop
-    is sequential (one step at a time), so this is never an issue in practice."""
+    that. Not safe for concurrent use from multiple tasks at once; the tool loop (native_loop.py)
+    runs the page tools one at a time, in order, so this is never an issue in practice."""
 
     def __init__(self, ws_endpoint: str, action_timeout_ms: int = BROWSER_ACTION_TIMEOUT_MS_DEFAULT):
         self.ws_endpoint = ws_endpoint

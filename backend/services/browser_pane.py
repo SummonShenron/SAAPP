@@ -33,15 +33,29 @@ TEXT_CHARS = 6000
 ADDRESS_CHARS = 120
 FIND_CHARS = 200
 LOAD_TIMEOUT_MS = 20_000
+END_SLACK_SECONDS = 15        # Browserless starts its session clock a few seconds before the pane's: the live link ends this much early, and an end this close to the limit was the limit
+
+# The longest session the Browserless plan allows, learned from its refusal (the free plan: 2 minutes). None until it has refused once; kept until the server restarts.
+_plan_seconds: Optional[int] = None
+_PLAN_LIMIT_RE = re.compile(r"between 1 and ([\d,]+)\s*\(your plan's maximum session time")
+
+
+def plan_limit_seconds(error_text: str) -> Optional[int]:
+    """The plan's longest session, in seconds, from Browserless's refusal of a longer one, or None when the error is something else. Pure."""
+    found = _PLAN_LIMIT_RE.search(error_text or "")
+    if not found:
+        return None
+    return int(found.group(1).replace(",", "")) // 1000 or None
 
 
 def max_seconds() -> int:
-    """How long a pane may stay open at most (BROWSER_PANE_MAX_MINUTES, default 30, at least 5 and at most 120)."""
+    """How long a pane may stay open at most: BROWSER_PANE_MAX_MINUTES (default 30, at least 5 and at most 120), and never more than the Browserless plan was found to allow."""
     try:
         minutes = int(os.getenv("BROWSER_PANE_MAX_MINUTES", "30"))
     except ValueError:
         minutes = 30
-    return max(5, min(120, minutes)) * 60
+    wanted = max(5, min(120, minutes)) * 60
+    return min(wanted, _plan_seconds) if _plan_seconds else wanted
 
 
 def max_panes() -> int:
@@ -164,14 +178,24 @@ async def connect_browserless() -> Tuple[Any, Any, Any, str]:
     ws_endpoint = os.getenv("BROWSERLESS_WS_ENDPOINT")
     if not ws_endpoint:
         raise PaneRefused("The browser is not set up on this server.")
+    global _plan_seconds
     playwright = await async_playwright().start()
     try:
-        browser = await playwright.chromium.connect_over_cdp(with_time_limit(ws_endpoint, max_seconds()))
+        try:
+            browser = await playwright.chromium.connect_over_cdp(with_time_limit(ws_endpoint, max_seconds()))
+        except Exception as error:
+            limit = plan_limit_seconds(str(error))
+            if limit is None or limit >= max_seconds():
+                raise
+            # The plan allows less than was asked: a refused connection costs nothing, so ask once more for what it allows.
+            _plan_seconds = limit
+            logger.info("[browser_pane] the browser plan allows %d seconds a session; using that.", limit)
+            browser = await playwright.chromium.connect_over_cdp(with_time_limit(ws_endpoint, max_seconds()))
         context = browser.contexts[0] if browser.contexts else await browser.new_context()
         page = context.pages[0] if context.pages else await context.new_page()
         page.set_default_timeout(LOAD_TIMEOUT_MS)
         cdp = await context.new_cdp_session(page)
-        live = (await cdp.send("Browserless.liveURL", {"interactable": True, "timeout": max_seconds() * 1000})).get("liveURL") or ""
+        live = (await cdp.send("Browserless.liveURL", {"interactable": True, "timeout": (max_seconds() - END_SLACK_SECONDS) * 1000})).get("liveURL") or ""
         if not live:
             await browser.close()
             raise PaneRefused("The browser opened but its live view did not, so there is nothing to show. Try again in a minute.")
@@ -206,6 +230,7 @@ class PaneManager:
             "address": address_line(self._url(pane)),
             "live_url": pane.live_url,
             "seconds_left": int(max(0, min(pane.last_active + IDLE_SECONDS, pane.opened_at + max_seconds()) - now)),
+            "ends_by": "time_limit" if pane.opened_at + max_seconds() < pane.last_active + IDLE_SECONDS else "idle",
         }
 
     def context_line(self, username: str) -> str:
@@ -328,7 +353,11 @@ class PaneManager:
     async def _ended(self, pane: Pane) -> None:
         if self._panes.get(pane.username) is pane:
             self._panes.pop(pane.username, None)
-            self.closed_reasons[pane.username] = "ended"
+            # Browserless usually ends a session at its limit before the sweep gets to it.
+            at_limit = self._clock() - pane.opened_at >= max_seconds() - END_SLACK_SECONDS
+            self.closed_reasons[pane.username] = "time_limit" if at_limit else "ended"
+            if at_limit:
+                await asyncio.to_thread(_record, {"pane_closed_time_limit": 1})
             try:
                 await pane.playwright.stop()
             except Exception:

@@ -37,3 +37,19 @@ def used_line(reply: str, line: str) -> bool:
 def used_any(reply: str, lines: Iterable[str]) -> bool:
     """True when the reply used at least one of the lines. Pure."""
     return any(used_line(reply, line) for line in lines or [] if isinstance(line, str) and line.strip())
+
+
+def recalled_lines(view) -> list:
+    """The texts of the notes and saved facts recalled for a turn, from the memory-source view the turn built (backend/utils/memory_sources.py: {"notes": [{"text"}], "facts": [{"text"}]}).
+    None, or a view with nothing in it (a guest has none), gives []. Pure."""
+    if not isinstance(view, dict):
+        return []
+    return [str(entry.get("text") or "") for key in ("notes", "facts") for entry in (view.get(key) or []) if isinstance(entry, dict) and str(entry.get("text") or "").strip()]
+
+
+def callback_used(reply: str, question: str, view) -> bool:
+    """Whether a reply that was invited to make a callback (shared_history.build_callback_block) really brought up something recalled from earlier. It counts when the reply shares distinctive words
+    with a recalled note or fact (used_line's test) that the person's OWN message does not already share: a recalled line the question itself echoes is ordinary recall, the answer to what they asked,
+    and not a callback. Undercounts (a paraphrase that keeps no word is missed); never counts a reply that shares nothing. Pure."""
+    fresh = [line for line in recalled_lines(view) if not used_line(question, line)]
+    return used_any(reply, fresh)

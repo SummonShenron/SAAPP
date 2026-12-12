@@ -2,7 +2,7 @@
 the work does next, the way you can redirect a coding agent partway through a task.
 
 One in-memory "run" per active conversation turn. The chat endpoint opens it, POST /api/chat/steer
-queues messages into it, and the ReAct loop drains the queue at the start of every step (and right
+queues messages into it, and the tool loop (native_loop.py) drains the queue at the start of every step (and right
 after each model decision), folding the messages into the prompt. A queued message can only take
 effect at a step boundary: an LLM call or tool already in flight is never cancelled.
 

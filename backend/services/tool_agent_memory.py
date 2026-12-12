@@ -4,7 +4,7 @@ The tool agent used to get no memory at all: not the saved facts, not the notes 
 last week", "how my other service is deployed" or "my usual test setup" meant nothing to it, and when a request was about code that is not in the
 connected repository or folder it had nothing to go on but the repository it could see.
 
-This builds a short BACKGROUND block for both engines (the ReAct loop's prompt and the native loop's opening message): the few saved facts and
+This builds a short BACKGROUND block for the native loop's opening message (the tool agent's only loop): the few saved facts and
 recalled notes that are actually about this request, or nothing when none is. The same cutoffs as chat decide what is "about" it
 (memory_utils.select_relevant_user_facts, memory_search.recall_items_with_second_look), so most turns add nothing.
 

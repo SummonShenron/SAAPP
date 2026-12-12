@@ -212,7 +212,7 @@ def declarations() -> List[Dict[str, Any]]:
 
 
 def menu_lines() -> List[str]:
-    """The same two tools as the old engine's text menu lines ("- name — description")."""
+    """The tools as menu lines ("- name — description"), which the tool agent's menu is built from (and its native tool declarations from the menu: native_tools.declarations_from_menu)."""
     lines = []
     for name, policy in SERVER.tools.items():
         args = ", ".join(f"{key} ({spec.get('description', '')})" for key, spec in policy.arguments.items())

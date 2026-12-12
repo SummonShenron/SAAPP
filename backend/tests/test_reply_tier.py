@@ -37,6 +37,75 @@ def test_a_plain_turn_is_lite_and_each_companion_block_keeps_a_turn_on_the_stand
     assert rt.full_reason(prompt_of(), risk_active=True) == rt.R_SAFETY
 
 
+def _mood_prompt(valence, **extra):
+    """A prompt carrying the REAL emotional block for a mood, written by build_emotional_context the way a turn writes it."""
+    from backend.utils.emotion_utils import build_emotional_context
+
+    state = {"valence": valence, "intensity": 0.8, "updated_at": NOW.isoformat(), "turns_since": extra.pop("turns_since", 0), **extra}
+    block = build_emotional_context(state, NOW)
+    assert block.strip(), "the mood was strong enough to be written down"
+    return prompt_of(emotional_context=block)
+
+
+LOW_MOODS = (
+    ("a fresh low mood", "low", {"read_this_turn": True, "need": "venting", "gist": "flat"}),
+    ("a fresh distressed mood", "distressed", {"read_this_turn": True, "need": "venting"}),
+    ("a fresh frustrated mood", "frustrated", {"read_this_turn": True}),
+    ("a carried frustrated mood", "frustrated", {}),
+    ("a carried low mood just after they opened up", "low", {"gist": "work", "turns_since": 2}),
+    ("a carried low mood a long while after they opened up", "low", {"gist": "work", "turns_since": 6}),
+    ("a low mood that is lifting", "low", {"read_this_turn": True, "lift_this_turn": True, "gist": "work"}),
+)
+GOOD_MOODS = (
+    ("a carried good mood", "positive", {}),
+    ("good news they are sharing", "positive", {"read_this_turn": True, "need": "celebration", "gist": "got the job"}),
+)
+
+
+def test_a_low_distressed_or_frustrated_mood_keeps_the_turn_on_the_standard_voice_in_every_shape_its_block_takes():
+    for label, valence, extra in LOW_MOODS:
+        prompt = _mood_prompt(valence, **dict(extra))
+        assert rt.full_reason(prompt) == rt.R_EMOTIONAL, label
+        assert rt.stakes_of(prompt) == rt.R_EMOTIONAL, label
+
+
+def test_a_good_mood_is_not_an_emotional_turn_so_auto_does_not_send_it_to_the_standard_voice():
+    from backend.utils.emotion_utils import positive_context_in
+
+    for label, valence, extra in GOOD_MOODS:
+        prompt = _mood_prompt(valence, **dict(extra))
+        assert positive_context_in(prompt), label
+        assert rt.full_reason(prompt) is None, label
+        assert rt.stakes_of(prompt) == rt.NO_STAKES, label
+        assert rt.pick("auto", lite_ready=True, risk_active=False, prompt=prompt, question="how do i reverse a list in python?")[1] == rt.R_AUTO_PLAIN, label
+    # ...but other things that keep a turn on the standard voice still do, good mood or not.
+    celebrating = _mood_prompt("positive", read_this_turn=True, need="celebration", gist="got the job")
+    assert rt.full_reason(celebrating, risk_active=True) == rt.R_SAFETY
+    assert rt.full_reason(celebrating, question="do you actually care about me?") == rt.R_IDENTITY
+
+
+def test_positive_context_in_is_only_true_for_exactly_the_two_good_blocks():
+    from backend.utils import emotion_utils as eu
+
+    assert eu.positive_context_in(prompt_of()) is False                                                    # no mood block at all
+    assert eu.positive_context_in("") is False and eu.positive_context_in(None) is False
+    for label, valence, extra in LOW_MOODS:
+        assert eu.positive_context_in(_mood_prompt(valence, **dict(extra))) is False, label
+    assert eu.positive_context_in(prompt_of(emotional_context="\nEMOTIONAL CONTEXT: they are doing great.\n")) is False        # a block this module did not write is not trusted to be a good one
+    good = eu.build_emotional_context({"valence": "positive", "intensity": 0.8, "updated_at": NOW.isoformat(), "turns_since": 0}, NOW)
+    low = eu.build_emotional_context({"valence": "low", "intensity": 0.8, "updated_at": NOW.isoformat(), "turns_since": 2, "gist": "work"}, NOW)
+    assert eu.positive_context_in("User: hi" + good) is True
+    assert eu.positive_context_in("User: hi" + good + low) is False and eu.positive_context_in("User: hi" + low + good) is False       # one low block among them is enough
+
+
+def test_several_low_blocks_open_with_the_same_words_as_the_good_carried_one_so_only_the_whole_block_can_tell_them_apart():
+    from backend.utils import emotion_utils as eu
+
+    opening = eu._POSITIVE.split("{")[0]
+    for name in ("_LOW_LIFTING", "_LOW_CARRIED_TOUCH", "_LOW_CARRIED_REGISTER", "_FRUSTRATED_CARRIED"):
+        assert getattr(eu, name).startswith(opening), name                           # if this ever stops being true the opening alone would do, and this test can go
+
+
 def test_a_question_that_asks_sonic_to_claim_a_feeling_or_a_bond_stays_on_the_standard_voice():
     for text in ("i haven't talked to you in like a week, did you miss me?", "do you actually care about me", "are you real?", "do you have feelings?", "are you an ai", "would you wait for me"):
         assert rt.full_reason(prompt_of(question=text)) == rt.R_IDENTITY, text

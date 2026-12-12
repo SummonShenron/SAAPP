@@ -22,7 +22,7 @@ export const EVERYDAY: Record<string, Content> = {
         <li>Ask it anything, including who Jack is, what he has built, and how this system works.</li>
         <li>Ask what it has been reading lately, or for a dry joke. It has a personality and a profile you can read under "About Sonic".</li>
         <li>Above each reply is its <strong>steps</strong> line (the number of steps, an icon for each kind, and a small arrow): press it to see the path Sonic took to answer.</li>
-        <li>For questions about the demo library, Sonic uses its documents first and cites the page. For anything they don't cover, it answers from general knowledge. If you'd rather it stuck to the documents, turn off <strong>Open Answers</strong> in the "…" menu.</li>
+        <li>For questions about the demo library, Sonic uses its documents first and cites the page. For anything they don't cover, it answers from general knowledge. If you'd rather it stuck to the documents, set the <strong>Answers</strong> icon under the message box to <strong>Grounded</strong>.</li>
         <li>Guests share one temporary identity, so nothing here is personal and nothing is remembered about you.</li>
       </ul>
       <h4>With an account you also get</h4>
@@ -67,8 +67,8 @@ export const EVERYDAY: Record<string, Content> = {
       <h4>Documents versus what Sonic already knows</h4>
       <ul>
         <li>When a question is about your documents, Sonic looks in your library and uses what it finds, with the page it came from. When your documents don't have the answer, it says so in its answer and uses its general knowledge.</li>
-        <li>That's the <strong>Open Answers</strong> switch in the "…" menu next to the message box. <strong>On</strong> (the default): documents first, general knowledge when they don't cover it. <strong>Off</strong>: only your documents.</li>
-        <li>If you want strictly what's in your documents, for example to check what a file actually says, turn <strong>Open Answers</strong> off. Then Sonic tells you when the answer isn't there instead of filling in.</li>
+        <li>That's the <strong>Answers</strong> icon under the message box. <strong>Open</strong> (the default): documents first, general knowledge when they don't cover it. <strong>Grounded</strong>: only your documents.</li>
+        <li>If you want strictly what's in your documents, for example to check what a file actually says, set the <strong>Answers</strong> icon to <strong>Grounded</strong>. Then Sonic tells you when the answer isn't there instead of filling in.</li>
       </ul>
 
       <h4>Your email, calendar and Google</h4>
@@ -290,7 +290,7 @@ export const EVERYDAY: Record<string, Content> = {
         <li>Open Self Service, pick your library, and add one or more PDFs. They take a little while to become searchable.</li>
         <li>Then just ask in the chat: "What's in my lease about pets?", "Which of my documents mention the roof?", "What does my insurance cover for water damage?"</li>
         <li>Sonic answers from your documents and points to the page it used, so you can check it. Pictures inside a PDF are described too, so they can be found.</li>
-        <li>If your documents don't have the answer, Sonic says so and answers from what it knows. <strong>Open Answers</strong> is on by default. Turn it off in the "…" menu if you want it to stick strictly to your documents.</li>
+        <li>If your documents don't have the answer, Sonic says so and answers from what it knows. <strong>Open</strong> is the default. Set the <strong>Answers</strong> icon under the message box to <strong>Grounded</strong> if you want it to stick strictly to your documents.</li>
       </ul>
       <h4>Data files from other apps</h4>
       <ul>
@@ -401,7 +401,7 @@ export const EVERYDAY: Record<string, Content> = {
       <p>Your past conversations are listed on the left (on a phone, open the menu at the top). Click one to pick it up where you left off, or "New chat" to start fresh. Each one keeps its own history.</p>
       <ul>
         <li>The bin icon beside a conversation deletes it, along with the photos and files attached to it.</li>
-        <li>"Export" in the "…" menu downloads the current conversation as a text file.</li>
+        <li>"Export", next to Help at the far right, downloads the current conversation as a text file.</li>
         <li>The stop button halts Sonic mid-answer, and a new message while it's working steers it.</li>
         <li>Thumbs up and thumbs down under a reply tell us whether it was good, and why.</li>
         <li>After some answers there's a suggested next question you can tap to send.</li>
@@ -411,14 +411,14 @@ export const EVERYDAY: Record<string, Content> = {
 
   menu: ctx => (
     <>
-      <p>The "…" button next to the message box holds the less common controls:</p>
+      <p>The four icons under the message box set how Sonic works. Each one shows its current state, and a press opens its choices:</p>
       <ul>
-        <li><strong>Conversations:</strong> opens the list of your conversations.</li>
-        <li><strong>Export</strong> and <strong>Delete:</strong> save this conversation as a file, or delete it.</li>
-        <li><strong>Scope:</strong> which library Sonic looks in: everything you can use, or just one.</li>
-        <li><strong>Open Answers:</strong> on (the default), Sonic can also use its general knowledge when your documents don't have the answer. Off, it sticks to your documents.</li>
-        <li><strong>Deep Thinking:</strong> slower but more thorough, for tricky questions with several parts.</li>
-        <li><strong>Plan first</strong> (with a folder connected): a request to change your files starts with a plan you approve. Sonic reads, then shows the files, the steps and what it is unsure of; nothing is edited until you press Approve. Steps tick off as you apply their edits, and "Continue" picks up where a long change left off. It costs an extra reading pass, so it is off by default.</li>
+        <li><strong>Export</strong> sits at the far right, next to Help, and saves this conversation as a text file.</li>
+        <li><strong>Delete</strong> is the bin icon beside a conversation in the list on the left.</li>
+        <li><strong>Answers:</strong> <em>Open</em> (the default): Sonic can also use its general knowledge when your documents don't have the answer. <em>Grounded</em>: it sticks to your documents.</li>
+        <li><strong>Mode:</strong> <em>Agent</em> (the default) goes straight to the work. <em>Plan</em> (with a folder connected) starts a change to your files with a plan you approve; nothing is edited until you press Approve. It costs an extra reading pass.</li>
+        <li><strong>Thinking:</strong> <em>Swift</em> (the default) is standard effort. <em>Deep</em> is slower and more thorough, for tricky questions with several parts, and costs more.</li>
+        <li><strong>Steps and Continue:</strong> in Plan mode, the plan's steps tick off as their edits are applied, and "Continue" picks up where a long change left off.</li>
         <li><strong>Models:</strong> one icon, up to three columns. <em>Base model</em> is the AI that writes Sonic's replies (Gemini, or GPT-5.4 mini where it's set up). <em>Tool model</em> is the AI that does the reasoning steps when Sonic reads code, searches or writes code for you (Gemini, Claude, Claude Sonnet or GPT-5.4 mini), and it writes the plan when you use Plan mode. <em>Execute model</em> is the AI that then carries out an approved plan: it can be a cheaper one (Claude Sonnet costs about 20 times as much as Claude per step), and by default it is the same as your Tool model. <em>Presets</em> set the Tool and Execute models together: <em>Lite</em> (Claude plans and writes, the cheapest), <em>Smart</em> (Claude Sonnet writes the plan and reads the finished change, Claude carries out the steps; best in Plan mode) and <em>Max</em> (Claude Sonnet does everything, and costs the most). Each one sends your code to Anthropic for those steps, and <em>Custom</em> shows the two columns so you can choose each yourself. The icon draws the models in play, cut into parts. A column only appears when something besides Gemini is set up (the Execute model also needs a folder you can edit), and none is offered in the guest demo.</li>
       </ul>
       <p>The choices about how Sonic behaves are on the Account page: letting Sonic start conversations and bring things up (under "About you"), showing or hiding the little robot, and, for admins, the incident digest. The steps Sonic took to answer are on the <strong>steps</strong> line above each reply.</p>
@@ -435,8 +435,8 @@ export const EVERYDAY: Record<string, Content> = {
         <li><strong>A photo won't attach:</strong> see "Photos, files and spreadsheets" for the formats that work.</li>
         <li><strong>Tidy up won't open a folder:</strong> some browsers protect folders like Downloads. Try a folder inside it.</li>
         <li><strong>A Word document edit says it couldn't be made:</strong> the document may have changed since Sonic read it, or part of it can't be edited safely (like tracked changes). Nothing was written. Ask again after saving your changes.</li>
-        <li><strong>Sonic says it can't find something in your documents, but it's something general:</strong> check that <strong>Open Answers</strong> is on in the "…" menu. With it off, Sonic sticks to your documents.</li>
-        <li><strong>Sonic says it can't find something that should be in your library:</strong> check the document finished processing, and that "Scope" in the "…" menu includes that library.</li>
+        <li><strong>Sonic says it can't find something in your documents, but it's something general:</strong> check that the <strong>Answers</strong> icon under the message box is set to <strong>Open</strong>. On Grounded, Sonic sticks to your documents.</li>
+        <li><strong>Sonic says it can't find something that should be in your library:</strong> check the document finished processing.</li>
       </ul>
     </>
   ),
@@ -494,9 +494,9 @@ export const DEVELOPER: Record<string, Content> = {
   'dev-modes': () => (
     <>
       <ul>
-        <li><strong>Deep Thinking</strong> uses a stronger model and more steps for questions that need real investigation. It's slower and costs more, so it's off by default.</li>
+        <li><strong>Thinking: Deep</strong> (the Thinking icon under the message box) uses a stronger model and more steps for questions that need real investigation. It's slower and costs more, so it's off by default.</li>
         <li><strong>Target Repo</strong> (the branch button at the left of the message box) pins a GitHub "owner/repo" so Sonic always knows which repo you mean. It persists until you change or clear it, and naming another repo in a message overrides it for that message.</li>
-        <li><strong>Open Answers</strong> (on by default) lets it use general knowledge beyond your indexed documents. Turn it off to keep answers strictly to them.</li>
+        <li><strong>Answers: Open</strong> (the default, the Answers icon under the message box) lets it use general knowledge beyond your indexed documents. Set it to Grounded to keep answers strictly to them.</li>
       </ul>
     </>
   ),

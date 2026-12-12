@@ -99,7 +99,7 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
       {open && state?.live_url ? (
         <>
           <iframe ref={frameRef} className="bp-frame" src={state.live_url} title="Browser" allow="clipboard-read; clipboard-write" referrerPolicy="no-referrer" />
-          <p className="bp-foot">{idleText(state.seconds_left)}. Sonic reads this page only when you ask about it, and never clicks or types here.</p>
+          <p className="bp-foot">{idleText(state.seconds_left, state.ends_by)}. Sonic reads this page only when you ask about it, and never clicks or types here.</p>
         </>
       ) : (
         <div className="bp-start">
@@ -107,7 +107,7 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
           <p>A real browser that runs in the cloud. You click, type and sign in yourself; Sonic can read the page you are on when you ask, such as "what does this thread say".</p>
           <ul>
             <li>A sign-in lasts only while the browser is open: closing it ends it, and nothing is kept.</li>
-            <li>It closes itself after 10 minutes with nothing done in it.</li>
+            <li>It closes itself after 10 minutes with nothing done in it, and sooner at the longest session the browser service allows, which can be as short as 2 minutes.</li>
             <li>Some sites ask for a code or refuse a sign-in from a new device, which this is to them.</li>
             <li>Only one browser can be open in the app at a time.</li>
           </ul>

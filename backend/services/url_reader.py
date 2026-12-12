@@ -1,4 +1,4 @@
-"""General-purpose URL reader for tool_agent_node's ReAct loop (the read_url action).
+"""General-purpose URL reader for the tool agent (the read_url tool).
 
 "I need to read what this page says" is a different need from "I need to see how it renders or
 interact with it" (browser_navigate/browser_click/...). Most pages serve their real content

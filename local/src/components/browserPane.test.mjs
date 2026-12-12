@@ -27,6 +27,10 @@ test('the idle countdown and the address read the way a person would type them',
   assert.equal(idleText(599), 'Closes in 9 min if nothing is done');
   assert.equal(idleText(30), 'Closes in under a minute if nothing is done');
   assert.equal(idleText(undefined), '');
+  assert.equal(idleText(110, 'time_limit'), 'Session limit: closes in 1 min');
+  assert.equal(idleText(30, 'time_limit'), 'Session limit: closes in under a minute');
+  assert.equal(idleText(599, 'idle'), 'Closes in 9 min if nothing is done');
+  assert.match(pane, /idleText\(state\.seconds_left, state\.ends_by\)/);
   assert.equal(shownAddress('https://reddit.com/r/python'), 'reddit.com/r/python');
   assert.equal(shownAddress('http://example.com'), 'http://example.com');
 });

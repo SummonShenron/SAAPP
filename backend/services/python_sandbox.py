@@ -118,7 +118,7 @@ async def run_python_sandboxed(
     """The run_python tool_agent_node action. Never raises to the caller — every failure
     mode (bad syntax, a disallowed import, the sandbox binary missing, a real exception in
     the guest code, fuel exhaustion, a timeout) comes back as {"output": str, "error": str}
-    instead, so the ReAct loop's `act()` dispatch never needs its own try/except for this
+    instead, so the tool agent's dispatcher never needs its own try/except for this
     action specifically.
 
     timeout_seconds is a wall-clock backstop on how long the agent loop waits, not the

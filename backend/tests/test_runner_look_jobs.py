@@ -348,7 +348,7 @@ def test_the_tools_are_declared_offered_only_with_a_capable_runner_and_wired_int
 def test_the_counters_are_known_keys():
     from backend.utils import self_counters
 
-    assert set(self_counters.LOOK_KEYS) <= self_counters.KEYS and {"look_done", "look_in_preview", "look_problem_seen", "look_failed", "server_started", "server_failed", "look_with_steps", "look_step_failed"} == set(self_counters.LOOK_KEYS)
+    assert set(self_counters.LOOK_KEYS) <= self_counters.KEYS and {"look_done", "look_in_preview", "look_problem_seen", "look_failed", "look_not_run", "server_started", "server_failed", "look_with_steps", "look_step_failed"} == set(self_counters.LOOK_KEYS)
 
 
 def test_the_server_uses_the_runners_own_page_rules_file_and_the_versions_agree():
@@ -616,3 +616,50 @@ def test_a_look_that_ran_out_of_time_before_the_page_loaded_says_so_and_tells_so
     text = rj.format_result(job)
     assert "THE PAGE HAD NOT FINISHED LOADING" in text and "look again before saying anything about the page" in text
     assert "NOT FINISHED" not in rj.format_result({**job, "look": {**facts, "still_loading": False}})
+
+
+def test_a_look_that_never_ran_is_counted_apart_from_one_that_failed(monkeypatch):
+    """look_failed used to take every look that ended without a picture: one nobody pressed Run for in time and one the person cancelled were counted as failures, though the card calls them 'Not looked at' and 'Cancelled'."""
+    from backend.services import agent_workflow as aw
+    from backend.services import local_edit_decisions as led
+    from backend.tests.test_local_edit_decisions import _drive
+    from backend.tests.test_local_edits import _connect_folder
+    from backend.utils import look_describe, self_counters
+    import asyncio
+
+    assert "look_not_run" in self_counters.LOOK_KEYS and "look_not_run" in self_counters.KEYS
+    _connect_folder()
+    view = {"id": "r1", "name": "laptop", "root_name": "local-rag", "project_id": "p1", "version": "0.2.5", "browser": "edge", "servers": [{"name": "dev", "command": "npm run dev"}],
+            "checks": [], "settings": {"disabled": [], "fake_keys": True}}
+    base = {"id": "j1", "kind": "look", "url": "http://localhost:5173/", "device": "desktop", "session": False, "duration": 3, "look": {"viewport": [1280, 800]}}
+
+    for status, extra, expected in (
+        (rj.FAILED, {"error": "The browser could not be driven.", "has_screenshot": False}, {"look_failed": 1}),
+        (rj.DONE, {"has_screenshot": False}, {"look_failed": 1}),                 # it ran, but left no picture
+        (rj.EXPIRED, {"error": "Nobody pressed Run in time.", "has_screenshot": False}, {"look_not_run": 1}),
+        (rj.CANCELLED, {"has_screenshot": False}, {"look_not_run": 1}),
+    ):
+        finished, counts = {**base, "status": status, **extra}, []
+
+        def look_job(db, username, runner_id, target, device, project_id, now, server, actions):
+            return {"id": "j1", "status": rj.APPROVED}, False
+
+        async def wait_for_result(*a, **k):
+            return finished
+
+        async def describe(*a, **k):
+            return "a page"
+
+        monkeypatch.setattr(aw.runner_jobs, "connected_runner", lambda *a, **k: view)
+        monkeypatch.setattr(aw, "get_db", lambda: FakeDB())
+        monkeypatch.setattr(aw.runner_jobs, "look_job", look_job)
+        monkeypatch.setattr(aw.runner_jobs, "wait_for_result", wait_for_result)
+        monkeypatch.setattr(look_describe, "describe", describe)
+        monkeypatch.setattr(self_counters, "record_turn_counts", lambda c, *a, **k: counts.append(dict(c)))
+
+        async def after(act, kwargs):
+            return await act({"tool_action": "look_at_local_page", "args": {"path": "/"}})
+
+        asyncio.run(_drive(monkeypatch, lambda pid: led.decide("jack", pid, "declined"), state_extra={"runner_cards": True}, after=after))
+        look_counts = [c for c in counts if set(c) & {"look_failed", "look_not_run", "look_done"}]
+        assert look_counts == [expected], (status, counts)

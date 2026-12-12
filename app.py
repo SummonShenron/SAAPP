@@ -2474,6 +2474,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # Sonic's own track-record observations: given to the prompt on many turns, now also counted when the finished reply really used one (backend/utils/material_use.py). Counts only.
             if self_knowledge_lines and material_use.used_any(full_response, self_knowledge_lines):
                 tally(turn_counts, "observations_used")
+            # A callback Sonic was invited to make, counted apart from the invitation: when the reply really brought up something recalled that the message itself did not (backend/utils/material_use.py). Counts only.
+            if callback_offered and material_use.callback_used(full_response, question, memory_source_view):
+                tally(turn_counts, "callback_used")
             # Counted and capped on what Sonic actually did, not on what it was invited to do.
             if curiosity_invited and curiosity_utils.asked_a_question(full_response):
                 ai_message.additional_kwargs[curiosity_utils.CURIOSITY_MARK] = True

@@ -420,7 +420,7 @@ def resolve_recent_mention(messages: list, extractor, skip_predicate=None):
 
 
 # --- tool loop helpers (backend/services/agent_workflow.py's tool_agent_node loop) ---
-# New standalone logic for the ReAct loop goes here rather than as another closure inside
+# New standalone logic for the tool loop goes here rather than as another closure inside
 # agent_workflow.py — agent_workflow.py stays the graph nodes, plain functions accumulate here,
 # working toward eventually splitting them the way app.py/app_utils.py already are.
 
@@ -1187,8 +1187,8 @@ def looks_like_plan_request(messages) -> bool:
 
 
 def recent_user_text(latest_message: str, messages) -> str:
-    """The latest message and the ONE human message before it: what decides which engine runs the turn (native_loop.needs_old_engine). One place, so the plan gate and the engine choice cannot disagree
-    about which words they looked at."""
+    """The latest message and the ONE human message before it, read together ("yes, do it" after asking about something is still that request). One place, so everything that needs those words looks
+    at the same ones."""
     earlier = [str(getattr(m, "content", "")) for m in [m for m in (messages or [])[:-1] if _is_human(m)][-1:]]
     return "\n".join([latest_message] + earlier)
 
@@ -1436,12 +1436,3 @@ def scrub_stale_capability_denials(messages):
 
 
 
-def might_be_edit_request(messages) -> bool:
-    """A wider net than looks_like_edit_request, for choosing which engine runs a turn when a local folder is connected: any edit verb or confirmation in the person's latest message.
-    The native engine has no way to edit a folder, so a turn it might have to handle as an edit goes to the old engine, which does. Matching too much only costs a dearer turn;
-    matching too little leaves the person with an answer that describes a change nothing can apply."""
-    humans = [m for m in (messages or []) if _is_human(m)]
-    if not humans:
-        return False
-    last = _message_text(humans[-1]).strip()
-    return bool(last) and bool(_EDIT_VERB_RE.search(last) or _EDIT_CONFIRMATION_RE.search(last))

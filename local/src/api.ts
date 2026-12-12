@@ -2796,6 +2796,8 @@ export interface BrowserPaneState {
   live_url?: string;
   /** Seconds until it closes on its own, if nothing is done in it. */
   seconds_left?: number;
+  /** Which closes it first: 'idle' (nothing done) or 'time_limit' (the longest session the browser service allows). */
+  ends_by?: string;
   /** Why their last pane closed on its own: idle, time_limit, ended or server_stopped. */
   closed_reason?: string;
 }

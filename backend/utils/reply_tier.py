@@ -20,6 +20,7 @@ import os
 import re
 from typing import Optional, Tuple
 
+from backend.utils.emotion_utils import positive_context_in
 from backend.utils.safety_utils import RISK_ELEVATED
 
 STANDARD = "standard"
@@ -89,7 +90,7 @@ def full_reason(prompt: object, *, risk_active: bool = False, question: object =
         return R_SAFETY
     if CHECKIN_MARKER in text:
         return R_CHECKIN
-    if _EMOTIONAL.search(text):
+    if _EMOTIONAL.search(text) and not positive_context_in(text):       # a good mood is carried in the same block as a low one, but is not a turn that needs the standard voice
         return R_EMOTIONAL
     if _COMPANION.search(text):
         return R_COMPANION

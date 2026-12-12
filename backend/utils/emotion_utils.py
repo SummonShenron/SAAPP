@@ -445,6 +445,29 @@ def own_material_tier(state: Optional[Dict[str, Any]], now: datetime, *, work_co
     return tier
 
 
+# Whether a finished prompt's EMOTIONAL CONTEXT is a good-mood block (the two positive ones). Built from the SAME constants the blocks are written from, and from each block's WHOLE text: several low blocks
+# open with the same words as _POSITIVE ("earlier in this conversation the user seemed {valence}"), so matching only the opening would take a carried low mood for a good one. Anything that is not
+# recognised as exactly one of the two stays "emotional" (the safe side: a low mood is never taken for a good one).
+_ANY_CONTEXT_HEADER = re.compile(r"(?m)^[ \t]*EMOTIONAL CONTEXT\b")
+_FILL = r"[\s\S]{0,300}?"                      # what a {placeholder} (the mood word, the gist) may be filled with
+
+
+def _block_pattern(template: str) -> "re.Pattern[str]":
+    parts = re.split(r"\{[a-z_]+\}", template)
+    return re.compile(r"[ \t]*" + re.escape(_CONTEXT_HEADER.strip()) + r"[ \t]*" + _FILL.join(re.escape(part) for part in parts))
+
+
+_POSITIVE_BLOCKS = (_block_pattern(_POSITIVE), _block_pattern(_POSITIVE_CELEBRATION))
+
+
+def positive_context_in(prompt: Any) -> bool:
+    """True when every EMOTIONAL CONTEXT block in the prompt is one of the two good-mood blocks (an ordinary carried warmth, or news worth celebrating), so the turn is not one where someone is low,
+    distressed or frustrated. False for a prompt with no such block, and for any block that is not exactly one of the two. Pure."""
+    text = prompt if isinstance(prompt, str) else ""
+    starts = [match.start() for match in _ANY_CONTEXT_HEADER.finditer(text)]
+    return bool(starts) and all(any(block.match(text, start) for block in _POSITIVE_BLOCKS) for start in starts)
+
+
 def build_emotional_context(state: Optional[Dict[str, Any]], now: datetime, *, safety: bool = False, hear_you_ok: bool = True) -> str:
     """Soft-prior block for the voice prompt, or "" when the carried feeling has decayed below the
     injection threshold. Never tells the model to mention that it's tracking anything. When this
