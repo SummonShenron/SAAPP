@@ -44,7 +44,7 @@ import MeetingControl from '../components/MeetingControl';
 import WorkingNotesControl from '../components/WorkingNotesControl';
 import ConversationSummaryControl from '../components/ConversationSummaryControl';
 import PlanCard from '../components/PlanCard';
-import { api, BASE_URL, getAuthHeaders, getEffectivePrincipal, isGuestPrincipal, type BudgetView, type CodePlan, type ExecuteModel, type ExecuteModelSetting, type KnowledgeBase, type MemorySources, type ReplyModel, type RunnerJob, type ToolModel } from '../api';
+import { api, type SharedPage, reportTabLook, BASE_URL, getAuthHeaders, getEffectivePrincipal, isGuestPrincipal, type BudgetView, type CodePlan, type ExecuteModel, type ExecuteModelSetting, type KnowledgeBase, type MemorySources, type ReplyModel, type RunnerJob, type ToolModel } from '../api';
 import MemorySourceDialog from '../components/MemorySourceDialog';
 import BudgetBanner from '../components/BudgetBanner';
 import SessionColumn, { type ConnectionProps, type FolderControls, type RepoControls } from '../components/SessionColumn';
@@ -55,6 +55,9 @@ import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
 import BrowserPane from '../components/BrowserPane';
+import SharedPageChip, { WatchedTabChip } from '../components/SharedPageChip';
+import { handLook, pageLabel } from '../components/extensionLink';
+import { useBrowserExtension } from '../hooks/useBrowserExtension';
 import { useBackgroundTasks } from '../hooks/useBackgroundTasks';
 import { backgroundCardShown } from '../components/backgroundTasksLogic';
 import PagePanel from '../components/PagePanel';
@@ -838,6 +841,11 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
     api.getBrowserPane().then((pane) => { if (live) { setPaneAvailable(pane.available); if (pane.open) setShowBrowser(true); } }).catch(() => { if (live) setPaneAvailable(false); });
     return () => { live = false; };
   }, [isEmbedded, principal]);
+  // Their own browser, through the extension (extension/): a page they shared waits above the message box until they choose to use it, and then goes with the next message.
+  const extension = useBrowserExtension(!isEmbedded && !isGuestPrincipal(principal));
+  const [chosenPage, setChosenPage] = useState<SharedPage | null>(null);
+  const chosenPageRef = useRef<SharedPage | null>(null);
+  const choosePage = useCallback((page: SharedPage | null) => { chosenPageRef.current = page; setChosenPage(page); }, []);
   // The reply that has just finished in front of the person, so that a whole page in it can open by itself.
   const [replyToOpen, setReplyToOpen] = useState<string | null>(null);
   // "Start runner": opens the link the runner registered with Windows (it starts the runner with no window), then watches for it to connect. Only offered where that link can exist.
@@ -1529,7 +1537,7 @@ useEffect(() => {
     setAgentPath([]);
     setHasChatted(false);
     setPatchyEnergy('open');
-    setAttachments([]);
+    setAttachments([]); choosePage(null);
     setConversationsRefreshKey(k => k + 1);
     try {
       const questions = await getWelcomeCards(
@@ -1555,7 +1563,7 @@ useEffect(() => {
     setHistoryStart(0);
     setHasChatted(false);
     setPatchyEnergy('open');
-    setAttachments([]);
+    setAttachments([]); choosePage(null);
     setShowConversations(false);
   };
 
@@ -1580,7 +1588,7 @@ useEffect(() => {
       if (restored.some(m => m.sender === 'user')) setPatchyGreet(c => c + 1);
       // The carried feeling belongs to the conversation just left; the next message re-reads it.
       setPatchyEnergy('open');
-      setAttachments([]);
+      setAttachments([]); choosePage(null);
     } catch (e) {
       console.error("Failed to load conversation:", e);
     } finally {
@@ -1614,7 +1622,7 @@ useEffect(() => {
         {!isGuestPrincipal(principal) && <MeetingControl sessionId={sessionId} onStarted={(name) => meetingStartedRef.current(name)} />}
         {!isGuestPrincipal(principal) && <WorkingNotesControl sessionId={sessionId} busy={loading} turns={userTurnCount} />}
         {!isGuestPrincipal(principal) && <ConversationSummaryControl sessionId={sessionId} busy={loading} turns={userTurnCount} />}
-        {paneAvailable && (
+        {(paneAvailable || extension.available) && (
           <button
             type="button"
             className="topbar-btn"
@@ -1651,7 +1659,7 @@ useEffect(() => {
       </>
     );
     return () => shell.setTopBarActions(null);
-  }, [isEmbedded, showSessionColumn, loading, sessionId, principal, userTurnCount, terminal, showTerminal, paneAvailable, showBrowser]);
+  }, [isEmbedded, showSessionColumn, loading, sessionId, principal, userTurnCount, terminal, showTerminal, paneAvailable, showBrowser, extension.available]);
 
   // Prepends the page of saved messages just before the ones on screen. The smooth scroll-to-bottom
   // that normally fires when the message count changes is skipped here, and the viewport is held
@@ -2036,6 +2044,9 @@ useEffect(() => {
     setInputEngaged(false);
     // What is being sent leaves the box now, so anything added while Sonic works is plainly separate. It comes back if the message does not get through (see the finally below).
     if (currentAttachments.length) setAttachments(prev => withoutSent(prev, currentAttachments));
+    // A shared page they chose goes with a message the message box sends (typed, a card, a retry), never one the app sends for them: those bring their own list of files.
+    const sharedPage = !supportChoice && currentAttachments === attachmentsRef.current ? chosenPageRef.current : null;
+    if (sharedPage) { choosePage(null); extension.forget(sharedPage.id); }
     setLoading(true);
     setAgentStatus(TURN_SENT_STATUS);
     setAgentTool('');
@@ -2163,6 +2174,10 @@ useEffect(() => {
                   }
                   return updated;
                 });
+              }
+              if (payload.event === 'tab_look') {
+                // Sonic wants to see the tab they chose: this page is the only way to their browser, and the turn waits for what it reads.
+                void handLook(String(payload.look_id || ''), reportTabLook);
               }
               if (payload.event === 'choice_card') {
                 // One question with a few options: a card on the in-progress AI bubble. Sonic's turn is waiting for the answer, which the card sends straight back.
@@ -2365,7 +2380,9 @@ useEffect(() => {
         replyBrowserOnly ? replyModel : null,
         supportChoice ?? null,
         runnerPick,
-        research
+        research,
+        sharedPage?.id ?? null,
+        extension.tab?.url ?? null
       );
 
       received = true;
@@ -2435,6 +2452,8 @@ useEffect(() => {
         pendingResendRef.current.push(...resend.map(({ id, text, files }) => ({ id, text, files })));
       }
       if ((!received || failed) && stillHere) setAttachments(prev => putBack(prev, currentAttachments));
+      // The server takes a shared page when the message arrives, so it is only still waiting if the message never got there.
+      if (sharedPage && !received && stillHere) { extension.restore(sharedPage.id); choosePage(sharedPage); }
       turnMovedOn();
       abortControllerRef.current = null;
       awaitedProposalRef.current = null;
@@ -3113,8 +3132,24 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
             </div>
           )}
 
-          {attachments.length > 0 && (
+          {extension.page && extension.page.id !== chosenPage?.id && (
+            <SharedPageChip
+              page={extension.page}
+              onUse={(page) => { choosePage(page); if (!input.trim() && page.question) setInput(page.question); }}
+              onDismiss={(page) => void extension.dismiss(page)}
+            />
+          )}
+
+          {extension.tab && <WatchedTabChip tab={extension.tab} onStop={() => void extension.stopLooking()} />}
+
+          {(attachments.length > 0 || chosenPage) && (
             <div className="attached-files-banner">
+              {chosenPage && (
+                <div className="attached-file-pill" title={chosenPage.url}>
+                  🌐 {pageLabel(chosenPage)}
+                  <button className="remove-file-btn" type="button" aria-label="Do not send this page" onClick={() => choosePage(null)}>✕</button>
+                </div>
+              )}
               {attachments.map((file, idx) => (
                 <div key={idx} className="attached-file-pill">
                   📎 {file.filename}
@@ -3805,8 +3840,8 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
       )}
 
       {/* The Browser pane sits where the terminal does (components/BrowserPane.tsx). Hidden, its browser stays open on the server until they close it or it goes idle. */}
-      {showBrowser && paneAvailable && createPortal(
-        <BrowserPane onClose={() => setShowBrowser(false)} />,
+      {showBrowser && (paneAvailable || extension.available) && createPortal(
+        <BrowserPane onClose={() => setShowBrowser(false)} cloud={paneAvailable} extension={extension.available ? extension : null} />,
         document.querySelector('.app-shell') ?? document.body,
       )}
 

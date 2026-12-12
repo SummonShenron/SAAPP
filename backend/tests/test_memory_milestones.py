@@ -172,7 +172,7 @@ def test_the_app_looks_after_a_plain_reply_and_sends_the_card_with_the_stream():
     block = app[app.index("memory_update_task = None"):app.index("# Getting-to-know-you questions (backend/utils/clarifications.py): what they said after")]
     assert 'budget_guard.allows("memory.md updates", budget_state)' in block
     assert "guest=is_guest_username(username), risk_active=risk_level != RISK_NONE or safety_plan.active" in block
-    assert 'plain_turn=source_type == "conversational" and not llm_turn.tools, attachments=bool(request.attachments)' in block
+    assert 'plain_turn=source_type == "conversational" and not llm_turn.tools, attachments=bool(request.attachments or shared_page)' in block
     assert "untrusted=bool(previous_marks.get(experience_capture.UNTRUSTED_MARK))" in block and "llm=reasoner_llm_for(reply_choice)[0]" in block          # the model that already reads their messages
     assert "timeout=memory_milestones.WAIT_SECONDS" in app and "yield f\"data: {json.dumps({'event': 'memory_proposal', **memory_card})}\\n\\n\"" in app
 

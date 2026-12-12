@@ -2427,6 +2427,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "browser_extension_share",
+        "requires": [
+            "backend/utils/browser_extension.py::def take_page",
+            "backend/services/tab_look.py::async def wait_for",
+            "extension/manifest.json",
+        ],
+        "month": "2026-12",
+        "title": "Your own browser: send a page, or let me look",
+        "line": (
+            "I can now read your own Edge or Chrome with my extension: send me a page, or let me look at one tab so I can check what it really says while we talk about it. Only what you pick."
+        ),
+        "keywords": ["browser extension", "edge extension", "chrome extension", "share this tab", "look at my tab"],
+        "volunteer": [],
+    },
+    {
         "id": "welcome_goal_wider",
         "requires": [
             "backend/utils/offer_response.py::def question_kind",

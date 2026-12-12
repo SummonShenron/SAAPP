@@ -10,6 +10,7 @@ SAAPP is a FastAPI backend (`app.py`, `backend/`) with a React frontend (`local/
 - **Prompts and voice**: `backend/components/constraints.py`, `sonic_profile.py`. What Sonic may say it can do: `backend/components/sonic_changelog.py`.
 - **Editing the connected folder**: `local_workspace.py`, `local_edit_decisions.py`, `propose_local_edits`; plans: `backend/utils/code_plan.py`; edit-request detection: `agent_utils.py` (`looks_like_edit_request`).
 - **Running checks and commands on someone's machine**: `runner/src/saapp_runner/` (`commands.py` is the command language, `shell.py` runs it, `mcp_server.py` is the MCP server); the server side is `backend/utils/runner_jobs.py`.
+- **The browser extension** (hands Sonic the page someone is on): `extension/` (plain JavaScript, no build; `README.md` says how to load it), server `backend/utils/browser_extension.py`, chat side `local/src/components/extensionLink.ts`, `ExtensionConnect.tsx`, `SharedPageChip.tsx`.
 - **Places and distances** (Google Maps over MCP): `backend/services/mcp_client.py`, `maps_tools.py`, `backend/utils/place_questions.py`.
 - **Memory**: `backend/utils/memory_utils.py` and its neighbours; the Memory page is `local/src/pages/Memory.tsx`.
 - **Tests** sit in `backend/tests/` named after what they cover; frontend tests are `*.test.mjs` next to the code.

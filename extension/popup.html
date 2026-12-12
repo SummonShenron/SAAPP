@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sonic</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header><img src="icons/icon48.png" alt="" width="24" height="24"><h1>Share with Sonic</h1></header>
+
+  <section id="connect" hidden>
+    <p>This browser is not connected yet. Open your Sonic chat, open the Browser panel (the globe button) and press Connect.</p>
+    <button type="button" id="open-app">Open Sonic</button>
+  </section>
+
+  <section id="share" hidden>
+    <p class="page" id="page-title"></p>
+    <p class="hint" id="what"></p>
+    <label for="question">What do you want to know? (optional)</label>
+    <textarea id="question" rows="3" maxlength="500"></textarea>
+    <p class="warn" id="warn" hidden></p>
+    <button type="button" id="send">Send to Sonic</button>
+    <p class="hint">Sends this page once, now. It reaches the AI only when you use it in your chat.</p>
+    <hr>
+    <button type="button" id="look" class="second"></button>
+    <p class="hint" id="look-hint"></p>
+  </section>
+
+  <p id="status" role="status"></p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

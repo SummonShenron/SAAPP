@@ -27,6 +27,28 @@ def asks_about_pane(text: Any) -> bool:
     return bool(_POINTS_AT_PANE.search(message))
 
 
+# What people say when they talk ABOUT a conversation that is on the tab, without pointing at it: "he left me on read", "she just replied".
+_ABOUT_A_THREAD = re.compile(
+    r"\b(?:he|she|they)(?:'s| is| has| just)? (?:\w+ )?(?:said|says|saying|sent|send|texted|messaged|wrote|replied|reply|responded|typing|snapped|left|ghosted)\b"
+    r"|\b(?:left me on (?:read|delivered|opened)|my (?:dm|dms|messages|texts|snaps|chat|chats)|the (?:convo|conversation|thread|group chat)|that (?:text|snap|dm|message|reply))\b"
+    r"|\b(?:snapchat|snap chat|instagram|insta|messenger|whatsapp|discord|tinder|hinge|bumble|reddit)\b",
+    re.IGNORECASE,
+)
+
+
+def asks_about_tab(text: Any, address: Any = "") -> bool:
+    """Whether this message is about the tab they let Sonic look at (backend/services/tab_look.py): it points at it, talks about a message thread, or names the site. A wrong yes costs one tool-agent
+    turn (the model still decides whether to look); a wrong no and Sonic goes by their retelling. Decided in code."""
+    message = str(text or "").strip()
+    if not message or len(message.split()) > 120:
+        return False
+    host = re.sub(r"^https?://(?:www\.)?([^/:]+).*$", r"\1", str(address or ""))
+    name = host.split(".")[-2] if host.count(".") else ""
+    if name and len(name) > 3 and re.search(rf"\b{re.escape(name)}\b", message, re.IGNORECASE):
+        return True
+    return asks_about_pane(message) or bool(_ABOUT_A_THREAD.search(message))
+
+
 _REMEMBER = re.compile(r"\bremember\b|\b(?:save|note|keep|store) (?:this|that|it|these)\b|\bdon'?t forget\b", re.IGNORECASE)
 
 

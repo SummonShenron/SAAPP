@@ -52,7 +52,7 @@ def client():
 
 def classify(route):
     calls = calls_of(route)
-    if ia.get_member_user in calls or app_module.require_global_admin in calls or app_module.get_runner_key in calls:
+    if ia.get_member_user in calls or app_module.require_global_admin in calls or app_module.get_runner_key in calls or app_module.get_extension_key in calls:
         return "members"
     if ia.get_current_user in calls:
         return "guest_reachable"
@@ -80,7 +80,7 @@ def test_the_lists_only_name_routes_that_exist_so_a_renamed_endpoint_cannot_leav
 
 def test_the_public_write_endpoints_each_prove_the_caller_some_other_way():
     source = open(app_module.__file__, encoding="utf-8").read()
-    for needle in ("exchange_pairing", "api_pair", "INGEST_WEBHOOK_SECRET", "verify_github_signature", "billing_webhook"):
+    for needle in ("exchange_pairing", "api_pair", "exchange_code", "INGEST_WEBHOOK_SECRET", "verify_github_signature", "billing_webhook"):
         assert needle in source or needle in open(app_module.__file__.replace("app.py", "backend/utils/runner_jobs.py"), encoding="utf-8").read(), needle
 
 

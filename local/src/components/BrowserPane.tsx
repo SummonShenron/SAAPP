@@ -2,11 +2,16 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { closeBrowserPane, getBrowserPane, goBrowserPane, openBrowserPane, pingBrowserPane, type BrowserPaneState } from '../api';
 import Icon from './icons';
+import ExtensionConnect from './ExtensionConnect';
 import { PING_MS, closedReasonText, idleText, isActive, shownAddress } from './browserPaneLogic';
 import './__styles__/BrowserPane.css';
 
 interface Props {
   onClose: () => void;
+  /** Whether this account has the cloud browser. False: the panel only offers the extension. */
+  cloud?: boolean;
+  /** The browser extension, when this account may use it (extension/). */
+  extension?: { browsers: string[]; refresh: () => void | Promise<void> } | null;
 }
 
 /**
@@ -14,7 +19,7 @@ interface Props {
  * into the bar at the top. Sonic reads the same page when a message asks about it, and never clicks or types in it. Closing the pane ends its browser, sign-ins and all. While it is on screen it
  * tells the server every minute whether the person did anything lately; with nothing done for 10 minutes the server closes it.
  */
-export const BrowserPane: React.FC<Props> = ({ onClose }) => {
+export const BrowserPane: React.FC<Props> = ({ onClose, cloud = true, extension = null }) => {
   const [state, setState] = useState<BrowserPaneState | null>(null);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,8 +34,9 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
   }, []);
 
   useEffect(() => {
+    if (!cloud) return;
     getBrowserPane().then(take).catch((e: Error) => setError(e.message));
-  }, [take]);
+  }, [cloud, take]);
 
   // Activity: a click or key anywhere on the page, or focus inside the live view (the page cannot see clicks there, but it sees the focus move into the frame).
   useEffect(() => {
@@ -70,6 +76,7 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
   };
 
   const close = async () => {
+    if (!cloud) { onClose(); return; }
     try { await closeBrowserPane(); } catch { /* it closes itself when idle anyway */ }
     onClose();
   };
@@ -79,7 +86,7 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
     <aside className="browser-pane" role="dialog" aria-label="Browser" data-help="chat.browserPane">
       <header className="bp-head">
         <span className="bp-title"><Icon name="globe" size={15} /> Browser</span>
-        <form className="bp-bar" onSubmit={submit}>
+        <form className="bp-bar" onSubmit={submit} hidden={!cloud}>
           <input
             value={typed}
             onChange={(e) => { editing.current = true; setTyped(e.target.value); }}
@@ -104,6 +111,7 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
       ) : (
         <div className="bp-start">
           {reason && <p className="bp-reason">{reason}</p>}
+          {cloud && <>
           <p>A real browser that runs in the cloud. You click, type and sign in yourself; Sonic can read the page you are on when you ask, such as "what does this thread say".</p>
           <ul>
             <li>A sign-in lasts only while the browser is open: closing it ends it, and nothing is kept.</li>
@@ -111,6 +119,8 @@ export const BrowserPane: React.FC<Props> = ({ onClose }) => {
             <li>Some sites ask for a code or refuse a sign-in from a new device, which this is to them.</li>
             <li>Only one browser can be open in the app at a time.</li>
           </ul>
+          </>}
+          {extension && <ExtensionConnect browsers={extension.browsers} onChanged={extension.refresh} />}
         </div>
       )}
     </aside>

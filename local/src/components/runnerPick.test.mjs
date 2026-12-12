@@ -71,9 +71,9 @@ test('the terminal goes to the chosen computer only, and nowhere when that one c
 
 test('every chat message carries the choice to the server', () => {
   const api = readFileSync(new URL('../api.ts', import.meta.url), 'utf8');
-  assert.match(api, /runnerId: string \| null = null,\s*research = false\s*\): Promise<void>/);
-  assert.match(api, /support_choice: supportChoice,[^}]*runner_id: runnerId,[^}]*research,\s*\}\),/);          // in the chat request itself (the Terminal's request has a field of the same name)
+  assert.match(api, /runnerId: string \| null = null,\s*research = false,\s*sharedPage: string \| null = null,\s*openTab: string \| null = null\s*\): Promise<void>/);
+  assert.match(api, /support_choice: supportChoice,[^}]*runner_id: runnerId,[^}]*research,[^}]*shared_page: sharedPage,[^}]*open_tab: openTab,\s*\}\),/);          // in the chat request itself (the Terminal's request has a field of the same name)
   const chat = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
   assert.match(chat, /const \[runnerPick\] = useRunnerPick\(runnerList\);/);
-  assert.match(chat, /supportChoice \?\? null,\s*runnerPick,\s*research\s*\);/);
+  assert.match(chat, /supportChoice \?\? null,\s*runnerPick,\s*research,\s*sharedPage\?\.id \?\? null,\s*extension\.tab\?\.url \?\? null\s*\);/);
 });

@@ -21,7 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_INCLUDE = ["backend", "runner", "local/src", "docs", ".sonic", "local_function_app", "tests"]
+DEFAULT_INCLUDE = ["backend", "runner", "local/src", "extension", "docs", ".sonic", "local_function_app", "tests"]
 SKIP_DIR_NAMES = {"__pycache__", "node_modules", ".venv", ".git", ".pytest_cache"}
 DEFAULT_EXCLUDE = ["backend/sandbox"]          # tens of megabytes of site-packages; add --include backend/sandbox if the tests need it
 ROOT_FILE_SUFFIXES = (".py", ".txt")

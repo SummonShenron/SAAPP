@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Sonic: share this page",
+  "short_name": "Sonic",
+  "version": "0.1.0",
+  "description": "Send Sonic the page you are on, or let it look at that one tab. Only what you choose; it never clicks or types.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3h+x+XBsGcDbjlbdpqvcu8Tkf6vIHymrtQuaqShF4zKZljkt75nl/ynGwvsD3TspZ5D5wzR2/IUZ8iBSFY1RtikixaiefxH9K3a+Y2pKYrwsxZyuypexQPUlhjxwIr/N4rQop1Jf0B7s0IoAwxr8l/JRLXZfMTvc7RNZoR7PPTvOnukOxuJm0E41r10lG5wssO6dL2LdLq6OdPo6WGaxFbooYyMP1xUhMjV95uR/15iFVMiHkH4p6ghmyuQIrxSHLHyGs5iPFejoKI5O7ezF7KGta4rXVpCewrqS1JBXXg+bJBPe6FOgR8rlzvoBVQj8s1/lkRuKvJ+VgcHuGnCWXwIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["https://saapp.onrender.com/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "externally_connectable": {
+    "matches": [
+      "https://sonicassistant.com/*",
+      "https://www.sonicassistant.com/*",
+      "https://btyfitness.app/*",
+      "https://www.btyfitness.app/*",
+      "https://saapp.vercel.app/*",
+      "http://localhost/*",
+      "http://127.0.0.1/*"
+    ]
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "Share this page with Sonic",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
