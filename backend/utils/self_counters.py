@@ -197,7 +197,9 @@ PROACTIVE_KEYS = ("relatable_by_meaning",
                   # outcome recorded for the reply before, one that showed a lift, and a turn whose low moves were ordered by them (what_lands.py); the low move "read" (low_moves.py); a reply
                   # written by the capped stronger voice (top_tier.py); and a reply that really used a people note it was shown (people_notes.used). Counts only.
                   "view_asked", "view_stated", "view_handed_back", "own_view_kept", "own_view_recalled", "stance_offered", "stance_used", "volunteer_placed", "lands_recorded", "lands_lift",
-                  "lands_ordered", "low_move_read", "reply_top_tier_used", "people_notes_used", "reply_safety_haiku_revised")
+                  "lands_ordered", "low_move_read", "reply_top_tier_used", "people_notes_used", "reply_safety_haiku_revised",
+                  # A message disputed something said about them (backend/utils/note_fix.py): the card of saved items was shown, or nothing saved looked like the source. Counts only.
+                  "dispute_card_shown", "dispute_card_empty")
 _PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")

@@ -127,6 +127,7 @@ from backend.utils import recurring_struggles
 from backend.utils import revision_reasons
 from backend.utils import material_use
 from backend.utils import corrections as corrections_utils
+from backend.utils import note_fix as note_fix_utils
 from backend.utils import goal_guard
 from backend.utils import timeline as timeline_utils
 from backend.utils import flat_answer, low_moves, reply_bans
@@ -2007,7 +2008,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                             tally(turn_counts, "self_model_used")
             # A message about something of a shape Sonic has a real, approved story for (backend/utils/shape_stories.py): the story is ONE sentence about its own record, placed in the reply once it is written. A separate path from the record
             # cases above (which need an open mood): this one works at ANY mood level (Jack, 2026-11-14), never under a safety plan, never when another proactive item holds the turn's slot, never twice in ten messages.
-            if question and source_type == "conversational" and risk_level == RISK_NONE and not slot["proactive_taken"]:
+            if question and not is_guest_username(username) and source_type == "conversational" and risk_level == RISK_NONE and not slot["proactive_taken"]:          # `slot` exists only for a signed-in person
                 vent_tones = shape_stories_utils.tones_for(final_state.get("emotional_state"), datetime.now(timezone.utc))
                 if vent_tones and shape_stories_utils.allowed(chat_sessions[history_key], risk_active=False, closing=is_closing_message(question), proactive_taken=slot["proactive_taken"]):
                     shape_entry = await asyncio.to_thread(
@@ -2038,6 +2039,16 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if carried_corrections:
                 prompt = prompt + corrections_utils.build_block(carried_corrections)
                 tally(turn_counts, "corrections_carried")
+            # A message that disputes something just said about them (backend/utils/note_fix.py): the saved items that may be behind it are shown under the reply, for them to delete. Never
+            # about coding work, never for a guest, never under a safety plan.
+            note_fix_items: list = []
+            if (source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not safety_plan.active
+                    and not previous_marks.get(code_outcomes.CODE_MARK) and note_fix_utils.disputes(final_state.get("original_question", question))):
+                note_fix_items = await asyncio.to_thread(note_fix_utils.find, services.get("user_memory_vector_store"), username, chat_sessions[history_key],
+                                                         final_state.get("original_question", question), load_user_facts)
+                if note_fix_items:
+                    prompt = prompt + note_fix_utils.PROMPT_BLOCK
+                tally(turn_counts, "dispute_card_shown" if note_fix_items else "dispute_card_empty")
             # What they want from Sonic right now (backend/utils/support_choice.py): a mode they picked on the support card (just now, above, or earlier) holds for a few hours. Never under a safety plan.
             if support_pick:
                 for _key, _count in support_choice_utils.counts_for_pick(support_pick).items():
@@ -2453,6 +2464,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if page_kind_asked and page_requests.has_page(full_response):
                 tally(turn_counts, "page_written")
             yield f"data: {json.dumps({'event': 'final_generation', 'text': full_response})}\n\n"
+            if note_fix_items:
+                yield f"data: {json.dumps(note_fix_utils.event_payload(note_fix_items))}\n\n"          # not saved with the reply: a deleted note must not live on in the chat
             ai_message = stamp(AIMessage(content=full_response))
             try:
                 ai_message.additional_kwargs[reply_stamp.KEY] = reply_stamp.build(

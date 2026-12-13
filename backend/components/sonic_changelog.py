@@ -1177,6 +1177,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "note_fix_from_chat",
+        "requires": [
+            "backend/utils/note_fix.py::def pick",
+            "local/src/components/NoteFixCard.tsx",
+        ],
+        "month": "2026-12",
+        "title": "Fixing what I got wrong",
+        "line": (
+            "When you tell me I've got something about you wrong, I can now show the saved notes or memories it may have come from under my reply, so you can delete the bad one right there."
+        ),
+        "keywords": ["you got that wrong", "fix a memory from chat", "where did you get that"],
+        "volunteer": [],
+    },
+    {
         "id": "code_snippets",
         "requires": [
             "backend/services/python_sandbox.py",

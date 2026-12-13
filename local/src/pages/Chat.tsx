@@ -12,6 +12,8 @@ import ChangeCard from '../components/ChangeCard';
 import { LetterReply } from '../components/LetterReply';
 import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
 import { parseChoiceCard, type ChoiceCardData } from '../components/choiceCardLogic';
+import NoteFixCard from '../components/NoteFixCard';
+import { parseNoteFix, type NoteFixItem } from '../components/noteFixLogic';
 import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions, parseMemoryProposal, withMemoryProposal, type MemoryProposal } from '../components/sonicFolderCore';
 import CommandStepsCard from '../components/CommandStepsCard';
 import type { CommandStep } from '../stepsLogic';
@@ -155,6 +157,7 @@ interface Message {
   // One or two short lines the server sends after a reply when something coming up was saved or changed ("Noted: you have a date today with Ashlyn at Tidos, time not known."),
   // so the person can see what was kept and say if it is wrong. Not part of the conversation text and not kept when the page is reloaded.
   noted?: string[];
+  noteFix?: NoteFixItem[]; // saved items a disputed reply may have come from, each with a Delete button; not saved with the chat (backend/utils/note_fix.py)
   // The shared guest asked for something only an account can do: the card saying what an account adds, shown under this reply with a sign-up button (the server's `account_nudge` event). Not kept on reload.
   accountNudge?: WelcomeCard;
   // The memory a "Source: Memory" citation in this reply opens (kept with the reply, so it still works after a reload).
@@ -482,7 +485,6 @@ const ChatMessageList = React.memo(function ChatMessageList({
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {memoryCards(false)}
-              {msg.runnerChecks?.map(card => <RunnerCheckCard key={card.job.id} job={card.job} runner={card.runner} />)}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
               {msg.editProposals?.map(proposal => (
                 // Keyed by the proposal: a card keeps its own Apply/Undo state, so a second proposal in the same reply must be a new card, not the first one showing different files.
@@ -499,6 +501,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
                   demoDisabled={!isGuestPrincipal(getEffectivePrincipal()) && !localEditActionsRef.current.canConnect}
                 />
               ))}
+              {msg.runnerChecks?.map(card => <RunnerCheckCard key={card.job.id} job={card.job} runner={card.runner} />)}
               <div className="message-text">{messageBody}</div>
               {memoryCards(true)}
               {msg.letterId && <LetterReply letterId={msg.letterId} />}
@@ -541,6 +544,8 @@ const ChatMessageList = React.memo(function ChatMessageList({
                 const committed = parseGitReply(msg.text);
                 return committed ? <LocalGitUpdate key={committed.commit} reply={committed} mode={localGitMode} isLatest={messages[messages.length - 1]?.id === msg.id} getHandle={() => localEditActionsRef.current.getFolderHandle()} /> : null;
               })()}
+
+              {msg.noteFix && <NoteFixCard items={msg.noteFix} />}
 
               {msg.noted && msg.noted.length > 0 && (
                 <div className="message-noted" role="status">
@@ -2263,6 +2268,20 @@ useEffect(() => {
                 turnMovedOn();          // words only come once nothing is being waited for
                 streamedText = true;
                 pacer.push(payload.text);      // shown a word at a time, not as it arrives
+              }
+              if (payload.event === 'note_fix') {
+                // They disputed something said about them: the saved items that may be behind it, under the reply (backend/utils/note_fix.py).
+                const noteFix = parseNoteFix(payload);
+                if (noteFix) {
+                  setMessages(prev => {
+                    const updated = [...prev];
+                    const lastIndex = updated.length - 1;
+                    if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
+                      updated[lastIndex] = { ...updated[lastIndex], noteFix };
+                    }
+                    return updated;
+                  });
+                }
               }
               if (payload.event === 'noted' && typeof payload.text === 'string') {
                 setMessages(prev => {

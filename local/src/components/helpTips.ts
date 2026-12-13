@@ -56,6 +56,8 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'msg.dislike': { title: 'Not helpful', what: 'Tells us this answer missed, and lets you say why.', when: 'An answer was wrong or not what you asked for. It is how we see what to fix.' },
   'msg.followUp': { title: 'Suggested follow-up', what: 'A next question Sonic thinks you might want. Pressing it sends it as your next message.' },
   'msg.retry': { title: 'Try again', what: 'Sends your message again after something went wrong.' },
+  'msg.noteFix': { title: 'Delete this saved item', what: 'Permanently removes this saved note or memory, after you confirm. A note that combines others takes them with it.', when: 'It is where Sonic got something wrong about you.', wont: 'Delete the chat it came from.' },
+  'msg.noteFixDismiss': { title: 'Close this list', what: 'Hides these saved items without deleting anything.' },
   'msg.copyCode': { title: 'Copy code', what: 'Copies this block of code to your clipboard.' },
   'msg.openPage': { title: 'Open the page', what: 'Shows this HTML page or drawing beside the chat. Its scripts stay off until you press Run there.' },
   'msg.steps': { title: 'Steps', what: 'The steps Sonic took to reach this answer. Press to open or close the list.' },
