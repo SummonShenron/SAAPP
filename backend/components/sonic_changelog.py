@@ -1163,6 +1163,20 @@ CHANGELOG = [
         "volunteer": ["forget everything", "delete my data", "what do you know about me", "what do you remember"],
     },
     {
+        "id": "delete_memory_note",
+        "requires": [
+            "backend/utils/memory_notes.py::def delete_note",
+            "app.py::/api/memory/notes",
+        ],
+        "month": "2026-12",
+        "title": "Deleting one note",
+        "line": (
+            "On the Memory page you can now search the notes I keep from past conversations and permanently delete just the one that's wrong, instead of clearing everything."
+        ),
+        "keywords": ["delete a note", "wrong note", "remove one note", "conversation notes"],
+        "volunteer": [],
+    },
+    {
         "id": "code_snippets",
         "requires": [
             "backend/services/python_sandbox.py",

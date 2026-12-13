@@ -16,12 +16,34 @@ The mark on the reply (MARK) holds the take's id. Pure, no model call, nothing l
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
+from backend.components.sonic_takes import TAKES
 from backend.utils.time_utils import sent_at
 
 MARK = "volunteered"
 GAP_HOURS = 20
 MAX_MESSAGE_WORDS = 30
 LEAD_IN = "Something from my own reading, apart from all this:"
+RECENT_MESSAGES = 6          # how long after a take the prompt still says where it came from
+
+
+def just_said(messages: Iterable[Any]) -> Optional[Dict[str, Any]]:
+    """The take one of Sonic's last few replies ended with, with its source, or None. Pure.
+    WHY (2026-12-13): the take is placed by code, so the model that answers "where did you get that?" never saw it was real, and Sonic said it could not point to it. For most takes the check for invented
+    reading would also rewrite a true "I read a piece on ..." (it sees no shelf piece in the prompt)."""
+    for message in reversed(list(messages or [])[-RECENT_MESSAGES:]):
+        said = (getattr(message, "additional_kwargs", None) or {}).get(MARK) if getattr(message, "type", "") == "ai" else None
+        if said:
+            return next((take for take in TAKES if take.get("id") == said), None)
+    return None
+
+
+def reminder_block(take: Dict[str, Any]) -> str:
+    """What the prompt says about a take just said: that it is real and where it is from. Pure."""
+    return (
+        "\nYOUR OWN READING (already said): one of your recent replies ended with this, from your reading shelf: "
+        f"\"{str(take.get('line') or '').strip()}\" The piece is at {str(take.get('source_url') or '').strip()} . It is real. If they ask about it or where it came from, say so and give the link; "
+        "never take it back or say you cannot point to it. You know only what that line says about it. Do not bring it up yourself.\n"
+    )
 
 
 def said_ids(messages: Iterable[Any]) -> List[str]:

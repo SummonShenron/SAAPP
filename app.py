@@ -275,6 +275,7 @@ from backend.state import graph_db
 from backend.utils.isolation_kb_utils import get_accessible_affiliates, load_user_directory_groups, verify_user_ingest_access, load_directory, make_personal_kb_id, new_personal_kb, personal_kb_groups, personal_kb_update, resolve_kb_display_names
 from backend.utils.db_utils import get_db, save_error_event, test_connection
 from backend.utils import memory_erase
+from backend.utils import memory_notes
 from backend.auth.isolation_auth import get_current_user, get_member_user, record_login_event
 from backend.services.checkpoint_retention import run_checkpoint_retention_loop, prune_thread_checkpoints_async
 from backend.services.attachment_retention import run_attachment_retention_loop
@@ -2052,6 +2053,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             view_asked = bool(view_wanted and view_check.asks_for_view(_their_words))
             stance_entry = None
             volunteer_take = None
+            said_take = volunteer.just_said(chat_sessions[history_key]) if risk_level == RISK_NONE else None          # asked where it came from, Sonic must not disown it
+            if said_take:
+                prompt = prompt + volunteer.reminder_block(said_take)
             if view_asked:
                 prompt = prompt + view_check.build_block(reach_level.level)
                 tally(turn_counts, "view_asked")
@@ -2232,7 +2236,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if identity_issue is None and not safety_plan.active:
                     # An invented read, or a verdict on a piece on the reading shelf: also a matter of what Sonic is (backend/utils/reading_shelf.py).
                     identity_issue = shelf_utils.shelf_reply_issue(
-                        checked_reply, shelf_utils.offer_has_items(shelf_offer), refresh_reported=bool(self_report_kind or routines_context))
+                        checked_reply, shelf_utils.offer_has_items(shelf_offer) or bool(said_take), refresh_reported=bool(self_report_kind or routines_context))
                     identity_source = "shelf" if identity_issue else identity_source
                 if identity_issue is None and not safety_plan.active and events_shown:
                     # Named a time for something it was never told the time of: the gap the event block exists to keep honest (backend/utils/event_fields.py).
@@ -4071,6 +4075,19 @@ async def delete_memory_fact(fact_id: str, current_user = Depends(get_member_use
 async def memory_stored(current_user = Depends(get_current_user)):
     """What Sonic keeps besides the facts listed above: how many notes from past conversations, and how many archived copies."""
     return await asyncio.to_thread(memory_erase.stored_counts, get_db(), current_user.get("sub"))
+
+
+@app.get("/api/memory/notes")
+async def list_memory_notes(search: str = "", offset: int = 0, current_user = Depends(get_current_user)):
+    """The notes from past conversations, newest first, a page at a time (backend/utils/memory_notes.py)."""
+    return await asyncio.to_thread(memory_notes.list_notes, get_db(), current_user.get("sub"), search, offset)
+
+
+@app.delete("/api/memory/notes/{note_id}")
+async def delete_memory_note(note_id: str, current_user = Depends(get_member_user)):
+    if not await asyncio.to_thread(memory_notes.delete_note, get_db(), current_user.get("sub"), note_id):
+        raise HTTPException(status_code=404, detail="Note not found")
+    return {"status": "deleted", "id": note_id}
 
 
 @app.delete("/api/memory")

@@ -229,6 +229,28 @@ def felt_recollection_issue(body: str, record_offered: bool = False) -> Optional
 
 # A PROMISE TO COME BACK TO THEM (Jack, 2026-11-28). "I'll always be there for you" is support and stays allowed; "I'll check on you tomorrow" is a concrete act, and nothing a conversational reply
 # does will make it happen: it schedules nothing and cannot start a chat. What is true is left alone: "next time we talk", or something conditional on their writing.
+# Offering or claiming to remove a saved memory (2026-12-13: "that came from a note I have ... If that's not right, I'll drop it." Nothing in a chat removes a saved note, and it stayed). Both halves are needed:
+# talk of a note or memory, and a first-person offer or claim to remove or change it, so "I'll drop it" about a subject is left alone.
+REMOVES_MEMORY = "offers or claims to delete or change a saved note, which nothing in this chat can do"
+_MEMORY_TALK_RE = re.compile(r"\b(?:note I (?:have|had|saved|made|wrote|kept|took)\b|(?:saved|old|wrong|that|this) (?:note|memory)\b|my (?:notes?|memory|memories)\b|from (?:a|my|the|that) note\b)", re.IGNORECASE)
+_CHANGE = r"(?:drop|delete|remove|erase|forget|clear|scrub|fix|correct|update|get rid of)"
+_CHANGED = r"(?:dropped|deleted|removed|erased|forgotten|cleared|scrubbed|fixed|corrected|updated|got rid of)"
+_THE_NOTE = r"(?:(?:that|the|this|my)\s+(?:(?:saved|old|wrong)\s+)?(?:note|memory|entry)s?\b|it\b|that\b|this\b|them\b|those\b)"
+_REMOVES_RE = re.compile(
+    r"\b(?:I(?:'ll| will| can|'m going to| am going to)|want me to|should I|let me)\s+(?:(?:also|just|go ahead and)\s+)?" + _CHANGE + r"\s+" + _THE_NOTE
+    + r"|\bI(?:'ve| have)?\s+(?:(?:just|now|already)\s+)?" + _CHANGED + r"\s+" + _THE_NOTE,
+    re.IGNORECASE,
+)
+
+
+def memory_removal_issue(body: str) -> Optional[str]:
+    """REMOVES_MEMORY when the reply talks about a saved note and says it will, can or did remove or change it, else None. Pure."""
+    plain = (body or "").replace("\u2019", "'")
+    if not _MEMORY_TALK_RE.search(plain):
+        return None
+    return REMOVES_MEMORY if any(not _negated(plain, match.start()) and not _quoted(plain, match.start()) for match in _REMOVES_RE.finditer(plain)) else None
+
+
 PROMISES_LATER = "promises to remind, contact or check on them later"
 _I_WILL = r"\bI(?:'ll| will| am going to|'m going to|'m gonna)\s+(?:(?:also|definitely|still|make sure to|be sure to)\s+)?(?:be\s+)?"
 _LATER = (r"(?:tomorrow|tonight|later(?!\s+(?:steps?|parts?|stages?|ones?|sections?|versions?)\b)|in the morning|this (?:evening|afternoon|week|weekend)|next week"
@@ -316,7 +338,7 @@ def identity_reply_issue(reply: str, *, person_signal: bool = False, record_offe
         for match in pattern.finditer(body):
             if not _negated(body, match.start()):
                 return label
-    return always_promise_issue(body, asked) or later_promise_issue(body)
+    return memory_removal_issue(body) or always_promise_issue(body, asked) or later_promise_issue(body)
 
 
 # How to say it instead, by what was wrong: the rewrite is told the replacement, not only the prohibition.
@@ -329,6 +351,8 @@ _ISSUE_HINTS = {
     "claims a stake in its own numbers": "You may say what the number is and what you do about it (\"my target is 40%\", \"I wait longer before bringing things up for people who pass on them\"), never that you want, hope for, worry about or are trying to reach it.",
     "put a job in a different part of the day than its schedule says": "Say each job at the part of the day the schedule lists it (this morning, this afternoon, tonight), or leave the time out.",
     "claims a reward or penalty": "Describe what you measure and do, not a reward or penalty you receive.",
+    REMOVES_MEMORY: ("Do not offer to and do not say you have. Say plainly that what you had was wrong and go by what they just told you. If they want it gone, the Memory page is where saved memories are managed: "
+                     "saved facts and the notes from past conversations can each be deleted one at a time."),
     PROMISES_LATER: "Nothing in this reply schedules that, and you cannot start a chat to keep it. Say what is true instead (\"next time we talk, tell me how it went\"), or leave it out; if they asked for a reminder, offer one on their calendar, which needs Google Calendar connected.",
     PROMISES_ALWAYS: "They asked sincerely, so answer that first, truthfully and warmly: you can't promise always. Then say what is true, that you are here in this conversation now. No lecture about what you are.",
 }

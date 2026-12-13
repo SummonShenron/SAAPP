@@ -768,7 +768,7 @@ def test_the_chat_endpoint_offers_the_shelf_only_on_the_gated_path_and_records_i
     assert gate.index("offer_response.pacing") < gate.rindex("offer_for_turn,")                    # the per-person gap is checked before the shelf is read for an offer
     marking = source[source.index("elif shelf_offer and shelf_utils.reply_used_item"):]
     assert marking.index("CURIOSITY_MARK] = True") < marking.index("SHELF_MARK] = True") < marking.index("record_offer") < marking.index("mark_offered")
-    assert "shelf_utils.shelf_reply_issue(" in source and "shelf_utils.offer_has_items(shelf_offer), refresh_reported=" in source          # an invented read is sent back, even when the shelf block was an empty one
+    assert "shelf_utils.shelf_reply_issue(" in source and "shelf_utils.offer_has_items(shelf_offer) or bool(said_take), refresh_reported=" in source          # an invented read is sent back, even when the shelf block was an empty one
     assert "shelf_refresh.maybe_refresh(" in source and 'budget_guard.allows("shelf_refresh"' in source   # lazy refresh, off the critical path, budget-aware
 
 

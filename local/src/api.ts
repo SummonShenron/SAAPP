@@ -2498,6 +2498,43 @@ export const putCalendarHeadsUps = (changes: Partial<HeadsUpSettings>): Promise<
 export const previewCalendarHeadsUps = (): Promise<{ items: HeadsUpItem[] }> => taskRequest('/api/calendar-headsups/preview', {}, 'Failed to look at your calendar.');
 
 /** What Sonic keeps besides the facts the Memory page lists: notes from past conversations, and archived copies of notes and facts. */
+export interface MemoryNote {
+  id: string;
+  text: string;
+  created_at: string;
+  latest_at: string;
+  merged: boolean;          // tidying made it out of several notes
+  set_aside: boolean;       // flagged as out of date: kept, never recalled
+}
+
+export interface MemoryNotePage {
+  notes: MemoryNote[];
+  total: number;
+}
+
+export async function listMemoryNotes(search: string, offset: number): Promise<MemoryNotePage> {
+  const authHeaders = await getAuthHeaders();
+  const query = new URLSearchParams({ search, offset: String(offset) });
+  const res = await fetch(`${BASE_URL}/api/memory/notes?${query}`, {
+    headers: { ...authHeaders }
+  });
+  if (!res.ok) {
+    throw new Error("Failed to load notes.");
+  }
+  return res.json();
+}
+
+export async function deleteMemoryNote(noteId: string): Promise<void> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/memory/notes/${encodeURIComponent(noteId)}`, {
+    method: "DELETE",
+    headers: { ...authHeaders }
+  });
+  if (!res.ok) {
+    throw new Error("Failed to delete that note.");
+  }
+}
+
 export interface MemoryStored {
   notes: number;
   archived: number;
@@ -3167,6 +3204,8 @@ export const api = {
   deleteMemoryLink,
   clearMemoryFacts,
   getMemoryStored,
+  listMemoryNotes,
+  deleteMemoryNote,
   getSonicFolder,
   saveSonicMemory,
   deleteSonicItem,

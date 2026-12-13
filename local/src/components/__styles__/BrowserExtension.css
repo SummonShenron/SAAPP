@@ -11,6 +11,8 @@
 .shared-page-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .shared-page-use { flex: 0 0 auto; padding: 4px 12px; border: 0; border-radius: 999px; background: var(--accent-primary); color: #fff; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
 .shared-page-drop { flex: 0 0 auto; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+/* Patchy sits on the input's top-right corner and stands about 50px above it (MiniPatchy.css), over whatever is there: the chips stop short of him so their buttons can be pressed. */
+.shared-page { margin-right: 76px; }
 .watched-tab { border-color: var(--border-color); color: var(--text-muted); }
 .watched-tab strong { color: var(--text-main); }
 .watched-tab-stop { flex: 0 0 auto; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 999px; background: none; color: var(--text-main); font: inherit; font-size: 0.78rem; cursor: pointer; }

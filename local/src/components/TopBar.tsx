@@ -22,7 +22,7 @@ const TopBar: React.FC<{ title: string; isMobile: boolean; onOpenMenu: () => voi
       {actions}
       {onOpenFolder && (
         <button type="button" className="topbar-btn" onClick={onOpenFolder} aria-label="Open Sonic's .sonic folder" title="Sonic's .sonic folder (memory.md)" data-help="topbar.folder">
-          <Icon name="files" size={18} />
+          <Icon name="profileBrain" size={18} />
         </button>
       )}
       <button

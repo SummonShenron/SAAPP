@@ -336,7 +336,7 @@ def review_llm():
     if not claude_llm.api_key():
         return None
     if "haiku" not in _review_llm:
-        _review_llm["haiku"] = claude_llm.ClaudeLLM(model_name=os.getenv("DIFF_REVIEW_MODEL", claude_llm.DEFAULT_MODEL), fallback=None, effort="low", thinking_off=True, max_tokens=600)
+        _review_llm["haiku"] = claude_llm.ClaudeLLM(model_name=os.getenv("DIFF_REVIEW_MODEL", claude_llm.DEFAULT_MODEL), fallback=None, effort="low", thinking_off=True, max_tokens=600, drop_block=False)
     return _review_llm["haiku"]
 
 
@@ -352,7 +352,7 @@ def plan_review_llm():
     if not sonnet_available():
         return None
     if "sonnet" not in _plan_review_llm:
-        _plan_review_llm["sonnet"] = claude_llm.ClaudeLLM(model_name=claude_llm.SONNET_MODEL, fallback=None, effort="low", thinking_off=True, max_tokens=1500)
+        _plan_review_llm["sonnet"] = claude_llm.ClaudeLLM(model_name=claude_llm.SONNET_MODEL, fallback=None, effort="low", thinking_off=True, max_tokens=1500, drop_block=False)
     return _plan_review_llm["sonnet"]
 
 
@@ -407,7 +407,7 @@ def summary_llm():
     if not claude_llm.api_key():
         return None
     if "haiku" not in _summary_llm:
-        _summary_llm["haiku"] = claude_llm.ClaudeLLM(model_name=os.getenv("CONVERSATION_SUMMARY_MODEL", claude_llm.DEFAULT_MODEL), fallback=None, effort="low", thinking_off=True, max_tokens=1200)
+        _summary_llm["haiku"] = claude_llm.ClaudeLLM(model_name=os.getenv("CONVERSATION_SUMMARY_MODEL", claude_llm.DEFAULT_MODEL), fallback=None, effort="low", thinking_off=True, max_tokens=1200, drop_block=False)
     return _summary_llm["haiku"]
 
 
@@ -513,6 +513,8 @@ def get_lite_stream_llm(username: str):
     return _lite_stream_llms[name]
 
 
+# drop_block=False on every model below that is sent one plain prompt (the reply voices, the reviewers, the summary): CLAUDE_DROP_BLOCK is for loops that send earlier thinking blocks back, these send none, and
+# with it on a request for no thinking is turned into thinking (claude_llm._client). On the server that had the reply writer thinking on every message (found 2026-12-13).
 def get_haiku_stream_llm(username: str):
     """The Claude Haiku model that writes a Haiku reply, or None for the embedded view or a server that does not offer it. Set up as the voice evals ran it: low effort, thinking off, the persona sent as a system
     prompt with the check-in reminder last (backend/utils/claude_voice.py). The standard reply model is its fallback."""
@@ -523,7 +525,7 @@ def get_haiku_stream_llm(username: str):
     name = claude_llm.DEFAULT_MODEL
     if name not in _lite_stream_llms:
         _lite_stream_llms[name] = claude_llm.ClaudeLLM(
-            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=claude_llm.REPLY_MAX_TOKENS, voice_shape=True, voice_tail="voice",
+            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=claude_llm.REPLY_MAX_TOKENS, voice_shape=True, voice_tail="voice", drop_block=False,
         )
     return _lite_stream_llms[name]
 
@@ -538,7 +540,7 @@ def get_top_stream_llm(username: str):
     name = claude_llm.SONNET_MODEL
     if name not in _lite_stream_llms:
         _lite_stream_llms[name] = claude_llm.ClaudeLLM(
-            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=claude_llm.REPLY_MAX_TOKENS, voice_shape=True, voice_tail="voice",
+            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=claude_llm.REPLY_MAX_TOKENS, voice_shape=True, voice_tail="voice", drop_block=False,
         )
     return _lite_stream_llms[name]
 

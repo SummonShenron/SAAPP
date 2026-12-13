@@ -108,6 +108,8 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'memory.search': { title: 'Search memories', what: 'Narrows the list to memories that contain what you type.' },
   'memory.category': { title: 'Filter by category', what: 'Shows only one category of memory, such as identity, preference, career, project, goal or relationship.' },
   'memory.domain': { title: 'Filter by part of your life', what: 'Shows only the memories filed under work, your own projects, personal or general.' },
+  'memory.notes': { title: 'Notes from past conversations', what: 'Shows the short notes Sonic wrote after your conversations, which it searches to recall what you talked about. Search them for a word.', when: 'Sonic got something wrong about you and you want to find where it came from.' },
+  'memory.forgetNote': { title: 'Delete this note', what: 'Permanently removes this one note, after you confirm, along with the older notes it was made from.', wont: 'Delete the chat it came from, or any saved memory.' },
   'memory.clearAll': { title: 'Clear all', what: 'Removes every memory, and also the short notes Sonic keeps from past conversations and the older copies it kept when it tidied up. This cannot be undone.', when: 'You want Sonic to start again knowing nothing about you.' },
   'memory.rowDomain': { title: 'Part of your life', what: 'Which part of your life this memory is about: work, your own projects, personal or general. If it is filed wrong, change it here.' },
   'memory.confidence': { title: 'How confident', what: 'How sure Sonic is that this is still true. It can fall as a memory gets older.' },

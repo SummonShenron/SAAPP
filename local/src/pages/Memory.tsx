@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, type UserFact, type OpenLoop, type OpenLoopChanges, type MemoryStored, type MemoryDomain, type SharedMoment, type Letter, type SonicFolder } from '../api';
+import MemoryNotes from '../components/MemoryNotes';
 import './__styles__/SelfService.css';
 import './__styles__/Memory.css';
 import { ALL_TOPIC, COMING_UP, LETTERS, OUR_HISTORY, activeTopicOf, topicLabel } from './memoryTopics';
@@ -551,8 +552,11 @@ export const MemoryPage: React.FC = () => {
             <p className="card-description">
               Sonic also keeps {stored.notes} short note{stored.notes === 1 ? '' : 's'} from your past conversations, which it searches to recall what you have talked about
               {stored.archived > 0 ? `, and ${stored.archived} older cop${stored.archived === 1 ? 'y' : 'ies'} kept when its memory was tidied up` : ''}.
-              They are not listed here, but Clear All removes them too.
+              You can read and delete them one at a time below, or remove everything with Clear All.
             </p>
+          )}
+          {stored.notes > 0 && (
+            <MemoryNotes onDeleted={() => setStored(prev => ({ ...prev, notes: Math.max(0, prev.notes - 1) }))} />
           )}
 
           <div className="memory-controls-row">

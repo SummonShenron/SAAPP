@@ -173,7 +173,7 @@ def test_the_rewrite_names_the_replacement_for_each_kind_of_claim():
 
 def test_every_new_label_with_a_hint_is_a_label_the_check_can_return():
     returned = {label for _, label in ic._ALL + ic._PERSON_CONCERN}
-    from_other_checks = {"put a job in a different part of the day than its schedule says", ic.FELT_RECOLLECTION, ic.ASKS_TO_REMEMBER, ic.PROMISES_LATER, ic.PROMISES_ALWAYS}  # the first from backend/utils/routines.py, the rest from sentence-level rules, all rewritten through the same path
+    from_other_checks = {"put a job in a different part of the day than its schedule says", ic.FELT_RECOLLECTION, ic.ASKS_TO_REMEMBER, ic.PROMISES_LATER, ic.PROMISES_ALWAYS, ic.REMOVES_MEMORY}  # the first from backend/utils/routines.py, the rest from sentence-level rules, all rewritten through the same path
     assert set(ic._ISSUE_HINTS) - from_other_checks <= returned
 
 
