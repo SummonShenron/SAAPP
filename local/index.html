@@ -4,10 +4,23 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon2.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>local</title>
+    <title>Sonic Assistant: an AI assistant that remembers you</title>
+    <meta name="description" content="Sonic is an AI assistant that remembers you, helps you code, and runs your checks. Sign in, or try it as a guest with one click." />
+    <link rel="canonical" href="https://sonicassistant.com/" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- What a search engine, or anyone without JavaScript, reads. The app replaces it as it starts. Keep it saying what the landing page says (src/pages/LandingPage.tsx). -->
+      <main id="intro" style="max-width: 40rem; margin: 18vh auto 0; padding: 0 1.5rem; text-align: center; font-family: system-ui, sans-serif">
+        <h1>Sonic Assistant</h1>
+        <p>An AI assistant that remembers you, helps you code, and runs your checks.</p>
+        <p>Sign in for Sonic's full tools and your own private knowledge base, or try it as a guest with one click.</p>
+        <p>Built by Jack Harper. A RAG pipeline with each person's data kept separate.</p>
+        <p><a href="/#/privacy">Privacy Policy</a> · <a href="/#/terms">Terms of Service</a></p>
+      </main>
+    </div>
+    <!-- A link straight into the app (/#/chat) should not flash the introduction first. -->
+    <script>if (location.hash.length > 2) document.getElementById('intro').remove();</script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

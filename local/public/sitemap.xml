@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Only real addresses belong here: search engines drop everything after "#", so the app's hash pages cannot be listed. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://sonicassistant.com/</loc>
+  </url>
+</urlset>
