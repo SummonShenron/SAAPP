@@ -72,6 +72,12 @@ MEETING_REMINDER = (
     " In a meeting, ask at most one question in a reply: the next agenda item, or one follow-up on the item they just answered, never both. Once an item is answered, go to the next one you have not asked, "
     "and never go back to an answered item, even after a detour."
 )
+# A getting-to-know-them question is in the prompt (backend/utils/life_picture.py build_block; the marker is how its blocks begin, a test pins that). It replaces the small question about what they are doing:
+# with both, the reply asked about today's task and the question about them was crowded out (2026-12-13).
+PICTURE_MARKER = "GETTING TO KNOW THEM (this reply)"
+PICTURE_REMINDER = (
+    " This reply asks at most one question, and it is the getting-to-know-them one above: none about what they are doing or about to do. If you skip that one, ask nothing."
+)
 # For someone who is hurting (2026-12-02, Jack's blind picks: the standard voice 9, Haiku 1, "but for the most part either response would have been fine" for at least five times the price). What was
 # liked: being thanked for saying something honest, the thing named directly, and fuller replies (the standard voice wrote about 134 words to Haiku's 90 on the ordinary low messages). Only the
 # "voice" tail, and only when the prompt carries the fresh low block or a SAFETY section (LOW_MARKERS).
@@ -205,12 +211,16 @@ def history_first(user: str) -> Optional[Tuple[List[str], str]]:
 
 
 def voice_reminder_for(text: str) -> str:
-    """The voice reminder for this prompt: the standard one, or, when a meeting is running in it, the one without the "pointed question" sentence plus the agenda line. Pure."""
-    if MEETING_MARKER not in text:
+    """The voice reminder for this prompt: the standard one, or, when a meeting is running or a question about them is due, the one without the "pointed question" sentence plus the line that says which question to ask. Pure."""
+    if MEETING_MARKER in text:
+        added = MEETING_REMINDER
+    elif PICTURE_MARKER in text:
+        added = PICTURE_REMINDER
+    else:
         return VOICE_REMINDER
     start = VOICE_REMINDER.index("When they tell you what they are about to do")
     end = VOICE_REMINDER.index("When they tell you something that hurt")
-    return VOICE_REMINDER[:start] + VOICE_REMINDER[end:] + MEETING_REMINDER
+    return VOICE_REMINDER[:start] + VOICE_REMINDER[end:] + added
 
 
 def with_tail(text: str, tail: str = "") -> str:

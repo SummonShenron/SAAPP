@@ -1385,9 +1385,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 elif picture_taken and life_picture.answers(question):
                     tally(turn_counts, "picture_answered")
             picture_invited = picture_on and not is_closing_message(question) and life_picture.invitation_live(chat_sessions[history_key], previous_marks, question)
+            picture_topic = life_picture.standing_topic(chat_sessions[history_key]) if picture_invited else None          # "lets talk about my childhood": stay on it
             # In a safety context an answer that reads as low is listened to, not followed by another question; the invitation itself is always taken up.
             if picture_invited and risk_level != RISK_NONE and not risk_fresh and (life_picture.invites(question) or final_state.get("message_mood") not in NEGATIVE_VALENCES):
-                picture_entry = await asyncio.to_thread(life_picture.invited_entry, get_db(), username, previous_marks, question, safety=True)
+                picture_entry = await asyncio.to_thread(life_picture.invited_entry, get_db(), username, previous_marks, question, safety=True, topic=picture_topic)
             safety_plan = plan_safety_turn(
                 risk_level, risk_fresh, safety_state, format_history_as_text(messages_state), final_state.get("original_question", question),
                 people=await asyncio.to_thread(remembered_support_people, username) if risk_level != RISK_NONE else [],
@@ -1931,9 +1932,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if picture_on and not clarify_entry and not reading_asked and not is_closing_message(question):
                     picture_entry = await asyncio.to_thread(
                         life_picture.turn_entry, get_db(), username, clarify_level, previous_marks, question, datetime.now(timezone.utc),
-                        invited=picture_invited, taken=picture_taken, user_turns=curiosity_utils.user_turns(chat_sessions[history_key]),
-                        free=(not slot["proactive_taken"] and own_material_tier(final_state.get("emotional_state"), datetime.now(timezone.utc), work_context=False) == "open"
-                              and not curiosity_utils.last_reply_asked(chat_sessions[history_key])))
+                        invited=picture_invited, taken=picture_taken, user_turns=curiosity_utils.user_turns(chat_sessions[history_key]), topic=picture_topic,
+                        free=not slot["proactive_taken"] and own_material_tier(final_state.get("emotional_state"), datetime.now(timezone.utc), work_context=False) == "open")
                     if picture_entry:
                         prompt = prompt + picture_entry["block"]
                         slot["proactive_taken"] = True

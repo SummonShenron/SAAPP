@@ -1994,7 +1994,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Getting to know you",
         "line": (
-            "I can get to know you: I keep track of which parts of your life I don't know well and ask about them, at a hello or whenever you tell me to, with a follow-up when you answer. Painful things are yours to bring up."
+            "I can get to know you: I ask about parts of your life I don't know well, at a hello, in a relaxed moment or when you invite me, and follow up on your answer. Say \"let's talk about my childhood\" and I stay on it. Painful things are yours to bring up."
         ),
         "keywords": ["get to know", "curious", "ask me", "about myself", "questions about me", "my life", "background"],
         "volunteer": [],

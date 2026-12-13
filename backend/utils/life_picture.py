@@ -78,10 +78,46 @@ _GREETING_RE = re.compile(r"^\s*(?:hi|hii+|hey+|hello|yo|good\s+(?:morning|after
 _REQUEST_RE = re.compile(r"^\s*(?:please\s+)?(?:can|could|would|will)\s+you\b|^\s*(?:please\s+)?(?:fix|add|make|build|write|look|check|run|read|find|show|explain|tell|give|help|update|change|remove|create|search|summari[sz]e)\b", re.IGNORECASE)
 
 
+# Two more ways of asking to be asked (2026-12-13: "lets finish talking about my childhood ... whats the next thing youd like to know?" was not heard, so nothing followed the answer).
+# Asking what else it wants to know: only when the message, or its last sentence, is that and nothing more, so "what else do you want to know about the bug?" is not one.
+_MORE_RE = re.compile(
+    r"(?:^|[.!?\n])\W*(?:(?:ok(?:ay)?|so|alright|cool|yeah|yes|anyway|well|and|haha|lol)\W+)*"
+    r"(?:what\s+else\s+(?:do|would)\s+you\s+(?:want|wanna|like)\s+(?:to\s+)?know|what(?:'?s|\s+is)\s+the\s+next\s+thing\s+you(?:'?d|\s+would)?\s+(?:want|wanna|like)\s+(?:to\s+)?know)"
+    r"(?:\s+about\s+(?:me|myself))?\W*$",
+    re.IGNORECASE,
+)
+# Proposing to talk about their own life. The word after it is checked, so "my past commits" and "my life insurance" are not.
+_TALK_RE = re.compile(
+    r"\b(?:let'?s|let\s+us|can\s+we|could\s+we|shall\s+we)\s+(?:(?:finish|keep|continue|start|go\s+back\s+to|get\s+back\s+to)\s+)?(?:talk(?:ing)?|chat(?:ting)?)\s+(?:(?:some\s+)?more\s+)?about\s+"
+    r"(?:me|myself|my\s+(?:childhood|upbringing|hometown|school\s+days|family|parents|siblings|past|life))\b"
+    r"(?=\s*$|\s*[.,!?;:]|\s+(?:so|then|some|a\s+bit|more|and|now|today|tonight|again|for|instead)\b)",
+    re.IGNORECASE,
+)
+# The part of their life an invitation names, when it names one: the questions then stay on it.
+_TOPICS = ((re.compile(r"\bmy\s+(?:childhood|upbringing|hometown|school\s+days)\b", re.IGNORECASE), "origins"),
+           (re.compile(r"\bmy\s+(?:family|parents|siblings)\b", re.IGNORECASE), "family"))
+
+
 def invites(message: Optional[str]) -> bool:
     """Whether the message asks Sonic, or says it may, ask them about themselves. "Stop asking me questions" is not."""
-    text = message or ""
-    return bool(_INVITE_RE.search(text)) and not _STOP_RE.search(text)
+    text = (message or "").replace("\u2019", "'")
+    return bool(_INVITE_RE.search(text) or _MORE_RE.search(text) or _TALK_RE.search(text)) and not _STOP_RE.search(text)
+
+
+def named_area(message: Optional[str]) -> Optional[str]:
+    """The part of their life this message names, or None. Pure."""
+    return next((area for pattern, area in _TOPICS if pattern.search(message or "")), None)
+
+
+def standing_topic(messages: Sequence[Any]) -> Optional[str]:
+    """The part named by the invitation that is standing (the newest one among their last INVITE_MESSAGES messages), or None. Pure."""
+    theirs = [str(getattr(m, "content", "") or "") for m in messages or [] if str(getattr(m, "type", "") or "") == "human"][-INVITE_MESSAGES:]
+    for text in reversed(theirs):
+        if stops(text):
+            return None
+        if invites(text):
+            return named_area(text)
+    return None
 
 
 def stops(message: Optional[str]) -> bool:
@@ -244,27 +280,31 @@ def _entry(doc: Dict[str, Any], kind: str, area: str) -> Dict[str, str]:
     return {"kind": kind, "area": area, "block": build_block(kind, area, question_for(doc, area))}
 
 
-def invited_entry(db: Any, username: str, previous_marks: Optional[Dict[str, Any]], message: str, *, safety: bool = False) -> Optional[Dict[str, str]]:
-    """While an invitation stands: a follow-up on their answer, or a question about the next part. In a safety context only the parts marked for it."""
+def invited_entry(db: Any, username: str, previous_marks: Optional[Dict[str, Any]], message: str, *, safety: bool = False, topic: Optional[str] = None) -> Optional[Dict[str, str]]:
+    """While an invitation stands: a follow-up on their answer, or a question about the next part (the one the invitation named, while it is open to ask). In a safety context only the parts marked for it."""
     doc = load(db, username)
     before = asked_before(previous_marks)
     if before and before[0] != FOLLOW and answers(message) and not invites(message) and (not safety or _BY_ID[before[1]][3]):
         return _entry(doc, FOLLOW, before[1])
-    area = pick_area(doc, safety=safety)
+    named = _BY_ID.get(topic or "")
+    named_open = bool(named) and ((doc.get("areas") or {}).get(topic) or {}).get("status") != DECLINED and (named[3] or not safety)
+    area = topic if named_open else pick_area(doc, safety=safety)
     return _entry(doc, INVITED, area) if area else None
 
 
-def turn_entry(db: Any, username: str, level: str, previous_marks: Optional[Dict[str, Any]], message: str, now: datetime, *, invited: bool, taken: bool, free: bool, user_turns: int) -> Optional[Dict[str, str]]:
-    """What an ordinary (not safety) conversational turn does. `invited`: invitation_live. `taken`: their message is more than an "ok" or a goodbye. `free`: nothing else has the turn's one proactive slot, the mood allows it
-    and Sonic's last reply did not just ask something. An invitation is honoured whatever the setting; everything else needs the setting to allow questions."""
+def turn_entry(db: Any, username: str, level: str, previous_marks: Optional[Dict[str, Any]], message: str, now: datetime, *, invited: bool, taken: bool, free: bool, user_turns: int,
+               topic: Optional[str] = None) -> Optional[Dict[str, str]]:
+    """What an ordinary (not safety) conversational turn does. `invited`: invitation_live. `taken`: their message is more than an "ok" or a goodbye. `free`: nothing else has the turn's one proactive slot and the mood
+    allows it. A reply that ended on a question does not hold it back (2026-12-13: that blocked 33 of 69 moments); the cadence does that job. An invitation is honoured whatever the setting; everything else needs the
+    setting to allow questions."""
     if invited:
-        return invited_entry(db, username, previous_marks, message)
+        return invited_entry(db, username, previous_marks, message, topic=topic)
     if level not in CADENCE:
         return None
     before = asked_before(previous_marks)
     if before and before[0] != FOLLOW and taken and answers(message):
         return _entry(load(db, username), FOLLOW, before[1])
-    if not free or not relaxed_moment(message, user_turns):
+    if not free or not relaxed_moment(message, user_turns) or (before and passes(message)):        # just waved off: not another one straight after
         return None
     doc = load(db, username)
     area = pick_area(doc) if cadence_clear(doc, level, now) else None
