@@ -1191,6 +1191,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "wonder_list",
+        "requires": [
+            "backend/utils/wonder_list.py::def view",
+            "app.py::/api/memory/wonders",
+            "local/src/components/WonderList.tsx",
+        ],
+        "month": "2026-12",
+        "title": "What I'm wondering about you",
+        "line": (
+            "I now keep a short list of things I'm wondering about you, on your Memory page. I cross one off once you've answered it, and you can tell me not to ask any of them."
+        ),
+        "keywords": ["what are you wondering about me", "wonder list", "things you're curious about"],
+        "volunteer": [],
+    },
+    {
         "id": "code_snippets",
         "requires": [
             "backend/services/python_sandbox.py",

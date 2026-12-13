@@ -10,7 +10,8 @@ HOW IT WORKS
 - WHEN: when they invite it (it carries on while they keep answering, for a few messages, until they say stop or move on to something else); one follow-up when they answer; otherwise at a hello or a relaxed message, no more often than their
   "Questions about you" setting allows. Never in a task, never at acute or imminent, never to a guest.
 - THE PAST: it may ask about their past, but never brings up loss, health or anything painful itself; once THEY have, it may ask what that was like and let them choose how far to go.
-- WHAT THEY SAY is remembered the way anything else they say is. The picture holds only part names, a status and a question, is deleted by "clear all", and no text of it is ever logged."""
+- WHAT THEY SAY is remembered the way anything else they say is. The picture holds only part names, a status, questions (the list they can see, backend/utils/wonder_list.py), is deleted by "clear all", and
+  no text of it is ever logged."""
 import asyncio
 import json
 import logging
@@ -18,6 +19,8 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
+
+from backend.utils import wonder_list
 
 logger = logging.getLogger("SASS Logger")
 
@@ -224,6 +227,9 @@ def pick_area(doc: Dict[str, Any], *, safety: bool = False) -> Optional[str]:
 
 
 def question_for(doc: Dict[str, Any], area: str) -> str:
+    listed = wonder_list.open_for(doc, area)          # what is on their list is what gets asked
+    if listed:
+        return str(listed["text"])
     drafted = ((doc.get("areas") or {}).get(area) or {}).get("question")
     if drafted:
         return str(drafted)
@@ -235,6 +241,9 @@ def record_asked(db: Any, username: str, area: str, now: datetime, *, unprompted
     """A question about `area` was really asked. Only an unprompted one counts against how often Sonic may ask by itself."""
     doc = load(db, username)
     fields: Dict[str, Any] = {"asked": {**(doc.get("asked") or {}), area: now.isoformat()}}
+    listed = wonder_list.sync(doc, now)          # the question stays on their list until it is answered
+    if listed is not None:
+        fields["wonders"] = listed
     # The drafted question is used once.
     entry = (doc.get("areas") or {}).get(area)
     if entry:
@@ -247,7 +256,55 @@ def record_asked(db: Any, username: str, area: str, now: datetime, *, unprompted
 def decline(db: Any, username: str, area: str) -> None:
     """They would rather not: this part is not asked about again."""
     doc = load(db, username)
-    _save(db, username, {"areas": {**(doc.get("areas") or {}), area: {"status": DECLINED}}})
+    fields: Dict[str, Any] = {"areas": {**(doc.get("areas") or {}), area: {"status": DECLINED}}}
+    listed = wonder_list.close(doc, [w["id"] for w in wonder_list.wonders(doc) if w.get("area") == area], wonder_list.DROPPED, datetime.now(timezone.utc))
+    if listed is not None:
+        fields["wonders"] = listed
+    _save(db, username, fields)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The list they can see (backend/utils/wonder_list.py)
+# ---------------------------------------------------------------------------------------------------------------
+
+def wonder_view(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The list as it stands, taking in any question drafted since it was last looked at. {"open": [], "done": []} without a database. Blocking."""
+    if db is None or not username:
+        return {"open": [], "done": []}
+    doc = load(db, username)
+    listed = wonder_list.sync(doc, now or datetime.now(timezone.utc))
+    if listed is not None:
+        _save(db, username, {"wonders": listed})
+        doc = {**doc, "wonders": listed}
+    return wonder_list.view(doc)
+
+
+def wonder_block(db: Any, username: str) -> str:
+    """What the reply is told when they ask what Sonic is wondering about them. Blocking."""
+    wonder_view(db, username)          # so a question drafted since the page was last opened is in it
+    return wonder_list.chat_block(load(db, username)) if db is not None else ""
+
+
+def wonder_drop(db: Any, username: str, wonder_id: str) -> bool:
+    """"Don't ask me this": that one question is struck for good. False when they have no such open question. Blocking."""
+    if db is None or not username:
+        return False
+    listed = wonder_list.close(load(db, username), [wonder_id], wonder_list.DROPPED, datetime.now(timezone.utc))
+    if listed is None:
+        return False
+    _save(db, username, {"wonders": listed})
+    return True
+
+
+def wonder_answered(db: Any, username: str, area: str, reply: str, now: Optional[datetime] = None) -> bool:
+    """They answered Sonic's question about `area`: cross off the listed one, when that is what `reply` (Sonic's) asked. Blocking."""
+    doc = load(db, username)
+    found = wonder_list.asked_one(doc, area, reply)
+    listed = wonder_list.close(doc, [found], wonder_list.DONE, now or datetime.now(timezone.utc)) if found else None
+    if listed is None:
+        return False
+    _save(db, username, {"wonders": listed})
+    return True
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -378,20 +435,38 @@ async def refresh(
 
         from backend.components.constraints import LIFE_PICTURE_PROMPT
 
-        prompt = LIFE_PICTURE_PROMPT.format(areas="\n".join(f"- {a[0]}: {a[1]}" for a in AREAS), notes="\n".join(f"- {note}" for note in notes))
+        listed = wonder_list.prompt_lists(await asyncio.to_thread(load, db, username))
+        prompt = LIFE_PICTURE_PROMPT.format(areas="\n".join(f"- {a[0]}: {a[1]}" for a in AREAS), notes="\n".join(f"- {note}" for note in notes),
+                                            open=listed["open"], closed=listed["closed"])
         if invoke is None:
             from backend.models.models import lite_llm
 
             invoke = lite_llm.ainvoke
-        found = validate(_parse_json(await invoke(prompt)))
-        if not found:
+        raw = _parse_json(await invoke(prompt))
+        found = validate(raw)
+        after = await asyncio.to_thread(load, db, username)          # read again: they may have struck a question while the model was working
+        answered = wonder_list.answered_ids(raw, after)
+        if not found and not answered:
             return False
-        current = (await asyncio.to_thread(load, db, username)).get("areas") or {}
+        current = after.get("areas") or {}
         merged = {**current, **{area: entry for area, entry in found.items() if (current.get(area) or {}).get("status") != DECLINED}}
-        await asyncio.to_thread(_save, db, username, {"areas": merged})
+        fields: Dict[str, Any] = {"areas": merged}
+        crossed = wonder_list.close(after, answered, wonder_list.DONE, moment)
+        if crossed is not None:
+            after = {**after, "wonders": crossed}
+            fields["wonders"] = crossed
+        added = wonder_list.sync({**after, "areas": merged}, moment)
+        if added is not None:
+            fields["wonders"] = added
+        await asyncio.to_thread(_save, db, username, fields)
         from backend.utils.self_counters import record_turn_counts
 
-        await asyncio.to_thread(record_turn_counts, {"picture_refreshed": 1})
+        counts = {"picture_refreshed": 1}
+        if answered:
+            counts["wonder_crossed"] = len(answered)
+        if added is not None:
+            counts["wonder_added"] = len(wonder_list.view({"wonders": added})["open"]) - len(wonder_list.view(after)["open"])
+        await asyncio.to_thread(record_turn_counts, counts)
         return True
     except Exception:
         logger.warning("[life_picture] could not look over what is known about someone.", exc_info=True)

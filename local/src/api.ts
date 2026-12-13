@@ -2540,6 +2540,36 @@ export interface MemoryStored {
   archived: number;
 }
 
+/** What Sonic is wondering about the person (backend/utils/wonder_list.py). `on` is false for a guest or where the feature is off; `asking` is false when their setting is on Less. */
+export interface WonderList {
+  on: boolean;
+  asking: boolean;
+  open: { id: string; text: string; added_at: string }[];
+  done: { id: string; text: string; done_at: string }[];
+}
+
+export async function getWonderList(): Promise<WonderList> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/memory/wonders`, {
+    headers: { ...authHeaders }
+  });
+  if (!res.ok) {
+    throw new Error("Failed to load what Sonic is wondering about.");
+  }
+  return res.json();
+}
+
+export async function dropWonder(wonderId: string): Promise<void> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/memory/wonders/${encodeURIComponent(wonderId)}`, {
+    method: "DELETE",
+    headers: { ...authHeaders }
+  });
+  if (!res.ok) {
+    throw new Error("Failed to remove that question.");
+  }
+}
+
 export async function getMemoryStored(): Promise<MemoryStored> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/memory/stored`, {
@@ -3204,6 +3234,8 @@ export const api = {
   deleteMemoryLink,
   clearMemoryFacts,
   getMemoryStored,
+  getWonderList,
+  dropWonder,
   listMemoryNotes,
   deleteMemoryNote,
   getSonicFolder,

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, type UserFact, type OpenLoop, type OpenLoopChanges, type MemoryStored, type MemoryDomain, type SharedMoment, type Letter, type SonicFolder } from '../api';
 import MemoryNotes from '../components/MemoryNotes';
+import WonderList from '../components/WonderList';
 import './__styles__/SelfService.css';
 import './__styles__/Memory.css';
 import { ALL_TOPIC, COMING_UP, LETTERS, OUR_HISTORY, activeTopicOf, topicLabel } from './memoryTopics';
@@ -99,6 +100,7 @@ export const MemoryPage: React.FC = () => {
   const [letters, setLetters] = useState<Letter[]>([]);               // letters to later (backend/utils/letters.py)
   const [letterBusyId, setLetterBusyId] = useState<string | null>(null);
   const [stored, setStored] = useState<MemoryStored>({ notes: 0, archived: 0 });
+  const [cleared, setCleared] = useState(0);          // Clear All empties the wonder list too: it is read again
   const [loading, setLoading] = useState<boolean>(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [clearing, setClearing] = useState<boolean>(false);
@@ -333,6 +335,7 @@ export const MemoryPage: React.FC = () => {
       setFacts([]);
       setLoops([]);
       setStored({ notes: 0, archived: 0 });
+      setCleared(count => count + 1);
       setHasFolderFiles(false);
     } catch (err) {
       console.error('Failed to clear memory:', err);
@@ -558,6 +561,8 @@ export const MemoryPage: React.FC = () => {
           {stored.notes > 0 && (
             <MemoryNotes onDeleted={() => setStored(prev => ({ ...prev, notes: Math.max(0, prev.notes - 1) }))} />
           )}
+
+          <WonderList key={cleared} />
 
           <div className="memory-controls-row">
             <input

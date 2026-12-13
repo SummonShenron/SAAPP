@@ -238,7 +238,9 @@ FOLDER_KEYS = ("memory_proposed", "memory_proposed_asked", "memory_refused", "me
 # A short answer where the person usually says more (backend/utils/flat_answer.py): answers to a question about them that were judged, and those found far shorter than their usual. Counts only.
 FLAT_KEYS = ("flat_answer_seen", "flat_answer_noted")
 # Getting to know them (backend/utils/life_picture.py): weekly looks at their notes, questions Sonic asked by itself, because they invited it, and as a follow-up, answers that picked one up, and passes. Counts only.
-PICTURE_KEYS = ("picture_refreshed", "picture_asked", "picture_invited", "picture_followup", "picture_answered", "picture_declined")
+PICTURE_KEYS = ("picture_refreshed", "picture_asked", "picture_invited", "picture_followup", "picture_answered", "picture_declined",
+                # The list of what it is wondering about them (backend/utils/wonder_list.py): questions added, crossed off, struck by them, and asked about in chat. Counts only.
+                "wonder_added", "wonder_crossed", "wonder_dropped", "wonder_asked_about")
 # Why a web tool failed, one fixed word each (backend/utils/web_failures.py KEYS: a test holds the two together). Counts only: no address, query or error text.
 WEB_FAIL_KEYS = ("web_fail_guard", "web_fail_site_rules", "web_fail_not_configured", "web_fail_search_unavailable", "web_fail_browser_service", "web_fail_not_found", "web_fail_refused", "web_fail_timeout",
                  "web_fail_address", "web_fail_not_a_page", "web_fail_page_action", "web_fail_other")
