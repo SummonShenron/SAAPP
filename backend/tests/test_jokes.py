@@ -246,7 +246,7 @@ def test_the_app_remembers_a_proposals_size_when_the_proposal_is_sent_and_never_
 def test_the_app_picks_and_places_a_joke_only_after_a_proposal_outside_a_safety_plan_after_the_reply_is_written_and_marks_and_stamps_it():
     at = APP.index("joke = await asyncio.to_thread(")
     guard, block = APP[at - 700: at], APP[at: at + 900]
-    assert "if llm_turn.proposal_files and not safety_plan.active:" in guard
+    assert "if llm_turn.proposal_files and not safety_plan.active and not reply_was_cut:" in guard
     assert 'jokes_utils.pick, llm_turn.proposal_files, final_state.get("emotional_state"), chat_sessions[history_key],' in block
     assert "user=username, risk_active=risk_level != RISK_NONE" in block
     assert 'full_response = jokes_utils.place(full_response, joke["line"])' in block and "jokes_utils.note_told(username)" in block and "jokes_utils.tally_turn(turn_counts, joke, tally)" in block

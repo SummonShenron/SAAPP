@@ -57,6 +57,11 @@ def pick(takes: List[Dict[str, Any]], messages: Iterable[Any]) -> Optional[Dict[
     return next((take for take in takes or [] if take.get("id") and take.get("line") and take["id"] not in heard), None)
 
 
+def without_take(reply: str) -> str:
+    """A reply without the take placed at its end: what was said to this person, for a reader that must not mistake Sonic's reading for theirs (the memory note writer). Pure."""
+    return str(reply or "").split(LEAD_IN)[0].rstrip()
+
+
 def spoken(take: Dict[str, Any]) -> str:
     """The words placed at the end of the reply: the lead-in and the take's own approved line. Pure."""
     return f"{LEAD_IN} {str(take.get('line') or '').strip()}"

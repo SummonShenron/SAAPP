@@ -170,6 +170,7 @@ from backend.utils import compaction_meter
 from backend.utils import open_loops as open_loops_utils
 from backend.utils import plan_changes as plan_changes_utils
 from backend.utils import claim_check
+from backend.utils import reply_cut
 from backend.utils import stream_keepalive
 from backend.utils import detached_stream
 from backend.utils import shared_moments
@@ -2151,6 +2152,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             written_tier = reply_tier.STANDARD if (turn_llm is response_llm or (risk_level != RISK_NONE and tier_reason != reply_tier.R_SAFETY_HAIKU)) else tier         # the tier that actually writes it: a lite or Haiku voice that was not offered falls back to the standard one
             if page_kind_asked:
                 turn_llm = with_page_room(turn_llm)      # a short-reply voice would cut a page off half way
+            reply_was_cut = False          # the model stopped for length (backend/utils/reply_cut.py): said under the reply once everything else has been done to it
             token_stream = turn_llm.astream(prompt)
             async for chunk in token_stream:
                 # Same Stop check as the graph phase above — a person cutting off a response that's clearly going the wrong way shouldn't leave the LLM
@@ -2167,6 +2169,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     first_token = False
                     t_first_token = time.perf_counter()
 
+                reply_was_cut = reply_was_cut or reply_cut.was_cut(chunk)      # before the empty-piece skip below: the reason comes on a piece with no words
                 content = getattr(chunk, "content", "")
                 if isinstance(content, list):
                     token = "".join([c.get("text", "") if isinstance(c, dict) else str(c) for c in content])
@@ -2295,8 +2298,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     yield f"data: {json.dumps({'event': 'node_progress', 'node': 'reply_fit_check', 'title': revision_title, 'detail': revision_tag})}\n\n"
                     yield f"data: {json.dumps({'event': 'regenerate_reset'})}\n\n"
                     rejected_draft = full_response
-                    full_response = ""
+                    full_response, reply_was_cut = "", False
                     async for chunk in turn_llm.astream(revision_prompt):
+                        reply_was_cut = reply_was_cut or reply_cut.was_cut(chunk)
                         content = getattr(chunk, "content", "")
                         if isinstance(content, list):
                             token = "".join([c.get("text", "") if isinstance(c, dict) else str(c) for c in content])
@@ -2346,8 +2350,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
 
                     original_response = full_response
                     corrected_prompt = build_correction_prompt(prompt, verdict["tag"], verdict["reason"])
-                    full_response = ""
+                    full_response, reply_was_cut = "", False
                     async for chunk in turn_llm.astream(corrected_prompt):
+                        reply_was_cut = reply_was_cut or reply_cut.was_cut(chunk)
                         content = getattr(chunk, "content", "")
                         if isinstance(content, list):
                             token = "".join([c.get("text", "") if isinstance(c, dict) else str(c) for c in content])
@@ -2390,7 +2395,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 full_response, denials_dropped = claim_check.drop_write_denials(full_response)
                 if denials_dropped:
                     tally(turn_counts, "claim_denial_dropped")
-            placed_own = bool(step_back_entry)          # at most one piece of Sonic's own material is placed by code per reply, and none beside a step-back question: a shape story, else a record case, else a relatable line (backend/utils/placement.py)
+            own_words = full_response          # before anything of Sonic's own is placed in it: what the memory note is written from, so its reading is never saved as theirs
+            placed_own = bool(step_back_entry) or reply_was_cut          # nothing of its own after a broken sentence; otherwise at most one piece of Sonic's own material is placed by code per reply, and none beside a step-back question: a shape story, else a record case, else a relatable line (backend/utils/placement.py)
             if llm_turn.shape_offered and shape_stories_utils.mode() == "insert" and not safety_plan.active:
                 # The approved shape sentence is placed in the reply by code, word for word, after its first paragraph (backend/utils/shape_stories.py insert_story): asking the model to say it got it said in 1 reply of 20 (blind test 2026-11-14).
                 before_shape = full_response
@@ -2423,7 +2429,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     full_response = placement.at_end(full_response, volunteer.spoken(volunteer_take))
                     placed_own = True
                     tally(turn_counts, "volunteer_placed")
-            if llm_turn.proposal_files and not safety_plan.active:
+            if llm_turn.proposal_files and not safety_plan.active and not reply_was_cut:
                 # A change was proposed this turn: a curated joke may follow it (backend/utils/jokes.py), placed by code at the end, word for word, and only if every gate allows (a big or a small change, a mood that can take it, once a conversation).
                 joke = await asyncio.to_thread(
                     jokes_utils.pick, llm_turn.proposal_files, final_state.get("emotional_state"), chat_sessions[history_key],
@@ -2434,6 +2440,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     llm_turn.joke = joke
                     jokes_utils.note_told(username)
                     jokes_utils.tally_turn(turn_counts, joke, tally)
+            if reply_was_cut:
+                full_response = reply_cut.with_note(full_response)
+                tally(turn_counts, "reply_cut_short")
             context_view = context_window.view(llm_turn.peak_input, llm_turn.peak_model)      # how full the biggest request of this turn was (counts only): the session column's context ring
             if context_view:
                 yield f"data: {json.dumps({'event': 'context', **context_view})}\n\n"
@@ -2624,7 +2633,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if page_unremembered:
                 tally(turn_counts, "extension_turn_not_remembered")
             if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered:
-                spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, full_response, session_id, previous_reply))
+                spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.
             if (not is_guest_username(username) and budget_guard.allows("folding long conversations into a summary", budget_state) and conversation_summary_utils.enabled()

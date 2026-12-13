@@ -9,7 +9,7 @@ Pure: decides from the words; app.py applies it. Nothing from a message or a pag
 import re
 from typing import Any, List, Optional
 
-PAGE_ROOM_TOKENS = 10_000      # a voice's usual 2,000 cuts a page off half way
+PAGE_ROOM_TOKENS = 10_000      # more than a voice's usual limit, which can cut a page off half way
 MAX_QUESTION_WORDS = 60        # a longer message that mentions a colour is not "make the bars blue"
 MIN_PAGE_CHARS = 400           # shorter blocks are snippets, not pages
 KEEP_WITHIN = 3                # the newest page stays in the history only while it is among Sonic's last replies

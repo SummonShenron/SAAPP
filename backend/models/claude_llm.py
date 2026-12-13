@@ -59,6 +59,8 @@ def prefix_mark() -> Dict[str, Any]:
     return {"type": "ephemeral", **({"ttl": PREFIX_TTL} if PREFIX_TTL else {})}
 MAX_TOKENS = int(os.getenv("CLAUDE_MAX_TOKENS", "8192"))
 TIMEOUT_SECONDS = float(os.getenv("CLAUDE_TIMEOUT", "60"))
+# Room for a chat reply in a Claude voice: the hidden thinking AND the words. It is a ceiling, not a target. At 2,000 a reply was cut mid-word after 1,688 of them went on thinking (2026-12-12).
+REPLY_MAX_TOKENS = 8000
 
 
 def api_key() -> Optional[str]:

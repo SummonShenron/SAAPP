@@ -1003,9 +1003,12 @@ assistant's advice, and never record a detail that appears only in the assistant
 (e.g. "Is giving the toast at their sister Anika's wedding in Lisbon on June 14th and asked for
 help drafting it.") Keep their job and their own projects apart: work done for their employer is
 "at work" and building something of their own is "on their own project";
-never join the two in one sentence as if they were the same work. If there is nothing worth
-remembering long-term, respond with exactly: NONE
+never join the two in one sentence as if they were the same work. Describing what happens in a
+film, show, book or game is not writing it: never say they are writing or making something unless
+their own words say so. If there is nothing worth remembering long-term, respond with exactly: NONE
 
+SONIC'S MESSAGE BEFORE (only so you know what the user is replying to; record nothing from it
+unless the user says it or says yes to it): {before}
 USER: {question}
 ASSISTANT: {answer}
 

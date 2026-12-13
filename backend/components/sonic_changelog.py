@@ -2442,6 +2442,19 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "reply_cut_note",
+        "requires": [
+            "backend/utils/reply_cut.py::def with_note",
+        ],
+        "month": "2026-12",
+        "title": "Saying when a reply is cut off",
+        "line": (
+            "I can now tell you when a reply of mine hit its length limit and stopped part way, so you can ask me to finish it. My Claude replies also have far more room before that happens."
+        ),
+        "keywords": ["cut off", "stopped mid", "length limit", "finish that"],
+        "volunteer": [],
+    },
+    {
         "id": "welcome_goal_wider",
         "requires": [
             "backend/utils/offer_response.py::def question_kind",

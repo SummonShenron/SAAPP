@@ -11,6 +11,7 @@ import json
 from backend.state.graph_state import GraphState
 from backend.models.models import llm, lite_llm
 from backend.components.constraints import MEMORY_TURN_SUMMARY_PROMPT
+from backend.utils import volunteer
 from backend.services.memory_search import embed_and_store_memory_chunk
 from backend.services.memory_compaction import maybe_trigger_compaction
 from backend.utils.db_utils import get_db, resolve_service_registry_repo
@@ -668,7 +669,8 @@ async def summarize_turn(question: str, answer: str, llm=None, *, previous_reply
     only an explicit question in it), `known_text` what is already known about the person (so a name Sonic holds is not "new"). `report`, when given, is filled with
     {"dropped": sentences removed, "kinds": the kinds of detail}: counts only, never text."""
     call = llm or lite_llm.ainvoke
-    summary_resp = await call(MEMORY_TURN_SUMMARY_PROMPT.format(question=question[:500], answer=answer[:1000]))
+    before = volunteer.without_take(previous_reply)[-400:]          # without it a reply to a question reads as anything: "its about a girl who..." was saved as a story they are writing (2026-12-12)
+    summary_resp = await call(MEMORY_TURN_SUMMARY_PROMPT.format(before=before or "(nothing)", question=question[:500], answer=answer[:1000]))
     raw_content = summary_resp.content if hasattr(summary_resp, "content") else str(summary_resp)
     if isinstance(raw_content, list):
         summary_text = "".join([b.get("text", "") if isinstance(b, dict) else str(b) for b in raw_content])

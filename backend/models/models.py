@@ -523,7 +523,7 @@ def get_haiku_stream_llm(username: str):
     name = claude_llm.DEFAULT_MODEL
     if name not in _lite_stream_llms:
         _lite_stream_llms[name] = claude_llm.ClaudeLLM(
-            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=2000, voice_shape=True, voice_tail="voice",
+            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=claude_llm.REPLY_MAX_TOKENS, voice_shape=True, voice_tail="voice",
         )
     return _lite_stream_llms[name]
 
@@ -538,7 +538,7 @@ def get_top_stream_llm(username: str):
     name = claude_llm.SONNET_MODEL
     if name not in _lite_stream_llms:
         _lite_stream_llms[name] = claude_llm.ClaudeLLM(
-            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=2000, voice_shape=True, voice_tail="voice",
+            model_name=name, fallback=stream_llm, effort="low", thinking_off=True, max_tokens=claude_llm.REPLY_MAX_TOKENS, voice_shape=True, voice_tail="voice",
         )
     return _lite_stream_llms[name]
 

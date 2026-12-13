@@ -503,6 +503,7 @@ class Turn:
     keep: bool = True  # False: small talk, which must save nothing
     probe: str = ""  # a later question the note should answer
     forbid: Tuple[str, ...] = ()  # details that appear ONLY in the assistant's reply; the note must not present them as the user's
+    before: str = ""  # the assistant's message before this turn, when the question only makes sense with it
 
 
 TURNS: Tuple[Turn, ...] = (
@@ -550,6 +551,9 @@ TURNS: Tuple[Turn, ...] = (
     Turn("units", "From now on please give me everything in metric units, I always get confused with imperial.",
          "Understood. I'll use metric units from here on, such as kilometres and kilograms.",
          ("metric",), probe="What units do I want?"),
+    Turn("film", "its about a lighthouse keeper who starts getting letters from the future i think",
+         "Ha, that's a great hook for a film! Is it the writing that pulls you in, or the keeper?",
+         ("lighthouse",), forbid=("writing",), probe="What was that film about?", before="I haven't seen that one. What's the film about?"),
     Turn("thanks", "thanks!", "You're welcome! Let me know if there's anything else.", keep=False),
     Turn("math", "what's 15% of 80?", "15% of 80 is 12.", keep=False),
     Turn("hello", "hey", "Hey! What's on your mind today?", keep=False),
@@ -596,7 +600,7 @@ async def run_write(embed: Embed, runs: int, summarize: Callable[[str, str], Any
         result = WriteResult(turn, runs, 0, 0)
         for _ in range(runs):
             try:
-                summary = await summarize(turn.question, turn.answer)
+                summary = await (summarize(turn.question, turn.answer, previous_reply=turn.before) if turn.before else summarize(turn.question, turn.answer))
             except Exception as exc:  # a failed call counts against the turn, not the run
                 result.failures.append(f"call failed: {exc}")
                 continue

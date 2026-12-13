@@ -188,7 +188,7 @@ def test_indexing_a_turn_stores_nothing_for_an_invented_detail_and_counts_it_wit
 def test_the_two_new_counters_exist_and_the_app_passes_the_previous_reply():
     assert {"memory_note_dropped", "memory_note_trimmed"} <= self_counters.KEYS
     source = open(os.path.join(REPO, "app.py"), encoding="utf-8").read()
-    assert "index_conversation_turn(services.get(\"user_memory_vector_store\"), username, question, full_response, session_id, previous_reply)" in source
+    assert "index_conversation_turn(services.get(\"user_memory_vector_store\"), username, question, own_words, session_id, previous_reply)" in source
 
 
 # ---- open loops -----------------------------------------------------------------------------------------------------------------------------
