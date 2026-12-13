@@ -128,6 +128,7 @@ from backend.utils import revision_reasons
 from backend.utils import material_use
 from backend.utils import corrections as corrections_utils
 from backend.utils import note_fix as note_fix_utils
+from backend.utils import wonder_list as wonder_list_utils
 from backend.utils import goal_guard
 from backend.utils import timeline as timeline_utils
 from backend.utils import flat_answer, low_moves, reply_bans
@@ -1386,6 +1387,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     await asyncio.to_thread(life_picture.decline, get_db(), username, picture_before[1])
                 elif picture_taken and life_picture.answers(question):
                     tally(turn_counts, "picture_answered")
+                    if await asyncio.to_thread(life_picture.wonder_answered, get_db(), username, picture_before[1], note_fix_utils.previous_reply(chat_sessions[history_key])):
+                        tally(turn_counts, "wonder_crossed")
             picture_invited = picture_on and not is_closing_message(question) and life_picture.invitation_live(chat_sessions[history_key], previous_marks, question)
             picture_topic = life_picture.standing_topic(chat_sessions[history_key]) if picture_invited else None          # "lets talk about my childhood": stay on it
             # In a safety context an answer that reads as low is listened to, not followed by another question; the invitation itself is always taken up.
@@ -2049,6 +2052,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if note_fix_items:
                     prompt = prompt + note_fix_utils.PROMPT_BLOCK
                 tally(turn_counts, "dispute_card_shown" if note_fix_items else "dispute_card_empty")
+            # "What are you wondering about me?": answered from the list they can see (backend/utils/wonder_list.py), so none is made up.
+            if (picture_on and source_type == "conversational" and risk_level == RISK_NONE and not safety_plan.active
+                    and wonder_list_utils.asks_about(final_state.get("original_question", question))):
+                prompt = prompt + await asyncio.to_thread(life_picture.wonder_block, get_db(), username)
+                tally(turn_counts, "wonder_asked_about")
             # What they want from Sonic right now (backend/utils/support_choice.py): a mode they picked on the support card (just now, above, or earlier) holds for a few hours. Never under a safety plan.
             if support_pick:
                 for _key, _count in support_choice_utils.counts_for_pick(support_pick).items():
@@ -4101,6 +4109,26 @@ async def delete_memory_note(note_id: str, current_user = Depends(get_member_use
     if not await asyncio.to_thread(memory_notes.delete_note, get_db(), current_user.get("sub"), note_id):
         raise HTTPException(status_code=404, detail="Note not found")
     return {"status": "deleted", "id": note_id}
+
+
+@app.get("/api/memory/wonders")
+async def list_wonders(current_user = Depends(get_current_user)):
+    """What Sonic is wondering about them (backend/utils/wonder_list.py), and whether it is still adding to it (their "Questions about you" setting)."""
+    username = current_user.get("sub")
+    if is_guest_username(username) or not life_picture.enabled() or get_db() is None:
+        return {"on": False, "asking": False, "open": [], "done": []}
+    profile = (await asyncio.to_thread(get_user_settings_bundle, username)).get("profile") or profile_utils.stored_profile({})
+    listed = await asyncio.to_thread(life_picture.wonder_view, get_db(), username)
+    return {"on": True, "asking": clarify_utils.level_of(profile) != clarify_utils.LESS, **listed}
+
+
+@app.delete("/api/memory/wonders/{wonder_id}")
+async def drop_wonder(wonder_id: str, current_user = Depends(get_member_user)):
+    """"Don't ask me this"."""
+    if not await asyncio.to_thread(life_picture.wonder_drop, get_db(), current_user.get("sub"), wonder_id):
+        raise HTTPException(status_code=404, detail="Question not found")
+    await asyncio.to_thread(record_turn_counts, {"wonder_dropped": 1})
+    return {"status": "dropped", "id": wonder_id}
 
 
 @app.delete("/api/memory")
