@@ -69,6 +69,9 @@ RUNNER_LAUNCHES = ("service", "hand")
 AWAITING, APPROVED, RUNNING, DONE, CANCELLED, EXPIRED, FAILED = "awaiting_approval", "approved", "running", "done", "cancelled", "expired", "failed"
 OPEN_STATES = (AWAITING, APPROVED, RUNNING)
 KIND_CHECK, KIND_COMMAND = "check", "command"
+# A job the Changes panel made to read the branch (backend/utils/branch_changes.py). It is not something the person or Sonic asked to have run: it is left out of the Terminal and Background tasks,
+# and it never makes a runner "busy" for anything else (the runner simply takes jobs in turn).
+NOT_PANEL = {"panel": {"$ne": True}}
 FOLLOW_UP_CHARS = 1000      # the sentence on a card about what happens AFTER the command (a pull request, and a merge): all of it is shown, because it is part of what the person approves
 KIND_SERVE, KIND_STOP, KIND_LOOK = "serve", "stop", "look"
 KIND_HTTP = "http"          # one API request to a server on the person's own computer (Sonic's request tool, backend/services/api_request_service.py); every one waits for a card
@@ -744,7 +747,7 @@ def create_job(db: Any, username: str, runner_id: str, check: Any, files: Any = 
     if cannot:
         raise RunnerError("wrong_files", f"The check {name} runs pytest, which only runs Python test files, so it cannot run {', '.join(cannot[:3])} (a file that is there would still be reported as not found). "
                                          "For a test or check in another language use run_local_command with the project's own command (for example its test script, run from the folder that has the package.json), and no card is shown for this one.")
-    if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}}):
+    if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}):
         raise RunnerError("busy", "A check is already waiting or running on that runner. Finish or cancel it first.")
     job_id = uuid.uuid4().hex
     automatic = after_edit and settings_of(doc)["after_edit_auto"]
@@ -754,7 +757,7 @@ def create_job(db: Any, username: str, runner_id: str, check: Any, files: Any = 
     return get_job(db, username, job_id, now) or {}
 
 
-def create_command_job(db: Any, username: str, runner_id: str, line: Any, project_id: Optional[str] = None, now: Optional[datetime] = None, follow_up_text: str = "") -> Dict[str, Any]:
+def create_command_job(db: Any, username: str, runner_id: str, line: Any, project_id: Optional[str] = None, now: Optional[datetime] = None, follow_up_text: str = "", panel: bool = False) -> Dict[str, Any]:
     """Asks for a command line to be run in one project, waiting for the person's approval on a card that shows the line exactly as it will run. The line is read and classified here with the SAME rules
     the runner has (runner_commands.py): a refused line never becomes a card. One that only looks (read) is approved at once when the person turned that on for this computer (`read_only_auto`, off by
     default); the others wait for a click, and one that changes things needs a second, stronger confirmation. Whatever is decided here, the runner decides again on the person's own computer. Blocking."""
@@ -778,14 +781,17 @@ def create_command_job(db: Any, username: str, runner_id: str, line: Any, projec
         raise RunnerError("too_old", "That runner is too old to run commands. Update it in Settings, Run checks on your machine.")
     public = public_runner(key, doc, now)
     project = _pick_project(public, project_id)
-    if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}}):
+    if panel and plan.klass != runner_commands.commands.READ:
+        raise RunnerError("bad_command", "The Changes panel only reads.")
+    if not panel and db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}):
         raise RunnerError("busy", "A check or command is already waiting or running on that runner. Finish or cancel it first.")
     shown = runner_commands.commands.render(plan)
-    automatic = plan.klass == runner_commands.commands.READ and settings_of(doc)["read_only_auto"]
+    # The panel's lines are written here and only read, and opening the panel is the person asking: they start at once, like a read line they type in the Terminal.
+    automatic = panel or (plan.klass == runner_commands.commands.READ and settings_of(doc)["read_only_auto"])
     job_id = uuid.uuid4().hex
     fields: Dict[str, Any] = {"status": APPROVED, "approved_at": now, "auto_approved": True} if automatic else {"status": AWAITING, "expires_at": now + timedelta(minutes=JOB_APPROVAL_MINUTES)}
     db[JOBS].insert_one({"_id": job_id, "username": username, "runner_id": runner_id, "project_id": project["id"], "project_name": project["name"], "kind": KIND_COMMAND, "check": "command",
-                         "command_shown": shown, "command_class": plan.klass, "command_notes": plan.notes[:6], "files": [], "created_at": now,
+                         "command_shown": shown, "command_class": plan.klass, "command_notes": plan.notes[:6], "files": [], "created_at": now, **({"panel": True} if panel else {}),
                          **({"follow_up_text": _clean_label(follow_up_text, FOLLOW_UP_CHARS)} if follow_up_text else {}), **fields})      # words for the card only: the runner is never sent them (claim_next), and nothing runs from them here
     return get_job(db, username, job_id, now) or {}
 
@@ -799,7 +805,7 @@ def create_or_reuse_command_job(db: Any, username: str, runner_id: str, line: An
     except runner_commands.commands.CommandError as problem:
         raise RunnerError("bad_command", str(problem)) from None
     for job in db[JOBS].find({"username": username, "runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}}):
-        if job.get("kind") == KIND_COMMAND and job.get("command_shown") == shown and (not project_id or job.get("project_id") == project_id) and (job.get("follow_up_text") or "") == _clean_label(follow_up_text, FOLLOW_UP_CHARS):
+        if job.get("kind") == KIND_COMMAND and not job.get("panel") and job.get("command_shown") == shown and (not project_id or job.get("project_id") == project_id) and (job.get("follow_up_text") or "") == _clean_label(follow_up_text, FOLLOW_UP_CHARS):
             return public_job(job), True
     return create_command_job(db, username, runner_id, line, project_id, now, follow_up_text), False
 
@@ -862,7 +868,7 @@ def background_tasks(db: Any, username: str, now: Optional[datetime] = None) -> 
                 servers.append({"runner_id": runner["id"], "runner_name": runner["name"], "project_id": project["id"], "project_name": project["name"], "name": session["name"],
                                 "port": session["port"], "exposed": session["exposed"], "connected": runner["connected"]})
     commands: List[Dict[str, Any]] = []
-    for doc in db[JOBS].find({"username": username, "status": RUNNING}).sort("started_at", -1).limit(50):
+    for doc in db[JOBS].find({"username": username, "status": RUNNING, **NOT_PANEL}).sort("started_at", -1).limit(50):
         if doc.get("kind") not in (None, KIND_CHECK, KIND_COMMAND):
             continue
         commands.append({"job_id": doc["_id"], "kind": doc.get("kind") or KIND_CHECK, "label": _clean_label(doc.get("command_shown") or doc.get("check"), 120) or "a command",
@@ -906,7 +912,7 @@ def _live_runner(db: Any, username: str, runner_id: str, now: datetime, need_bro
 
 
 def _busy(db: Any, runner_id: str) -> None:
-    if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}}):
+    if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}):
         raise RunnerError("busy", "A check, command, server or look is already waiting or running on that runner. Finish or cancel it first.")
 
 
@@ -1381,7 +1387,7 @@ def list_command_jobs(db: Any, username: str, runner_id: str, project_id: str, n
     """This person's recent command jobs on one runner and project, newest first: at most `limit`, none older than `max_age_days`. Output is not included (fetch one job for its output). Blocking."""
     moment = now or _now()
     since = moment - timedelta(days=max_age_days)
-    query = {"username": username, "runner_id": runner_id, "project_id": project_id, "kind": KIND_COMMAND, "created_at": {"$gte": since}}
+    query = {"username": username, "runner_id": runner_id, "project_id": project_id, "kind": KIND_COMMAND, "created_at": {"$gte": since}, **NOT_PANEL}
     rows: List[Dict[str, Any]] = []
     for doc in db[JOBS].find(query).sort("created_at", -1).limit(limit):
         job = public_job(doc)

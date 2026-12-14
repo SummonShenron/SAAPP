@@ -2570,6 +2570,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "changes_panel",
+        "requires": [
+            "backend/utils/branch_changes.py::def start",
+            "local/src/components/ChangesBlade.tsx::ChangesBlade",
+        ],
+        "month": "2026-12",
+        "title": "Changes panel",
+        "line": (
+            "I can show you what your branch changed: a Changes panel in the session column lists each file that differs from main, committed or not, with its changed lines, read from your computer through the runner."
+        ),
+        "keywords": ["changes panel", "branch diff", "diff panel"],
+        "volunteer": [],
+    },
+    {
         "id": "letters_to_later",
         "requires": [
             "backend/utils/letters.py::def clean",

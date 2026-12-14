@@ -18,7 +18,7 @@ def block(route: str, length: int = 900) -> str:
 RUNNER_SIDE = ['@app.post("/api/runner/hello")', '@app.get("/api/runner/next")', '@app.post("/api/runner/jobs/{job_id}/heartbeat")', '@app.post("/api/runner/jobs/{job_id}/result")']
 PAGE_SIDE = ['@app.get("/api/runner/runners")', '@app.post("/api/runner/runners/{runner_id}/settings")', '@app.post("/api/runner/runners/{runner_id}/projects")',
              '@app.delete("/api/runner/runners/{runner_id}/projects/{project_id}")', '@app.post("/api/runner/pairings")', '@app.delete("/api/runner/keys/{key_id}")', '@app.get("/api/runner/jobs/{job_id}")',
-             '@app.post("/api/runner/jobs/{job_id}/approve")', '@app.post("/api/runner/jobs/{job_id}/cancel")']
+             '@app.post("/api/runner/jobs/{job_id}/approve")', '@app.post("/api/runner/jobs/{job_id}/cancel")', '@app.post("/api/runner/changes")']
 
 
 @pytest.mark.parametrize("route", RUNNER_SIDE)
@@ -100,3 +100,9 @@ def test_a_project_is_requested_by_name_only_and_removed_by_id_and_the_next_poll
     assert 'answer["add_project"] or answer["remove_project"]' in block('@app.get("/api/runner/next")', 900)
     pairing = block('@app.post("/api/runner/pairings")', 2600)
     assert "folder_name=folder_name" in pairing and "body.folder_name or" in pairing and "local_workspace_status(username)" in pairing                                                                     # the folder connected in chat becomes the first project the runner is asked to add
+
+def test_the_changes_endpoint_takes_no_command_only_what_to_compare_and_which_file():
+    text = block('@app.post("/api/runner/changes")')
+    assert "branch_changes.start, _runner_db_or_503(), username, body.runner_id, body.project_id, body.base, body.path, body.new)" in text and "runner_jobs.RunnerError" in text
+    request = SOURCE[SOURCE.index("class RunnerChangesRequest"):SOURCE.index("class RunnerStopServerRequest")]
+    assert "line" not in request.split("lines")[0] and "command" not in request and "max_length=200" in request

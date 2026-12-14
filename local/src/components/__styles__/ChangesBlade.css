@@ -1,0 +1,31 @@
+/* The Changes panel (components/ChangesBlade.tsx). It is a terminal blade (same place, size and colours, TerminalBlade.css) holding files and their changed lines. */
+
+.changes-blade .tb-head .tb-title { white-space: nowrap; }
+.cb-refresh { flex: 0 0 auto; padding: 3px 10px; border: 1px solid var(--tb-line); border-radius: 6px; background: var(--tb-bg); color: var(--tb-text); font: inherit; font-size: 0.74rem; cursor: pointer; }
+.cb-refresh:hover:enabled { border-color: var(--accent-primary); }
+.cb-refresh:disabled { color: var(--tb-muted); cursor: default; }
+.cb-refresh:focus-visible, .cb-name:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -1px; }
+
+.cb-about { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 8px 14px; border-bottom: 1px solid var(--tb-line); color: var(--tb-muted); font-size: 0.74rem; }
+.cb-branch { color: var(--tb-text); font-weight: 600; overflow-wrap: anywhere; }
+.cb-total { margin-left: auto; }
+
+.cb-scroll { gap: 6px; cursor: auto; }
+.cb-file { flex: 0 0 auto; border: 1px solid var(--tb-line); border-radius: 8px; overflow: hidden; }
+.cb-file > .tb-quiet { padding: 6px 10px; }
+.cb-name { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 10px; border: 0; background: var(--tb-bar); color: var(--tb-text); font: inherit; text-align: left; cursor: pointer; }
+.cb-chevron { flex: 0 0 auto; color: var(--tb-muted); }
+.cb-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cb-counts { flex: 0 0 auto; font-size: 0.72rem; color: var(--tb-muted); white-space: nowrap; }
+.cb-plus { color: #3fb97f; }
+.cb-minus { color: #f0716b; }
+
+.cb-lines { padding: 4px 0; line-height: 1.45; }
+.cb-line { display: flex; gap: 6px; padding: 0 10px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cb-line > span:last-child { min-width: 0; }
+.cb-mark { flex: 0 0 1ch; user-select: none; color: var(--tb-muted); }
+.cb-add { background: rgba(63, 185, 127, 0.14); }
+.cb-add .cb-mark { color: #3fb97f; }
+.cb-del { background: rgba(240, 113, 107, 0.14); }
+.cb-del .cb-mark { color: #f0716b; }
+.cb-hunk { margin-top: 4px; color: var(--tb-muted); background: rgba(255, 255, 255, 0.04); }

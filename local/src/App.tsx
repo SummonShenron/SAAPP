@@ -2,6 +2,7 @@ import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { lazy, Suspense, useState } from "react";
 import { LandingPage } from "./pages/LandingPage";
 import { Layout } from "../src/components/Layout";
+import { RequireEntry } from "./components/RequireEntry";
 import { api } from "./api";
 
 // The chat page and the landing page are what almost everyone opens first, so they travel in the main file. Every other page is fetched the first time
@@ -66,14 +67,16 @@ function App() {
       {/* Layout wrapper for all authenticated pages */}
       <Route
         element={
-          <Layout
-            theme={theme}
-            toggleTheme={toggleTheme}
-            onExit={() => {
-              localStorage.removeItem("principal");
-              navigate("/");
-            }}
-          />
+          <RequireEntry>
+            <Layout
+              theme={theme}
+              toggleTheme={toggleTheme}
+              onExit={() => {
+                localStorage.removeItem("principal");
+                navigate("/");
+              }}
+            />
+          </RequireEntry>
         }
       >
        <Route

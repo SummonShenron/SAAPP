@@ -335,6 +335,11 @@ def _program_argv(command: commands.Command, env: Dict[str, str]) -> Tuple[List[
     args = list(command.argv[1:])
     env = dict(env)
     if program == "git":
+        # The settings below leave git with an empty name for an external diff program, so nothing of the person's is ever started. `git diff` would still try to start it and die, so it is also told
+        # not to. Only `diff` launches one by itself; anything else that somehow tried would still stop at the empty name.
+        sub = next((i for i, word in enumerate(args) if not word.startswith("-")), None)          # the sub-command: the options that could take a value before it are refused (commands._git)
+        if sub is not None and args[sub] == "diff":
+            args.insert(sub + 1, "--no-ext-diff")
         args = list(commands.GIT_SAFETY_ARGS) + args
         env.update(commands.GIT_ENV)
     found = (shutil.which(program, path=env.get("PATH")) or program).lower()

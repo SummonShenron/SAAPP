@@ -198,6 +198,7 @@ from backend.utils import experience_reflections
 from backend.utils import self_model
 from backend.utils import runner_jobs, runner_files
 from backend.utils import runner_scripts
+from backend.utils import branch_changes
 from backend.utils import clarifications as clarify_utils
 from backend.utils import life_picture
 from backend.utils import emotion_checkin
@@ -3691,6 +3692,14 @@ class RunnerCommandRequest(BaseModel):
     line: str = Field(min_length=1, max_length=2000)       # one command line, typed in the Terminal card
 
 
+class RunnerChangesRequest(BaseModel):
+    runner_id: str = Field(min_length=1, max_length=64)
+    project_id: str = Field(min_length=1, max_length=64)
+    base: str = Field(default="main", max_length=16)       # main or master (backend/utils/branch_changes.py)
+    path: Optional[str] = Field(default=None, max_length=200)      # one file's lines; none lists what changed
+    new: bool = False                                       # the file is not tracked by git yet
+
+
 class RunnerStopServerRequest(BaseModel):
     project_id: Optional[str] = Field(default=None, max_length=64)
     server: Optional[str] = Field(default=None, max_length=32)      # one server by name; none stops every server of the project
@@ -3911,6 +3920,16 @@ async def create_runner_command(body: RunnerCommandRequest, current_user = Depen
     except runner_jobs.RunnerError as problem:
         raise _runner_http_error(problem)
     return job
+
+
+@app.post("/api/runner/changes")
+async def read_branch_changes(body: RunnerChangesRequest, current_user = Depends(get_member_user)):
+    """The Changes panel: queues a read of what the project's branch changed on the person's own computer (backend/utils/branch_changes.py). The page sends no command, and polls the job."""
+    username = _runner_person(current_user)
+    try:
+        return await asyncio.to_thread(branch_changes.start, _runner_db_or_503(), username, body.runner_id, body.project_id, body.base, body.path, body.new)
+    except runner_jobs.RunnerError as problem:
+        raise _runner_http_error(problem)
 
 
 @app.post("/api/runner/jobs/{job_id}/approve")

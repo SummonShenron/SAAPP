@@ -56,6 +56,7 @@ import { theyAnswered, turnAsked, turnMovedOn } from '../components/turnWaiting'
 import SessionRail from '../components/SessionRail';
 import { canSwitchMeter, cleanMeter, conversationMeter, otherMeterMode, pickMeter, readMeterMode, writeMeterMode, type CompactionView, type MeterKind } from '../components/compactionMeterLogic';
 import TerminalBlade from '../components/TerminalBlade';
+import ChangesBlade from '../components/ChangesBlade';
 import BrowserPane from '../components/BrowserPane';
 import SharedPageChip, { WatchedTabChip } from '../components/SharedPageChip';
 import { handLook, pageLabel } from '../components/extensionLink';
@@ -837,6 +838,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
     return { ...(picked ?? choices[0]), choices };
   }, [pickedChoice, runnerList, workspace.folderName, runnerPick]);
   const [showTerminal, setShowTerminal] = useState(false);
+  // The Changes panel (components/ChangesBlade.tsx): opened from the session column or the phone strip, for the project the terminal would use. `stamp` goes up when a reply finishes, so it reads again.
+  const [showChanges, setShowChanges] = useState(false);
+  const [changesStamp, setChangesStamp] = useState(0);
+  const [changesSummary, setChangesSummary] = useState<{ project: string; text: string } | null>(null);
+  const changesProject = terminal ? `${terminal.runnerId}|${terminal.projectId}` : '';
+  const noteChanges = useCallback((text: string) => setChangesSummary({ project: changesProject, text }), [changesProject]);
+  const closeChanges = useCallback(() => setShowChanges(false), []);
+  const changesEntry = terminal
+    ? { open: showChanges, summary: changesSummary?.project === changesProject ? changesSummary.text : '', onToggle: () => setShowChanges(open => !open) }
+    : null;
   // The Browser pane (components/BrowserPane.tsx): a cloud browser they drive themselves and Sonic can read. The globe button shows only where the account may use it (the server decides).
   const [paneAvailable, setPaneAvailable] = useState(false);
   const [showBrowser, setShowBrowser] = useState(false);
@@ -1385,6 +1396,13 @@ useEffect(() => {
   useEffect(() => {
     if (!loading) refreshBudget();
   }, [loading, refreshBudget]);
+
+  // A reply that has just finished may have changed files: the Changes panel, if it is open, reads them again.
+  const wasLoading = useRef(false);
+  useEffect(() => {
+    if (wasLoading.current && !loading) setChangesStamp(n => n + 1);
+    wasLoading.current = loading;
+  }, [loading]);
 
   // The compaction meter: read on load and each time a reply finishes, and once more a few seconds later, because compaction runs in the background just after a note is written (no polling loop).
   const refreshCompactionMeter = React.useCallback(() => {
@@ -2672,9 +2690,10 @@ const { content: pageContent } = usePagePanel();
 const getPageFolder = useCallback(() => localEditActionsRef.current.getFolderHandle(), []);
 useEffect(() => { pagePanel.setAvailable(!isEmbedded); return () => pagePanel.setAvailable(false); }, [isEmbedded]);
 useEffect(() => { pagePanel.close(); }, [sessionId]);        // a page belongs to the conversation it was opened in
-useEffect(() => pagePanel.subscribe(() => { if (pagePanel.get().content) { setShowTerminal(false); setShowBrowser(false); } }), []);        // one blade at a time: a page hides the terminal and the browser...
-useEffect(() => { if (showTerminal) { pagePanel.close(); setShowBrowser(false); } }, [showTerminal]);        // ...the terminal hides a page and the browser...
-useEffect(() => { if (showBrowser) { pagePanel.close(); setShowTerminal(false); } }, [showBrowser]);        // ...and the browser hides both (hiding it keeps its page open: only its close button ends it)
+useEffect(() => pagePanel.subscribe(() => { if (pagePanel.get().content) { setShowTerminal(false); setShowBrowser(false); setShowChanges(false); } }), []);        // one blade at a time: a page hides the terminal and the browser...
+useEffect(() => { if (showTerminal) { pagePanel.close(); setShowBrowser(false); setShowChanges(false); } }, [showTerminal]);        // ...the terminal hides a page and the browser...
+useEffect(() => { if (showBrowser) { pagePanel.close(); setShowTerminal(false); setShowChanges(false); } }, [showBrowser]);        // ...and the browser hides both (hiding it keeps its page open: only its close button ends it)
+useEffect(() => { if (showChanges) { pagePanel.close(); setShowTerminal(false); setShowBrowser(false); } }, [showChanges]);        // ...and the changes hide all three
 // A reply that arrived with a whole page in it opens it by itself (scripts off), except on a phone, where the panel would cover the chat.
 useEffect(() => {
   const reply = replyToOpen ? messages.find(m => m.id === replyToOpen) : undefined;
@@ -3832,6 +3851,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
             onStopAll: () => { setShowBrowser(false); void background.stopAll(); },
           } : null}
           runners={runnerList} runnerLimit={runnerLimit}
+          changes={changesEntry}
           runnerStart={runnerStart}
           runnerSetup={runnerSetup}
           onRunnerAsked={checkRunnerSoon}
@@ -3855,6 +3875,12 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           a blade measure itself against the page instead of the window, and it must sit beside the page as a flex item. Not drawn when the runner goes away. */}
       {showTerminal && terminal && createPortal(
         <TerminalBlade runnerId={terminal.runnerId} projectId={terminal.projectId} projectName={terminal.projectName} choices={terminal.choices} onPick={setPickedChoice} onClose={() => setShowTerminal(false)} onSendToChat={putInComposer} />,
+        document.querySelector('.app-shell') ?? document.body,
+      )}
+
+      {/* The Changes panel sits where the terminal does, and is not drawn when the runner goes away. */}
+      {showChanges && terminal && createPortal(
+        <ChangesBlade runnerId={terminal.runnerId} projectId={terminal.projectId} projectName={terminal.projectName} choices={terminal.choices} onPick={setPickedChoice} onClose={closeChanges} stamp={changesStamp} onSummary={noteChanges} />,
         document.querySelector('.app-shell') ?? document.body,
       )}
 
@@ -3884,6 +3910,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           repo={repoControls}
           settings={chatSettings}
           connection={connection}
+          changes={changesEntry}
         />
       )}
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Icon from './icons';
 import type { RingView } from './budgetText';
 import Ring from './Ring';
-import { ConnectionPanel, Gauge, RepoFields, RunnerNudge, ScopeField, TokensBody, type ConnectionProps, type RepoControls, type ScopeControls, type TokensView } from './SessionColumn';
+import { ConnectionPanel, Gauge, RepoFields, RunnerNudge, ScopeField, TokensBody, type ChangesEntry, type ConnectionProps, type RepoControls, type ScopeControls, type TokensView } from './SessionColumn';
 import { ChipChoices, ModelChoices, ModelGlyph, glyph, modelChip, type ChatSettings, type ChipControl } from './ComposerChips';
 import { chipLabel, isChanged, type ChipKey } from './composerChipsLogic';
 import { contextGauge, folderLine, gaugeSummary, isRecording, runnerLine, tokenSummary, type ContextUse } from './sessionColumnLogic';
@@ -34,6 +34,8 @@ interface Props {
   connection?: ConnectionProps | null;
   /** The chat settings, one button each down the strip below the others (they are under the message box only where this strip is not showing). */
   settings?: ChatSettings | null;
+  /** What the branch changed (components/ChangesBlade.tsx): its button opens the panel, not a small card. */
+  changes?: ChangesEntry | null;
 }
 
 type Panel = 'connection' | 'repo' | 'gauges' | 'tokens' | 'scope' | ChipKey | 'help';
@@ -50,7 +52,7 @@ function MiniRing({ fraction, level }: { fraction: number; level: string }) {
  * edge. Pressing one opens a small card beside it with the same controls the column has (components/SessionColumn.tsx); pressing outside it, or Escape, closes it. The page's top-bar button hides
  * the whole strip. Nothing here is state of its own beyond which card is open.
  */
-const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMeter, onFold, folding, tokens, scope, repo, settings, connection }) => {
+const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMeter, onFold, folding, tokens, scope, repo, settings, connection, changes }) => {
   const [open, setOpen] = useState<Panel | null>(null);
   const [runnerPick] = useRunnerPick(connection?.runners ?? null);          // the dot speaks about the computer picked for checks, as the card does
   const rail = useRef<HTMLElement>(null);
@@ -66,7 +68,7 @@ const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMete
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
 
-  if (!repo && !hasGauges && !scope && !settings && !connection && !tokens) return null;
+  if (!repo && !hasGauges && !scope && !settings && !connection && !tokens && !changes) return null;
   const toggle = (panel: Panel) => setOpen(current => (current === panel ? null : panel));
   const scopeName = scope ? (scope.choices.find(choice => choice.value === scope.value)?.label ?? scope.value) : '';
   const summary = gaugesSummary(compaction, usage);
@@ -93,6 +95,16 @@ const SessionRail: React.FC<Props> = ({ usage, context, compaction, onSwitchMete
           </button>
           {open === 'connection' && <div className="rail-pop" role="dialog" aria-label="Connection"><ConnectionPanel {...connection} /></div>}
           {open !== 'connection' && connection.runnerSetup?.visible && <div className="rail-pop rail-nudge" role="dialog" aria-label="Set up the runner"><RunnerNudge setup={connection.runnerSetup} /></div>}
+        </div>
+      )}
+      {changes && (
+        <div className="rail-item">
+          <button
+            type="button" className={`rail-btn${changes.open ? ' is-open' : ''}`} aria-pressed={changes.open}
+            aria-label={changes.summary ? `Changes: ${changes.summary}` : 'Changes on your branch'} title="Changes on your branch" onClick={() => { setOpen(null); changes.onToggle(); }}
+          >
+            <Icon name="diff" size={18} />
+          </button>
         </div>
       )}
       {repo && (
