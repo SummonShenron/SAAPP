@@ -169,6 +169,12 @@ const SHAPES = {
       <line x1="12" y1="17" x2="12" y2="21" />
     </>
   ),
+  diff: (
+    <>
+      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+      <path d="M9 10h6M12 13V7M9 17h6" />
+    </>
+  ),
   terminal: (
     <>
       <polyline points="4 17 10 11 4 5" />

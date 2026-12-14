@@ -32,6 +32,9 @@ export interface RepoControls { value: string; input: string; saving: boolean; o
 /** The scope Sonic answers from, as a dropdown. */
 export interface ScopeControls { value: string; choices: ScopeChoice[]; busy: boolean; onChange: (value: string) => void; }
 
+/** The Changes panel's entry (components/ChangesBlade.tsx): a card here, a button on the phone strip. Given only while a runner serves the open project. */
+export interface ChangesEntry { open: boolean; summary: string; onToggle: () => void; }
+
 export interface BackgroundControls {
   rows: TaskRow[];
   error: string;
@@ -41,6 +44,8 @@ export interface BackgroundControls {
 }
 
 interface Props {
+  /** What the branch changed, opened in a panel beside the page; absent without a runner for the project. */
+  changes?: ChangesEntry | null;
   /** The connected folder, from the page's workspace. */
   folder: { status: string; name: string | null; fileCount: number | null; branch: string | null };
   /** False for a guest, who has no runner to ask about. */
@@ -183,7 +188,7 @@ function Row({ line }: { line: Line }) {
 
 // The tip each card opens in Help Mode (components/helpTips.ts).
 const HELP_CARD: Record<string, string> = {
-  connection: 'session.connection', github: 'session.github', gauges: 'session.gauges', plan: 'session.plan', conversation: 'session.conversation', controls: 'session.controls', background: 'session.background',
+  connection: 'session.connection', github: 'session.github', gauges: 'session.gauges', plan: 'session.plan', conversation: 'session.conversation', controls: 'session.controls', background: 'session.background', changes: 'session.changes',
 };
 
 /**
@@ -391,7 +396,7 @@ export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, f
  * controls, the gauges, the plan while there is one, and what this conversation is scoped to. It only shows what the page already knows; settings stay in the "..." menu (the scope row
  * opens that menu's own picker). A card with nothing to show is not drawn, and any card can be folded (remembered in this browser).
  */
-const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, tokens, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls, background }) => {
+const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runnerStart, runnerSetup, onRunnerAsked, runnerLimit, usage, context, compaction, tokens, onSwitchMeter, onFold, folding, plan, scope, memory, folderControls, repo, controls, background, changes }) => {
   // "2s ago" goes stale on its own: redraw the times every few seconds.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -441,6 +446,13 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
       {repo && (
         <Card id="github" label="GitHub" title="GitHub" collapsed={folded.has('github')} onToggle={toggle} summary={repo.value ? <span className="sc-summary">{repo.value}</span> : undefined}>
           <RepoFields repo={repo} />
+        </Card>
+      )}
+
+      {changes && (
+        <Card id="changes" label="Changes" title="Changes" collapsed={folded.has('changes')} onToggle={toggle} summary={changes.summary ? <span className="sc-summary">{changes.summary}</span> : undefined}>
+          {changes.summary && <p className="sc-tokens-note">{changes.summary}</p>}
+          <div className="sc-actions"><button type="button" className="sc-btn sc-btn-primary" aria-pressed={changes.open} onClick={changes.onToggle}>{changes.open ? 'Hide changes' : 'Show changes'}</button></div>
         </Card>
       )}
 

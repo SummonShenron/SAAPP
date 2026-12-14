@@ -228,3 +228,51 @@ def test_the_result_has_the_same_shape_as_a_check_and_names_its_class(root):
     assert {"exit_code", "output_tail", "truncated", "duration", "timed_out", "cancelled", "error", "class"} <= set(result)
     assert run("pwd", root)["class"] == commands.READ and run("echo x > f.txt", root)["class"] == commands.CHANGE
     assert sys.platform
+
+
+@pytest.fixture()
+def changed_repo(root):
+    """A repository with one committed change, one stashed and one uncommitted, so every command that prints changed lines has something to print."""
+    def git(*args):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "core.autocrlf", "false")
+    (root / "a.txt").write_bytes(b"one\n")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "one")
+    (root / "a.txt").write_bytes(b"two\n")
+    git("commit", "-q", "-a", "-m", "two")
+    (root / "a.txt").write_bytes(b"stashed\n")
+    git("stash", "-q")
+    (root / "a.txt").write_bytes(b"three\n")
+    return root
+
+
+PRINTS_LINES = ["git diff", "git diff HEAD~1", "git diff HEAD~1 -- a.txt", "git --no-pager diff", "git diff --cached", "git show HEAD", "git log -p -1", "git stash show -p"]
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+@pytest.mark.parametrize("line", PRINTS_LINES)
+def test_git_commands_that_print_changed_lines_work(changed_repo, line):
+    result = run(line, changed_repo)
+    assert result["exit_code"] == 0, result["output_tail"]
+    assert "external diff" not in result["output_tail"]
+    if "--cached" not in line:
+        assert "\n+" in result["output_tail"], result["output_tail"]
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+@pytest.mark.parametrize("line", PRINTS_LINES)
+def test_an_external_diff_program_set_by_the_person_is_never_started(changed_repo, tmp_path_factory, line):
+    mark = tmp_path_factory.mktemp("mark") / "ran"
+    program = f"echo ran >> '{mark.as_posix()}';:"                    # git hands it to a shell; the file appears if it was started
+    subprocess.run(["git", "config", "diff.external", program], cwd=changed_repo, check=True)
+    subprocess.run(["git", "diff"], cwd=changed_repo, check=True, capture_output=True)
+    assert mark.exists(), "the program would not run even unguarded, so this test proves nothing"
+    mark.unlink()
+    result = run(line, changed_repo, env={**os.environ, "GIT_EXTERNAL_DIFF": program})
+    assert result["exit_code"] == 0, result["output_tail"]
+    assert not mark.exists()

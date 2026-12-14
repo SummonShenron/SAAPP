@@ -30,7 +30,7 @@ function getClerkPrimaryEmail(): string | null {
   return typeof email === 'string' && email.trim() ? email.trim() : null;
 }
 
-function getEmbeddedMode(): boolean {
+export function getEmbeddedMode(): boolean {
   const hash = window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '';
   const searchParams = new URLSearchParams(window.location.search || hash);
   return searchParams.get('mode') === 'embed' || window.location.href.includes('mode=embed');
@@ -2416,6 +2416,9 @@ export interface CommandJobRow {
 /** The person types a command line in the Terminal card: it becomes a job on their own runner and project, waiting for Run (a refused line is a 422 with the reason). */
 export const createRunnerCommand = (runnerId: string, projectId: string, line: string): Promise<RunnerJob> =>
   taskRequest('/api/runner/jobs', { method: 'POST', body: JSON.stringify({ runner_id: runnerId, project_id: projectId, line }) }, 'Failed to start that command.');
+/** The Changes panel's read of the branch (backend/utils/branch_changes.py): what changed, or one file's lines. Returns the job to poll. */
+export const readBranchChanges = (runnerId: string, projectId: string, want: { base: 'main' | 'master'; path?: string; isNew?: boolean }): Promise<RunnerJob> =>
+  taskRequest('/api/runner/changes', { method: 'POST', body: JSON.stringify({ runner_id: runnerId, project_id: projectId, base: want.base, path: want.path ?? null, new: !!want.isNew }) }, 'Failed to read the changes.');
 export const listCommandJobs = (runnerId: string, projectId: string): Promise<{ jobs: CommandJobRow[] }> =>
   taskRequest(`/api/runner/jobs?runner_id=${encodeURIComponent(runnerId)}&project_id=${encodeURIComponent(projectId)}`, {}, 'Failed to load the command history.');
 /** Presses Run. A command that changes things needs `confirmed` too (the second, stronger confirmation on its card). */
@@ -3187,6 +3190,10 @@ export const api = {
     // This signs the user out of Clerk and triggers a redirect to your login/home
     await clerk.signOut();
   }
+
+  // Forget who this was, so a link into the app afterwards goes to the landing page (components/RequireEntry.tsx).
+  localStorage.removeItem('principal');
+  localStorage.removeItem('x-user-id');
   
   // Optional: Redirect the user to the landing page immediately
   window.location.href = "/";
@@ -3349,6 +3356,7 @@ export const api = {
   decideChange,
   listCommandJobs,
   createRunnerCommand,
+  readBranchChanges,
   approveRunnerJob,
   cancelRunnerJob,
   getLookPicture,

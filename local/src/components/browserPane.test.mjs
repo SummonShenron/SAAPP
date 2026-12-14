@@ -45,7 +45,7 @@ test('the pane frames the live view, pings only while visible, and closing it en
 test('the chat page shows the globe button only where the server allows the pane, and one blade at a time', () => {
   assert.match(chat, /\{\(paneAvailable \|\| extension\.available\) && \(\s*<button/);
   assert.match(chat, /if \(isEmbedded \|\| isGuestPrincipal\(principal\)\) \{ setPaneAvailable\(false\); return; \}/);
-  assert.match(chat, /if \(showBrowser\) \{ pagePanel\.close\(\); setShowTerminal\(false\); \}/);
-  assert.match(chat, /if \(showTerminal\) \{ pagePanel\.close\(\); setShowBrowser\(false\); \}/);
+  assert.match(chat, /if \(showBrowser\) \{ pagePanel\.close\(\); setShowTerminal\(false\); setShowChanges\(false\); \}/);
+  assert.match(chat, /if \(showTerminal\) \{ pagePanel\.close\(\); setShowBrowser\(false\); setShowChanges\(false\); \}/);
   assert.match(chat, /<BrowserPane onClose=\{\(\) => setShowBrowser\(false\)\} cloud=\{paneAvailable\} extension=\{extension\.available \? extension : null\} \/>/);
 });

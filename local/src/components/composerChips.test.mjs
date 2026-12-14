@@ -105,7 +105,7 @@ test('on a phone the settings are buttons one under another down the strip, belo
   assert.match(rail, /<ChipChoices chipKey=\{key\} control=\{control\} onDone=\{\(\) => setOpen\(null\)\} className="rail-pop rail-choices" \/>/);
   assert.match(rail, /aria-label="Export this conversation"/);
   assert.match(rail, /className="rail-pop rail-help" role="dialog" aria-label="Help"/);
-  assert.match(rail, /if \(!repo && !hasGauges && !scope && !settings && !connection && !tokens\) return null;/);       // a guest has none of the information buttons but still has the settings
+  assert.match(rail, /if \(!repo && !hasGauges && !scope && !settings && !connection && !tokens && !changes\) return null;/);       // a guest has none of the information buttons but still has the settings
   assert.match(rail, /type Panel = 'connection' \| 'repo' \| 'gauges' \| 'tokens' \| 'scope' \| ChipKey \| 'help';/);        // one state, so one card at a time
   const css = readFileSync(new URL('./__styles__/SessionRail.css', import.meta.url), 'utf8');
   assert.match(css, /\.rail-btn\.is-changed \{[^}]*accent-primary/);

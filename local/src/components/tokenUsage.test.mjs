@@ -64,7 +64,7 @@ test('the column and the phone strip show the card to signed-in people, and the 
   assert.match(column, /<TokensBody \{\.\.\.tokens\} \/>/);
   const rail = read('./SessionRail.tsx');
   assert.match(rail, /open === 'tokens' && <div className="rail-pop" role="dialog" aria-label="Tokens"><TokensBody \{\.\.\.tokens\} \/><\/div>/);
-  assert.match(rail, /!connection && !tokens\) return null/);
+  assert.match(rail, /!connection && !tokens && !changes\) return null/);
   // Collapsed, both views show in (green) and out (red) with nothing opened, and only once there are figures.
   assert.match(rail, /\{tokens\.usage && tokenSummary\(tokens\.usage, false\)\.map\(part => <span key=\{part\.tone\} className=\{`rail-count sc-tokens-\$\{part\.tone\}`\} aria-hidden="true">\{part\.text\}<\/span>\)\}\s+\{isRecording.+\s+<\/button>/);
   assert.match(rail, /className=\{`rail-btn rail-tokens/);
