@@ -17,15 +17,15 @@
 .cb-chevron { flex: 0 0 auto; color: var(--tb-muted); }
 .cb-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .cb-counts { flex: 0 0 auto; font-size: 0.72rem; color: var(--tb-muted); white-space: nowrap; }
-.cb-plus { color: #3fb97f; }
-.cb-minus { color: #f0716b; }
+/* The same green and red as the Tokens card's in and out. */
+.cb-plus { color: var(--accent-success); }
+.cb-minus { color: var(--accent-danger); }
 
 .cb-lines { padding: 4px 0; line-height: 1.45; }
 .cb-line { display: flex; gap: 6px; padding: 0 10px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cb-line > span:last-child { min-width: 0; }
 .cb-mark { flex: 0 0 1ch; user-select: none; color: var(--tb-muted); }
-.cb-add { background: rgba(63, 185, 127, 0.14); }
-.cb-add .cb-mark { color: #3fb97f; }
-.cb-del { background: rgba(240, 113, 107, 0.14); }
-.cb-del .cb-mark { color: #f0716b; }
+.cb-add { color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 14%, transparent); }
+.cb-del { color: var(--accent-danger); background: color-mix(in srgb, var(--accent-danger) 14%, transparent); }
+.cb-add .cb-mark, .cb-del .cb-mark { color: inherit; }
 .cb-hunk { margin-top: 4px; color: var(--tb-muted); background: rgba(255, 255, 255, 0.04); }

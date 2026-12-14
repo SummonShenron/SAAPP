@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MAX_POLLS, parseFileDiff, parseNewFile, parseSummary, runRead, summaryText, unquotePath } from './changesLogic.ts';
+import { MAX_POLLS, parseFileDiff, parseNewFile, parseSummary, runRead, summaryText, totalParts, unquotePath } from './changesLogic.ts';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -135,6 +135,21 @@ test('the panel opens from the session column and the phone strip, one blade at 
   assert.match(chat, /wasLoading\.current && !loading\) setChangesStamp/);
   assert.match(read('./SessionRail.tsx'), /changes\.onToggle\(\)/);
   assert.match(read('./SessionColumn.tsx'), /onClick=\{changes\.onToggle\}/);
+});
+
+test('additions are green and removals red, in the totals and in the lines, in the Tokens card colours', () => {
+  assert.deepEqual(totalParts('6 files, +15 −2, 2 new'), [
+    { text: '6 files, ', tone: null }, { text: '+15', tone: 'add' }, { text: ' ', tone: null }, { text: '−2', tone: 'del' }, { text: ', 2 new', tone: null },
+  ]);
+  assert.deepEqual(totalParts('No changes'), [{ text: 'No changes', tone: null }]);
+  assert.match(read('./ChangeTotals.tsx'), /part\.tone === 'add' \? 'cb-plus' : 'cb-minus'/);
+  assert.match(read('./ChangesBlade.tsx'), /<ChangeTotals text=\{summaryText\(summary\.files\)\} \/>/);
+  assert.equal(read('./SessionColumn.tsx').split('<ChangeTotals text={changes.summary} />').length - 1, 2);
+  const css = read('./__styles__/ChangesBlade.css');
+  assert.match(css, /\.cb-plus \{ color: var\(--accent-success\); \}/);
+  assert.match(css, /\.cb-minus \{ color: var\(--accent-danger\); \}/);
+  assert.match(css, /\.cb-add \{ color: var\(--accent-success\);/);
+  assert.match(css, /\.cb-del \{ color: var\(--accent-danger\);/);
 });
 
 test('it looks and sits like the terminal, with its own help', () => {

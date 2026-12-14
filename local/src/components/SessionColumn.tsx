@@ -11,6 +11,7 @@ import { runnersInUse } from './runnerPick';
 import { clearPairing, getPairingState, pairingStatus, startPairing, subscribePairing } from './runnerPairing';
 import RunnerPairingSetup from './RunnerPairingSetup';
 import CompactionMeter from './CompactionMeter';
+import ChangeTotals from './ChangeTotals';
 import ColumnResizer from './ColumnResizer';
 import { gaugesSummary, isOverloaded, meterCaption, meterName, type CompactionView } from './compactionMeterLogic';
 import './__styles__/SessionColumn.css';
@@ -450,8 +451,8 @@ const SessionColumn: React.FC<Props> = ({ folder, runnerEnabled, runners, runner
       )}
 
       {changes && (
-        <Card id="changes" label="Changes" title="Changes" collapsed={folded.has('changes')} onToggle={toggle} summary={changes.summary ? <span className="sc-summary">{changes.summary}</span> : undefined}>
-          {changes.summary && <p className="sc-tokens-note">{changes.summary}</p>}
+        <Card id="changes" label="Changes" title="Changes" collapsed={folded.has('changes')} onToggle={toggle} summary={changes.summary ? <span className="sc-summary"><ChangeTotals text={changes.summary} /></span> : undefined}>
+          {changes.summary && <p className="sc-tokens-note"><ChangeTotals text={changes.summary} /></p>}
           <div className="sc-actions"><button type="button" className="sc-btn sc-btn-primary" aria-pressed={changes.open} onClick={changes.onToggle}>{changes.open ? 'Hide changes' : 'Show changes'}</button></div>
         </Card>
       )}

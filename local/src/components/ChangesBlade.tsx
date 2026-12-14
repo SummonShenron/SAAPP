@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import Icon from './icons';
+import ChangeTotals from './ChangeTotals';
 import { parseFileDiff, parseNewFile, parseSummary, runRead, summaryText, type ChangedFile, type FileDiff, type ReadJob, type Summary } from './changesLogic';
 import { readStoredPick, writeStoredPick, type TerminalChoice } from './terminalLogic';
 import './__styles__/TerminalBlade.css';
@@ -144,7 +145,7 @@ export const ChangesBlade: React.FC<Props> = ({ runnerId, projectId, projectName
         <div className="cb-about">
           <span className="cb-branch">{summary.branch || 'No branch checked out'}</span>
           <span>compared with {base}</span>
-          <span className="cb-total">{summaryText(summary.files)}</span>
+          <span className="cb-total"><ChangeTotals text={summaryText(summary.files)} /></span>
         </div>
       )}
       {error && <p className="tb-error" role="alert">{error}</p>}

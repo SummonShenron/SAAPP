@@ -111,6 +111,11 @@ export function summaryText(files: ReadonlyArray<ChangedFile>): string {
   return [`${files.length} ${files.length === 1 ? 'file' : 'files'}`, `+${added} −${removed}`, ...(fresh ? [`${fresh} new`] : [])].join(', ');
 }
 
+/** A totals line cut into pieces, so that "+4" can be drawn green and "−2" red. */
+export function totalParts(text: string): Array<{ text: string; tone: 'add' | 'del' | null }> {
+  return text.split(/([+−]\d+)/).filter(Boolean).map(part => ({ text: part, tone: /^\+\d+$/.test(part) ? 'add' : /^−\d+$/.test(part) ? 'del' : null }));
+}
+
 export interface ReadJob { id: string; status: string; output_tail?: string; truncated?: boolean; exit_code?: number | null; error?: string; }
 
 export interface ReadDeps {
