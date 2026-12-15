@@ -81,6 +81,7 @@ from backend.utils.app_utils import (
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
+from backend.utils import training_pairs
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
 from backend.utils import conversation_search
@@ -1737,7 +1738,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             prompt = build_voice_prompt(
                 grounding_block=GROUNDING_BLOCKS.get(source_type, KB_STRICT_GROUNDING),
                 data=data,
-                turn_record_context=writer_turn_record(dict(llm_turn.tools)),
+                turn_record_context=writer_turn_record(dict(llm_turn.tools), list(llm_turn.applied)),
                 history=format_history_as_text(messages_state),
                 question=final_state.get("original_question", question),
                 affiliate_override=get_affiliate_override(requested_affiliate),
@@ -2336,6 +2337,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"
                         await asyncio.sleep(0)
                     logger.info("Reply-fit revision (%s) — rejected draft %d chars, revised %d chars.", revision_tag, len(rejected_draft), len(full_response))
+                    if training_pairs.enabled_for(username):
+                        spawn_background_task(asyncio.to_thread(
+                            training_pairs.record, get_db(), username, session_id, check=revision_tag, prompt=prompt, asked=revision_prompt, rejected=rejected_draft, revised=full_response, context={"message": question, "tools_used": list(llm_turn.tools)},
+                            model=getattr(turn_llm, "model_name", None) or getattr(turn_llm, "model", ""), cut=reply_was_cut, sensitive=safety_plan.active or risk_level != RISK_NONE))
                     safety_revised = revision_tag == "safety"
                     if safety_revised and tier_reason == reply_tier.R_SAFETY_HAIKU:
                         tally(turn_counts, "reply_safety_haiku_revised")      # read against reply_tier_safety_haiku: how often a Haiku safety draft had to be written again
@@ -2358,7 +2363,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # record only: fetch_relevant_corrections shows the model a person's feedback, never this.
             # Not on a reply that is a page written to order: the checker would judge its code as an answer, and a rewrite would be the whole page again.
             if source_type in REWARD_EVAL_SOURCE_TYPES and not (page_kind_asked and page_requests.has_page(full_response)) and budget_guard.allows("answer_recheck", budget_state):
-                verdict = await evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools))
+                verdict = await evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools), applied=list(llm_turn.applied))
                 tally(turn_counts, "reward_evaluated")
                 if verdict["verdict"] == "fail":
                     tally(turn_counts, "reward_failed", verdict.get("tag"))
@@ -2387,6 +2392,12 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         full_response += token
                         yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"
                         await asyncio.sleep(0)
+
+                    if training_pairs.enabled_for(username):
+                        spawn_background_task(asyncio.to_thread(
+                            training_pairs.record, get_db(), username, session_id, check=f"answer_check:{verdict['tag']}", prompt=prompt, asked=corrected_prompt, rejected=original_response, context={"message": question, "tools_used": list(llm_turn.tools)},
+                            revised=full_response, model=getattr(turn_llm, "model_name", None) or getattr(turn_llm, "model", ""), cut=reply_was_cut,
+                            sensitive=safety_plan.active or risk_level != RISK_NONE))
 
                     save_correction(
                         username,
@@ -3257,6 +3268,7 @@ async def clear_chat(request: Request, user = Depends(get_current_user)):
         await asyncio.to_thread(conversation_summary_utils.clear, get_db(), username, session_id)
         await asyncio.to_thread(read_log_utils.clear, get_db(), username, session_id)
         await asyncio.to_thread(sonic_folder_utils.delete_session_scratch, get_db(), username, session_id)
+        await asyncio.to_thread(training_pairs.clear, get_db(), username, session_id)
         return {"status": "cleared", "count": 1}
 
     # No specific conversation given: wipe every conversation this user has.
@@ -3268,6 +3280,7 @@ async def clear_chat(request: Request, user = Depends(get_current_user)):
     await asyncio.to_thread(conversation_summary_utils.clear_all, get_db(), username)
     await asyncio.to_thread(read_log_utils.clear_all, get_db(), username)
     await asyncio.to_thread(sonic_folder_utils.delete_all_scratch, get_db(), username)
+    await asyncio.to_thread(training_pairs.clear_all, get_db(), username)
     return {"status": "cleared", "count": len(conversations)}
 
 @app.post("/api/upload-attachment")
@@ -3574,6 +3587,7 @@ async def remove_conversation(session_id: str, current_user = Depends(get_curren
     await asyncio.to_thread(conversation_summary_utils.clear, get_db(), username, session_id)
     await asyncio.to_thread(read_log_utils.clear, get_db(), username, session_id)
     await asyncio.to_thread(sonic_folder_utils.delete_session_scratch, get_db(), username, session_id)
+    await asyncio.to_thread(training_pairs.clear, get_db(), username, session_id)
     return {"status": "deleted", "session_id": session_id}
 
 class ConversationRename(BaseModel):

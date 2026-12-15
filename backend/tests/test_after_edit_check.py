@@ -9,6 +9,7 @@ from backend.tests.fake_runner_db import FakeDB
 from backend.tests.test_local_edit_decisions import _drive
 from backend.tests.test_local_edits import _connect_folder, run_async
 from backend.utils import after_edit_check as aec
+from backend.utils import llm_turns
 from backend.utils import runner_jobs as rj
 from backend.utils import self_counters
 
@@ -157,6 +158,22 @@ async def test_with_the_setting_on_an_applied_change_runs_its_tests_and_the_fail
     assert asked["jobs"] == [{"check": "tests", "files": ["tests/test_app.py"], "after_edit": True}] and asked["timeout"] == aec.WAIT_SECONDS
     assert "APPLIED" in seen["observation"] and "RAN BY ITSELF" in seen["observation"] and "FAILED" in seen["observation"] and "assert 'hello' == 'hi'" in seen["observation"]
     assert {"code_after_edit_check_run": 1, "code_after_edit_check_failed": 1} in asked["counts"]
+
+
+@run_async
+async def test_the_turn_records_the_files_the_person_applied_and_none_they_declined(monkeypatch):
+    _connect_folder()
+    _runner(monkeypatch, False)
+    turn = llm_turns.begin("jack")
+    await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "declined"), state_extra={"runner_cards": True})
+    assert turn.applied == []
+    turn = llm_turns.begin("jack")
+    await _drive(monkeypatch, lambda pid: led.decide("jack", pid, "applied"), state_extra={"runner_cards": True})
+    assert turn.applied == ["src/app.py"]
+    llm_turns.note_applied(["src/app.py", "a\nb.py", "", None])
+    assert turn.applied == ["src/app.py", "a b.py"]
+    llm_turns.note_applied([f"f{i}.py" for i in range(100)])
+    assert len(turn.applied) == llm_turns.MAX_APPLIED_FILES
 
 
 @run_async

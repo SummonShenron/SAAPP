@@ -36,6 +36,7 @@ duckduckgo-search
 ddgs
 sentry-sdk[fastapi]
 pytest
+pytest-xdist
 wasmtime>=27.0.0
 # Playwright's Python package only — no local Chromium/Firefox/WebKit binaries are installed
 # (would need `playwright install`, infeasible on Render's buildpack runtime, no Dockerfile in

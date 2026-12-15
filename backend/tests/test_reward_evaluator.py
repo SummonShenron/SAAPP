@@ -129,7 +129,7 @@ def test_the_answer_check_in_app_py_passes_the_turns_tools():
     from pathlib import Path
 
     source = (Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
-    assert "evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools))" in source
+    assert "evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools), applied=list(llm_turn.applied))" in source
 
 
 @run_async
@@ -176,4 +176,33 @@ def test_app_py_gives_the_writer_the_turns_record():
     from pathlib import Path
 
     source = (Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
-    assert "turn_record_context=writer_turn_record(dict(llm_turn.tools))," in source
+    assert "turn_record_context=writer_turn_record(dict(llm_turn.tools), list(llm_turn.applied))," in source
+
+
+def test_applied_files_reach_the_writer_and_the_checker_even_when_the_summary_never_says_so():
+    record = re_mod.writer_turn_record({"propose_local_edits": {"calls": 2, "errors": 0}}, ["app.py", "backend/utils/thing.py"])
+    assert "CHANGES THE PERSON APPLIED THIS TURN" in record and "app.py, backend/utils/thing.py." in record
+    assert "Never say you did not change these files or cannot edit from here" in record and "true even where DATA does not mention it" in record
+    assert "WHAT RAN THIS TURN" in record                                                                        # beside the calls, not instead of them
+    facts = re_mod.turn_facts({"propose_local_edits": {"calls": 1}}, ["app.py"])
+    assert "TOOLS THE ASSISTANT ACTUALLY CALLED" in facts and "EDITS TO THIS TURN (a real record): app.py." in facts and "contradicts it" in facts
+    assert "app.py" in re_mod.turn_facts({}, ["app.py"]) and "app.py" in re_mod.writer_turn_record({}, ["app.py"])
+    for nothing in ((), [], ["", "  "], None, "app.py"):
+        assert "APPLIED" not in re_mod.writer_turn_record({"read_repo_file": {"calls": 1}}, nothing)
+        assert "APPLIED" not in re_mod.turn_facts({"read_repo_file": {"calls": 1}}, nothing)
+    many = re_mod.writer_turn_record({}, [f"f{i}.py" for i in range(20)])
+    assert many.count(".py") == re_mod.MAX_APPLIED_LISTED and "and 8 more" in many
+    assert "a b.py" in re_mod.writer_turn_record({}, ["a\nb.py"])                                                 # a path cannot start a line of its own
+
+
+@run_async
+async def test_the_checker_is_shown_what_was_applied(monkeypatch):
+    seen = []
+
+    async def judge(prompt):
+        seen.append(prompt)
+        return SimpleNamespace(content='{"verdict": "pass"}')
+
+    monkeypatch.setattr(re_mod, "lite_llm", SimpleNamespace(ainvoke=judge))
+    await re_mod.evaluate_response("prompt", "reply", "tool_output", applied=["app.py"])
+    assert "EDITS TO THIS TURN (a real record): app.py." in seen[0]

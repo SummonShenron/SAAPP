@@ -26,10 +26,10 @@ Backend (use the project's virtualenv; the system Python lacks the dependencies)
 GOOGLE_API_KEY=test-not-real .venv/Scripts/python -m pytest backend/tests/test_the_thing.py -q -p no:cacheprovider
 ```
 
-Run the narrow tests while working. Before finishing, run the whole suite once. It takes about 16 minutes, so run it in the background and keep working on things that do not edit code; do not poll or sleep:
+Run the narrow tests while working (without `-n`: starting workers costs more than it saves on a few files). Before finishing, run the whole suite once, in parallel. It takes about 5 minutes (about half an hour one test at a time), so run it in the background and keep working on things that do not edit code; do not poll or sleep. A test that fails only in parallel is a real problem to report, not to wave away:
 
 ```
-GOOGLE_API_KEY=test-not-real .venv/Scripts/python -m pytest backend runner -q -p no:cacheprovider
+GOOGLE_API_KEY=test-not-real .venv/Scripts/python -m pytest backend runner -q -p no:cacheprovider -n 8 --dist loadfile
 ```
 
 Frontend, from `local/`:
