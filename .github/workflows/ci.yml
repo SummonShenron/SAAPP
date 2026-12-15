@@ -40,7 +40,7 @@ jobs:
           pip install -e runner
 
       - name: Run the backend and runner tests
-        run: python -m pytest backend runner -q -p no:cacheprovider
+        run: python -m pytest backend runner -q -p no:cacheprovider -n auto --dist loadfile
 
   frontend:
     name: Frontend type check and tests

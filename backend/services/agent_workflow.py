@@ -2523,6 +2523,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         _turn_tree_cache: dict = {}
         _turn_file_cache: dict = {}
         _applied_cards: list = []      # the diff cards of changes the person applied this turn that have not been reviewed yet (backend/utils/diff_review.py)
+        _reviewed_cards: list = []     # ... and the ones already read, which a later reading is shown so it can see what the new change relies on
 
         # Local repo checkout (backend/services/repo_checkout.py) — turn-scoped, same lifetime
         # and cleanup pattern as browser_session_holder above. "attempted" guards against
@@ -4595,6 +4596,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             texts = result.get("texts") or {}
             removed = result.get("removed") or []          # files deleted, or the old path of a move: gone from the folder now
             _applied_cards.extend(result.get("files") or [])
+            llm_turns.note_applied([card.get("path") for card in result.get("files") or []])
             for path in removed:
                 _turn_file_cache.pop(path, None)
             for path, text in texts.items():
@@ -5183,6 +5185,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             diff to Anthropic, so it is only done for a person who chose an Anthropic model for the code work (the Code model, or the Execute model): nothing sends a person's code to a provider they did not pick."""
             files = list(_applied_cards)
             _applied_cards.clear()
+            earlier = list(_reviewed_cards)
+            _reviewed_cards.extend(files)
             if not diff_review.ENABLED or diff_review.trivial(files):
                 return None
             advisories = diff_review.fixed_date_notes(files)
@@ -5190,14 +5194,14 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             kind, reader = diff_review.reader_for(plan_phase == code_plan.EXECUTE_PHASE, claude_may_read, plan_review_llm(), review_llm())
             if kind == "plan":
                 plan = await asyncio.to_thread(code_plan.load, get_db(), username, state.get("session_id") or "")
-                findings = await diff_review.review(reader, diff_review.plan_request(plan) or latest_message_content, files, plan=True)
+                findings = await diff_review.review(reader, diff_review.plan_request(plan) or latest_message_content, files, plan=True, earlier=earlier)
                 counts = diff_review.plan_counts(findings)
                 if counts:
                     from backend.utils.self_counters import record_turn_counts
 
                     await asyncio.to_thread(record_turn_counts, counts)
             else:
-                findings = await diff_review.review(reader, latest_message_content, files)
+                findings = await diff_review.review(reader, latest_message_content, files, earlier=earlier)
             if findings is None:
                 return ([], advisories) if advisories else None
             return findings, advisories

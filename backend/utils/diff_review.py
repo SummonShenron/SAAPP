@@ -21,6 +21,7 @@ MAX_DIFF_CHARS = int(os.getenv("DIFF_REVIEW_MAX_CHARS", "12000"))
 MAX_REQUEST_CHARS = 1500
 MAX_FINDINGS = 3
 MIN_CHANGED_LINES = 3
+MIN_EARLIER_CHARS = 200
 _PROSE_SUFFIXES = (".md", ".txt", ".rst")
 _TEST_PATH = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$)|\.test\.[a-z]+$", re.IGNORECASE)
 _FIXED_DATE = re.compile(r"""datetime\(\s*20\d\d\s*,|new Date\(\s*['"]20\d\d-|\bdate\(\s*20\d\d\s*,""")
@@ -121,11 +122,24 @@ def diff_text(files: List[Dict[str, Any]], limit: Optional[int] = None) -> str:
     return "\n".join(parts)
 
 
-def build_prompt(request: str, files: List[Dict[str, Any]], plan: bool = False) -> str:
-    """The prompt for one reading. `plan` is the plan-end reading: the broader prompt, the plan as the request, and room for a whole plan's diff."""
+def _earlier_text(shown: str, earlier: Optional[List[Dict[str, Any]]], cap: int) -> str:
+    """What was applied before in the same turn, in whatever room the new diff left under `cap`. Without it a second reading saw only a caller of something the first edit added, and reported it as
+    missing (2026-12-14: a `context=` argument added one edit earlier was called a TypeError)."""
+    room = cap - len(shown)
+    if not earlier or room < MIN_EARLIER_CHARS:
+        return ""
+    return ("\nAPPLIED EARLIER IN THIS TURN (already reviewed; shown so you can see what the diff above relies on. Report nothing about these on their own):\n"
+            f"{diff_text(earlier, room)}\n")
+
+
+def build_prompt(request: str, files: List[Dict[str, Any]], plan: bool = False, earlier: Optional[List[Dict[str, Any]]] = None) -> str:
+    """The prompt for one reading. `plan` is the plan-end reading: the broader prompt, the plan as the request, and room for a whole plan's diff. `earlier` is what this turn applied before `files`."""
     if plan:
-        return f"{PLAN_REVIEW_PROMPT}\nTHE APPROVED PLAN:\n{(request or '').strip()[:PLAN_MAX_REQUEST_CHARS]}\n\nTHE DIFF:\n{diff_text(files, PLAN_MAX_DIFF_CHARS)}\n"
-    return f"{REVIEW_PROMPT}\nTHE REQUEST:\n{(request or '').strip()[:MAX_REQUEST_CHARS]}\n\nTHE DIFF:\n{diff_text(files)}\n"
+        shown = diff_text(files, PLAN_MAX_DIFF_CHARS)
+        return (f"{PLAN_REVIEW_PROMPT}\nTHE APPROVED PLAN:\n{(request or '').strip()[:PLAN_MAX_REQUEST_CHARS]}\n\nTHE DIFF:\n{shown}\n"
+                f"{_earlier_text(shown, earlier, PLAN_MAX_DIFF_CHARS)}")
+    shown = diff_text(files)
+    return f"{REVIEW_PROMPT}\nTHE REQUEST:\n{(request or '').strip()[:MAX_REQUEST_CHARS]}\n\nTHE DIFF:\n{shown}\n{_earlier_text(shown, earlier, MAX_DIFF_CHARS)}"
 
 
 def parse(text: Any, limit: int = MAX_FINDINGS) -> List[Dict[str, Any]]:
@@ -180,7 +194,8 @@ def note(findings: List[Dict[str, Any]], advisories: Optional[List[str]] = None)
     return (
         "REVIEW OF THE CHANGE YOU JUST APPLIED (a second reading of the diff, against your rules). "
         + ("Fix what is blocking now, then run the check again and finish. " if blocking(findings) else "Nothing here blocks. Mention it only if it matters. ")
-        + "If you believe a finding is wrong, say why in your answer instead of changing the code:\n" + "\n".join(lines)
+        + "If you believe a finding is wrong, leave the code as it is. The person never sees this review, so your answer is still the account of what you changed and whether it was checked; "
+        "give a wrong finding one sentence at most, after that account:\n" + "\n".join(lines)
     )
 
 
@@ -191,12 +206,12 @@ def _text_of(response: Any) -> str:
     return str(content or "")
 
 
-async def review(llm: Any, request: str, files: List[Dict[str, Any]], plan: bool = False) -> Optional[List[Dict[str, Any]]]:
+async def review(llm: Any, request: str, files: List[Dict[str, Any]], plan: bool = False, earlier: Optional[List[Dict[str, Any]]] = None) -> Optional[List[Dict[str, Any]]]:
     """Asks `llm` (one call) to review the diff; `plan` is the plan-end reading (build_prompt). The findings (possibly none), or None when the call failed or there is no model: a failed review is no
     review. Never raises."""
     if llm is None or not files:
         return None
     try:
-        return parse(_text_of(await llm.ainvoke(build_prompt(request, files, plan))), PLAN_MAX_FINDINGS if plan else MAX_FINDINGS)
+        return parse(_text_of(await llm.ainvoke(build_prompt(request, files, plan, earlier))), PLAN_MAX_FINDINGS if plan else MAX_FINDINGS)
     except Exception:
         return None

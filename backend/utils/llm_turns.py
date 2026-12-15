@@ -103,6 +103,7 @@ class Turn:
         self.deep_suppressed = False  # the deep-thinking setting was on but low-power mode held it back
         self.route_reasons: set = set()  # why the turn went to the tool agent (see ROUTE_REASONS)
         self.tools: Dict[str, Dict[str, int]] = {}  # which tools it called: {name: {"calls", "errors"}}
+        self.applied: list = []  # the files the person pressed Apply on this turn, so the reply's writer and checker are told (backend/services/reward_evaluator.py). Kept for the turn only.
         self.loop_ran = False  # the tool agent's loop ran this turn (see note_tool_loop)
         self.loop_steps = 0  # how many steps (model decisions) it used
         self.cap_hit = False  # it reached the last step it was allowed, or ended without deciding to answer
@@ -458,6 +459,24 @@ def note_tool_call(name: Any, ok: bool = True) -> None:
             entry["calls"] += 1
             if not ok:
                 entry["errors"] += 1
+    except Exception:
+        pass
+
+
+MAX_APPLIED_FILES = 40
+
+
+def note_applied(paths: Any) -> None:
+    """Notes the files the person applied a change to this turn (from the proposal's own cards, once their press was reported). Never raises."""
+    try:
+        turn = _current.get()
+        if turn is None or turn.done:
+            return
+        with turn._lock:
+            for raw in paths or []:
+                path = " ".join(str(raw or "").split())[:160]
+                if path and path not in turn.applied and len(turn.applied) < MAX_APPLIED_FILES:
+                    turn.applied.append(path)
     except Exception:
         pass
 

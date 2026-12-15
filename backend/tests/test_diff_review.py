@@ -74,7 +74,8 @@ def test_at_most_three_findings_and_each_field_is_flattened_and_capped():
 def test_the_message_for_the_loop_says_what_to_do_and_that_a_wrong_finding_may_be_argued():
     blocking_note = dr.note([{"blocking": True, "file": "a.py", "problem": "invented input", "fix": "use the real shape"}])
     assert blocking_note.startswith("REVIEW OF THE CHANGE YOU JUST APPLIED") and "Fix what is blocking now, then run the check again" in blocking_note
-    assert "- a.py: invented input Fix: use the real shape" in blocking_note and "say why in your answer instead of changing the code" in blocking_note
+    assert "- a.py: invented input Fix: use the real shape" in blocking_note and "leave the code as it is" in blocking_note
+    assert "The person never sees this review, so your answer is still the account of what you changed" in blocking_note and "one sentence at most, after that account" in blocking_note
     soft = dr.note([{"blocking": False, "file": "", "problem": "naming", "fix": ""}], ["a.py: a fixed date"])
     assert "Nothing here blocks" in soft and "- naming (not blocking)" in soft and "- a.py: a fixed date" in soft
 
@@ -242,8 +243,10 @@ def test_the_tool_agent_collects_applied_cards_reviews_them_and_hands_the_loop_t
     source = (ROOT / "backend/services/agent_workflow.py").read_text(encoding="utf-8")
     assert "_applied_cards.extend(result.get(\"files\") or [])" in source and "async def _review_applied():" in source
     assert "kind, reader = diff_review.reader_for(plan_phase == code_plan.EXECUTE_PHASE, claude_may_read, plan_review_llm(), review_llm())" in source
-    assert "findings = await diff_review.review(reader, latest_message_content, files)" in source
-    assert "findings = await diff_review.review(reader, diff_review.plan_request(plan) or latest_message_content, files, plan=True)" in source
+    assert "findings = await diff_review.review(reader, latest_message_content, files, earlier=earlier)" in source
+    assert "findings = await diff_review.review(reader, diff_review.plan_request(plan) or latest_message_content, files, plan=True, earlier=earlier)" in source
+    # what was read once is kept and handed to the next reading, taken before this reading's own files are added to it
+    assert source.index("earlier = list(_reviewed_cards)") < source.index("_reviewed_cards.extend(files)") < source.index("if not diff_review.ENABLED or diff_review.trivial(files):")
     assert "claude_may_read = state.get(\"tool_model\") in code_plan.ANTHROPIC_CHOICES or tool_model_choice in code_plan.ANTHROPIC_CHOICES" in source
     assert "reviewer=_review_applied if local_workspace_handle is not None else None," in source
     loop = (ROOT / "backend/services/native_loop.py").read_text(encoding="utf-8")
@@ -323,3 +326,31 @@ def test_the_plan_review_model_is_sonnet_at_low_effort_with_thinking_off_no_fall
     llm = models_module.plan_review_llm()
     assert llm.model_name == "claude-sonnet-5-5" and llm.effort == "low" and llm.thinking_off is True and llm.fallback is None and llm.max_tokens == 1500
     assert models_module.plan_review_llm() is llm
+
+
+def test_a_later_reading_is_shown_what_was_applied_before_it_marked_as_already_reviewed():
+    new, old = [card("app.py", diff="+record(context=x)")], [card("pairs.py", diff="+def record(context=None):")]
+    for plan in (False, True):
+        prompt = dr.build_prompt("add context", new, plan=plan, earlier=old)
+        assert prompt.index("THE DIFF:") < prompt.index("+record(context=x)") < prompt.index("APPLIED EARLIER IN THIS TURN") < prompt.index("+def record(context=None):")
+        assert "Report nothing about these on their own" in prompt
+        for nothing in (None, []):
+            assert "APPLIED EARLIER" not in dr.build_prompt("add context", new, plan=plan, earlier=nothing)
+    # the new change is never cut to make room: an earlier one gets only what is left, and nothing when there is no room
+    huge = [card("big.py", diff="+" + "x" * (dr.MAX_DIFF_CHARS * 2))]
+    assert "APPLIED EARLIER" not in dr.build_prompt("r", huge, earlier=old)
+    half = [card("half.py", diff="+" + "y" * (dr.MAX_DIFF_CHARS // 2))]
+    cut = dr.build_prompt("r", half, earlier=huge)
+    assert "y" * (dr.MAX_DIFF_CHARS // 2) in cut and "[cut]" in cut and len(cut) < len(dr.REVIEW_PROMPT) + dr.MAX_DIFF_CHARS + 500      # the two share one cap
+
+
+def test_review_hands_the_earlier_cards_to_the_model():
+    seen = []
+
+    class Reader:
+        async def ainvoke(self, prompt):
+            seen.append(prompt)
+            return '{"findings": []}'
+
+    assert asyncio.run(dr.review(Reader(), "r", [card("app.py")], earlier=[card("pairs.py", diff="+context")])) == []
+    assert "APPLIED EARLIER IN THIS TURN" in seen[0] and "pairs.py" in seen[0]
