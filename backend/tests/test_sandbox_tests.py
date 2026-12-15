@@ -292,3 +292,14 @@ def test_a_file_with_no_unittest_cases_says_why_nothing_ran():
 def test_the_tool_description_tells_the_model_a_pytest_file_cannot_run_here():
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     assert "a pytest file cannot run here: the project's own suite is run_repo_tests" in source
+
+
+def test_the_sandbox_process_can_still_tell_what_machine_it_is_on_when_windows_will_not_say():
+    """A busy Windows machine can fail Python's own query; it then reads an environment variable, and wasmtime will not load when there is none."""
+    import subprocess
+    import sys
+    import tempfile
+
+    code = "import platform\ndef refuse(*a): raise OSError\nplatform._wmi_query = refuse\nprint(platform.machine())"
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, env=st._clean_env(), cwd=tempfile.gettempdir(), timeout=120)
+    assert done.stdout.strip(), done.stderr

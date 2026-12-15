@@ -298,6 +298,16 @@ def test_when_every_card_was_used_the_one_used_longest_ago_goes(db, monkeypatch)
     assert second not in keys and first in keys and len(keys) == 2
 
 
+def test_the_fake_database_never_hands_out_an_id_twice():
+    """Ids built from the collection's size and a memory address repeated once a document had been dropped, so evicting one card deleted two (seen as a rare failure of the ceiling test)."""
+    cards, card = Db()["cards"], {"n": 1}
+    cards.insert_one({"n": 0})
+    cards.insert_one(card)
+    cards.delete_many({"n": 0})
+    cards.insert_one(card)                      # the same size and the same object as the first time
+    assert len({d["_id"] for d in cards.docs}) == 2
+
+
 def test_the_write_that_reaches_the_ceiling_always_lands_and_the_base_never_passes_it(db, monkeypatch):
     monkeypatch.setattr(kb, "MAX_CARDS", 3)
     for number in range(10):

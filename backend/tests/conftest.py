@@ -173,21 +173,48 @@ _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "testserver"}
 def block_real_network_calls(monkeypatch):
     """Global safety net for the internet, same family as the model, embedding and database blocks above. A test that fakes `requests.post` but forgets the call that follows it (a PUT to GitHub's merge
     endpoint, found 2026-11-20) quietly sends a REAL request: it passes while the machine is online, the service answers 401 to the fake token and the code carries on, and it fails the moment the machine is
-    offline, so a green run can depend on the network. The choke point is the adapter every `requests` call goes through; anything not aimed at this machine is refused. A test that replaces `requests.get`,
-    `post`, `put` and so on (the normal pattern in this suite) never reaches it. Calls to localhost are left alone (some tests talk to a server they start themselves)."""
+    offline, so a green run can depend on the network. The choke points are the places each web library really sends from: `requests`' adapter, `httpx`'s transports (the Gemini and Claude libraries send
+    through these) and `aiohttp`'s session. Anything not aimed at this machine is refused. A test that replaces `requests.get`, `post`, `put` and so on (the normal pattern in this suite), or hands
+    `httpx` a mock transport, never reaches them. Calls to localhost are left alone (some tests talk to a server they start themselves).
+
+    WHY httpx and aiohttp (2026-12-14). Only `requests` was covered, and the knowledge graph builds its own Gemini client (local_function_app extract_relationships), so approving a card in a test sent
+    real requests to Google: refused with the fake key, billed with a real one, and slow either way."""
     from urllib.parse import urlparse
 
+    import aiohttp
+    import httpx
     import requests.adapters
 
     real_send = requests.adapters.HTTPAdapter.send
+    real_handle = httpx.HTTPTransport.handle_request
+    real_handle_async = httpx.AsyncHTTPTransport.handle_async_request
+    real_aiohttp = aiohttp.ClientSession._request
 
-    def guarded(self, request, *args, **kwargs):
-        host = (urlparse(request.url).hostname or "").lower()
-        if host not in _LOOPBACK_HOSTS:
+    def refuse_outside(method, host):
+        if (host or "").lower() not in _LOOPBACK_HOSTS:
             raise _RealNetworkCallBlocked(
-                f"A test attempted a real network request ({request.method} to {host}) instead of mocking it. "
+                f"A test attempted a real network request ({method} to {host}) instead of mocking it. "
                 "Mock the call (monkeypatch.setattr(module.requests, 'put', fake)); every verb the code under test uses needs one."
             )
+
+    def guarded(self, request, *args, **kwargs):
+        refuse_outside(request.method, urlparse(request.url).hostname)
         return real_send(self, request, *args, **kwargs)
 
+    def guarded_httpx(self, request):
+        refuse_outside(request.method, request.url.host)
+        return real_handle(self, request)
+
+    async def guarded_httpx_async(self, request):
+        refuse_outside(request.method, request.url.host)
+        return await real_handle_async(self, request)
+
+    async def guarded_aiohttp(self, method, str_or_url, *args, **kwargs):
+        host = urlparse(str(str_or_url)).hostname or urlparse(str(getattr(self, "_base_url", None) or "")).hostname
+        refuse_outside(method, host)
+        return await real_aiohttp(self, method, str_or_url, *args, **kwargs)
+
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", guarded)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", guarded_httpx)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", guarded_httpx_async)
+    monkeypatch.setattr(aiohttp.ClientSession, "_request", guarded_aiohttp)

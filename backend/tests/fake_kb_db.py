@@ -1,7 +1,10 @@
 """A small in-memory stand-in for the database with just the operations the knowledge base uses (backend/utils/knowledge_base.py): equality on dotted paths and $in, $set and $inc (with upsert),
 insert_one (assigns an _id like Mongo), delete_many, count_documents, and an aggregate() that returns the rows a test supplies and records the pipeline it was given."""
 import copy
+import itertools
 from types import SimpleNamespace
+
+_ids = itertools.count(1)
 
 
 def _get(doc, path):
@@ -57,7 +60,7 @@ class Collection:
     def insert_one(self, doc):
         assert not any(d.get("_id") == doc.get("_id") and "_id" in doc for d in self.docs), "duplicate _id"
         stored = copy.deepcopy(doc)
-        stored.setdefault("_id", f"auto-{len(self.docs)}-{id(doc)}")          # Mongo assigns one when the document has none
+        stored.setdefault("_id", f"auto-{next(_ids)}")          # Mongo assigns one when the document has none, and never the same one twice
         self.docs.append(stored)
 
     def update_one(self, query, update, upsert=False):

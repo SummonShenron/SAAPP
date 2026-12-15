@@ -152,7 +152,9 @@ WORKER = Path(__file__).resolve().parent.parent / "sandbox" / "sandbox_worker.py
 # (2026-10-25: the instance restarted about 30 seconds after a run began).
 NEED_MB_WARM = int(os.getenv("SANDBOX_TEST_NEED_MB_WARM", "200"))
 NEED_MB_COLD = int(os.getenv("SANDBOX_TEST_NEED_MB_COLD", "700"))
-_ENV_KEEP = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TMP", "TEMP", "TMPDIR", "HOME", "LANG", "LC_ALL")
+# PROCESSOR_ARCHITECTURE: on Windows Python asks the system what machine it is on and, when a busy system will not answer, reads this instead. Without it wasmtime refused to load and the run was lost
+# (2026-12-14: 55 of 600 runs at once).
+_ENV_KEEP = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TMP", "TEMP", "TMPDIR", "HOME", "LANG", "LC_ALL", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
 
 
 def enabled() -> bool:
