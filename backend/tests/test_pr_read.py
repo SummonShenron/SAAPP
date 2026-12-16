@@ -3,7 +3,7 @@ read_pr_file_diff gives one file's patch, and a question about comments, approva
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.services import agent_workflow as aw
 from backend.services import native_tools
@@ -244,6 +244,37 @@ def test_a_summary_request_and_talk_that_is_not_about_a_pull_request_is_not(text
     assert not pq.asks_pr_details(text), text
 
 
+@pytest.mark.parametrize("text", [
+    "can you track the pr?", "track PR #223", "please watch pull request 4", "keep an eye on the pr", "keep tabs on pull request 12", "monitor #7 for me", "let me know when PR 5 is reviewed",
+    "tell me if the checks on pull request 9 fail", "notify me about PR 3", "follow the PR", "Can you track the PR?",
+])
+def test_asking_sonic_to_track_a_pull_request_is_a_watch_request(text):
+    assert pq.asks_to_watch(text), text
+
+
+@pytest.mark.parametrize("text", [
+    "review PR #2", "what did dana say on PR 4?", "open a pull request for this", "track my workouts", "watch the video about git", "follow me on this", "monitor the server", "let me know when you are done",
+    "tell me when the build finishes", "the pr was merged", "", "   ", "watch it",
+])
+def test_other_talk_is_not_a_watch_request(text):
+    assert not pq.asks_to_watch(text), text
+
+
+def test_track_it_is_a_watch_request_only_with_a_pull_request_in_the_last_few_messages():
+    assert pq.asks_to_watch("can you track it?", ["done. PR #223 is open into main"]) and pq.asks_to_watch("watch this", ["x", "pull request 4 is up", "ok"])
+    assert not pq.asks_to_watch("can you track it?", ["what's the weather", "sunny"]) and not pq.asks_to_watch("can you track it?", [])
+    assert not pq.asks_to_watch("watch it", ["PR 1 is open", "a", "b", "c"]), "four messages back is too far"
+    assert not pq.asks_to_watch("watch it", None) and not pq.asks_to_watch(None)
+
+
+def test_talk_that_only_shares_the_verb_is_not_a_watch_request_even_next_to_a_pull_request():
+    recent = ["PR #223 is open into main."]
+    for text in ("track my workouts", "watch the football this weekend", "follow the recipe step by step", "let us watch this weekend", "keep an eye on this one thing at home"):
+        assert not pq.asks_to_watch(text, recent), text
+    for text in ("watch the video about pull requests", "i will watch a movie while the PR builds", "follow me on the pull request thread"):
+        assert not pq.asks_to_watch(text, recent) and not pq.asks_to_watch(text), text
+
+
 def plan(text, flags, intent="conversational", extra=None):
     return aw.build_agent_plan(intent, {"username": "jack", "messages": [HumanMessage(content=text)], "reasoner_flags": flags, **(extra or {})})
 
@@ -252,6 +283,33 @@ def test_a_detail_question_goes_to_the_tool_agent_and_not_to_the_one_shot_overvi
     for flags, intent in (({"needs_pr_summary": True}, "pr_summary"), ({"needs_pr_summary": True, "needs_github_search": True}, "conversational"), ({}, "conversational")):
         result = plan("what did dana say about the retry logic on PR 4?", flags, intent)
         assert "tool_agent" in result["agents"] and "pr_summary" not in result["agents"], (flags, intent, result)
+
+
+@pytest.mark.parametrize("flags,intent", [({"needs_pr_summary": True}, "pr_summary"), ({"needs_pr_summary": True, "needs_github_search": True}, "conversational"), ({}, "conversational")])
+def test_can_you_track_the_pr_goes_to_the_tool_agent_which_has_the_watch_card_and_not_to_the_one_shot_overview(flags, intent):
+    result = plan("can you track the pr?", flags, intent)
+    assert "tool_agent" in result["agents"] and "pr_summary" not in result["agents"], result
+
+
+def test_track_it_after_a_pull_request_was_opened_goes_to_the_tool_agent_and_the_reason_is_counted(monkeypatch):
+    seen = []
+    monkeypatch.setattr(aw.llm_turns, "note_route", lambda reasons: seen.append(list(reasons)))
+    thread = [HumanMessage(content="open a pr"), AIMessage(content="PR #223 is open into main."), HumanMessage(content="can you track it?")]
+    result = aw.build_agent_plan("conversational", {"username": "jack", "messages": thread, "reasoner_flags": {"needs_pr_summary": True}})
+    assert "tool_agent" in result["agents"] and "pr_summary" not in result["agents"] and seen == [["pr_watch"]]
+    assert "pr_watch" in llm_turns.ROUTE_REASONS and "route_alone_pr_watch_turns" in llm_turns.FIELDS
+
+
+def test_track_it_with_no_pull_request_in_the_talk_starts_nothing_and_outside_the_repo_it_is_left_alone():
+    assert "tool_agent" not in aw.build_agent_plan("conversational", {"username": "jack", "messages": [HumanMessage(content="can you track it?")], "reasoner_flags": {}})["agents"]
+    thread = [HumanMessage(content="this isn't about the repo, it's my other project"), HumanMessage(content="can you track the pr?")]
+    assert "tool_agent" not in aw.build_agent_plan("conversational", {"username": "jack", "messages": thread, "reasoner_flags": {}})["agents"]
+
+
+def test_the_menu_line_and_the_tool_description_tell_the_model_to_call_it_when_asked_to_track():
+    source = open("backend/services/agent_workflow.py", encoding="utf-8").read()
+    assert "When the person asks you to \"\n                \"track, watch or follow a pull request, call it straight away" in source
+    assert "call it straight away when they ask you to track, watch or follow one" in native_tools.NATIVE_DESCRIPTIONS["watch_pull_request"]
 
 
 def test_a_plain_review_request_keeps_the_one_shot_overview_and_starts_no_tool_agent():

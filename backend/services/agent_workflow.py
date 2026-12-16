@@ -986,6 +986,10 @@ def build_agent_plan(intent: str, state: dict) -> dict:
         route_reasons.append("library_review")
         if "retriever" in agents:
             agents.remove("retriever")
+    if _pr_watch_wanted(state):
+        # "Can you track the PR?", "keep an eye on #223", "watch it": only the tool agent has watch_pull_request and its Yes / No card; the one-shot overview answered with some other pull request (backend/utils/pr_questions.py).
+        route_reasons.append("pr_watch")
+        is_pr_request = False
     if _pr_details_wanted(state):
         # "What did Dana say on PR 4?", "is it approved?", "did its checks pass?": the one-shot overview never reads comments, reviews or checks and cannot take a follow-up; the tool agent has the tools (backend/utils/pr_questions.py).
         route_reasons.append("pr_details")
@@ -1137,6 +1141,19 @@ def _page_check_wanted(state: Dict[str, Any]) -> bool:
     try:
         messages = state.get("messages") or []
         return _page_to_check(state) is not None and page_requests.asks_to_check(messages[-1], messages)
+    except Exception:
+        return False
+
+
+def _pr_watch_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this turn asks Sonic to track, watch or follow a pull request (said outright, or "track it" right after one was talked about), and the person has not said the talk is outside the repo. Decided in
+    code. Never raises."""
+    try:
+        messages = state.get("messages") or []
+        if not messages or _outside_repo(state):
+            return False
+        earlier = [str(getattr(message, "content", "") or "") for message in messages[:-1]]
+        return pr_questions.asks_to_watch(str(getattr(messages[-1], "content", "") or ""), earlier)
     except Exception:
         return False
 
@@ -3689,7 +3706,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             menu_lines.append(
                 "- watch_pull_request — args: number (the pull request number; list_pull_requests lists them). Asks the person, on a card with Yes and No buttons, whether you should keep an eye on ONE open pull "
                 "request: while it is watched, a failed run, a review or a comment on it puts up a notice with an Investigate button, and the watch ends by itself when it is merged or closed. Offer it ONCE "
-                "per pull request, after you have opened or read one the person is working on, and never for one they said no to, one already watched, or one that is closed or merged."
+                "per pull request, after you have opened or read one the person is working on, and never for one they said no to, one already watched, or one that is closed or merged. When the person asks you to "
+                "track, watch or follow a pull request, call it straight away (no question first: the card is their yes); take the number from the conversation or list_pull_requests."
             )
             menu_lines.append(
                 "- reply_on_pull_request — args: number (the pull request number), text (the reply, at most 1,500 characters, in plain words), comment_id (optional: the [id N] shown beside an inline review comment to answer "
@@ -4281,7 +4299,9 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             api = gc.GitHubApi(token_value)
             opened = await asyncio.to_thread(pr_followup.open_after_push, api, follow, git_terminal.clean_message(args.get("message")))
             await asyncio.to_thread(record_turn_counts, {"commit_pr_one_card_failed" if opened.get("error") else "commit_pr_one_card_opened": 1})
-            text += pr_followup.result_text(opened, follow)
+            # The watch tool is on the menu only for a signed-in person on a page that can show its card (the same test as the menu line); a pull request this card merges is not worth watching.
+            watch_offered = bool(state.get("change_cards") and change_cards.enabled() and not is_guest_username(username) and not follow.get("merge"))
+            text += pr_followup.result_text(opened, follow, offer_watch=watch_offered)
             if follow.get("merge") and not opened.get("error") and opened.get("number"):
                 text += await _merge_when_green(api, follow, int(opened["number"]))
             return text

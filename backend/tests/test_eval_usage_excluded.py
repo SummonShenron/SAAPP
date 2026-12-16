@@ -49,7 +49,7 @@ def test_the_guard_leaves_eval_spend_out_of_the_day_and_the_month():
 
 
 # Command-line scripts that cannot call a model. A new script is in neither this list nor marked, and fails the test below until someone decides which it is.
-CANNOT_SPEND = {"demo_project", "logo", "message_move", "personal_kb_backfill", "safety_stats", "self_counters", "self_observations"}
+CANNOT_SPEND = {"demo_project", "logo", "message_move", "mine_corrections", "personal_kb_backfill", "safety_stats", "self_counters", "self_observations"}
 MAIN = 'if __name__ == "__main__":'
 
 

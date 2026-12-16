@@ -106,15 +106,19 @@ def open_after_push(api: Any, follow: Dict[str, Any], message: str) -> Dict[str,
         return {"error": "The pull request could not be opened just now."}
 
 
-def result_text(opened: Optional[Dict[str, Any]], follow: Dict[str, Any]) -> str:
-    """What the model is told about the pull request, appended to the runner's result. Pure."""
+def result_text(opened: Optional[Dict[str, Any]], follow: Dict[str, Any], offer_watch: bool = False) -> str:
+    """What the model is told about the pull request, appended to the runner's result. With `offer_watch` (the watch tool is on the menu and the pull request is not about to be merged by this same card), it also says
+    to offer watching it: left to the tool's menu line alone, the model sometimes did not (2026-12-16). Pure."""
     if not opened:
         return ""
     if opened.get("error"):
         return (f"\nThe push worked, but the pull request was NOT opened: {opened['error']} The branch {follow['head']} is on GitHub, so say that, and that the person can open the pull request there "
                 "or ask you to try again.")
     verb = "was already open" if opened.get("existing") else "was opened"
-    return f"\nPull request #{opened.get('number')} {verb}: {opened.get('url')} (from {follow['head']} into {follow['base']}). Tell the person, with the link."
+    text = f"\nPull request #{opened.get('number')} {verb}: {opened.get('url')} (from {follow['head']} into {follow['base']}). Tell the person, with the link."
+    if offer_watch and opened.get("number"):
+        text += f" Then call watch_pull_request with number {opened.get('number')} to offer watching it (one Yes / No card; skip it if they already said no to watching it)."
+    return text
 
 
 # ---- merging once the checks pass --------------------------------------------------------------------------------------------------------------------
