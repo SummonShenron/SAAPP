@@ -53,6 +53,11 @@ jobs:
               exit 1
             fi
 
+            # Run as `python -m pytest` so the repo root is on sys.path and `import backend` works
+            case "$command" in
+              pytest\ *) command="python -m $command" ;;
+            esac
+
             eval "$command"
           done <<< "$TEST_COMMANDS"
 
