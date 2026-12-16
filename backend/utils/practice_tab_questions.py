@@ -1,0 +1,59 @@
+"""Whether a message asks for a practice tab (2026-12-16): a riff, a lick, a scale, an arpeggio, a sweep-picking pattern or a warm-up written out as tab for the person to play. Decided in code with no model
+call, like the other route gates (backend/utils/pr_questions.py, backend/utils/tabs.py): only the tool agent has `practice_tab`, so a request it cannot see must be sent to it.
+
+NOT THE SONG LOOKUP. "tabs for Blackbird" asks for a real song's tab and goes to `find_tabs` (a link and facts, never the notes). This is for original practice material, so it needs an exercise word
+(sweep, arpeggio, scale, mode, lick, riff, exercise, drill, warm-up, legato, tapping, alternate picking) together with a tab word, or with a plain "make me one". "Give me tips on sweep picking" and
+"what is a sweep" are questions, not requests, and stay with the ordinary reply. A false hit costs one tool-agent turn; a miss keeps the old reply (Sonic writes a tab freehand, with the notes unchecked).
+
+Pure, never raises."""
+import os
+import re
+from typing import Any
+
+
+def enabled() -> bool:
+    """PRACTICE_TABS=off switches the tool off at once."""
+    return os.getenv("PRACTICE_TABS", "").strip().lower() not in ("0", "off", "false", "no")
+
+
+_TAB = re.compile(r"\b(?:tabs?|tablature)\b", re.IGNORECASE)
+_ITEM = re.compile(
+    r"\b(?:sweeps?|sweep[- ]?picking|sweeping|arpeggios?|arps?|scales?|pentatonics?|modes?|lick|licks|riffs?|exercises?|drills?|warm[- ]?ups?|legato|tapping|alternate[- ]picking|"
+    r"economy[- ]picking|shred(?:ding)?|(?:finger|picking) patterns?|picking patterns?|runs?|etudes?|phrases?)\b", re.IGNORECASE)
+_STRONG_ITEM = re.compile(
+    r"\b(?:sweeps?|sweep[- ]?picking|arpeggios?|arps?|pentatonics?|licks?|riffs?|exercises?|drills?|warm[- ]?ups?|legato|alternate[- ]picking|economy[- ]picking|etudes?)\b", re.IGNORECASE)
+_MAKE = re.compile(
+    r"\b(?:write|make|give|generate|create|come up with|design|build|put together|draft|compose|produce|whip up|cook up|invent|need|want|got any|have any|any)\b"
+    r"|\bcan you (?:do|show|tab)\b|\b(?:tab|tabs) (?:me|out|up|this|that|it)\b", re.IGNORECASE)
+_A_QUESTION = re.compile(r"\b(?:tips?|advice|how (?:do|to|can|should|does)|explain|what(?:'s| is| are)|why|difference between|which is|history of|who (?:invented|plays))\b", re.IGNORECASE)
+_FOLLOW_UP = re.compile(r"\b(?:another|again|one more|in (?:the )?key of|but in|now (?:one|do|in|make)|same (?:but|thing)|make (?:it|that)|faster|slower|harder|easier|longer|shorter|drop [a-g]|"
+                        r"with (?:more|fewer|four|five|six|seven|three) strings|on (?:three|four|five|six|seven|\d) strings|7[- ]string)\b", re.IGNORECASE)
+_PLAYS = re.compile(r"\b(?:practice|practise|play|learn|work on|drill|warm up)\b", re.IGNORECASE)
+
+
+def asks_for_practice_tab(text: Any, earlier: Any = "") -> bool:
+    """True when `text` (the latest message; `earlier` is the person's message before it, for "now in E minor") asks for original practice tab. Pure; never raises."""
+    try:
+        sample = str(text or "")
+        if not sample.strip():
+            return False
+        if _TAB.search(sample) and _ITEM.search(sample):
+            return not _asks_how_only(sample)
+        if _STRONG_ITEM.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample):
+            return True
+        if _TAB.search(sample) and _PLAYS.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample) and not _SONG_FOR.search(sample):
+            return True
+        before = str(earlier or "")
+        if before.strip() and _FOLLOW_UP.search(sample) and len(sample) < 200:
+            return asks_for_practice_tab(before) and not _A_QUESTION.search(sample)
+        return False
+    except Exception:
+        return False
+
+
+_SONG_FOR = re.compile(r"\b(?:tabs?|chords) (?:for|to|of) (?!(?:the|a|an|my|each|this|that|these|every|some|me|practice)\b)\w", re.IGNORECASE)
+
+
+def _asks_how_only(sample: str) -> bool:
+    """A question about tab itself ("how do I read a tab for a scale?") with no request to write one."""
+    return bool(_A_QUESTION.search(sample)) and not _MAKE.search(sample)

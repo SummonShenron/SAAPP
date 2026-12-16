@@ -20,7 +20,8 @@ from zoneinfo import ZoneInfo
 from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
 from backend.utils import research as research_utils, tabs, web_failures, web_first
-from backend.services import tabs_service
+from backend.utils import practice_tab_questions
+from backend.services import practice_tab_service, tabs_service
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
 from backend.services.search import get_secure_retriever
@@ -969,6 +970,8 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     # "tabs for blackbird" names no live fact the router would flag. Only when THIS message asks, and never over a coding or data turn.
     if _tab_tool_wanted(state) and tabs.looks_like_tab_request(_content_of(state["messages"][-1])) and not (flags.get("needs_github_search") or flags.get("needs_code_interpreter")):
         route_reasons.append("tab_lookup")
+    if _practice_tab_wanted(state) and not (flags.get("needs_github_search") or flags.get("needs_code_interpreter")):
+        route_reasons.append("practice_tab")     # "write me a sweep picking exercise" names no live fact the router would flag; only the tool agent has make_practice_tab
     if _http_tool_wanted(state) and api_requests.looks_like_api_request(_content_of(state["messages"][-1])) and not (flags.get("needs_github_search") or flags.get("needs_code_interpreter")):
         route_reasons.append("api_request")      # "send a POST to ..." names no live fact the router would flag
     if _research_wanted(state):
@@ -1059,6 +1062,19 @@ def _tab_tool_wanted(state: Dict[str, Any]) -> bool:
             return False
         latest = getattr(messages[-1], "content", "") or ""
         return tabs.looks_like_tab_request(recent_user_text(str(latest), messages))
+    except Exception:
+        return False
+
+
+def _practice_tab_wanted(state: Dict[str, Any]) -> bool:
+    """Whether this turn gets make_practice_tab: a signed-in person whose message (or the one before it, for "now in E minor") asks for original practice tab: a riff, scale, arpeggio or sweep pattern (backend/utils/practice_tab_questions.py). Never raises."""
+    try:
+        messages = state.get("messages") or []
+        if not messages or is_guest_username(str(state.get("username") or "")) or not practice_tab_questions.enabled():
+            return False
+        latest = str(getattr(messages[-1], "content", "") or "")
+        before = previous_human_texts(messages)
+        return practice_tab_questions.asks_for_practice_tab(latest, before[0] if before else "")
     except Exception:
         return False
 
@@ -3502,6 +3518,16 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "per song. A Guitar Pro file's tuning is only what its uploader tagged: when they ask for the Guitar Pro tab itself (type pro), the result tells you to confirm that one song in the browser. "
                 "It does not read the tab itself: never write out notes, chords or lyrics, give the link"
             )
+        practice_tab_tool = _practice_tab_wanted(state)
+        if practice_tab_tool:
+            menu_lines.append(
+                "- make_practice_tab — args: kind (sweep, arpeggio, scale or riff), key and quality (for the first three: A + minor, F# + dominant 7, D + dorian ...), tuning, strings, position, direction, rhythm, technique, "
+                "variation, flourish, tempo, title; for a riff: events (a list of strings like '6:3 e d'), time, and optionally key + scale (to check its notes against). Builds ORIGINAL practice tab with code: the notes of a "
+                "scale, arpeggio or sweep are calculated from the tuning (right in every key), a riff's events are checked for playability, and the drawing is aligned, with a tempo ladder. Use it for ANY tab "
+                "the person asks you to write for them to practise (riffs, licks, scales, arpeggios, sweep picking); never draw a tab by hand. Put [[tab 1]] on its own line in your answer where the tab belongs "
+                "(the number it returns): the system places the tab there exactly, so do not retype it. For a riff you choose the notes yourself as events, in the key and style they asked for; keep it short "
+                "(one to four bars) and playable. Never write a real song's own notes from memory (find_tabs gives a link). An ERROR says what to change: fix it and call again"
+            )
         http_tool = _http_tool_wanted(state)
         if http_tool:
             menu_lines.append(
@@ -4822,6 +4848,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 if not tab_tool or plan_phase == code_plan.PLAN_PHASE:
                     return "ERROR: that tool is not available in this turn."
                 return await tabs_service.find_tabs(args, username)
+            if tool_action == "make_practice_tab":
+                if not practice_tab_tool or plan_phase == code_plan.PLAN_PHASE:
+                    return "ERROR: that tool is not available in this turn."
+                return await practice_tab_service.make_practice_tab(args)
             if tool_action == "api_saved":
                 if not http_tool or plan_phase == code_plan.PLAN_PHASE:
                     return "ERROR: that tool is not available in this turn."

@@ -279,7 +279,12 @@ LANDING_KEYS = ("edit_landing_recorded", "edit_landing_no_repo", "edit_landing_w
                 "edit_landing_never_shipped", "edit_landing_unjudged", "edit_landing_asked", "edit_landing_not_asked")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found",
             "tabs_band_asked", "tabs_band_answered", "tabs_band_limited", "tabs_band_unreadable", "tabs_browser_opened")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + AB_PICK_KEYS + THUMB_KEYS + PR_WATCH_KEYS + PR_REPLY_KEYS + PR_RESOLVE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
+# Practice tabs (backend/services/practice_tab_service.py): tabs built and checked by code, by kind, ones refused (the arguments could not be used: the writer is told what to change and tries again), ones that
+# carried a warning (a stretch, a shift, a note outside the named scale), ones over the per-turn limit, and where code put each in the reply: at its [[tab N]] marker, added at the end, or already pasted by the
+# writer (backend/utils/practice_tab_placement.py). Counts only: no key, no riff, no tab.
+PRACTICE_TAB_KEYS = ("practice_tab_sweep", "practice_tab_scale", "practice_tab_arpeggio", "practice_tab_riff", "practice_tab_refused", "practice_tab_warned", "practice_tab_limit",
+                     "practice_tab_at_marker", "practice_tab_appended", "practice_tab_already_there")
+_PLAIN_KEYS = _PLAIN_KEYS + PRACTICE_TAB_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + AB_PICK_KEYS + THUMB_KEYS + PR_WATCH_KEYS + PR_REPLY_KEYS + PR_RESOLVE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

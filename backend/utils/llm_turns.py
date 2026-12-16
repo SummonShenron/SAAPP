@@ -52,6 +52,7 @@ ROUTE_REASONS = (
     "own_notes",               # asked to save something to their notes, or what is in them (backend/utils/note_requests.py): the note tools are the tool agent's
     "browser_tab",             # talked about the tab they let Sonic look at, in their own browser (backend/utils/pane_questions.py asks_about_tab)
     "page_check",              # asked to check the page Sonic wrote, or told it looks wrong (backend/utils/page_requests.py asks_to_check): check_my_page is the tool agent's
+    "practice_tab",            # asked for original practice tab: a riff, scale, arpeggio or sweep-picking pattern (backend/utils/practice_tab_questions.py): make_practice_tab is the tool agent's
     "accepted_offer",          # a yes to Sonic's own offer to open a page or look something up, which the router had not flagged (backend/utils/accepted_offers.py)
 )
 # HOW MANY STEPS the tool agent's loop used, and whether it ran into its limit. A turn that reached the last step it was allowed (the forced final answer) may have wanted more:
@@ -132,6 +133,7 @@ class Turn:
         self.shape_offered = False  # a reviewed shape story from its record was offered to a person who is venting (backend/utils/shape_stories.py)
         self.shape_entry = None  # ... and which one (the entry), so the reply can be given its approved sentence once it is written
         self.proposal_files: list = []  # the files of the last change proposed this turn ({path, additions, deletions}: counts only), which decides whether a joke may be told (backend/utils/jokes.py)
+        self.practice_tabs: list = []  # the practice tabs built and checked this turn, drawn (backend/utils/practice_tabs.py block): code puts them in the reply at their [[tab N]] marker (backend/utils/practice_tab_placement.py), so no rewording can change a fret
         self.joke = None  # the joke told in this reply ({id, line}), if one was
         self.audit_wording = False  # the message had audit-style wording ("scan the repo", "every file"): wider step budget, normal model
         self.done = False
