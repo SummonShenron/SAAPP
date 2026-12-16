@@ -147,6 +147,7 @@ from backend.components.sonic_profile import INTERESTS as RELATABLE_INTERESTS, R
 from backend.utils import takes as takes_utils
 from backend.utils.emotion_checks import reply_body as identity_checks_body
 from backend.utils import placement
+from backend.utils import practice_tab_placement
 from backend.utils import page_requests
 from backend.utils.self_observations import asks_about_itself, build_self_knowledge_block, observations_for_turn
 from backend.utils import situation_facts as situation_facts_utils, substance_note, voice_review
@@ -2434,6 +2435,14 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if denials_dropped:
                     tally(turn_counts, "claim_denial_dropped")
             own_words = full_response          # before anything of Sonic's own is placed in it: what the memory note is written from, so its reading is never saved as theirs
+            if llm_turn.practice_tabs:
+                # Practice tabs built by make_practice_tab are drawn into the reply by code at their [[tab N]] marker (a tab the writer left out is added at the end), so no rewording can move a fret
+                # (backend/utils/practice_tab_placement.py). What memory is written from has neither the markers nor the drawing.
+                own_words = practice_tab_placement.without_markers(full_response)
+                full_response, tabs_at_marker, tabs_appended, tabs_already = practice_tab_placement.place(full_response, llm_turn.practice_tabs)
+                for _key, _times in (("practice_tab_at_marker", tabs_at_marker), ("practice_tab_appended", tabs_appended), ("practice_tab_already_there", tabs_already)):
+                    if _times:
+                        turn_counts[_key] = turn_counts.get(_key, 0) + _times
             placed_own = bool(step_back_entry) or reply_was_cut          # nothing of its own after a broken sentence; otherwise at most one piece of Sonic's own material is placed by code per reply, and none beside a step-back question: a shape story, else a record case, else a relatable line (backend/utils/placement.py)
             if llm_turn.shape_offered and shape_stories_utils.mode() == "insert" and not safety_plan.active:
                 # The approved shape sentence is placed in the reply by code, word for word, after its first paragraph (backend/utils/shape_stories.py insert_story): asking the model to say it got it said in 1 reply of 20 (blind test 2026-11-14).

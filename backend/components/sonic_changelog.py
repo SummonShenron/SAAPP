@@ -2415,6 +2415,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "practice_tabs",
+        "requires": [
+            "backend/services/practice_tab_service.py::def make_practice_tab",
+            "backend/utils/practice_patterns.py::def sweep",
+            "backend/utils/practice_tabs.py::def check",
+        ],
+        "month": "2026-12",
+        "title": "Practice tabs",
+        "line": (
+            "I can write original practice tabs: sweep-picking shapes, scales, arpeggios and short riffs in any key and tuning. Code builds and checks every fret so it is playable, and adds a tempo ladder. Not a song's own tab."
+        ),
+        "keywords": ["practice tab", "sweep picking", "arpeggio exercise", "scale exercise", "write a riff", "warm-up"],
+        "volunteer": [],
+    },
+    {
         "id": "http_request",
         "requires": [
             "backend/services/api_request_service.py::def run_read",

@@ -260,6 +260,7 @@ _TRACE_SUBJECT_ARGS = {
     "find_file": ("path", "query"),
     "read_url": ("url",),
     "find_tabs": ("song",),
+    "make_practice_tab": ("kind",),
     "search_literal": ("term",),
     "mcp__maps__find_places": ("query",),
     "mcp__maps__travel_times": ("origin",),
