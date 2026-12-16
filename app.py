@@ -237,6 +237,7 @@ from backend.services import meeting_sweep
 from backend.utils import user_tasks as user_tasks_utils
 from backend.utils import meetings as meetings_utils
 from backend.utils import calendar_headsups as headsups_utils
+from backend.utils import github_watch, pr_watches
 from backend.utils.shared_history import CALLBACK_MARK, build_callback_block, callback_allowed
 from backend.utils import message_doing, own_views, stances as stances_utils, top_tier, view_check, volunteer, what_lands
 from backend.utils.user_settings_utils import (
@@ -4590,6 +4591,36 @@ async def preview_calendar_headsups(current_user = Depends(get_current_user)):
     return {"items": items}
 
 
+@app.get("/api/github-notices")
+async def get_github_notices(current_user = Depends(get_current_user)):
+    """The person's open notices from their repositories: failed check runs and new reviews."""
+    return {"notices": await asyncio.to_thread(github_watch.listing, get_db(), current_user.get("sub"))}
+
+
+@app.delete("/api/github-notices/{notice_id}")
+async def dismiss_github_notice(notice_id: str, current_user = Depends(get_member_user)):
+    return {"dismissed": await asyncio.to_thread(github_watch.dismiss, get_db(), current_user.get("sub"), notice_id)}
+
+
+@app.post("/api/github-notices/{notice_id}/investigate")
+async def investigate_github_notice(notice_id: str, current_user = Depends(get_member_user)):
+    """The Investigate button on a notice about a pull request the person is watching: {"ok": true, "ask": the request to send} once per notice and within the daily limit, else {"ok": false, "reason": words}."""
+    result = await asyncio.to_thread(github_watch.investigate, get_db(), current_user.get("sub"), notice_id)
+    await asyncio.to_thread(record_turn_counts, {"github_investigate_started" if result["ok"] else "github_investigate_refused": 1})
+    return result
+
+
+@app.get("/api/github-watches")
+async def get_github_watches(current_user = Depends(get_current_user)):
+    """The pull requests the person asked Sonic to watch, each with the id its Stop button uses."""
+    return {"watches": await asyncio.to_thread(pr_watches.listing, get_db(), current_user.get("sub"), datetime.now(timezone.utc))}
+
+
+@app.delete("/api/github-watches/{watch_id}")
+async def stop_github_watch(watch_id: str, current_user = Depends(get_member_user)):
+    return {"stopped": await asyncio.to_thread(pr_watches.remove, get_db(), current_user.get("sub"), watch_id)}
+
+
 @app.get("/api/local-workspace")
 async def get_local_workspace(current_user = Depends(get_current_user)):
     return await asyncio.to_thread(local_workspace_status, current_user.get("sub"))
@@ -5184,7 +5215,7 @@ async def trigger_error():
 @app.post("/webhooks/github")
 async def github_webhook(request: Request, background_tasks: BackgroundTasks):
     """
-    Listens for GitHub webhook events and triggers automated PR reviews.
+    Listens for GitHub webhook events: automated PR reviews, and notices for failed check runs, submitted reviews and (on a pull request the person said yes to watching) comments (backend/utils/github_watch.py).
     """
     event = request.headers.get("X-GitHub-Event")
 
@@ -5204,6 +5235,11 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
         payload = json.loads(raw_body or b"{}")
     except Exception:
         payload = {}
+
+    watched = github_watch.parse_event(event, payload)          # a check run or a review finishing, a comment, or a pull request closing
+    if watched:
+        background_tasks.add_task(github_watch.process, watched)
+        return {"status": "event_queued"}
 
     if event == "pull_request" and payload.get("action") in ["opened", "synchronize", "reopened"]:
         pr_number = payload.get("number")

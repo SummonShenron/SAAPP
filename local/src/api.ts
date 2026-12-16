@@ -2179,6 +2179,12 @@ async function taskRequest<T>(path: string, init: RequestInit, fallback: string)
   return res.json();
 }
 
+export const listGithubNotices = (): Promise<{ notices: unknown[] }> => taskRequest('/api/github-notices', {}, 'Failed to load GitHub notices.');
+export const dismissGithubNotice = (id: string): Promise<{ dismissed: boolean }> => taskRequest(`/api/github-notices/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Failed to dismiss that notice.');
+export const investigateGithubNotice = (id: string): Promise<{ ok: boolean; ask?: string; reason?: string }> => taskRequest(`/api/github-notices/${encodeURIComponent(id)}/investigate`, { method: 'POST' }, 'Failed to start that investigation.');
+export const listGithubWatches = (): Promise<{ watches: unknown[] }> => taskRequest('/api/github-watches', {}, 'Failed to load the watched pull requests.');
+export const stopGithubWatch = (id: string): Promise<{ stopped: boolean }> => taskRequest(`/api/github-watches/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Failed to stop watching that pull request.');
+
 export const listTasks = (): Promise<TasksResponse> => taskRequest('/api/tasks', {}, 'Failed to load your tasks.');
 export const createTask = (spec: TaskSpec): Promise<UserTask> =>
   taskRequest('/api/tasks', { method: 'POST', body: JSON.stringify(spec) }, 'Failed to create that task.');
@@ -3251,6 +3257,11 @@ export const api = {
   listOpenLoops,
   deleteOpenLoop,
   updateOpenLoop,
+  listGithubNotices,
+  dismissGithubNotice,
+  investigateGithubNotice,
+  listGithubWatches,
+  stopGithubWatch,
   listTasks,
   createTask,
   updateTask,

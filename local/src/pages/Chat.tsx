@@ -71,6 +71,7 @@ import { planAnchorId } from '../components/planPlacement';
 import { waitAtMost } from '../streamWatchdog';
 import ComposerChips, { type ChatSettings } from '../components/ComposerChips';
 import { answersId, answersValue, modeId, modeValue, thinkingId, thinkingValue } from '../components/composerChipsLogic';
+import { addToDraft } from '../components/githubNoticesLogic';
 import { RUNNER_NUDGE_KEY, RUNNER_START_LINK, RUNNER_START_WAIT_MS, canStartRunnerFromLink, nudgeDismissedUntil, parseNudgeDismissed, runnerNudgeVisible, runnerStartPhase, scopeChoices, readTokenUsage, type TokenUsage } from '../components/sessionColumnLogic';
 import { ringView } from '../components/budgetText';
 import { useTokenRecording } from '../hooks/useTokenRecording';
@@ -1228,7 +1229,7 @@ useEffect(() => {
   useEffect(() => {
     const draft = (routeLocation.state as { draft?: unknown } | null)?.draft;
     if (typeof draft === 'string' && draft.trim()) {
-      setInput(draft);
+      setInput(typed => addToDraft(typed, draft));
       routeNavigate(routeLocation.pathname, { replace: true, state: null });
     }
   }, [routeLocation.state, routeLocation.pathname, routeNavigate]);
