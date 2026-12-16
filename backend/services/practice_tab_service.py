@@ -89,12 +89,14 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
         return "ERROR: the practice tab could not be built from those arguments. Check kind, key, quality and tuning, and try again."
     kind = str(request.get("kind") or "").strip().lower()
     block = pt.block(made.tab)
-    number = len(held) + 1
-    if turn is not None:
+    repeat = block in held          # the same tab again (a redraw to save it, or asked twice): shown once, not twice in the answer
+    number = held.index(block) + 1 if repeat else len(held) + 1
+    if turn is not None and not repeat:
         held.append(block)
     await _count(f"practice_tab_{kind}", *(["practice_tab_warned"] if made.warnings else []))
     lines = [
-        f"PRACTICE TAB {number} (built and checked by code: every fret is real for the tuning and playable as written).",
+        (f"PRACTICE TAB {number} again: this exact tab is already in your answer, so it is not added a second time." if repeat
+         else f"PRACTICE TAB {number} (built and checked by code: every fret is real for the tuning and playable as written)."),
         f"Put {placement.marker(number)} on a line by itself where the tab belongs in your answer. The system draws the tab there exactly as built; do not retype, redraw or change it, and do not describe it note by note.",
         "",
         f"What it is: {made.tab.title}" + (f" ({made.tab.tuning_name} tuning)" if made.tab.tuning_name else ""),

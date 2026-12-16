@@ -1200,6 +1200,12 @@ def previous_human_texts(messages) -> list:
     return [text for text in earlier if text.strip()]
 
 
+def recent_human_texts(messages, count: int = 5) -> list:
+    """The person's last `count` messages before the latest one, newest first (empty ones left out): what a short follow-up like "one more in drop A" may be about when a message in between ("please save both") was not itself a request."""
+    earlier = [_message_text(m) for m in [m for m in (messages or [])[:-1] if _is_human(m)][-count:]]
+    return [text for text in reversed(earlier) if text.strip()]
+
+
 # A follow-up that CONTINUES a change request Sonic has not finished (2026-11-08, Jack's budget request): after "ran out of steps" and a question about which version, "it should show at the 80% mark just like the others", "come on
 # just find the files" and "so find it!" were each read as a plain message, so the turn was not an edit turn: it was never offered propose_local_edits (the native loop offers it only on an edit turn), was not nudged to
 # propose after reading, and spent its steps reading again, six times in ten minutes. A continuation needs ALL of: an explicit change request among the person's last few messages; Sonic's last reply left it

@@ -29,24 +29,28 @@ _A_QUESTION = re.compile(r"\b(?:tips?|advice|how (?:do|to|can|should|does)|expla
 _FOLLOW_UP = re.compile(r"\b(?:another|again|one more|in (?:the )?key of|but in|now (?:one|do|in|make)|same (?:but|thing)|make (?:it|that)|faster|slower|harder|easier|longer|shorter|drop [a-g]|"
                         r"with (?:more|fewer|four|five|six|seven|three) strings|on (?:three|four|five|six|seven|\d) strings|7[- ]string)\b", re.IGNORECASE)
 _SAVE = re.compile(r"\b(?:save|keep|store|file)\b", re.IGNORECASE)          # "save that to a file" after a tab: the tool saves what code drew
+_TAB_PATH = re.compile(r"\.sonic/tabs\b", re.IGNORECASE)          # their saved tabs live there; a message naming the folder is about a practice tab
 _PLAYS = re.compile(r"\b(?:practice|practise|play|learn|work on|drill|warm up)\b", re.IGNORECASE)
 
 
 def asks_for_practice_tab(text: Any, earlier: Any = "") -> bool:
-    """True when `text` (the latest message; `earlier` is the person's message before it, for "now in E minor") asks for original practice tab. Pure; never raises."""
+    """True when `text` (the latest message; `earlier` is the person's message before it, for "now in E minor", or a list of their last few, newest first, for "one more in drop A" after "please save both") asks
+    for original practice tab. Pure; never raises."""
     try:
         sample = str(text or "")
         if not sample.strip():
             return False
+        if _TAB_PATH.search(sample) and not _A_QUESTION.search(sample):
+            return True
         if _TAB.search(sample) and _ITEM.search(sample):
             return not _asks_how_only(sample)
         if _STRONG_ITEM.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample):
             return True
         if _TAB.search(sample) and _PLAYS.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample) and not _SONG_FOR.search(sample):
             return True
-        before = str(earlier or "")
-        if before.strip() and (_FOLLOW_UP.search(sample) or _SAVE.search(sample)) and len(sample) < 200:
-            return asks_for_practice_tab(before) and not _A_QUESTION.search(sample)
+        if (_FOLLOW_UP.search(sample) or _SAVE.search(sample)) and len(sample) < 200 and not _A_QUESTION.search(sample):
+            before = earlier if isinstance(earlier, (list, tuple)) else [earlier]
+            return any(str(b or "").strip() and asks_for_practice_tab(b) for b in before)
         return False
     except Exception:
         return False

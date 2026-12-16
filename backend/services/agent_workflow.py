@@ -116,7 +116,7 @@ from backend.utils.agent_utils import (
     _FILE_EXTENSION_RE, _PATH_TOKEN_SPLIT_RE, _CAMEL_BOUNDARY_RE,
     _FUZZY_MATCH_CUTOFF, _FUZZY_MATCH_LIMIT, _tokenize_for_fuzzy_match, _fuzzy_path_score,
     fuzzy_query_tokens,
-    is_correction, looks_like_edit_request, looks_like_plan_request, previous_human_texts, recent_user_text,
+    is_correction, looks_like_edit_request, looks_like_plan_request, previous_human_texts, recent_human_texts, recent_user_text,
     _classify_symbol_line,
     _VISUAL_INSPECTION_RE, _mentions_visual_inspection,
     _AUDIT_TASK_RE, _is_audit_style_task, _AUDIT_TASK_SEARCH_NUDGE,
@@ -1067,14 +1067,13 @@ def _tab_tool_wanted(state: Dict[str, Any]) -> bool:
 
 
 def _practice_tab_wanted(state: Dict[str, Any]) -> bool:
-    """Whether this turn gets make_practice_tab: a signed-in person whose message (or the one before it, for "now in E minor") asks for original practice tab: a riff, scale, arpeggio or sweep pattern (backend/utils/practice_tab_questions.py). Never raises."""
+    """Whether this turn gets make_practice_tab: a signed-in person whose message (or one of the last few before it, for "now in E minor") asks for original practice tab: a riff, scale, arpeggio or sweep pattern (backend/utils/practice_tab_questions.py). Never raises."""
     try:
         messages = state.get("messages") or []
         if not messages or is_guest_username(str(state.get("username") or "")) or not practice_tab_questions.enabled():
             return False
         latest = str(getattr(messages[-1], "content", "") or "")
-        before = previous_human_texts(messages)
-        return practice_tab_questions.asks_for_practice_tab(latest, before[0] if before else "")
+        return practice_tab_questions.asks_for_practice_tab(latest, recent_human_texts(messages))
     except Exception:
         return False
 
@@ -3527,7 +3526,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "the person asks you to write for them to practise (riffs, licks, scales, arpeggios, sweep picking); never draw a tab by hand. Put [[tab 1]] on its own line in your answer where the tab belongs "
                 "(the number it returns): the system places the tab there exactly, so do not retype it. For a riff you choose the notes yourself as events, in the key and style they asked for; keep it short "
                 "(one to four bars) and playable. When they ask to save or keep a tab, call it with save true: code writes the drawn tab to a file in their own .sonic/tabs folder (the folder icon opens it); never write a tab "
-                "into their project folder. Never write a real song's own notes from memory (find_tabs gives a link). An ERROR says what to change: fix it and call again"
+                "into their project folder. When they ask to change, extend or redo a saved tab (a file under .sonic/tabs, more strings, another key), build the new version with this tool and save it (a new file): "
+                "never rewrite a tab by hand or edit it as a file of their project. Never write a real song's own notes from memory (find_tabs gives a link). An ERROR says what to change: fix it and call again"
             )
         http_tool = _http_tool_wanted(state)
         if http_tool:

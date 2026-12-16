@@ -319,6 +319,45 @@ def test_a_follow_up_to_save_a_tab_goes_to_the_tool_agent_but_not_after_other_ta
     assert questions.asks_for_practice_tab("what is a file", earlier) is False
 
 
+def test_the_same_tab_asked_for_twice_in_one_answer_is_kept_once_but_a_save_is_still_done(counted, folder):
+    async def go():
+        turn = fresh_turn()
+        first = await svc.make_practice_tab(SWEEP, "jack")
+        again = await svc.make_practice_tab({**SWEEP, "save": True}, "jack")
+        other = await svc.make_practice_tab({**SWEEP, "key": "E"}, "jack")
+        return turn, first, again, other
+
+    turn, first, again, other = asyncio.run(go())
+    assert len(turn.practice_tabs) == 2 and turn.practice_tabs[0] == BLOCK_A, "no second copy of the same drawing"
+    assert first.startswith("PRACTICE TAB 1 (built") and again.startswith("PRACTICE TAB 1 again: this exact tab is already in your answer") and "SAVED as" in again
+    assert other.startswith("PRACTICE TAB 2 (built") and len(saved_rows(folder)) == 1
+
+
+def test_a_short_follow_up_may_refer_back_past_messages_that_were_not_requests_and_a_message_naming_the_tabs_folder_is_about_a_tab():
+    recent = ["please save both, thank you", "omg thank you so much", "write me a sweep picking tab in drop a"]          # newest first, as the agent passes them
+    assert questions.asks_for_practice_tab("can you add one more for me ? a scale in drop a?", recent) is True
+    assert questions.asks_for_practice_tab("can you add one more for me ? a scale in drop a?", ["please save both, thank you", "how was your day"]) is False
+    assert questions.asks_for_practice_tab("can you add one more for me ? a scale in drop a?", []) is False
+    assert questions.asks_for_practice_tab("one more please", ["what is a sweep tab", "write something for me"]) is False, "each earlier message is judged on its own, never run together"
+    assert questions.asks_for_practice_tab("hello", recent) is False
+    assert questions.asks_for_practice_tab("could you append /.sonic/tabs/scale_a_minor_pentatonic_drop_a.txt to use all 6 strings?") is True
+    assert questions.asks_for_practice_tab("what is the .sonic/tabs folder?") is False
+
+
+def test_the_agent_hands_the_gate_the_last_few_human_messages_newest_first():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from backend.utils.agent_utils import recent_human_texts
+
+    messages = [HumanMessage(content=f"h{i}") if i % 2 == 0 else AIMessage(content=f"a{i}") for i in range(14)] + [HumanMessage(content="latest")]
+    assert recent_human_texts(messages) == ["h12", "h10", "h8", "h6", "h4"] and recent_human_texts(messages, 2) == ["h12", "h10"] and recent_human_texts([HumanMessage(content="only")]) == []
+    state = {"messages": [HumanMessage(content="write me a sweep picking tab"), AIMessage(content="here"), HumanMessage(content="please save both"), AIMessage(content="saved"),
+                          HumanMessage(content="can you add one more for me ? a scale in drop a?")], "username": "jack@example.com"}
+    assert aw._practice_tab_wanted(state) is True
+    state["messages"][0] = HumanMessage(content="how was your day")
+    assert aw._practice_tab_wanted(state) is False
+
+
 def test_the_counters_exist_and_the_service_logs_nothing_but_the_one_save_failure_line():
     assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 12
     for name in ("backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
