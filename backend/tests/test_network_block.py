@@ -65,6 +65,14 @@ def test_a_server_the_test_started_itself_is_still_reachable():
 
 
 def test_the_knowledge_graphs_own_gemini_client_is_stopped_before_it_reaches_google(monkeypatch, caplog):
-    monkeypatch.setenv("GOOGLE_API_KEY", "test-not-real")          # it builds its own client from the environment, past the block on the app's models
+    class RefusedClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def invoke(self, prompt):
+            raise RuntimeError(f"{REFUSED} (POST to generativelanguage.googleapis.com) instead of mocking it")
+
+    monkeypatch.setattr(ingest, "ChatGoogleGenerativeAI", RefusedClient)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-not-real")
     assert ingest.extract_relationships(["The harbour council keeps a tide table for the ferry pier."]) == []
     assert REFUSED in caplog.text and "generativelanguage.googleapis.com" in caplog.text

@@ -516,7 +516,7 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
     "watch_pull_request": (
         "Ask the person whether to watch ONE open pull request of the connected repository. It shows them a CARD with Yes and No buttons and WAITS for the press, so call it ONCE per pull request. If they say yes, a failed "
         "run, a review or a comment on it puts up a notice for them (with an Investigate button), and the watch ends by itself when the pull request is merged or closed; nothing is changed on GitHub and you do "
-        "nothing in between. Offer it after you have opened a pull request for them or read one they are working on; do not offer it again for one they said no to, for one that is closed or merged, or in every message. "
+        "nothing in between. Offer it after you have opened a pull request for them or read one they are working on, and call it straight away when they ask you to track, watch or follow one (take the number from the conversation, or list_pull_requests); do not offer it again for one they said no to, for one that is closed or merged, or in every message. "
         "The call returns APPLIED (watching; say so in one sentence), DECLINED (do not offer it again) or an error naming what to fix (for example that they have not saved their own GitHub token). Say it is "
         "watched only when the result says APPLIED."
     ),

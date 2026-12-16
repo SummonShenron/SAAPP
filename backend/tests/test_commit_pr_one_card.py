@@ -140,6 +140,18 @@ def test_what_the_model_is_told_never_claims_a_pull_request_that_was_not_opened(
     assert "was NOT opened" in failed and "sonic/fix-x is on GitHub" in failed
 
 
+def test_the_model_is_told_to_offer_watching_only_when_asked_to_and_only_for_one_that_was_opened():
+    follow = make()
+    opened = {"url": "https://x/7", "number": 7, "existing": False}
+    assert "watch_pull_request" not in pf.result_text(opened, follow) and "watch_pull_request" not in pf.result_text(opened, follow, offer_watch=False)
+    offered = pf.result_text(opened, follow, offer_watch=True)
+    assert "call watch_pull_request with number 7" in offered and "#7 was opened: https://x/7" in offered
+    assert "call watch_pull_request with number 7" in pf.result_text({**opened, "existing": True}, follow, offer_watch=True)
+    assert "watch_pull_request" not in pf.result_text({"error": "GitHub could not open the pull request (error 422)."}, follow, offer_watch=True)
+    assert "watch_pull_request" not in pf.result_text({"url": "https://x/7", "existing": False}, follow, offer_watch=True)
+    assert pf.result_text(None, follow, offer_watch=True) == ""
+
+
 # ---- the runner job -------------------------------------------------------------------------------------------------------------------------------------
 
 def connect_runner(db, username="jack"):
@@ -206,7 +218,7 @@ def decision(**args):
     return {"tool_action": "propose_git_commit", "args": {"message": "fix: stop the loop", "new_branch": "sonic/fix-x", "paths": ["a.py"], **args}}
 
 
-async def drive(monkeypatch, decisions, *, db, github, token="ghp_own_token", git_branch="feature/current", seen_tokens=None, counts=None):
+async def drive(monkeypatch, decisions, *, db, github, token="ghp_own_token", git_branch="feature/current", seen_tokens=None, counts=None, change_cards=False):
     _setup_github_repo(monkeypatch)
     monkeypatch.setattr(aw, "get_db", lambda: db)
     emit = AsyncMock()
@@ -233,6 +245,7 @@ async def drive(monkeypatch, decisions, *, db, github, token="ghp_own_token", gi
     monkeypatch.setattr(aw.native_loop, "run", fake_run)
     state = _state("commit and push and open a PR", username="jack")
     state["runner_cards"] = True
+    state["change_cards"] = change_cards
     state["git_branch"] = git_branch
     await aw.tool_agent_node(state)
     seen["cards"] = [data for name, data in [(c.args[0], c.args[1]) for c in emit.call_args_list] if name == "runner_check"]
@@ -255,6 +268,19 @@ def test_one_card_one_approval_then_the_pull_request_is_opened_with_the_persons_
     assert post[2]["title"] == "Stop the plan loop" and post[2]["head"] == "sonic/fix-x" and post[2]["base"] == "main"
     assert set(tokens) == {"ghp_own_token"}, "only the person's own token ever reached GitHub"
     assert {"commit_pr_one_card_shown": 1} in counts and {"commit_pr_one_card_opened": 1} in counts and not any("commit_pr_one_card_failed" in c for c in counts)
+
+
+def test_after_the_pull_request_opens_the_model_is_told_to_offer_the_watch_only_where_the_watch_card_can_show(monkeypatch):
+    told = {}
+    for label, change_cards in (("page", True), ("old_page", False)):
+        db, github = FakeDB(), FakeGitHub()
+        record, _ = connect_runner(db)
+        helper = the_person(db, record)
+        seen = run(drive(monkeypatch, [decision(open_pull_request=True, pr_title="Stop the plan loop")], db=db, github=github, change_cards=change_cards))
+        helper.join(timeout=5)
+        told[label] = seen["observations"][0]
+    assert "Then call watch_pull_request with number 7" in told["page"] and "Pull request #7 was opened" in told["page"]
+    assert "watch_pull_request" not in told["old_page"] and "Pull request #7 was opened" in told["old_page"], "a page that cannot show the card is not sent to a tool it was not offered"
 
 
 def test_a_push_that_did_not_succeed_opens_nothing_and_says_so(monkeypatch):

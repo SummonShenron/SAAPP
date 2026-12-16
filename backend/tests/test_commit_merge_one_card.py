@@ -259,7 +259,7 @@ class World(FakeGitHub):
         return self.pull.puts
 
 
-async def drive(monkeypatch, decisions, *, db, github, message="commit, push, open a pull request and merge it", admin=True, token="ghp_own_token", git_branch="feature/current", counts=None, events=None):
+async def drive(monkeypatch, decisions, *, db, github, message="commit, push, open a pull request and merge it", admin=True, token="ghp_own_token", git_branch="feature/current", counts=None, events=None, change_cards=False):
     _setup_github_repo(monkeypatch)
     monkeypatch.setattr(aw, "load_user_directory_groups", lambda username: ["Global_Admins"] if admin else ["Guest"])
     monkeypatch.setattr(aw, "get_db", lambda: db)
@@ -285,6 +285,7 @@ async def drive(monkeypatch, decisions, *, db, github, message="commit, push, op
     monkeypatch.setattr(aw.native_loop, "run", fake_run)
     state = _state(message, username="jack")
     state["runner_cards"] = True
+    state["change_cards"] = change_cards
     state["git_branch"] = git_branch
     await aw.tool_agent_node(state)
     emitted = [(c.args[0], c.args[1]) for c in emit.call_args_list]
@@ -319,6 +320,12 @@ def test_one_card_one_turn_commit_push_pull_request_and_merge_once_the_checks_pa
     assert world.polls == 3, "it looked at the checks until they were done, and merged only then"
     assert seen["waiting"] and "Nothing is merged unless they pass" in seen["waiting"][0]["detail"], "the wait is visible in the trace"
     assert {"commit_merge_merged": 1} in counts and not any("commit_merge_not_merged" in c for c in counts)
+
+
+def test_a_pull_request_this_card_merges_is_not_offered_for_watching(monkeypatch):
+    seen = go(monkeypatch, World(checks=[[check("tests")]]), change_cards=True)
+    result = seen["observations"][0]
+    assert "was MERGED into main" in result and "watch_pull_request" not in result
 
 
 def test_a_failed_check_means_no_merge_and_the_pull_request_stays_open(monkeypatch):
