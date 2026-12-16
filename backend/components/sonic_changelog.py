@@ -2599,4 +2599,46 @@ CHANGELOG = [
         "keywords": ["letter to later", "letters to later", "sealed note", "note for later", "write me a letter"],
         "volunteer": [],
     },
+    {
+        "id": "github_notices",
+        "requires": [
+            "backend/utils/github_watch.py::def parse_event",
+            "local/src/components/GithubNotices.tsx::GithubNotices",
+        ],
+        "month": "2026-12",
+        "title": "GitHub notices",
+        "line": (
+            "When a repository's GitHub webhook points at me, I put up a notice if a run fails or someone, or a bot, reviews a pull request. Its button puts the request in your message box for you to send."
+        ),
+        "keywords": ["github notice", "failed run notice", "review notice"],
+        "volunteer": [],
+    },
+    {
+        "id": "pr_watch",
+        "requires": [
+            "backend/services/pr_watch_service.py::def prepare",
+            "backend/utils/pr_watches.py::def begin_investigation",
+        ],
+        "month": "2026-12",
+        "title": "Watching a pull request",
+        "line": (
+            "If you press Yes on my card, I watch one pull request: its failed runs, reviews and comments become notices with an Investigate button that starts a look for you, until it is merged or closed."
+        ),
+        "keywords": ["watch a pull request", "watch pr", "investigate button"],
+        "volunteer": [],
+    },
+    {
+        "id": "pr_comments",
+        "requires": [
+            "backend/services/pr_comment_service.py::def prepare_reply",
+            "backend/services/pr_comment_service.py::def prepare_resolve",
+        ],
+        "month": "2026-12",
+        "title": "Replying and resolving on a pull request",
+        "line": (
+            "On a pull request I can post a reply, in a comment's thread or the conversation, and resolve one review thread, each on a card you approve first. A reply goes out as you, with a line saying I wrote it."
+        ),
+        "keywords": ["reply on a pull request", "resolve a review thread", "resolve comment"],
+        "volunteer": [],
+    },
 ]

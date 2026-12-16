@@ -16,6 +16,7 @@ export interface ChangeCardData {
   /** The small heading above the title and the words on the button that applies the change, as the server wrote them. */
   heading: string;
   applyLabel: string;
+  declineLabel: string;
   /** The event's or document's title: the new one for an add, the current one for a change or a delete. */
   title: string;
   rows: ChangeCardRow[];
@@ -55,6 +56,7 @@ export function parseChangeCard(payload: unknown): ChangeCardData | null {
     action,
     heading: typeof raw.heading === 'string' && raw.heading.trim() ? raw.heading.trim() : 'Change',
     applyLabel: typeof raw.apply_label === 'string' && raw.apply_label.trim() ? raw.apply_label.trim() : 'Apply',
+    declineLabel: typeof raw.decline_label === 'string' && raw.decline_label.trim() ? raw.decline_label.trim().slice(0, 20) : 'Decline',
     title,
     rows,
     notice: typeof raw.notice === 'string' ? raw.notice.trim() : '',
@@ -66,7 +68,7 @@ export function parseChangeCard(payload: unknown): ChangeCardData | null {
 export function outcomeLine(status: ChangeStatus, message: string, action?: string): string {
   if (action === 'send_request') return requestOutcomeLine(status, message);
   if (status === 'applied') return message ? `Done. ${message}` : 'Done.';
-  if (status === 'declined') return 'Declined. Nothing was changed.';
+  if (status === 'declined') return action === 'watch_pr' ? "Okay, I won't watch it." : 'Declined. Nothing was changed.';
   if (status === 'failed') return message ? `Nothing was changed. ${message}` : 'Nothing was changed.';
   if (status === 'expired') return 'Sonic is no longer waiting for this, so nothing was changed. Ask again if you still want it.';
   return 'That could not be sent.';

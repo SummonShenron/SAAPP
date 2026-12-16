@@ -1,5 +1,6 @@
 // Run with: node --test src/components/changeCardLogic.test.mjs   (from local/; Node 22.18+ runs the TypeScript module directly)
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { outcomeLine, parseChangeCard } from './changeCardLogic.ts';
 
@@ -86,4 +87,13 @@ test('an API request card words the answer without claiming nothing happened whe
   assert.equal(outcomeLine('failed', '', 'send_request'), 'The request could not be sent.');
   assert.match(outcomeLine('expired', '', 'send_request'), /no longer waiting.*nothing was sent/);
   assert.equal(outcomeLine('failed', 'x', 'delete'), 'Nothing was changed. x');          // every other card keeps its words
+});
+
+test('a question with a plain Yes and No names its second button, and any other card keeps Decline', () => {
+  assert.equal(parseChangeCard({ ...good, action: 'watch_pr', decline_label: ' No ' }).declineLabel, 'No');
+  for (const value of [undefined, '', '   ', 7, null]) assert.equal(parseChangeCard({ ...good, decline_label: value }).declineLabel, 'Decline');
+  assert.equal(parseChangeCard({ ...good, decline_label: 'x'.repeat(60) }).declineLabel.length, 20, 'a long label is cut');
+  assert.equal(outcomeLine('declined', '', 'watch_pr'), "Okay, I won't watch it.");
+  assert.equal(outcomeLine('declined', '', 'delete'), 'Declined. Nothing was changed.');
+  assert.ok(fs.readFileSync(new URL('./ChangeCard.tsx', import.meta.url), 'utf8').includes('>{card.declineLabel}</button>'));
 });

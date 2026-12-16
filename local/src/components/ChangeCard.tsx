@@ -63,7 +63,7 @@ export default function ChangeCard({ card }: ChangeCardProps) {
           <button type="button" className="chg-btn chg-primary" data-destructive={card.destructive ? 'true' : undefined} disabled={!open} onClick={() => { void press('apply'); }}>
             {state.kind === 'sending' ? 'Working…' : card.applyLabel}
           </button>
-          <button type="button" className="chg-btn" disabled={!open} onClick={() => { void press('decline'); }}>Decline</button>
+          <button type="button" className="chg-btn" disabled={!open} onClick={() => { void press('decline'); }}>{card.declineLabel}</button>
         </div>
       )}
       {state.kind === 'done' && <div className="chg-status" data-status={state.status} role="status">{outcomeLine(state.status, state.message, card.action)}</div>}

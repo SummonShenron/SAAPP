@@ -38,6 +38,7 @@ jobs:
         if: ${{ inputs.test_commands != '' }}
         env:
           TEST_COMMANDS: ${{ inputs.test_commands }}
+          GOOGLE_API_KEY: test-not-real
         run: |
           while IFS= read -r command; do
             [ -z "$command" ] && continue

@@ -1,0 +1,62 @@
+.github-notices {
+  flex: 0 0 auto;
+  max-height: 40vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.github-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+  padding: 0.45rem 1rem;
+}
+
+.github-notice-dot {
+  flex: 0 0 auto;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #d97706;
+}
+
+.github-notice-run_failed .github-notice-dot { background: #dc2626; }
+
+.github-notice-text {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.github-notice-detail { opacity: 0.75; }
+
+.github-notice-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.github-notice-actions a,
+.github-notice-actions button,
+.github-notice-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.github-notice-more { padding: 0 1rem 0.45rem; }
+
+.github-notice-watch { opacity: 0.75; font-size: 0.78rem; padding-top: 0.2rem; padding-bottom: 0.2rem; }
+.github-notice-message { color: #b45309; }
+.github-notice-actions button:disabled { opacity: 0.5; cursor: default; }

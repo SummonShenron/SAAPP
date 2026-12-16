@@ -1,0 +1,205 @@
+"""Two writes on a pull request, each a card the person presses Apply on (backend/services/change_cards.py): a REPLY (an inline review comment's thread, or the pull request's conversation) and RESOLVING
+a review thread. Both are made with the person's OWN GitHub token, so GitHub shows them as the person: a reply therefore ends with a line saying Sonic posted it, and the card shows the exact text first.
+
+`prepare_*` reads the real comment or thread and changes nothing; `apply_*` writes, only after the press. One comment or thread per card.
+
+REFUSED, with the reason and no card: no usable number, no text, no GitHub token of the person's own saved, the pull request is not found or not open, the comment is not on that pull request, or (resolve)
+the thread is not found among the pull request's first 100 or is already resolved. GitHub's own error text is never passed on: a refusal is in our words (a missing right to write is the usual one).
+
+WHAT IS NOT ENFORCED HERE. Whether a thread is really settled is the person's call, made on the card, which shows who started it, what they said and why Sonic thinks it is done. The tool's description asks
+Sonic to resolve only after an applied edit or a clear reason, but nothing here can check that.
+
+Comment text and pull request titles are other people's words: flattened and cut before they go on a card. Nothing is logged."""
+import re
+import uuid
+from typing import Any, Callable, Dict, Optional
+
+import requests
+
+from backend.utils.change_error import ChangeError
+
+API = "https://api.github.com"
+TIMEOUT_SECONDS = 15
+MAX_TEXT_CHARS = 1500
+MIN_WHY_CHARS = 5
+MAX_WHY_CHARS = 300
+SIGNATURE = "\n\n— Posted by Sonic (an AI assistant), approved by the account owner."
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+_REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+
+THREADS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state "
+    "reviewThreads(first:100){nodes{id isResolved path comments(first:50){totalCount nodes{databaseId body author{login}}}}}}}}"
+)
+RESOLVE_MUTATION = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
+
+REFUSED_WORDS = {
+    "no_token": "Writing on GitHub needs your own GitHub token saved in the settings, with permission to write pull requests. Add it there, then ask me again.",
+    "not_found": "I could not read that pull request with your GitHub token. It may not exist, or the token cannot see it.",
+    "not_open": "That pull request is closed or merged, so I will not write on it.",
+    "no_comment": "I could not find that comment on that pull request. Use the [id N] shown beside it when I read the review comments.",
+    "no_thread": "I could not find a review thread with that comment among the first 100 on the pull request.",
+    "resolved": "That thread is already resolved.",
+}
+WRITE_FAILED = {
+    401: "GitHub did not accept your token. Check it in the settings.",
+    403: "GitHub refused it: your token may not be allowed to write on this repository (it needs permission to write pull requests).",
+    404: "GitHub could not find that comment or pull request any more.",
+    422: "GitHub would not take that (the comment may have been deleted, or may itself be a reply).",
+}
+
+
+def _text(value: Any, limit: int) -> str:
+    return " ".join(_CONTROL.sub(" ", str(value or "")).split())[:limit]
+
+
+def _whole(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _own_token(username: str) -> Optional[str]:
+    from backend.utils.user_settings_utils import get_user_github_token
+
+    return get_user_github_token(username) or None
+
+
+def _audit(username: str, repo: str, purpose: str) -> None:
+    from backend.utils.github_audit import audit_github_token_use
+
+    audit_github_token_use(username, "user", purpose, repo)
+
+
+def _post(token: str, path: str, payload: Dict[str, Any]) -> Any:
+    return requests.post(f"{API}{path}", headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}, json=payload, timeout=TIMEOUT_SECONDS)
+
+
+def _checked(repo: Any, number: Any, username: str, has_token: Optional[Callable[[str], bool]]) -> int:
+    n = _whole(number)
+    if n is None or not _REPO.fullmatch(str(repo or "")) or ".." in str(repo):
+        raise ChangeError("a pull request number is needed (list_pull_requests lists them), and the repository must be one GitHub knows.")
+    if not (has_token or (lambda name: bool(_own_token(name))))(username):
+        raise ChangeError(REFUSED_WORDS["no_token"])
+    return n
+
+
+def _open_pull(fetch: Callable[..., Any], repo: str, n: int) -> Dict[str, Any]:
+    response = fetch(f"/repos/{repo}/pulls/{n}")
+    pull = response.json() if response.status_code == 200 else None
+    if not isinstance(pull, dict):
+        raise ChangeError(REFUSED_WORDS["not_found"])
+    if pull.get("state") != "open":
+        raise ChangeError(REFUSED_WORDS["not_open"])
+    return pull
+
+
+# ---- reply ------------------------------------------------------------------------------------------------------------------------------------------
+
+def prepare_reply(username: str, args: Dict[str, Any], repo: str, fetch: Callable[..., Any], has_token: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+    """The proposal for a reply ({proposal_id, username, title, subject, card, request, apply}); raises ChangeError with the reason when there can be none. Changes nothing. Blocking."""
+    n = _checked(repo, args.get("number"), username, has_token)
+    text = str(args.get("text") or "").replace("\r\n", "\n").strip()
+    if not text or len(text) > MAX_TEXT_CHARS:
+        raise ChangeError(f"the reply needs some text, at most {MAX_TEXT_CHARS} characters.")
+    _open_pull(fetch, repo, n)
+    rows = []
+    root = None
+    if args.get("comment_id") is not None:
+        wanted = _whole(args.get("comment_id"))
+        found = fetch(f"/repos/{repo}/pulls/comments/{wanted}") if wanted else None
+        comment = found.json() if found is not None and found.status_code == 200 else None
+        if not isinstance(comment, dict) or not str(comment.get("pull_request_url") or "").endswith(f"/pulls/{n}"):
+            raise ChangeError(REFUSED_WORDS["no_comment"])
+        parent = _whole(comment.get("in_reply_to_id"))
+        root = parent or wanted                    # GitHub takes a reply only to the first comment of a thread
+        rows.append({"label": "Replying to", "value": f"{_text((comment.get('user') or {}).get('login'), 60) or 'someone'} on {_text(comment.get('path'), 90) or 'the code'}: {_text(comment.get('body'), 200)}"})
+    else:
+        rows.append({"label": "Where", "value": f"The conversation on pull request #{n}"})
+    body = text + SIGNATURE
+    rows.append({"label": "What I will post", "value": body})
+    card = {"action": "reply_pr", "heading": "Post this reply?", "apply_label": "Post it", "decline_label": "Don't post", "title": f"#{n} on {repo}", "rows": rows,
+            "notice": "It is posted with your GitHub account, so everyone on the pull request sees it as you, and GitHub may email them. The last line says Sonic wrote it.", "destructive": False}
+    return {"proposal_id": uuid.uuid4().hex, "username": username, "title": card["title"], "subject": "pull request", "card": card,
+            "request": {"repo": repo, "number": n, "root": root, "body": body}, "apply": apply_reply}
+
+
+def _write_failed(status: int) -> ChangeError:
+    return ChangeError(WRITE_FAILED.get(status, "GitHub could not take that just now. Nothing was posted."))
+
+
+def apply_reply(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> str:
+    """Posts the stored reply and returns one plain sentence (raises ChangeError with the reason when it could not). Only called after Apply. Blocking."""
+    request = proposal["request"]
+    token = _own_token(proposal["username"])
+    if not token:
+        raise ChangeError(REFUSED_WORDS["no_token"])
+    path = f"/repos/{request['repo']}/pulls/{request['number']}/comments/{request['root']}/replies" if request["root"] else f"/repos/{request['repo']}/issues/{request['number']}/comments"
+    _audit(proposal["username"], request["repo"], "pr_reply")
+    try:
+        response = post(token, path, {"body": request["body"]})
+    except requests.RequestException:
+        raise ChangeError("I could not reach GitHub, so nothing was posted.")
+    if response.status_code != 201:
+        raise _write_failed(response.status_code)
+    return f"Posted your reply on #{request['number']}."
+
+
+# ---- resolve ----------------------------------------------------------------------------------------------------------------------------------------
+
+def prepare_resolve(username: str, args: Dict[str, Any], repo: str, fetch: Callable[..., Any], graphql: Callable[[str, Dict[str, Any]], Any], has_token: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+    """The proposal for resolving one review thread. `graphql(query, variables)` is the turn's own read. Changes nothing. Blocking."""
+    n = _checked(repo, args.get("number"), username, has_token)
+    wanted = _whole(args.get("comment_id"))
+    why = _text(args.get("why"), MAX_WHY_CHARS)
+    if wanted is None:
+        raise ChangeError("a comment_id is needed: the [id N] shown beside any comment in the thread when I read the review comments.")
+    if len(why) < MIN_WHY_CHARS:
+        raise ChangeError("say why the thread is settled (what was changed, or why nothing needs to be): it is shown on the card.")
+    _open_pull(fetch, repo, n)
+    owner, name = repo.split("/", 1)
+    response = graphql(THREADS_QUERY, {"owner": owner, "name": name, "number": n})
+    try:
+        data = response.json() if response.status_code == 200 else None
+        threads = (((data or {}).get("data") or {}).get("repository") or {}).get("pullRequest", {}).get("reviewThreads", {}).get("nodes")
+    except (AttributeError, TypeError, ValueError):
+        threads = None
+    if not isinstance(threads, list):
+        raise ChangeError(REFUSED_WORDS["not_found"])
+    thread = next((t for t in threads if isinstance(t, dict) and any(isinstance(c, dict) and c.get("databaseId") == wanted for c in ((t.get("comments") or {}).get("nodes") or []))), None)
+    if thread is None or not str(thread.get("id") or ""):
+        raise ChangeError(REFUSED_WORDS["no_thread"])
+    if thread.get("isResolved"):
+        raise ChangeError(REFUSED_WORDS["resolved"])
+    first = ((thread.get("comments") or {}).get("nodes") or [{}])[0] or {}
+    replies = max(int((thread.get("comments") or {}).get("totalCount") or 1) - 1, 0)
+    card = {"action": "resolve_thread", "heading": "Resolve this thread?", "apply_label": "Resolve it", "decline_label": "Leave it open",
+            "title": f"{_text(thread.get('path'), 90) or 'A review thread'} on #{n}",
+            "rows": [{"label": "Started by", "value": _text((first.get("author") or {}).get("login"), 60) or "someone"},
+                     {"label": "What they said", "value": _text(first.get("body"), 200) or "(no text)"},
+                     {"label": "Replies", "value": str(replies)},
+                     {"label": "Why I think it is settled", "value": why}],
+            "notice": "Resolving marks the thread as done on GitHub, as you. Anyone can reopen it, and nothing else changes.", "destructive": False}
+    return {"proposal_id": uuid.uuid4().hex, "username": username, "title": card["title"], "subject": "pull request", "card": card,
+            "request": {"repo": repo, "number": n, "thread_id": str(thread["id"])}, "apply": apply_resolve}
+
+
+def apply_resolve(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> str:
+    """Resolves the stored thread. Only called after Apply. Blocking."""
+    request = proposal["request"]
+    token = _own_token(proposal["username"])
+    if not token:
+        raise ChangeError(REFUSED_WORDS["no_token"])
+    _audit(proposal["username"], request["repo"], "pr_resolve")
+    try:
+        response = post(token, "/graphql", {"query": RESOLVE_MUTATION, "variables": {"id": request["thread_id"]}})
+    except requests.RequestException:
+        raise ChangeError("I could not reach GitHub, so nothing was resolved.")
+    if response.status_code != 200:
+        raise _write_failed(response.status_code)
+    try:
+        resolved = (((response.json() or {}).get("data") or {}).get("resolveReviewThread") or {}).get("thread", {}).get("isResolved")
+    except (AttributeError, TypeError, ValueError):
+        resolved = None
+    if resolved is not True:
+        raise ChangeError("GitHub did not resolve it (your token may not be allowed to). Nothing was changed.")
+    return f"Resolved the thread on #{request['number']}."

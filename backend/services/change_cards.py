@@ -41,8 +41,11 @@ def enabled() -> bool:
 def card_payload(proposal: Dict[str, Any]) -> Dict[str, Any]:
     """What is streamed to the page: only what the card draws (never the stored request, the etag or the token)."""
     card = proposal["card"]
-    return {"proposal_id": proposal["proposal_id"], "action": card["action"], "heading": card["heading"], "apply_label": card["apply_label"], "title": card["title"], "rows": card["rows"], "notice": card["notice"],
-            "destructive": card["destructive"]}
+    payload = {"proposal_id": proposal["proposal_id"], "action": card["action"], "heading": card["heading"], "apply_label": card["apply_label"], "title": card["title"], "rows": card["rows"], "notice": card["notice"],
+               "destructive": card["destructive"]}
+    if card.get("decline_label"):          # a question with a plain Yes / No (watching a pull request) names its second button; the others keep "Decline"
+        payload["decline_label"] = card["decline_label"]
+    return payload
 
 
 def register(proposal: Dict[str, Any]) -> None:
