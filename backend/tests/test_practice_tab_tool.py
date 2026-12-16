@@ -222,11 +222,112 @@ def test_without_a_turn_the_tab_is_still_built_and_numbered_from_one(counted):
     assert text.startswith("PRACTICE TAB 1 ")
 
 
-def test_the_counters_exist_and_the_service_logs_nothing():
-    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 10
-    for name in ("backend/services/practice_tab_service.py", "backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
+# ---- saving a tab to the person's own .sonic/tabs folder -----------------------------------------------------------------------------------------------------
+
+@pytest.fixture()
+def folder(monkeypatch):
+    from backend.tests.fake_runner_db import FakeDB
+
+    db = FakeDB()
+    monkeypatch.setattr(svc, "get_db", lambda: db)
+    return db
+
+
+def saved_rows(db, username="jack"):
+    return list(db["sonic_folder"].find({"username": username, "kind": "tab"}, {"_id": 0}))
+
+
+def test_save_true_writes_the_tab_code_drew_to_their_tabs_folder_and_tells_the_model_where(counted, folder):
+    async def go():
+        fresh_turn()
+        return await svc.make_practice_tab({**SWEEP, "save": True}, "jack")
+
+    text = asyncio.run(go())
+    rows = saved_rows(folder)
+    assert len(rows) == 1 and rows[0]["title"] == "a_minor_sweep_on_5_strings.txt" and rows[0]["text"] == BLOCK_A + "\n", "the file holds exactly the drawing code made"
+    assert "SAVED as tabs/a_minor_sweep_on_5_strings.txt" in text and ".sonic/tabs" in text and "Do not write the tab into their project" in text
+    assert counted == [{"practice_tab_sweep": 1, "practice_tab_warned": 1}, {"practice_tab_saved": 1}]
+    assert "e|" not in text
+
+
+def test_without_save_nothing_is_written_and_the_model_is_not_told_of_a_file(counted, folder):
+    async def go():
+        fresh_turn()
+        return await svc.make_practice_tab(SWEEP, "jack")
+
+    text = asyncio.run(go())
+    assert saved_rows(folder) == [] and "SAVED" not in text and ".sonic/tabs" not in text
+    for odd in ("false", False, None, "no", 0):
+        asyncio.run(svc.make_practice_tab({**SWEEP, "save": odd}, "jack"))
+    assert saved_rows(folder) == []
+    asyncio.run(svc.make_practice_tab({**SWEEP, "save": "true"}, "jack"))
+    assert len(saved_rows(folder)) == 1, "the model may send the word true"
+
+
+def test_asking_again_for_the_same_tab_saves_it_once_and_a_different_tab_with_the_same_name_does_not_overwrite(counted, folder):
+    async def go():
+        fresh_turn()
+        first = await svc.make_practice_tab({**SWEEP, "save": True}, "jack")
+        fresh_turn()
+        again = await svc.make_practice_tab({**SWEEP, "save": True}, "jack")
+        fresh_turn()
+        other = await svc.make_practice_tab({**SWEEP, "tempo": 80, "save": True}, "jack")
+        return first, again, other
+
+    first, again, other = asyncio.run(go())
+    assert first.count("SAVED as") == 1 and "ALREADY SAVED" in again and "SAVED as" in other
+    names = sorted(r["title"] for r in saved_rows(folder))
+    assert names == ["a_minor_sweep_on_5_strings.txt", "a_minor_sweep_on_5_strings_2.txt"]
+
+
+def test_one_persons_saved_tabs_are_never_anothers(counted, folder):
+    asyncio.run(svc.make_practice_tab({**SWEEP, "save": True}, "jack"))
+    assert saved_rows(folder, "sam") == [] and len(saved_rows(folder, "jack")) == 1
+
+
+def test_a_tab_that_could_not_be_saved_says_so_counts_it_and_still_gives_the_tab(counted, folder, monkeypatch):
+    async def go(user):
+        fresh_turn()
+        return await svc.make_practice_tab({**SWEEP, "save": True}, user)
+
+    nobody = asyncio.run(go(""))
+    assert nobody.startswith("PRACTICE TAB 1") and "NOT SAVED" in nobody and saved_rows(folder, "") == []
+    monkeypatch.setattr(svc, "get_db", lambda: None)
+    no_db = asyncio.run(go("jack"))
+    assert "NOT SAVED" in no_db and "not available" in no_db
+    monkeypatch.setattr(svc, "get_db", lambda: (_ for _ in ()).throw(RuntimeError("db down")))
+    broken = asyncio.run(go("jack"))
+    assert "NOT SAVED" in broken and "db down" not in broken and "tab is still in the answer" in broken
+    assert [c for c in counted if "practice_tab_save_failed" in c] == [{"practice_tab_save_failed": 1}] * 3 and not [c for c in counted if "practice_tab_saved" in c]
+
+
+def test_a_full_tabs_folder_refuses_the_save_in_words_and_changes_nothing(counted, folder, monkeypatch):
+    from backend.utils import sonic_folder
+
+    monkeypatch.setattr(sonic_folder, "MAX_TABS", 1)
+    asyncio.run(svc.make_practice_tab({**SWEEP, "save": True}, "jack"))
+    text = asyncio.run(svc.make_practice_tab({**SWEEP, "key": "E", "save": True}, "jack"))
+    assert "NOT SAVED" in text and "delete some" in text and len(saved_rows(folder)) == 1
+
+
+def test_a_follow_up_to_save_a_tab_goes_to_the_tool_agent_but_not_after_other_talk_or_as_a_question():
+    earlier = "write me a sweep picking tab"
+    for text in ("save it to a file", "can you save that tab for me", "keep that one in my folder", "store it"):
+        assert questions.asks_for_practice_tab(text, earlier) is True, text
+    assert questions.asks_for_practice_tab("save it to a file", "how was your day") is False
+    assert questions.asks_for_practice_tab("save it to a file") is False
+    assert questions.asks_for_practice_tab("what is a file", earlier) is False
+
+
+def test_the_counters_exist_and_the_service_logs_nothing_but_the_one_save_failure_line():
+    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 12
+    for name in ("backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
         tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
         assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in ("logger", "logging", "print")], name
+    tree = ast.parse((ROOT / "backend/services/practice_tab_service.py").read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "logger"]
+    assert len(calls) == 1 and len(calls[0].args) == 1 and isinstance(calls[0].args[0], ast.Constant), "the one log line is a fixed sentence: no title, key, tab or error text"
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "print"]
 
 
 # ---- through the tool agent ---------------------------------------------------------------------------------------------------------------------------
@@ -234,8 +335,8 @@ def test_the_counters_exist_and_the_service_logs_nothing():
 def test_the_model_gets_the_tool_only_on_a_request_for_practice_tab_and_its_call_reaches_the_service(monkeypatch, counted):
     calls = []
 
-    async def fake(args):
-        calls.append(args)
+    async def fake(args, username=""):
+        calls.append((args, username))
         return "PRACTICE TAB 1: fake"
 
     monkeypatch.setattr(svc, "make_practice_tab", fake)
@@ -243,7 +344,8 @@ def test_the_model_gets_the_tool_only_on_a_request_for_practice_tab_and_its_call
     declared = seen["tools"]["make_practice_tab"]["parameters"]
     assert declared["required"] == ["kind"] and declared["properties"]["events"] == {"type": "array", "items": {"type": "string"}, "description": declared["properties"]["events"]["description"]}
     assert declared["properties"]["strings"]["type"] == "integer" and declared["properties"]["flourish"]["type"] == "boolean"
-    assert calls == [{"kind": "sweep", "key": "A", "quality": "minor"}] and seen["observations"] == ["PRACTICE TAB 1: fake"]
+    assert calls == [({"kind": "sweep", "key": "A", "quality": "minor"}, calls[0][1])] and calls[0][1], "the person's name goes to the tool, which saves a tab to their own folder"
+    assert declared["properties"]["save"]["type"] == "boolean" and "save" in seen["prompt"] and ".sonic/tabs" in seen["prompt"] and seen["observations"] == ["PRACTICE TAB 1: fake"]
     assert "never draw a tab by hand" in seen["prompt"] and "[[tab 1]]" in seen["prompt"]
     other = run(drive(monkeypatch, "where is the login flow implemented?", [{"tool_action": "make_practice_tab", "args": SWEEP}]))
     assert "make_practice_tab" not in other["tools"] and other["observations"][0].startswith("ERROR: that tool is not available") and len(calls) == 1
@@ -262,7 +364,7 @@ def test_a_plan_turn_is_refused_the_tool_even_when_it_is_offered(monkeypatch, co
     from backend.tests.test_tool_agent_node import _setup_github_repo
     from backend.utils import code_plan
 
-    async def fake(args):
+    async def fake(args, username=""):
         raise AssertionError("must not run in the plan phase")
 
     async def go():

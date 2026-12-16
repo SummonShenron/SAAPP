@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MEMORY_PATH, afterReload, asEditProposal, decideMemoryAuto, editorState, memoryCardActions, parseMemoryProposal, withMemoryProposal } from './sonicFolderCore.ts';
+import { MEMORY_PATH, afterReload, asEditProposal, decideMemoryAuto, editorState, memoryCardActions, parseMemoryProposal, tabDownloadName, withMemoryProposal } from './sonicFolderCore.ts';
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -147,4 +147,27 @@ test('the panel edits memory.md through the same save, and the api names the rev
   assert.match(api, /\/api\/sonic-folder\/memory`, \{\s+method: 'PUT'/);
   assert.match(api, /JSON\.stringify\(\{ text, base_rev: baseRev, source \}\)/);
   assert.match(read('../../../app.py'), /@app\.put\("\/api\/sonic-folder\/memory"\)/);
+});
+
+test('a saved tab downloads under a safe .txt name', () => {
+  assert.equal(tabDownloadName('a_minor_sweep_on_5_strings.txt'), 'a_minor_sweep_on_5_strings.txt');
+  assert.equal(tabDownloadName('Sweep A.TXT'), 'Sweep_A.txt');
+  assert.equal(tabDownloadName('../../etc/passwd'), 'etc_passwd.txt');
+  assert.equal(tabDownloadName('..\\evil/name?.txt'), 'evil_name_.txt');
+  assert.equal(tabDownloadName(''), 'practice_tab.txt');
+  assert.equal(tabDownloadName('   '), 'practice_tab.txt');
+  assert.equal(tabDownloadName('x'.repeat(200)).length, 64);
+});
+
+test('the panel lists saved tabs under tabs/ with Copy, Download and Delete, and deleting takes the file out of whichever list it was in', () => {
+  const drawer = read('./SonicFolderDrawer.tsx');
+  assert.match(drawer, /\{tabs\.length > 0 && <div className="sonic-folder-group">tabs\/<\/div>\}/);
+  assert.match(drawer, /const file = scratch\.find\(f => f\.id === open\) \?\? tabs\.find\(f => f\.id === open\)/);
+  assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => \{ void copyTab\(file\.text\); \}\}>Copy</);
+  assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => downloadTab\(file\.title, file\.text\)\}>Download</);
+  assert.match(drawer, /scratch: now\.scratch\.filter\(f => f\.id !== id\), tabs: now\.tabs\.filter\(f => f\.id !== id\)/);
+  assert.match(drawer, /link\.download = tabDownloadName\(title\)/);
+  const api = read('../api.ts');
+  assert.match(api, /tabs: SonicFolderItem\[\];/);
+  assert.match(api, /kind: 'scratch' \| 'tab';/);
 });

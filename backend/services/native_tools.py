@@ -111,6 +111,7 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "events": {"type": "array", "items": {"type": "string"}, "description": "riff only: the riff as events, each one string like '6:3 e d' = string 6 (1 is the highest), fret 3, an eighth note, down-pick. Length after the fret: w h q e s (whole, half, quarter, eighth, sixteenth), a dot or t (triplet) after it; if left out it repeats the last. Pick: d or u. Technique letter right after the fret: h hammer-on, p pull-off, / slide up, \\ slide down, b bend, ~ vibrato, x muted (6:x). Chords: join with + ('5:7+4:7 e'). Rest: 'r q'."},
         "scale": {"type": "string", "description": "riff only: the scale the riff should stay in, like minor pentatonic, with key; notes outside it come back as a warning"},
         "title": {"type": "string", "description": "a short title for the tab"},
+        "save": {"type": "boolean", "description": "true ONLY when the person asked to save or keep the tab: code writes it to a file in their own .sonic/tabs folder (the folder icon opens it), never into their project. Leave it out otherwise."},
     }, ["kind"]),
     "http_request": _object({"method": {"type": "string", "description": "GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE"},
                              "url": {"type": "string", "description": "one full http(s) address"},

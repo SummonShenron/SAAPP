@@ -130,3 +130,9 @@ export function afterReload(
   if (editor.draft !== editor.saved) return { ...editor, changedUnderneath: next.rev !== editor.rev };
   return { draft: next.text, saved: next.text, rev: next.rev, changedUnderneath: false };
 }
+
+/** The name a saved tab is downloaded under: its own file name, made safe for any system (letters, digits, `_ . -`), always ending .txt. */
+export function tabDownloadName(title: string): string {
+  const stem = String(title || '').replace(/\.txt$/i, '').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[._-]+/, '').slice(0, 60);
+  return `${stem || 'practice_tab'}.txt`;
+}

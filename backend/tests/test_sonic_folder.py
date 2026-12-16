@@ -219,7 +219,7 @@ def test_the_page_listing_holds_both_areas_and_never_the_owner(db):
     page = sf.page_listing(db, "jack")
     assert page["memory"] == {"text": "words\n", "rev": 1, "updated_at": NOW.isoformat()} and [f["title"] for f in page["scratch"]] == ["a.py"]
     assert set(page["scratch"][0]) == {"id", "kind", "title", "text", "rev", "session_id", "created_at", "updated_at"}
-    assert page["limits"] == {"max_memory": 40000, "top_chars": 1500, "scratch_days": 7}
+    assert page["limits"] == {"max_memory": 40000, "top_chars": 1500, "scratch_days": 7, "max_tabs": 100} and page["tabs"] == []
 
 
 def test_forget_everything_erases_the_folder_for_that_person_only(db, monkeypatch):
@@ -231,3 +231,77 @@ def test_forget_everything_erases_the_folder_for_that_person_only(db, monkeypatc
     sf.write_memory(db, "sam", "x", 0)
     memory_erase.erase_user_memory(db, "jack")
     assert sf.memory_file(db, "jack") == {"text": "", "rev": 0, "updated_at": ""} and sf.scratch_files(db, "jack", "s1") == {} and sf.memory_file(db, "sam")["rev"] == 1
+
+
+# ---- saved practice tabs (.sonic/tabs/) ---------------------------------------------------------------------------------------------------------------------
+
+TAB = "A minor sweep, five strings\ne|---12---|\nB|---13---|\n"
+
+
+def test_a_tab_is_saved_as_a_text_file_named_from_its_title_and_listed_for_the_page(db):
+    assert sf.tab_file_name("A minor sweep, five strings") == "a_minor_sweep_five_strings.txt"
+    assert sf.tab_file_name("  !!  ") == "practice_tab.txt" and sf.tab_file_name(None) == "practice_tab.txt"
+    assert sf.tab_file_name("x" * 200) == "x" * 50 + ".txt" and sf.tab_file_name("../../etc/passwd") == "etc_passwd.txt"
+    assert sf.save_tab(db, "jack", "A minor sweep, five strings", TAB, now=NOW) == ("a_minor_sweep_five_strings.txt", "created")
+    page = sf.page_listing(db, "jack")
+    assert [t["title"] for t in page["tabs"]] == ["a_minor_sweep_five_strings.txt"] and page["tabs"][0]["text"] == TAB and page["tabs"][0]["kind"] == "tab"
+    assert "username" not in page["tabs"][0] and page["scratch"] == []
+
+
+def test_the_same_tab_twice_is_one_file_and_different_text_under_a_taken_name_never_overwrites(db):
+    assert sf.save_tab(db, "jack", "Sweep", TAB)[1] == "created"
+    assert sf.save_tab(db, "jack", "Sweep", TAB) == ("sweep.txt", "already saved")
+    assert sf.save_tab(db, "jack", "Sweep", TAB + "more\n") == ("sweep_2.txt", "created")
+    assert sf.save_tab(db, "jack", "Sweep", TAB + "more\n") == ("sweep_2.txt", "already saved")
+    assert sf.save_tab(db, "jack", "Sweep", "third\n") == ("sweep_3.txt", "created")
+    assert {t["title"]: t["text"] for t in sf.list_tabs(db, "jack")} == {"sweep.txt": TAB, "sweep_2.txt": TAB + "more\n", "sweep_3.txt": "third\n"}
+
+
+def test_a_tab_is_bounded_and_empty_text_is_refused_and_nothing_is_saved_then(db, monkeypatch):
+    with pytest.raises(sf.FolderError, match="no tab text"):
+        sf.save_tab(db, "jack", "x", " \n ")
+    with pytest.raises(sf.FolderError, match="at most"):
+        sf.save_tab(db, "jack", "x", "x" * (sf.MAX_TAB_CHARS + 1))
+    assert sf.save_tab(db, "jack", "full", "x" * sf.MAX_TAB_CHARS)[1] == "created", "a tab of exactly the limit is kept"
+    sf.delete_item(db, "jack", sf.list_tabs(db, "jack")[0]["id"])
+    monkeypatch.setattr(sf, "MAX_TABS", 2)
+    sf.save_tab(db, "jack", "a", "1")
+    sf.save_tab(db, "jack", "b", "2")
+    with pytest.raises(sf.FolderError, match="already holds 2"):
+        sf.save_tab(db, "jack", "c", "3")
+    assert sf.save_tab(db, "jack", "a", "1")[1] == "already saved", "a tab already there is not refused by the limit"
+    assert len(sf.list_tabs(db, "jack")) == 2 and sf.list_tabs(db, "sam") == []
+    assert sf.save_tab(db, "sam", "a", "other")[0] == "a.txt", "the limit and the names are each person's own"
+
+
+def test_a_saved_tab_is_deleted_by_its_owner_only_and_memory_is_not_deleted_this_way(db):
+    sf.write_memory(db, "jack", "keep", 0)
+    sf.save_tab(db, "jack", "a", "1")
+    tab_id = sf.list_tabs(db, "jack")[0]["id"]
+    assert sf.delete_item(db, "sam", tab_id) is False and len(sf.list_tabs(db, "jack")) == 1
+    memory_id = db[sf.COLLECTION].find_one({"username": "jack", "kind": "memory"})["id"]
+    assert sf.delete_item(db, "jack", memory_id) is False and sf.memory_file(db, "jack")["text"] == "keep\n"
+    assert sf.delete_item(db, "jack", tab_id) is True and sf.list_tabs(db, "jack") == []
+
+
+def test_saved_tabs_outlive_the_conversation_and_the_scratch_week_and_go_with_forget_everything(db, monkeypatch):
+    sf.save_tab(db, "jack", "a", "1", now=NOW - timedelta(days=sf.SCRATCH_DAYS + 30))
+    sf.write_scratch(db, "jack", "s1", "a.py", "x")
+    sf.delete_session_scratch(db, "jack", "s1")
+    sf.delete_all_scratch(db, "jack")
+    sf.purge_old_scratch(db, "jack", now=NOW + timedelta(days=60))
+    assert [t["title"] for t in sf.list_tabs(db, "jack")] == ["a.txt"]
+    monkeypatch.setattr(memory_erase, "load_user_facts", lambda username: [])
+    monkeypatch.setattr(memory_erase, "delete_all_user_facts", lambda username: None)
+    sf.save_tab(db, "sam", "a", "1")
+    memory_erase.erase_user_memory(db, "jack")
+    assert sf.list_tabs(db, "jack") == [] and len(sf.list_tabs(db, "sam")) == 1
+
+
+def test_saving_a_tab_logs_nothing_made_from_the_data():
+    import ast, pathlib
+
+    tree = ast.parse(pathlib.Path(sf.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name in ("save_tab", "list_tabs", "tab_file_name"):
+            assert not [n for n in ast.walk(node) if isinstance(n, ast.Name) and n.id == "logger"], node.name

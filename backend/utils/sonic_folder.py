@@ -3,12 +3,15 @@
 WHY. The only place Sonic could write was the connected project folder, so "can you make a note of that?" about a guitar landed in the project's `.sonic/notes.md`: mixed into the project's work
 log, shown to Sonic on coding turns, and gone when another folder is connected. A developer's assistant also has a scratch directory outside the project, for throwaway scripts. This is both.
 
-TWO AREAS.
+THREE AREAS (the third, saved practice tabs, is last below).
 - MEMORY: one markdown file, `.sonic/memory.md`. Sonic changes it the way it changes a file of their project: a diff they apply (their edit-approval setting counts, local/src/editApproval.ts), and
   after text written by someone else was read it always asks. They open and edit it themselves from the folder icon in the top bar. The START of it (TOP_CHARS) goes in front of Sonic on each turn
   (top_block); the rest is read with a tool. Every write names the revision it was made from, so a diff made from an older text can never overwrite a newer one.
 - SCRATCH: throwaway files Sonic writes while it works (a script that checks something, a small test). They belong to ONE conversation, are removed with it and after SCRATCH_DAYS without a
   change, and a script among them runs only in the sandbox against a COPY of the project (backend/services/sandbox_tests.py run_script). Nothing is written to the person's own folder.
+
+- TABS: shown as `.sonic/tabs/` in the folder panel, stored as rows of kind TAB: practice tabs Sonic built with make_practice_tab when they asked to keep one (Jack, 2026-12-16: not in the project folder, which the first version wrote to). The text is drawn by CODE, never
+  written by the model, so it needs no approval card and is never put in front of Sonic. They read, copy, download and delete them from the folder icon; they are kept until deleted.
 
 The project's own work log stays where it was (`.sonic/notes.md`, backend/utils/sonic_notes.py): that one is about the project, so it lives in the project.
 
@@ -29,6 +32,7 @@ logger = logging.getLogger("SASS Logger")
 
 COLLECTION = "sonic_folder"
 MEMORY, SCRATCH = "memory", "scratch"
+TAB = "tab"                     # a practice tab saved to `.sonic/tabs/` (backend/services/practice_tab_service.py): kept until they delete it, not tied to a conversation
 NOTE = "note"                   # a note saved by title, before there was one file: read into it, then removed
 MEMORY_NAME = "memory.md"
 MEMORY_PATH = ".sonic/memory.md"
@@ -40,11 +44,15 @@ MAX_TITLE_CHARS = 80
 MAX_SCRATCH_CHARS = 60_000
 MAX_SCRATCH_FILES = 30          # in one conversation
 SCRATCH_DAYS = 7
+MAX_TABS = 100
+MAX_TAB_CHARS = 20_000
+TABS_DIR = "tabs"
 SCRATCH_SUFFIXES = (".py", ".txt", ".md", ".json", ".csv")
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]+")          # keeps tab and newline
 _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,59}$")
 _HEADING_RE = re.compile(r"(?m)^#{1,2}[ \t]+\S")
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
 # What a save from the page counts as (backend/utils/self_counters.py), by where it came from.
@@ -261,18 +269,58 @@ def delete_scratch(db: Any, username: str, session_id: str, name: Any) -> bool:
 
 
 def delete_item(db: Any, username: str, item_id: str) -> bool:
-    """Removes one scratch file of theirs. memory.md is not removed this way: they empty or edit it."""
-    found = db[COLLECTION].find_one({"username": username, "id": str(item_id or ""), "kind": SCRATCH}, {"_id": 0})
+    """Removes one scratch file or saved tab of theirs. memory.md is not removed this way: they empty or edit it."""
+    found = db[COLLECTION].find_one({"username": username, "id": str(item_id or ""), "kind": {"$in": [SCRATCH, TAB]}}, {"_id": 0})
     if found is None:
         return False
     db[COLLECTION].delete_one({"username": username, "id": found["id"]})
     return True
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Saved practice tabs (`.sonic/tabs/`)
+# ---------------------------------------------------------------------------------------------------------------
+
+def tab_file_name(title: Any) -> str:
+    """A file name for a tab from its title ("A minor sweep, five strings" -> "a_minor_sweep_five_strings.txt"). Letters and digits only, at most 50 of them; "practice_tab.txt" for a title with none."""
+    slug = _SLUG_RE.sub("_", clean_title(title).casefold()).strip("_")[:50].strip("_")
+    return f"{slug or 'practice_tab'}.txt"
+
+
+def list_tabs(db: Any, username: str) -> List[Dict[str, Any]]:
+    """Their saved tabs, newest first. Never removed by age: they delete them."""
+    return sorted(_rows(db, {"username": username, "kind": TAB}), key=lambda r: r.get("created_at", ""), reverse=True)
+
+
+def save_tab(db: Any, username: str, title: Any, text: Any, *, now: Optional[datetime] = None) -> Tuple[str, str]:
+    """Saves a tab that CODE drew (the model never writes the text: backend/services/practice_tab_service.py) as a row of kind TAB, shown in their `.sonic/tabs/` folder. Returns (file name, "created" | "already saved").
+    The same text under the same name is saved once; different text under a taken name gets `_2`, `_3`... so an earlier tab is never overwritten. Raises FolderError, having changed nothing."""
+    body = clean_text(text).strip("\n").rstrip()
+    if not body.strip():
+        raise FolderError("There is no tab text to save.")
+    if len(body) > MAX_TAB_CHARS:
+        raise FolderError(f"A saved tab can be at most {MAX_TAB_CHARS} characters.")
+    body += "\n"
+    saved = list_tabs(db, username)
+    taken = {t.get("key"): t for t in saved}
+    stem = tab_file_name(title)[:-len(".txt")]
+    name, n = f"{stem}.txt", 1
+    while name.casefold() in taken:
+        if taken[name.casefold()].get("text") == body:
+            return name, "already saved"
+        n += 1
+        name = f"{stem}_{n}.txt"
+    if len(saved) >= MAX_TABS:
+        raise FolderError(f"Their .sonic/tabs folder already holds {MAX_TABS} tabs. Ask them to delete some first.")
+    stamp = _now(now).isoformat()
+    db[COLLECTION].insert_one({"id": uuid.uuid4().hex, "username": username, "kind": TAB, "title": name, "key": name.casefold(), "text": body, "rev": 1, "created_at": stamp, "updated_at": stamp})
+    return name, "created"
+
+
 def page_listing(db: Any, username: str) -> Dict[str, Any]:
-    """What the folder panel shows: memory.md and the scratch files, with the limits it states."""
-    return {"memory": memory_file(db, username), "scratch": [public(f) for f in list_scratch(db, username)],
-            "limits": {"max_memory": MAX_MEMORY_CHARS, "top_chars": TOP_CHARS, "scratch_days": SCRATCH_DAYS}}
+    """What the folder panel shows: memory.md, the scratch files and the saved tabs, with the limits it states."""
+    return {"memory": memory_file(db, username), "scratch": [public(f) for f in list_scratch(db, username)], "tabs": [public(t) for t in list_tabs(db, username)],
+            "limits": {"max_memory": MAX_MEMORY_CHARS, "top_chars": TOP_CHARS, "scratch_days": SCRATCH_DAYS, "max_tabs": MAX_TABS}}
 
 
 def delete_session_scratch(db: Any, username: str, session_id: str) -> None:

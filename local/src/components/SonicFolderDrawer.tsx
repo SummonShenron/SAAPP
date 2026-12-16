@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SonicFolder } from '../api';
-import { MEMORY_SAVED_EVENT, afterReload, editorState } from './sonicFolderCore';
+import { MEMORY_SAVED_EVENT, afterReload, editorState, tabDownloadName } from './sonicFolderCore';
 import './__styles__/SonicFolderDrawer.css';
 
 const MEMORY = 'memory.md';
@@ -10,12 +10,12 @@ interface SonicFolderDrawerProps {
 }
 
 /**
- * Sonic's own .sonic folder (backend/utils/sonic_folder.py), opened from the folder icon in the top bar: memory.md, which the person reads and edits, and the throwaway scratch files of their
- * conversations, which they read and delete. None of it is in their project.
+ * Sonic's own .sonic folder (backend/utils/sonic_folder.py), opened from the folder icon in the top bar: memory.md, which the person reads and edits, the practice tabs Sonic saved in tabs/ (they read,
+ * copy, download and delete them), and the throwaway scratch files of their conversations, which they read and delete. None of it is in their project.
  */
 export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
   const [folder, setFolder] = useState<SonicFolder | null>(null);
-  const [open, setOpen] = useState<string>(MEMORY);          // memory.md, or a scratch file's id
+  const [open, setOpen] = useState<string>(MEMORY);          // memory.md, or a scratch file's or tab's id
   const [editor, setEditor] = useState({ draft: '', saved: '', rev: 0 });
   const [changedUnderneath, setChangedUnderneath] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,19 +84,41 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
     void load(true);
   };
 
-  const removeScratch = async (id: string, title: string) => {
+  const removeItem = async (id: string, title: string) => {
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
     try {
       await api.deleteSonicItem(id);
-      setFolder(now => (now ? { ...now, scratch: now.scratch.filter(f => f.id !== id) } : now));
+      setFolder(now => (now ? { ...now, scratch: now.scratch.filter(f => f.id !== id), tabs: now.tabs.filter(f => f.id !== id) } : now));
       setOpen(MEMORY);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Could not delete that.');
     }
   };
 
+  const copyTab = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied.');
+      setError('');
+    } catch {
+      setError('Could not copy. Select the text and copy it by hand.');
+    }
+  };
+
+  const downloadTab = (title: string, text: string) => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = tabDownloadName(title);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const scratch = folder?.scratch ?? [];
-  const file = scratch.find(f => f.id === open);
+  const tabs = folder?.tabs ?? [];
+  const file = scratch.find(f => f.id === open) ?? tabs.find(f => f.id === open);
 
   return (
     <div className="sonic-folder-backdrop" onClick={close}>
@@ -114,6 +136,10 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
           <div className="sonic-folder-body">
             <nav className="sonic-folder-files" aria-label="Files" data-help="folder.files">
               <button type="button" className="sonic-folder-file" aria-pressed={!file} onClick={() => setOpen(MEMORY)}>{MEMORY}</button>
+              {tabs.length > 0 && <div className="sonic-folder-group">tabs/</div>}
+              {tabs.map(f => (
+                <button type="button" key={f.id} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === f.id} onClick={() => { setOpen(f.id); setStatus(''); setError(''); }}>{f.title}</button>
+              ))}
               {scratch.length > 0 && <div className="sonic-folder-group">scratch/</div>}
               {scratch.map(f => (
                 <button type="button" key={f.id} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === f.id} onClick={() => setOpen(f.id)}>{f.title}</button>
@@ -122,11 +148,19 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
 
             {file ? (
               <div className="sonic-folder-view">
-                <p className="sonic-folder-note">A throwaway file from one conversation. It is removed with that conversation, or {folder.limits.scratch_days} days after its last change.</p>
+                {file.kind === 'tab' ? (
+                  <p className="sonic-folder-note">A practice tab Sonic saved for you. It stays here until you delete it. Copy it, or download it as a text file.</p>
+                ) : (
+                  <p className="sonic-folder-note">A throwaway file from one conversation. It is removed with that conversation, or {folder.limits.scratch_days} days after its last change.</p>
+                )}
                 <pre className="sonic-folder-code">{file.text}</pre>
                 <div className="sonic-folder-actions">
-                  <button type="button" className="sonic-folder-btn" onClick={() => { void removeScratch(file.id, file.title); }}>Delete</button>
+                  {file.kind === 'tab' && status && <span className="sonic-folder-status" role="status">{status}</span>}
+                  {file.kind === 'tab' && <button type="button" className="sonic-folder-btn" onClick={() => { void copyTab(file.text); }}>Copy</button>}
+                  {file.kind === 'tab' && <button type="button" className="sonic-folder-btn" onClick={() => downloadTab(file.title, file.text)}>Download</button>}
+                  <button type="button" className="sonic-folder-btn" onClick={() => { void removeItem(file.id, file.title); }}>Delete</button>
                 </div>
+                {error && <div className="sonic-folder-error" role="alert">{error}</div>}
               </div>
             ) : (
               <div className="sonic-folder-view">

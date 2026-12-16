@@ -28,6 +28,7 @@ _MAKE = re.compile(
 _A_QUESTION = re.compile(r"\b(?:tips?|advice|how (?:do|to|can|should|does)|explain|what(?:'s| is| are)|why|difference between|which is|history of|who (?:invented|plays))\b", re.IGNORECASE)
 _FOLLOW_UP = re.compile(r"\b(?:another|again|one more|in (?:the )?key of|but in|now (?:one|do|in|make)|same (?:but|thing)|make (?:it|that)|faster|slower|harder|easier|longer|shorter|drop [a-g]|"
                         r"with (?:more|fewer|four|five|six|seven|three) strings|on (?:three|four|five|six|seven|\d) strings|7[- ]string)\b", re.IGNORECASE)
+_SAVE = re.compile(r"\b(?:save|keep|store|file)\b", re.IGNORECASE)          # "save that to a file" after a tab: the tool saves what code drew
 _PLAYS = re.compile(r"\b(?:practice|practise|play|learn|work on|drill|warm up)\b", re.IGNORECASE)
 
 
@@ -44,7 +45,7 @@ def asks_for_practice_tab(text: Any, earlier: Any = "") -> bool:
         if _TAB.search(sample) and _PLAYS.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample) and not _SONG_FOR.search(sample):
             return True
         before = str(earlier or "")
-        if before.strip() and _FOLLOW_UP.search(sample) and len(sample) < 200:
+        if before.strip() and (_FOLLOW_UP.search(sample) or _SAVE.search(sample)) and len(sample) < 200:
             return asks_for_practice_tab(before) and not _A_QUESTION.search(sample)
         return False
     except Exception:

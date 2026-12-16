@@ -9,7 +9,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'topbar.menu': { title: 'Menu', what: 'Opens the navigation: your chats, and the pages (Memory, Activities, Integrations and the rest).', when: 'You are on a phone, where the navigation is hidden until you ask for it.' },
   'topbar.title': { title: 'Page title', what: 'The page you are on. In Chat it is the name of the open conversation.' },
   'topbar.folder': { title: '.sonic folder', what: 'Opens Sonic\'s own folder: memory.md, which you can read and edit, and the throwaway files it wrote while working. Nothing in it is in your project.' },
-  'folder.drawer': { title: '.sonic folder', what: 'Sonic\'s own folder, kept in SAAPP. memory.md is the note file it can propose changes to; scratch files are throwaway.' },
+  'folder.drawer': { title: '.sonic folder', what: 'Sonic\'s own folder, kept in SAAPP. memory.md is the note file it can propose changes to; tabs/ holds practice tabs it saved for you; scratch files are throwaway.' },
   'folder.files': { title: 'Files', what: 'The files in the folder. Press one to see it.' },
   'folder.memory': { title: 'memory.md', what: 'Your note file with Sonic. Type and press Save. Sonic sees the start of it with your messages, so keep what matters at the top.', wont: 'Save until you press Save.' },
   'topbar.tagline': { title: 'Sonic', what: 'The name and one line about what this is.' },

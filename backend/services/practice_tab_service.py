@@ -9,12 +9,17 @@ ORIGINAL EXERCISES ONLY. This never writes out a real song's tab (find_tabs give
 
 Pure code behind it; nothing here is logged (no key, no events, no title)."""
 import asyncio
+import logging
 from typing import Any, Dict, List
 
 from backend.utils import llm_turns
+from backend.utils import sonic_folder
 from backend.utils import practice_patterns as patterns
 from backend.utils import practice_tab_placement as placement
 from backend.utils import practice_tabs as pt
+from backend.utils.db_utils import get_db
+
+logger = logging.getLogger("SASS Logger")
 
 MAX_TABS_PER_TURN = 4
 
@@ -35,12 +40,39 @@ async def _count(*keys: str) -> None:
     await asyncio.to_thread(record_turn_counts, {key: 1 for key in keys})
 
 
+def _flag(value: Any) -> bool:
+    return value is True or str(value).strip().lower() == "true"
+
+
+async def _save(username: str, title: str, text: str) -> str:
+    """Saves the tab code drew to their `.sonic/tabs/` folder (backend/utils/sonic_folder.py) and says what happened. Never raises; counts only, no title or text is logged."""
+    where = "Say in one short sentence that it is saved in their .sonic/tabs folder (the folder icon in the top bar opens it, and they can copy or download the file there). Do not write the tab into their project and do not try to put the drawing in a file yourself."
+    if not username:
+        await _count("practice_tab_save_failed")
+        return "NOT SAVED: saving needs a signed-in account. Say so plainly."
+    try:
+        db = await asyncio.to_thread(get_db)
+        if db is None:
+            raise sonic_folder.FolderError("Their .sonic folder is not available right now.")
+        name, how = await asyncio.to_thread(sonic_folder.save_tab, db, username, title, text)
+    except sonic_folder.FolderError as problem:
+        await _count("practice_tab_save_failed")
+        return f"NOT SAVED: {problem} Say so plainly; the tab is still in the answer."
+    except Exception:
+        logger.warning("[practice tabs] could not save a tab to the .sonic folder.", exc_info=True)
+        await _count("practice_tab_save_failed")
+        return "NOT SAVED: the folder could not be written just now. Say so plainly; the tab is still in the answer."
+    await _count("practice_tab_saved")
+    prefix = "ALREADY SAVED (the same tab was saved before)" if how == "already saved" else "SAVED"
+    return f"{prefix} as {sonic_folder.TABS_DIR}/{name}. {where}"
+
+
 def _note(turn: Any) -> List[str]:
     return turn.practice_tabs if turn is not None and isinstance(getattr(turn, "practice_tabs", None), list) else []
 
 
-async def make_practice_tab(args: Any) -> str:
-    """What Sonic is told. Starts with ERROR when no tab was made (the sentence says what to change)."""
+async def make_practice_tab(args: Any, username: str = "") -> str:
+    """What Sonic is told. Starts with ERROR when no tab was made (the sentence says what to change). With `save` true (they asked to keep it) the tab is also saved to their `.sonic/tabs/` folder."""
     request: Dict[str, Any] = args if isinstance(args, dict) else {}
     turn = llm_turns.current()
     held = _note(turn)
@@ -72,6 +104,8 @@ async def make_practice_tab(args: Any) -> str:
         lines.append("Heads-up (say these plainly): " + " ".join(made.warnings))
     if made.ladder:
         lines.append("Tempo ladder to practise up to the target: " + ", ".join(str(t) for t in made.ladder) + " bpm (quarter note).")
+    if _flag(request.get("save")):
+        lines.append(await _save(username, made.tab.title or str(request.get("title") or ""), block))
     lines.append(PRACTICE_ADVICE.get(kind, PRACTICE_ADVICE["riff"]))
     lines.append(SONG_NOTE)
     return "\n".join(lines)

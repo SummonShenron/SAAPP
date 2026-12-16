@@ -2605,10 +2605,10 @@ export async function clearMemoryFacts(): Promise<any> {
   return res.json();
 }
 
-/** A scratch file of one conversation in Sonic's own folder (backend/utils/sonic_folder.py). */
+/** A file in Sonic's own folder (backend/utils/sonic_folder.py): a throwaway scratch file of one conversation, or a practice tab saved in `.sonic/tabs/` (kept until deleted). */
 export interface SonicFolderItem {
   id: string;
-  kind: 'scratch';
+  kind: 'scratch' | 'tab';
   title: string;
   text: string;
   rev: number;
@@ -2621,7 +2621,9 @@ export interface SonicFolder {
   /** Their .sonic/memory.md, and the revision a save of it must name. */
   memory: { text: string; rev: number; updated_at: string };
   scratch: SonicFolderItem[];
-  limits: { max_memory: number; top_chars: number; scratch_days: number };
+  /** Practice tabs Sonic saved for them, newest first. */
+  tabs: SonicFolderItem[];
+  limits: { max_memory: number; top_chars: number; scratch_days: number; max_tabs: number };
 }
 
 /** The server's own reason when it refused (a 400, or a 409 for a save that is out of date), else the plain line. */
