@@ -52,7 +52,7 @@ def test_a_pair_holds_the_prompt_both_replies_and_only_the_note_the_rewrite_was_
     doc = saved(db)[0]
     doc.pop("_id", None)
     assert doc == {"username": "owner@example.com", "session_id": "s1", "check": "identity", "prompt": PROMPT, "asked": "Rewrite it: it claimed a feeling.",
-                   "rejected": "I missed you!", "revised": "Good to hear from you.", "model": "claude-haiku-5-5", "schema_version": tp.SCHEMA_VERSION, "context": {}, "created_at": when}
+                   "rejected": "I missed you!", "revised": "Good to hear from you.", "model": "claude-haiku-5-5", "schema_version": tp.SCHEMA_VERSION, "pool": "train", "context": {}, "created_at": when}
     assert keep(db, asked="A different instruction") and saved(db)[1]["asked"] == "A different instruction"
 
 
@@ -94,6 +94,23 @@ def test_pairs_leave_with_their_conversation_even_with_the_switch_off(monkeypatc
     assert tp.clear_all(db, "owner@example.com")
     assert [d["username"] for d in saved(db)] == ["someone@else.com"]
     assert tp.clear_all(db, "") is False and len(saved(db)) == 1
+
+
+def test_the_held_out_eval_pool_is_fixed_by_the_conversation_and_never_changes():
+    # PINNED: these are the real hashes of these ids. If a change to pool_of or EVAL_ONE_IN makes this fail, the eval pool has moved, and anything trained or tuned since has seen some of it.
+    assert tp.EVAL_ONE_IN == 10
+    assert [tp.pool_of(f"s{i}") for i in (1, 3, 13, 17)] == ["train", "eval", "eval", "eval"]
+    assert tp.pool_of("") == tp.pool_of(None) == "train"
+    assert tp.pool_of("s3") == tp.pool_of("s3")                                # the same conversation, the same pool, whenever it is asked
+    share = sum(tp.pool_of(f"conv-{i}") == "eval" for i in range(2000)) / 2000
+    assert 0.07 < share < 0.13                                                 # about one conversation in ten
+
+
+def test_every_pair_of_one_conversation_lands_in_the_same_pool():
+    db = FakeDB()
+    for session_id in ("s1", "s3"):
+        assert keep(db, session_id=session_id) and keep(db, session_id=session_id, revised="Glad you came by.")
+    assert [(d["session_id"], d["pool"]) for d in saved(db)] == [("s1", "train"), ("s1", "train"), ("s3", "eval"), ("s3", "eval")]
 
 
 def test_forget_everything_removes_them():

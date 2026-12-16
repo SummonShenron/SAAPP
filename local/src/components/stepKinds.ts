@@ -45,7 +45,7 @@ const TOOL_KIND: Readonly<Record<string, StepKind>> = {
 /** Workflow node name -> kind, for a step that names no tool. */
 const NODE_KIND: Readonly<Record<string, StepKind>> = {
   conversational_node: 'chat', formatter_node: 'chat', generate_node: 'chat', summarizer_node: 'chat', progress_note_node: 'chat',
-  coordinator_node: 'think', reasoner_node: 'think', rewrite_query_node: 'think', reward_evaluator: 'think', reply_fit_check: 'think',
+  coordinator_node: 'think', reasoner_node: 'think', rewrite_query_node: 'think', reward_evaluator: 'think', reply_fit_check: 'think', ab_pick: 'chat',
   memory_node: 'database', memory_recall_node: 'database', memory_save_node: 'database', retrieve_node: 'database', grading_node: 'database', grade_documents_node: 'database',
   web_search_node: 'web',
   code_interpreter_node: 'code', pr_summary: 'code', pr_summarizer_node: 'code', draft_pr_node: 'code', execute_pr_node: 'code', propose_write_node: 'code', execute_write_node: 'code',

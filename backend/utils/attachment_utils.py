@@ -10,7 +10,7 @@ from langchain_core.messages import HumanMessage
 
 # Import your database utility
 from backend.utils.db_utils import get_db
-from backend.utils import spreadsheet_utils
+from backend.utils import music_listen, spreadsheet_utils
 
 from backend.components.constraints import ATTACHMENT_PROMPT, IMAGE_DESCRIPTION_PROMPT
 from backend.models.attachment import Attachment
@@ -112,6 +112,8 @@ def extract_text_from_attachment(attachment: Attachment) -> str:
     indexing or chunking."""
     if is_image_attachment(attachment.filename):
         return describe_image_attachment(attachment)
+    if music_listen.is_audio(attachment.filename):
+        return music_listen.listen(attachment)          # a recording: listening notes from the audio model
 
     raw_bytes = base64.b64decode(attachment.content)
 
@@ -182,6 +184,9 @@ def process_user_attachment(att, raw_text: Optional[str] = None):
 
     if not raw_text or not raw_text.strip():
         return "Attachment contained no readable text."
+
+    if music_listen.is_audio(att.filename):
+        return raw_text.strip()          # the listening notes are already the summary; a summary of them would drop the timestamps
 
     if is_image_attachment(att.filename):
         # extract_text_from_attachment already ran the image through the vision model —

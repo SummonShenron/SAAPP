@@ -3077,6 +3077,8 @@ export async function sendChatMessage(
         runner_cards: runnerCards,
         // This page can show a choice card (one question, a few options) and send the answer back, so Sonic may ask to be told which of a few things is meant (backend/services/choice_cards.py).
         choice_cards: true,
+        // This page can show the A/B card (two replies side by side) and send the pick back, so a turn may wait on it (backend/utils/ab_picks.py). The server only ever uses it for the one account that collects training pairs.
+        ab_picks: true,
         // This page can show a calendar-change card (Apply / Decline) and report the press, so Sonic may propose a change to the person's Google Calendar and wait for it (backend/services/change_cards.py).
         change_cards: true,
         // The shared guest chose a demo card: the folder tools work on the server's demo project (the server ignores this for anyone else).

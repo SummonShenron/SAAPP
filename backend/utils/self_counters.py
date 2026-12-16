@@ -109,6 +109,8 @@ _PLAIN_KEYS = ("turns_total", "self_model_used", "experience_captured", "experie
 # The rhythm of a coding turn (backend/utils/loop_rhythm.py): turns it was followed on, turns that acted at all, reads before the first act (summed), edits applied, applied edits checked in the next
 # step, and reading-streak notices shown. Counts only.
 RHYTHM_KEYS = ("code_rhythm_turns", "code_rhythm_acted_turns", "code_rhythm_reads_before_first_act", "code_rhythm_applies", "code_rhythm_applies_checked", "code_rhythm_streak_notices")
+# Attached recordings listened to (backend/utils/music_listen.py): listened, too large to send, and failed. Counts only, never a file or a note.
+MUSIC_KEYS = ("music_listened", "music_listen_too_big", "music_listen_failed")
 # Sonic's place tools (backend/services/maps_tools.py): turns that were given them, calls of each, and calls that came back as errors. Counts only: no place, no query, no person.
 MAPS_KEYS = ("maps_turns", "maps_find_places", "maps_travel_times", "maps_errors")
 # How much of a coding turn's reading was the right material (backend/utils/reading_waste.py): turns that read, distinct files read, re-reads, searches and empty ones, whole-tree listings, find_file calls, and
@@ -200,7 +202,7 @@ PROACTIVE_KEYS = ("relatable_by_meaning",
                   "lands_ordered", "low_move_read", "reply_top_tier_used", "people_notes_used", "reply_safety_haiku_revised",
                   # A message disputed something said about them (backend/utils/note_fix.py): the card of saved items was shown, or nothing saved looked like the source. Counts only.
                   "dispute_card_shown", "dispute_card_empty")
-_PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MUSIC_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")
 _PLAIN_KEYS = _PLAIN_KEYS + PROVIDER_KEYS
@@ -223,6 +225,12 @@ CALENDAR_CHANGE_KEYS = ("calendar_change_shown", "calendar_change_applied", "cal
 PR_REPLY_KEYS = ("pr_reply_shown", "pr_reply_applied", "pr_reply_declined", "pr_reply_failed", "pr_reply_timeout", "pr_reply_refused", "pr_reply_typed")
 PR_RESOLVE_KEYS = ("pr_resolve_shown", "pr_resolve_applied", "pr_resolve_declined", "pr_resolve_failed", "pr_resolve_timeout", "pr_resolve_refused", "pr_resolve_typed")
 PR_WATCH_KEYS = ("pr_watch_shown", "pr_watch_applied", "pr_watch_declined", "pr_watch_failed", "pr_watch_timeout", "pr_watch_refused", "pr_watch_typed")
+# Live A/B picks (backend/utils/ab_picks.py): a second reply offered, why one was not, and how each card ended. Counts only.
+AB_PICK_KEYS = ("ab_pick_offered", "ab_pick_dropped_failed", "ab_pick_dropped_cut", "ab_pick_dropped_short", "ab_pick_dropped_alike", "ab_pick_dropped_check", "ab_pick_dropped_capped",
+                "ab_pick_first", "ab_pick_second", "ab_pick_neither", "ab_pick_skipped", "ab_pick_no_tap", "ab_pick_moved_on", "ab_pick_stopped",
+                "ab_pick_chose_live", "ab_pick_chose_resample", "ab_pick_saved", "ab_pick_unsaved")
+# Thumbs kept for training (backend/utils/training_ratings.py): prompt snapshots taken, and each thumb kept or not matched to one. Counts only.
+THUMB_KEYS = ("thumb_snapshot_kept", "thumb_snapshot_failed", "thumb_kept_up", "thumb_kept_down", "thumb_unmatched")
 DOC_CHANGE_KEYS = ("doc_change_shown", "doc_change_applied", "doc_change_declined", "doc_change_failed", "doc_change_timeout", "doc_change_refused", "doc_change_typed")
 # The connected project's own skills (backend/utils/skills.py): coding turns where some were listed, skills loaded with use_skill, and loads that named none the project has. Counts only: a name is never counted.
 SKILL_KEYS = ("skill_turns_with_skills", "skill_used", "skill_not_found")
@@ -271,7 +279,7 @@ LANDING_KEYS = ("edit_landing_recorded", "edit_landing_no_repo", "edit_landing_w
                 "edit_landing_never_shipped", "edit_landing_unjudged", "edit_landing_asked", "edit_landing_not_asked")
 TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refused", "tabs_none_found",
             "tabs_band_asked", "tabs_band_answered", "tabs_band_limited", "tabs_band_unreadable", "tabs_browser_opened")
-_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + PR_WATCH_KEYS + PR_REPLY_KEYS + PR_RESOLVE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + AB_PICK_KEYS + THUMB_KEYS + PR_WATCH_KEYS + PR_REPLY_KEYS + PR_RESOLVE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )
