@@ -49,6 +49,7 @@ def test_a_short_follow_up_after_a_practice_tab_request_is_one_too_and_after_oth
     assert questions.asks_for_practice_tab("make it faster", earlier) is True
     assert questions.asks_for_practice_tab("what's a sweep", earlier) is False
     assert questions.asks_for_practice_tab("hello", earlier) is False
+    assert questions.asks_for_practice_tab("why is it faster in drop d", earlier) is False and questions.asks_for_practice_tab("same but in drop d", earlier) is True
     assert questions.asks_for_practice_tab("now in E minor, drop d", "how was your day") is False
     assert questions.asks_for_practice_tab("make it faster " + "x" * 250, earlier) is False
 

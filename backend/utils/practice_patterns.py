@@ -58,6 +58,14 @@ def parse_key(text: Any) -> Tuple[Optional[int], str]:
     return pt.pc_of(match.group(1).upper() + sign), match.group(4).strip()
 
 
+def spell_flats(key_text: Any, root: int, quality: str) -> bool:
+    """Whether to name the notes with flats: the way the person wrote the key if it has a sharp or a flat ("F#", "Bb"), else the usual spelling for that key. Pure."""
+    match = re.match(r"^\s*[A-Ga-g]\s*(#|sharp|\u266f|b\b|flat|\u266d)", str(key_text or ""), re.IGNORECASE)
+    if match:
+        return match.group(1).lower() in ("b", "flat", "\u266d")
+    return _flats(root, quality)
+
+
 def find_scale(text: Any) -> Optional[str]:
     name = _norm(text)
     name = _SCALE_ALIASES.get(name, name)
@@ -298,7 +306,7 @@ def make(args: Dict[str, Any]) -> Made:
         if quality is None:
             raise PracticeTabError(f"quality: '{quality_text}' is not one I can build. Use one of: {', '.join(table)}.")
         intervals = table[quality]
-        flats = _flats(root, quality)
+        flats = spell_flats(args.get("key"), root, quality)
         rhythm = _norm(args.get("rhythm") or "16ths")
         if rhythm not in RHYTHMS:
             raise PracticeTabError(f"rhythm: use one of {', '.join(sorted(set(RHYTHMS)))}.")

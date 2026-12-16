@@ -422,3 +422,19 @@ def test_a_run_on_too_few_strings_to_hold_a_scale_is_refused_and_the_string_choi
     for how_many, lowest in ((1, None), (7, None), (3, 2), (3, 7)):
         with pytest.raises(pt.PracticeTabError):
             pp._used_strings(6, how_many, lowest, 5)
+
+
+def test_a_key_is_named_the_way_the_person_wrote_it_and_the_usual_way_when_they_gave_no_sign():
+    title = lambda key, quality="minor": pp.make({"kind": "arpeggio", "key": key, "quality": quality}).tab.title
+    assert title("F#") == "F# minor arpeggio" and title("Gb") == "Gb minor arpeggio" and title("A#") == "A# minor arpeggio" and title("Bb") == "Bb minor arpeggio"
+    assert title("B flat") == "Bb minor arpeggio" and title("C sharp") == "C# minor arpeggio"
+    assert title("D", "major").startswith("D major") and title("F", "major").startswith("F major")
+    scale = pp.make({"kind": "scale", "key": "Bb", "quality": "major"}).tab.title
+    assert scale == "Bb major scale"
+    # with no sign, the usual spelling of the key: Bb, not A#, for the relative minors of flat keys is handled by the root; D minor and G minor are flat keys
+    assert pp.spell_flats("D", 2, "minor") is True and pp.spell_flats("D", 2, "major") is False and pp.spell_flats("E", 4, "minor") is False and pp.spell_flats("F", 5, "major") is True
+
+
+def test_what_check_finds_comes_back_as_warnings_of_the_made_tab():
+    made = pp.make({"kind": "riff", "events": ["6:2 s d", "6:8 s u", "6:2 s d", "6:8 s u"], "time": "1/4"})
+    assert any("the hand has to move" in w for w in made.warnings)

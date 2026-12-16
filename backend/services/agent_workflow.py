@@ -4851,6 +4851,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if tool_action == "make_practice_tab":
                 if not practice_tab_tool or plan_phase == code_plan.PLAN_PHASE:
                     return "ERROR: that tool is not available in this turn."
+                # the arguments (kind, key, quality, tuning, strings, lowest_string, position, direction, rhythm, technique, variation, flourish, tempo, time, events, scale, title) are read by name in
+                # backend/utils/practice_patterns.py make(); a name it does not know is ignored, a value it cannot use comes back as an ERROR the model can fix
                 return await practice_tab_service.make_practice_tab(args)
             if tool_action == "api_saved":
                 if not http_tool or plan_phase == code_plan.PLAN_PHASE:
