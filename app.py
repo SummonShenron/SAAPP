@@ -81,7 +81,7 @@ from backend.utils.app_utils import (
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
 from backend.utils import sonic_folder as sonic_folder_utils
-from backend.utils import training_pairs
+from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
 from backend.utils import turn_tokens
 from backend.utils import conversation_search
@@ -485,6 +485,7 @@ class ChatRequest(BaseModel):
     git_branch: str | None = None   # the git branch the connected folder is on, read by the browser from .git/HEAD (None when unknown or detached)
     edit_decisions: bool = False    # the page reports Apply / Decline back (POST /api/local-edits/{id}/decision), so the tool loop may wait for it and carry on
     support_choice: Optional[str] = None     # the person tapped an option on the support card ("listen", "advice" or "fix"): this message is that pick (backend/utils/support_choice.py)
+    ab_picks: bool = False          # the page can show the A/B card (two replies side by side) and answer it through POST /api/chat/choice/{id}, so a turn may wait on it (backend/utils/ab_picks.py)
     choice_cards: bool = False      # the page can show a choice card (one question, a few options) and report the answer (POST /api/chat/choice/{id}), so the tool loop may ask and wait (backend/services/choice_cards.py)
     change_cards: bool = False    # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so the tool loop may propose a change and wait (backend/services/change_cards.py)
     runner_cards: bool = False      # the page can show a local-runner check card (Run / Cancel), so the run_local_check tool may be offered (backend/utils/runner_jobs.py)
@@ -606,6 +607,7 @@ class FeedbackPayload(BaseModel):
     reason: str
     tag: str  # e.g., "hallucination", "incorrect_filter", "formatting"
     rating: Optional[str] = "negative" # "positive" or "negative"
+    session_id: Optional[str] = None    # which conversation the rated reply is in (the page sends it), so a thumb can be matched to its prompt (backend/utils/training_ratings.py)
 
 class IngestPayload(BaseModel):
     service_name: str
@@ -2485,6 +2487,34 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if page_kind_asked and page_requests.has_page(full_response):
                 tally(turn_counts, "page_written")
             yield f"data: {json.dumps({'event': 'final_generation', 'text': full_response})}\n\n"
+            # Live A/B picks (backend/utils/ab_picks.py): on a few ordinary turns, for the one account that collects training pairs, the same reply is written a second time and the person says which reads
+            # better. Decided BEFORE the second reply exists (never on a safety, tool, page, closing or rewritten turn), the turn waits for the tap, and the reply they pick is the one saved.
+            if source_type == "conversational" and ab_picks.held_back(
+                    username, page_can_answer=bool(request.ab_picks) and choice_cards.enabled(), conversational=source_type == "conversational", risk_active=risk_level != RISK_NONE or safety_plan.active, tools_used=llm_turn.tools, closing=closing_turn, page_asked=bool(page_kind_asked),
+                    cut=reply_was_cut, revised=bool(source_type == "conversational" and revision_prompt), placed=full_response != own_words, attachments=bool(request.attachments or shared_page),
+                    folder_work=bool(llm_turn.proposal_files),
+                    other_checks=bool(shelf_offer or events_shown or self_report_kind or routines_context or encouragement_entry or goal_entries or view_asked or llm_turn.experience_offered or llm_turn.shape_offered)) is None and ab_picks.roll():
+                yield f"data: {json.dumps({'event': 'node_progress', 'node': 'ab_pick', 'title': 'Writing a second version to compare...', 'detail': 'You may be asked which reads better.'})}\n\n"
+                ab_offer, ab_dropped = await ab_picks.prepare(
+                    turn_llm, prompt, full_response, get_db(), username, emotional_state=final_state.get("emotional_state"), earlier_replies=earlier_ai_replies(chat_sessions[history_key], RECYCLE_WINDOW),
+                    latest_message=final_state.get("original_question", question), asked=_their_words)
+                tally(turn_counts, "ab_pick_offered" if ab_offer else f"ab_pick_dropped_{ab_dropped}")
+                if ab_offer:
+                    ab_picks.register(username, ab_offer)               # before the card is streamed, so a very quick tap cannot arrive first
+                    yield f"data: {json.dumps(ab_picks.event_payload(ab_offer))}\n\n"
+                    ab_outcome = await ab_picks.wait_for_pick(ab_offer)
+                    for _key in ab_picks.counts_for(ab_outcome, ab_offer):
+                        tally(turn_counts, _key)
+                    if ab_outcome in ab_picks.UNANSWERED:
+                        yield f"data: {json.dumps(ab_picks.closed_payload(ab_offer))}\n\n"
+                    ab_chosen = ab_picks.picked(ab_offer, ab_outcome)
+                    if ab_chosen:
+                        ab_saved = await asyncio.to_thread(ab_picks.save, get_db(), username, session_id, ab_offer, ab_outcome, prompt=prompt, question=question,
+                                                           model=getattr(turn_llm, "model_name", None) or getattr(turn_llm, "model", ""))
+                        tally(turn_counts, "ab_pick_saved" if ab_saved else "ab_pick_unsaved")
+                        if ab_chosen[0] != full_response:
+                            full_response = own_words = ab_chosen[0]         # the reply they picked is the one saved, remembered and read by everything after
+                            yield f"data: {json.dumps({'event': 'final_generation', 'text': full_response})}\n\n"
             if note_fix_items:
                 yield f"data: {json.dumps(note_fix_utils.event_payload(note_fix_items))}\n\n"          # not saved with the reply: a deleted note must not live on in the chat
             ai_message = stamp(AIMessage(content=full_response))
@@ -2657,6 +2687,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             ai_message.additional_kwargs.update(used)
             chat_sessions[history_key].append(ai_message)
             await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
+            if training_pairs.enabled_for(username) and not (safety_plan.active or risk_level != RISK_NONE):
+                # The prompt this reply was written from, kept a few days for the one account that collects training data, so a thumb on it can be saved with its prompt (backend/utils/training_ratings.py).
+                kept_snapshot = await asyncio.to_thread(
+                    training_ratings.snapshot, get_db(), username, session_id, prompt=prompt, reply=str(ai_message.content), voice=ai_message.additional_kwargs.get(reply_stamp.KEY),
+                    model=getattr(turn_llm, "model_name", None) or getattr(turn_llm, "model", ""), context={"message": question, "tools_used": list(llm_turn.tools)},
+                    sensitive=safety_plan.active or risk_level != RISK_NONE)
+                tally(turn_counts, "thumb_snapshot_kept" if kept_snapshot else "thumb_snapshot_failed")
             if used:
                 token_figures = await asyncio.to_thread(turn_tokens.for_conversation, get_db(), username, session_id, is_admin_user, load_user_conversation)
                 if token_figures:
@@ -3659,6 +3696,12 @@ async def store_feedback(
         voice=voice,
     )
     logger.info(f"[+] Correction stored for {username} (Tag: {payload.tag}).")
+    if training_pairs.enabled_for(username):
+        kept_thumb = await asyncio.to_thread(training_ratings.rate, db, username, payload.session_id, payload.bad_response, payload.rating, reason=payload.reason, tag=payload.tag)
+        if kept_thumb:
+            thumb_counts = {}          # not new_turn_counts(): a thumb is not a turn, and that starts with turns_total
+            tally(thumb_counts, f"thumb_kept_{kept_thumb}" if kept_thumb in (training_ratings.UP, training_ratings.DOWN) else "thumb_unmatched")
+            await asyncio.to_thread(record_turn_counts, thumb_counts)
     return {"status": "success", "message": "Feedback indexed for dynamic self-correction."}
 
 

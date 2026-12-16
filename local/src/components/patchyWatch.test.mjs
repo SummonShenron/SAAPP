@@ -236,7 +236,8 @@ test('the chat page says when the turn starts waiting: for a change that awaits 
   assert.match(chat, /const card = parseChangeCard\(payload\);\s+if \(card\) \{\s+turnAsked\(card\.proposal_id\);/);
   assert.match(chat, /if \(\(payload\.job as RunnerJob\)\.status === 'awaiting_approval'\) turnAsked\(\(payload\.job as RunnerJob\)\.id\);/);
   assert.match(chat, /turnAsked\(proposal\.proposal_id, decision\.auto\);\s+\/\/ Mini Patchy watches this card/, 'a change to memory.md too');
-  assert.equal((chat.match(/turnAsked\(/g) ?? []).length, 5);
+  assert.match(chat, /const card = parseAbPick\(payload\);\s+const closedId = closedAbPick\(payload\);\s+if \(card\) turnAsked\(card\.choice_id\);/, 'the A/B card waits on a tap too');
+  assert.equal((chat.match(/turnAsked\(/g) ?? []).length, 6);
   // a command list waits on nothing: each step is run by hand, after the turn
   assert.doesNotMatch(chat.slice(chat.indexOf("payload.event === 'command_steps'"), chat.indexOf("payload.event === 'runner_check'")), /turnAsked/);
 });

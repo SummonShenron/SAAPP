@@ -474,6 +474,24 @@ something is cut off, blurry, or unreadable instead of guessing it.
 
 Be thorough and factual — this description will be used in place of the image itself."""
 
+# The listening step for an attached recording (backend/utils/music_listen.py). Its notes stand in for the audio: the reply is written from them.
+AUDIO_LISTEN_PROMPT = """You are listening to a recording someone attached, often music they made themselves. Write notes so a friend \
+who cannot hear it can react to it honestly and specifically. Use timestamps as m:ss.
+
+If it is music:
+- What it is: style or genre, the instruments and voices you hear, the tempo feel (and a rough BPM only if it is clear), the mood.
+- Structure, with timestamps: intro, verses, choruses, bridge, solos, builds, drops, the ending.
+- Standout moments, with timestamps, and what makes each one stand out.
+- The performance: timing and tightness, vocal delivery, dynamics.
+- The sound and the mix: the balance, anything buried, harsh, muddy, clipping, noisy or distorted where it does not seem meant to be.
+- Lyrics you can make out, quoted, with [unclear] where you cannot.
+- Two or three specific things that work, and one or two that could be stronger, each tied to a moment.
+Key, chords and exact notes: give them only as a guess, and say that it is a guess.
+
+If it is speech or another kind of sound: transcribe the speech, with [unclear] where you cannot make it out, and describe the rest.
+
+Never invent what you cannot hear. Say plainly where the recording is quiet, cut off, distorted or hard to make out. Plain text, no preamble."""
+
 REASONER_PROMPT = """
 You are the intent-classification engine for an enterprise assistant. 
 Analyze the user's latest input alongside the conversation history and classify the required system action by outputting JSON flags.

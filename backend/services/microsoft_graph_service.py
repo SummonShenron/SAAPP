@@ -124,6 +124,8 @@ def _text_from_bytes(filename: str, raw: bytes) -> str:
     filename = re.sub(r"[^\w.\- ]", "_", str(filename).replace("\\", "/").rsplit("/", 1)[-1]).strip(". ") or "file"
     if attachment_utils.is_image_attachment(filename):
         return f"ERROR: '{filename}' is an image; it has no text to read."
+    if attachment_utils.music_listen.is_audio(filename):
+        return f"ERROR: '{filename}' is a recording; recordings in emails are not listened to."
     if len(raw) > MAX_READ_BYTES:
         return f"ERROR: '{filename}' is too large to read here ({len(raw) // 1_000_000} MB)."
     from backend.models.attachment import Attachment

@@ -12,6 +12,8 @@ import ChangeCard from '../components/ChangeCard';
 import { LetterReply } from '../components/LetterReply';
 import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
 import { parseChoiceCard, type ChoiceCardData } from '../components/choiceCardLogic';
+import AbPickCard from '../components/AbPickCard';
+import { closedAbPick, parseAbPick, type AbPickData } from '../components/abPickLogic';
 import NoteFixCard from '../components/NoteFixCard';
 import { parseNoteFix, type NoteFixItem } from '../components/noteFixLogic';
 import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions, parseMemoryProposal, withMemoryProposal, type MemoryProposal } from '../components/sonicFolderCore';
@@ -146,6 +148,7 @@ interface Message {
   changeCard?: ChangeCardData; // one change to the person's Google Calendar (its propose_calendar_change tool): Apply / Decline, the turn is waiting for the press
   memoryProposals?: MemoryProposal[]; // changes Sonic proposes to their .sonic/memory.md (its save_note tool): a diff card each, saved only on Apply (or their edit-approval setting)
   choiceCard?: ChoiceCardData; // one question from Sonic with a few options (its ask_choice tool): the card answers it straight back to the turn that is waiting
+  abPick?: AbPickData; // two replies to compare, side by side (backend/utils/ab_picks.py): the turn is waiting for the tap; only for the account that collects training pairs; not saved with the chat
   commandSteps?: { steps: CommandStep[]; runner: { id: string; name?: string | null; root_name?: string | null; project_id?: string | null } }; // a list of steps Sonic proposed, run one click at a time (components/CommandStepsCard.tsx)
   // A message sent while Sonic was already working, meant to change what it does next.
   steer?: 'queued' | 'applied' | 'deferred' | 'dropped';
@@ -484,6 +487,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
                   />
                 </div>
               )}
+              {msg.abPick && <AbPickCard key={msg.abPick.choice_id} card={msg.abPick} />}
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {memoryCards(false)}
@@ -2214,6 +2218,23 @@ useEffect(() => {
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
                       updated[lastIndex] = { ...updated[lastIndex], choiceCard: card };
+                    }
+                    return updated;
+                  });
+                }
+              }
+              if (payload.event === 'ab_pick') {
+                // Two replies to compare, under the reply just read (backend/utils/ab_picks.py): the turn waits for the tap. The same event with `closed` takes the card away when nobody answered it.
+                const card = parseAbPick(payload);
+                const closedId = closedAbPick(payload);
+                if (card) turnAsked(card.choice_id);
+                if (card || closedId) {
+                  setMessages(prev => {
+                    const updated = [...prev];
+                    const lastIndex = updated.length - 1;
+                    if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
+                      if (card) updated[lastIndex] = { ...updated[lastIndex], abPick: card };
+                      else if (updated[lastIndex].abPick?.choice_id === closedId) updated[lastIndex] = { ...updated[lastIndex], abPick: undefined };
                     }
                     return updated;
                   });

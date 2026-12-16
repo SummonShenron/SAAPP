@@ -311,6 +311,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "listen_to_recordings",
+        "requires": [
+            "backend/utils/music_listen.py::def listen",
+            "backend/utils/attachment_utils.py::music_listen.is_audio",
+        ],
+        "month": "2026-12",
+        "title": "Listening to your recordings",
+        "line": (
+            "I can now listen to a recording you attach, like an mp3 or m4a of your own music, and react to it: the structure, the feel, standout moments and the mix, with timestamps. "
+            "Keys and chords are my guesses."
+        ),
+        "keywords": ["listen to my song", "my recording", "my music", "audio file", "mp3", "m4a", "listen to this", "hear my track"],
+        "volunteer": [],
+    },
+    {
         "id": "delete_and_move_files",
         "requires": [
             "backend/services/local_edits.py::def _delete_card",
