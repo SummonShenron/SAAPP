@@ -64,7 +64,7 @@ async def _save(username: str, title: str, text: str) -> str:
         await _count("practice_tab_save_failed")
         return f"NOT SAVED: {problem} Say so plainly; the tab is still in the answer."
     except Exception:
-        logger.warning("[practice tabs] could not save a tab to the .sonic folder.", exc_info=True)
+        logger.warning("[practice tabs] could not save a tab to the .sonic folder.")
         await _count("practice_tab_save_failed")
         return "NOT SAVED: the folder could not be written just now. Say so plainly; the tab is still in the answer."
     await _count("practice_tab_saved")
@@ -72,12 +72,12 @@ async def _save(username: str, title: str, text: str) -> str:
     return f"{prefix} as {sonic_folder.TABS_DIR}/{name}. {where}"
 
 
-async def _remember(request: Dict[str, Any], username: str) -> str:
+async def _remember(request: Dict[str, Any], username: str, carry_in: Any = None) -> str:
     """Keeps the bars of a solo that was just built (backend/utils/practice_sources.py) and says what was kept. Never raises."""
     try:
-        title = await asyncio.to_thread(sources.remember, await _db(), username, request)
+        title = await asyncio.to_thread(lambda db: sources.remember(db, username, request, carry_in=carry_in), await _db())
     except Exception:
-        logger.warning("[practice tabs] could not keep the bars of a piece.", exc_info=True)
+        logger.warning("[practice tabs] could not keep the bars of a piece.")
         return "The bars could not be kept just now, so this piece cannot be changed bar by bar later; say so only if they ask to change it."
     if title is None:
         return "The piece is too big to keep for changing bar by bar; if they ask to change it later it has to be written again."
@@ -108,7 +108,7 @@ async def _show(request: Dict[str, Any], username: str) -> str:
     except pt.PracticeTabError as problem:
         return f"ERROR: {problem}"
     except Exception:
-        logger.warning("[practice tabs] could not read a kept piece.", exc_info=True)
+        logger.warning("[practice tabs] could not read a kept piece.")
         return "ERROR: the kept pieces could not be read just now. Say so plainly."
     await _count("practice_tab_shown")
     return ("KEPT BARS (as they were written; `like N` means a copy of bar N). To change some, call make_practice_tab with based_on set to this piece's title and ONLY the bars that change, each with its n; every bar "
@@ -171,7 +171,7 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
     if _flag(request.get("save")):
         lines.append(await _save(username, made.tab.title or str(request.get("title") or ""), block))
     if kind == "solo" and username:
-        kept = await _remember(request, username)
+        kept = await _remember(request, username, made.carry_in)
         if edited:
             await _count("practice_tab_edited")
             lines.append(f"Changed bars: {', '.join(str(n) for n in edited)}." + (f" Bars that copy a changed bar (like) changed with it: {', '.join(str(n) for n in copies)}." if copies else "")

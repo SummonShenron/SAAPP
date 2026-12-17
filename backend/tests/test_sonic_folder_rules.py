@@ -34,7 +34,7 @@ def test_each_tool_has_a_schema_and_words_the_model_reads():
 
 
 def test_the_folders_tools_and_sandbox_runs_go_one_at_a_time_in_the_models_order():
-    assert set(OWN) | {"run_sandbox_tests"} | native_loop.PAGE_TOOLS == set(native_loop._SERIAL_TOOLS)
+    assert set(OWN) | {"run_sandbox_tests", "make_practice_tab"} | native_loop.PAGE_TOOLS == set(native_loop._SERIAL_TOOLS)
 
 
 def test_scratch_work_hands_its_step_back_once_and_never_the_bonus():

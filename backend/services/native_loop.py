@@ -162,7 +162,9 @@ PAGE_TOOLS = frozenset({"browser_navigate", "browser_read_text", "browser_click"
 # The admin datastore query also runs one at a time, in the model's order, never beside another call in its step.
 # Sonic's own folder (backend/utils/sonic_folder.py) is shared state too: a script is written and then run, and two saves to one note must not cross.
 FOLDER_TOOLS = frozenset({"save_note", "read_notes", "scratch_file", "run_scratch"})
-_SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | frozenset({"run_sandbox_tests"})
+# A practice tab keeps and edits the bars of a piece (backend/utils/practice_sources.py): two calls of one step that change the same piece must not read the same bars and overwrite each other.
+PRACTICE_TOOLS = frozenset({"make_practice_tab"})
+_SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | PRACTICE_TOOLS | frozenset({"run_sandbox_tests"})
 # Scratch work is how a change gets checked, not looking around: a step of it hands its one step back (backend/utils/combo.py), never the bonus an edit or a real check earns.
 FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
 _SOLO_TOOLS = frozenset({"run_mongo_query", "run_repo_tests", "run_snippet"})      # starts only after every other call of its step has finished; several run one at a time, in the model's order

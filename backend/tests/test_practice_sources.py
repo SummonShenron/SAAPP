@@ -236,3 +236,58 @@ def test_forget_everything_reaches_the_kept_pieces_because_they_live_in_the_fold
     from backend.utils import memory_erase
 
     assert src.COLLECTION in memory_erase.ERASED_COLLECTIONS
+
+
+# ---- review fixes 2026-12-17 (pull request 226) ----
+
+def test_a_bar_is_kept_whole_however_long_its_text_is():
+    long_notes = "3:5 s d " * 400                                          # 3,200 characters
+    kept_source = src.source_of({"kind": "solo", "bars": [{"notes": long_notes, "chord": "Am", "section": "S" * 50}]})
+    assert kept_source["bars"][0]["notes"] == long_notes and kept_source["bars"][0]["section"] == "S" * 50
+    merged, _, _ = src.merge(kept_source, {"bars": [{"n": 1, "notes": long_notes + "3:7 s d"}]})
+    assert merged["bars"][0]["notes"] == long_notes + "3:7 s d"
+
+
+def test_changing_an_earlier_bar_cannot_change_the_rhythm_of_a_later_bar_that_wrote_no_lengths(served):
+    two_bars = {"kind": "solo", "title": "Rhythm", "bars": [{"notes": "2:5 q 2:7 2:5 2:7"}, {"notes": "2:5 2:7 2:5 2:7"}]}     # bar 2 writes no length: it takes the quarter note bar 1 ended on
+    assert not call(two_bars).startswith("ERROR")
+    assert kept(served)[0]["bars"][1]["notes"] == "2:5 q 2:7 2:5 2:7", "the length bar 2 started with is written in when the piece is kept"
+    answer = call({"based_on": "Rhythm", "bars": [{"n": 1, "notes": "2:5 e 2:7 2:5 2:7 2:5 2:7 2:5 2:7"}]})        # bar 1 now ends on an eighth
+    assert not answer.startswith("ERROR"), answer
+    assert [bar["notes"] for bar in kept(served)[0]["bars"]][1] == "2:5 q 2:7 2:5 2:7"
+    assert "Changed bars: 1." in answer
+
+
+def test_a_bar_that_names_its_own_first_length_or_copies_another_is_kept_exactly_as_written():
+    request = {"kind": "solo", "bars": [{"notes": "2:5 q 2:7 2:5 2:7"}, {"notes": "2:5 h 2:7 h"}, {"like": 1, "shift": 2}, {"notes": ["2:5", "2:7", "2:5", "2:7"]}]}
+    kept_source = src.source_of(request, [None, pt.BASE["q"], pt.BASE["h"], pt.BASE["h"]])
+    assert [bar.get("notes") for bar in kept_source["bars"][:3]] == ["2:5 q 2:7 2:5 2:7", "2:5 h 2:7 h", None]
+    assert kept_source["bars"][3]["notes"] == ["2:5 h", "2:7", "2:5", "2:7"], "a bar written as a list keeps its list shape"
+    assert src.source_of(request)["bars"][3]["notes"] == ["2:5", "2:7", "2:5", "2:7"], "without the carried lengths nothing is guessed"
+    odd = src.source_of(request, [None, 7, 7, 7])          # a length that is no note length at all is never written in as a word the reader would refuse
+    assert odd["bars"][3]["notes"] == ["2:5", "2:7", "2:5", "2:7"]
+
+
+def test_a_failed_write_leaves_the_older_source_as_it_was_and_one_title_is_one_row(db, monkeypatch):
+    src.remember(db, "jack", eight_bar_solo(), now=NOW)
+    before = kept(db)
+    boom = RuntimeError("the database went away")
+
+    def fail(*args, **kwargs):
+        raise boom
+
+    monkeypatch.setattr(db[src.COLLECTION], "update_one", fail)
+    with pytest.raises(RuntimeError):
+        src.remember(db, "jack", eight_bar_solo(tempo=140), now=NOW + timedelta(minutes=1))
+    assert kept(db) == before and src.titles(db, "jack") == ["Night Solo"], "the old piece is still there and still readable"
+    monkeypatch.undo()
+    for minute in range(1, 4):
+        src.remember(db, "jack", eight_bar_solo(tempo=100 + minute), now=NOW + timedelta(minutes=minute))
+    assert db[src.COLLECTION].count_documents({"username": "jack", "kind": src.SOURCE}) == 1
+    row = db[src.COLLECTION].find_one({"username": "jack", "kind": src.SOURCE})
+    assert row["rev"] == 4 and row["created_at"] == NOW.isoformat() and json.loads(row["text"])["tempo"] == 103
+
+
+def test_two_edits_of_one_piece_in_one_step_run_one_after_the_other_in_the_models_order():
+    from backend.services import native_loop
+    assert "make_practice_tab" in native_loop._SERIAL_TOOLS and "make_practice_tab" in native_loop.PRACTICE_TOOLS and not native_loop.PRACTICE_TOOLS & native_loop._SOLO_TOOLS

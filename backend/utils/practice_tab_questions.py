@@ -29,7 +29,10 @@ _A_QUESTION = re.compile(r"\b(?:tips?|advice|how (?:do|to|can|should|does)|expla
 _FOLLOW_UP = re.compile(r"\b(?:another|again|one more|in (?:the )?key of|but in|now (?:one|do|in|make)|same (?:but|thing)|make (?:it|that)|faster|slower|harder|easier|longer|shorter|drop [a-g]|"
                         r"with (?:more|fewer|four|five|six|seven|three) strings|on (?:three|four|five|six|seven|\d) strings|7[- ]string|"
                         r"add (?:\d+|more|another|a|some)(?: more)? (?:bars?|measures?|parts?|sections?|harmony|verse|chorus)|\d+ more bars?|change the (?:ending|intro|start|beginning|end|last)|extend (?:it|that|this|them)|"
-                        r"(?:a )?harmony part|second guitar|combine|merge|put (?:them|those|these|it|that)(?: all)? together|mix (?:in|them|those|these|it|that)|(?:in|into|as) (?:one|a single) tab|one tab)\b", re.IGNORECASE)
+                        r"(?:a )?harmony part|second guitar|combine|merge|put (?:them|those|these|it|that)(?: all)? together|mix (?:in|them|those|these|it|that)|(?:in|into|as) (?:one|a single) tab|one tab|"
+                        # changing or reading some bars of a kept piece: "change bars 5 to 8", "show me bar 3", "make bars 5 to 8 harder", "redo the last 4 bars"
+                        r"(?:change|edit|redo|rewrite|replace|fix|show|tweak|update|simplify|swap|rework|improve|read|print)(?: me)?(?: the)? (?:(?:first|last|next) (?:\d+ )?)?(?:bars?|measures?)\b|"
+                        r"(?:bars?|measures?) \d+(?: ?(?:to|-|\u2013|through|and|&) ?\d+)? (?:harder|easier|faster|slower|different|simpler|shorter|longer|busier|again))", re.IGNORECASE)
 # Longer pieces (2026-12-16): a solo, a lead line, a melody, an intro, an outro, a breakdown, a fingerstyle piece. Plain words like "solo", "lead", "intro" and "melody" are common in ordinary talk ("a solo trip",
 # "she leads the team", "an intro for my essay"), so a piece word counts only with a request word AND something that makes it guitar: the word guitar, a tab word, a key or mode, a tuning, a progression, or a bar
 # count. "The solo in <a song's name>" is the song lookup (find_tabs), never this.

@@ -10,12 +10,12 @@ Tabs saved before this, or made by another kind, have no source: `source_for` sa
 
 Owner-scoped: every query carries the username. No title, bar or note is logged: this module does not log. The database is passed in, so it is tested without one."""
 import json
-import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.utils import practice_bars
+from backend.utils import practice_tabs as pt
 from backend.utils.practice_tabs import BARS_MAX_BARS, PracticeTabError
 
 COLLECTION = "sonic_folder"
@@ -33,21 +33,39 @@ def _key(title: Any) -> str:
 
 
 def _clean_bar(bar: Any) -> Dict[str, Any]:
-    """One bar as kept: only the fields a bar takes, text as given (bounded), numbers as numbers where they are numbers."""
+    """One bar as kept: only the fields a bar takes, text exactly as given (the whole source is bounded by MAX_SOURCE_CHARS; cutting one bar's text would change the notes), numbers as numbers."""
     out: Dict[str, Any] = {}
     for name in practice_bars.BAR_FIELDS:
         value = bar.get(name) if isinstance(bar, dict) else None
         if value in (None, "", [], {}):
             continue
-        out[name] = value if isinstance(value, (int, float, list)) else str(value)[:2000]
+        out[name] = value if isinstance(value, (int, float, list)) else str(value)
     return out
 
 
-def source_of(request: Dict[str, Any]) -> Dict[str, Any]:
-    """What is kept of a solo's arguments: the whole-piece arguments and every bar, with the bars numbered 1.. in order. Pure."""
+def _explicit_start(bar: Dict[str, Any], carried: Optional[int]) -> Dict[str, Any]:
+    """The bar with the length its first event starts with written out when the model left it out (an event with no length takes the one before it, which may be in the previous bar). Kept this way, changing
+    the previous bar later cannot change this one's rhythm. A bar that already says it, or a copy (`like`), is returned as it is. Pure."""
+    notes = bar.get("notes")
+    texts = [str(item) for item in notes] if isinstance(notes, (list, tuple)) else pt.split_events(notes)
+    if not texts or not carried or any(pt.length_ticks(word.lower()) is not None for word in texts[0].split()[1:]):
+        return bar
+    word = pt.length_word(carried)
+    if word.endswith("ticks"):
+        return bar
+    texts[0] = f"{texts[0]} {word}"
+    return {**bar, "notes": texts if isinstance(notes, (list, tuple)) else " ".join(texts)}
+
+
+def source_of(request: Dict[str, Any], carry_in: Optional[List[Optional[int]]] = None) -> Dict[str, Any]:
+    """What is kept of a solo's arguments: the whole-piece arguments and every bar, with the bars numbered 1.. in order. `carry_in` is what Made.carry_in says (the length each bar starts with); with it, a bar
+    whose first event names no length has it written in. Pure."""
     kept = {name: request[name] for name in KEPT_ARGS if request.get(name) not in (None, "", [], {})}
     kept["kind"] = "solo"
-    kept["bars"] = [{**_clean_bar(bar), "n": number} for number, bar in enumerate(request.get("bars") or [], 1)]
+    bars = [{**_clean_bar(bar), "n": number} for number, bar in enumerate(request.get("bars") or [], 1)]
+    if carry_in and len(carry_in) == len(bars):
+        bars = [_explicit_start(bar, carry_in[index]) for index, bar in enumerate(bars)]
+    kept["bars"] = bars
     return kept
 
 
@@ -55,23 +73,21 @@ def _rows(db: Any, username: str) -> List[Dict[str, Any]]:
     return sorted(list(db[COLLECTION].find({"username": username, "kind": SOURCE}, {"_id": 0})), key=lambda r: r.get("updated_at", ""), reverse=True)
 
 
-def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[datetime] = None) -> Optional[str]:
+def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[datetime] = None, carry_in: Optional[List[Optional[int]]] = None) -> Optional[str]:
     """Keeps the source of a solo that was just built and returns the title it is kept under, or None when nothing was kept (no one signed in, or too big). The same title replaces the older one. Never raises
     for a source that is too big: it is simply not kept, and the caller says so."""
     if db is None or not username:
         return None
-    source = source_of(request)
+    source = source_of(request, carry_in)
     title = " ".join(str(source.get("title") or "Solo").split())[:_TITLE_CHARS] or "Solo"
     source["title"] = title
     text = json.dumps(source, ensure_ascii=False, separators=(",", ":"))
     if len(text) > MAX_SOURCE_CHARS:
         return None
     stamp = (now or datetime.now(timezone.utc)).isoformat()
-    older = db[COLLECTION].find_one({"username": username, "kind": SOURCE, "key": _key(title)}, {"_id": 0})
-    rev = int((older or {}).get("rev") or 0) + 1
-    if older:
-        db[COLLECTION].delete_one({"username": username, "kind": SOURCE, "key": _key(title)})
-    db[COLLECTION].insert_one({"id": uuid.uuid4().hex, "username": username, "kind": SOURCE, "title": title, "key": _key(title), "text": text, "rev": rev, "created_at": (older or {}).get("created_at") or stamp, "updated_at": stamp})
+    # ONE write that replaces the piece of this title or makes it: a failed write leaves the older source as it was, and two saves of one title cannot leave two rows.
+    db[COLLECTION].update_one({"username": username, "kind": SOURCE, "key": _key(title)},
+                              {"$set": {"title": title, "text": text, "updated_at": stamp}, "$inc": {"rev": 1}, "$setOnInsert": {"id": uuid.uuid4().hex, "created_at": stamp}}, upsert=True)
     for row in _rows(db, username)[MAX_SOURCES:]:
         db[COLLECTION].delete_one({"username": username, "id": row["id"]})
     return title

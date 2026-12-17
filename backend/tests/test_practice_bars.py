@@ -307,3 +307,19 @@ def test_a_tap_that_cannot_be_made_is_an_error_naming_the_event():
 def test_a_pick_mark_on_a_tapped_note_is_dropped_with_a_warning_like_the_other_unpicked_notes():
     made = pp.make({"kind": "riff", "events": ["1:17t s d", "1:12p s", "1:8p s", "1:12h s"] * 4})
     assert all(e.pick == "" for e in made.tab.events) and any("a tapped note is not picked" in w for w in made.warnings)
+
+
+# ---- review fixes 2026-12-17 (pull request 226) ----
+
+def test_a_chord_progression_as_the_key_is_refused_even_when_a_scale_is_given_beside_it():
+    for scale in ("minor", "minor pentatonic", ""):
+        text = refused([{"notes": BAR_A}], key="Am F C G", scale=scale)
+        assert "chord progression" in text and "Am F C G" in text, text
+    assert solo([{"notes": BAR_A}], key="A minor", scale="minor pentatonic").tab.events and solo([{"notes": BAR_A}], key="Am", scale="minor").tab.events
+
+
+def test_a_chord_and_a_section_name_wider_than_a_short_bar_are_never_cut_off():
+    made = solo([{"chord": "Am7", "section": "Verse", "notes": "3:5 w"}, {"chord": "F#m7b5", "section": "Pre-chorus", "notes": "3:5 w"}, {"notes": "3:5 h 3:7 h"}])
+    text = pt.block(made.tab)
+    assert "1 Am7" in text and "Verse" in text and "2 F#m7b5" in text and "Pre-chorus" in text, text
+    assert read_back(text, made.tab) == written(made.tab), "making a bar wider for its label must not move or lose a note"

@@ -537,6 +537,10 @@ def render(tab: Tab, max_width: int = 62) -> str:
         line = fresh()
 
     for bar_number, columns in enumerate(columns_by_bar, 1):
+        if use_marks and columns:
+            # A bar too narrow for what is written above it (its number and chord, a section's name) is made wider with dashes, so none of it is cut off: a bar of one long note under "1 Am" or "Verse".
+            wanted = max(len(f"{bar_number} {tab.bar_chords.get(bar_number, '')}".strip()), len(tab.part_starts.get(bar_number, "")))
+            columns[-1]["width"] += max(0, wanted - sum(1 + c["width"] for c in columns))
         if not line["empty"] and line["width"] + sum(1 + c["width"] for c in columns) + 1 > max_width:
             emit()                                                       # the bar does not fit in what is left of this line: it starts the next one
         if use_marks:

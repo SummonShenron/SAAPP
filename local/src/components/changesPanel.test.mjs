@@ -202,3 +202,35 @@ test('the column reads the totals itself, only while the panel is shut, and the 
   const chat = read('../pages/Chat.tsx');
   assert.match(chat, /useChangeTotals\(terminal \? \{ runnerId: terminal\.runnerId, projectId: terminal\.projectId \} : null, changesStamp, showChanges, noteChanges\)/);
 });
+
+test('a read nobody wants any more cancels its job on the runner at the next look instead of polling to the end', async () => {
+  const cancelled = [];
+  let wanted = true;
+  const job = { id: 'j1', status: 'running' };
+  const deps = { start: async () => job, get: async () => job, cancel: async id => { cancelled.push(id); }, sleep: async () => { wanted = false; }, stopped: () => !wanted };
+  await assert.rejects(runRead(deps), /stopped/);
+  assert.deepEqual(cancelled, ['j1']);
+
+  cancelled.length = 0;
+  const polls = [];
+  await assert.rejects(runRead({ ...deps, stopped: () => true, get: async id => { polls.push(id); return job; } }), /stopped/);
+  assert.deepEqual(cancelled, ['j1']);
+  assert.deepEqual(polls, [], 'a read already unwanted when it starts is cancelled without one poll');
+
+  const finished = { id: 'j2', status: 'done', output_tail: 'x' };
+  assert.equal((await runRead({ ...deps, start: async () => finished, stopped: () => true })).id, 'j2', 'a read that is already done is returned, not thrown away');
+});
+
+test('the second read of the master fallback is not started when nobody wants the answer', async () => {
+  const asked = [];
+  let wanted = true;
+  await assert.rejects(readChangeList(async base => { asked.push(base); wanted = false; return { id: '1', status: 'done', output_tail: NO_MASTER.replace('master', 'main') }; }, () => !wanted), /stopped/);
+  assert.deepEqual(asked, ['main']);
+});
+
+test('the column\'s read tells runRead when it is no longer wanted, so cleanup cancels the job', () => {
+  const hook = read('../hooks/useChangeTotals.ts');
+  assert.match(hook, /const stopped = \(\) => !live;/);
+  assert.match(hook, /sleep,\s+stopped,\s+\}\), stopped\);/);
+  assert.match(hook, /return \(\) => \{ live = false; \};/);
+});

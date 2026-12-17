@@ -148,7 +148,7 @@ def make_solo(args: Dict[str, Any]) -> pp.Made:
             raise PracticeTabError("key: give the root note, like A, F# or Bb (with scale, like minor pentatonic, to check the notes against).")
         scale_text = args.get("scale") or key_rest
         scale_name = pp.find_scale(scale_text) if _given(scale_text) else None
-        if key_rest and scale_name is None and pp.find_arpeggio(key_rest) is None:
+        if key_rest and pp.find_scale(key_rest) is None and pp.find_arpeggio(key_rest) is None:          # checked on its own: a valid scale given beside "Am F C G" must not hide the progression
             raise pp._leftover(args.get("key"), key_rest, "solo")
         if _given(args.get("scale")) and scale_name is None:
             raise PracticeTabError(f"scale: '{str(args.get('scale'))[:30]}' is not one I know. Use one of: {', '.join(pp.SCALES)}.")
@@ -159,8 +159,10 @@ def make_solo(args: Dict[str, Any]) -> pp.Made:
     chords: Dict[int, str] = {}
     sections: Dict[int, str] = {}
     carried: Optional[int] = None
+    carry_in: List[Optional[int]] = []                  # the length each bar starts with when its first event gives none: the kept source needs it (backend/utils/practice_sources.py)
     failed: set = set()
     for number, bar in enumerate(bars, 1):
+        carry_in.append(carried)
         try:
             events, _texts, chord, section = _read_bar(number, bar, built, failed, len(tuning), measure, meter, carried)
         except PracticeTabError as problem:
@@ -202,4 +204,4 @@ def make_solo(args: Dict[str, Any]) -> pp.Made:
                 out_by_bar.append(f"bar {number}: {', '.join(outside)}")
         if out_by_bar:
             warnings.append(f"notes outside {root_scale[2]} (fine as passing notes, but say so): " + "; ".join(out_by_bar[:6]) + (f"; and {len(out_by_bar) - 6} more bars" if len(out_by_bar) > 6 else "") + ".")
-    return pp.Made(tab, summary, list(dict.fromkeys(warnings)), pt.tempo_ladder(tempo))
+    return pp.Made(tab, summary, list(dict.fromkeys(warnings)), pt.tempo_ladder(tempo), carry_in)

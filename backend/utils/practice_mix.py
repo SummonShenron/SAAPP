@@ -36,7 +36,6 @@ PART_ARGS: Dict[str, Set[str]] = {
 _COMMON = {"kind", "label", "bars"}
 WHOLE_TAB_ARGS = ("kind", "title", "key", "quality", "tuning", "tempo", "time", "parts", "save")
 _ONLY_ON_THE_TAB = ("tuning", "tempo", "time", "title", "save")
-_MINOR_SCALES = {"dorian", "phrygian", "locrian", "blues"}
 
 
 def _given(value: Any) -> bool:
@@ -54,13 +53,18 @@ def _copy(event: Event) -> Event:
 
 def _inherited_quality(quality: str, kind: str) -> str:
     """The whole tab's quality as this kind of part can use it: a sweep over "minor pentatonic" is a minor chord, a scale over "minor 7" is the minor scale. A quality of the right kind is used as it is."""
-    if kind == "scale":
-        if pp.find_scale(quality):
-            return quality
-    elif pp.find_arpeggio(quality):
-        return quality
-    name = pp._norm(quality)
-    return "minor" if "minor" in name or name in _MINOR_SCALES else "major"
+    scale, arpeggio = pp.find_scale(quality), pp.find_arpeggio(quality)
+    if kind == "scale" and scale:
+        return scale
+    if kind != "scale" and arpeggio:
+        return arpeggio
+    # The other kind's name, by what it really is (not by the spelling): "m7" is a minor chord, "pentatonic" is the minor pentatonic scale.
+    if kind == "scale" and arpeggio:
+        return "minor" if pp.ARPEGGIOS[arpeggio][1] == 3 else "major"
+    if scale:
+        steps = pp.SCALES[scale]
+        return "minor" if 3 in steps and 4 not in steps else "major"
+    return "minor" if "minor" in pp._norm(quality) else "major"
 
 
 def _last_position(events: List[Event], measure: int) -> Optional[int]:
@@ -76,9 +80,15 @@ def _last_position(events: List[Event], measure: int) -> Optional[int]:
 
 
 def _tones(kind: str, root: int, intervals: Any) -> Set[int]:
-    """The notes a pattern may end on: every note of a chord, the first, third and fifth of a scale."""
-    picks = range(len(intervals)) if kind in ("arpeggio", "sweep") else (0, 2, 4)
-    return {(root + intervals[i]) % 12 for i in picks if i < len(intervals)}
+    """The notes a pattern may end on: every note of a chord; of a scale its root, third and fifth. A seven-note scale has them as its 1st, 3rd and 5th notes; a five or six note scale (the pentatonics, the blues
+    scale, whole tone) does not, so there they are the notes a third and a fifth above the root."""
+    if kind in ("arpeggio", "sweep"):
+        steps = list(intervals)
+    elif len(intervals) >= 7:
+        steps = [intervals[i] for i in (0, 2, 4)]
+    else:
+        steps = [step for step in intervals if step in (0, 3, 4, 7)]
+    return {(root + step) % 12 for step in steps}
 
 
 def _length_is_a_word(ticks: int) -> bool:
@@ -138,6 +148,7 @@ def _chords(part: Dict[str, Any], bars: int) -> List[Tuple[str, Dict[str, str]]]
 
 
 def _riff_part(part: Dict[str, Any], bars: int, measure: int, meter: str, tuning: List[int], key: Any) -> Tuple[List[Event], List[str], List[str]]:
+    _check_key(key)                                   # the part's own key is held to the same rule as the mix's: "Am F C G" is refused, not cut down to A
     events, errors = pt.parse_events(part.get("events"), len(tuning))
     if errors:
         raise PracticeTabError("the riff could not be read: " + " ".join(errors[:6]))

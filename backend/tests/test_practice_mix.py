@@ -351,3 +351,43 @@ def test_when_the_nearest_box_is_too_thin_the_other_one_is_used_instead_of_refus
         assert len(built.events) >= 5 and lowest_and_highest_fret(built.events)[1] <= 15
     with pytest.raises(pt.PracticeTabError, match="hold only"):
         pp.scale_or_arpeggio("arpeggio", tuning, 11, pp.ARPEGGIOS["major"], how_many=4, lowest=None, position=21, variation="straight", legato=False, direction="both", ticks=S)
+
+
+# ---- review fixes 2026-12-17 (pull request 226) ----
+
+@pytest.mark.parametrize("quality, kind, expected", [
+    ("m7", "scale", "minor"), ("pentatonic", "sweep", "minor"), ("pentatonic", "arpeggio", "minor"), ("minor pentatonic", "arpeggio", "minor"), ("dorian", "sweep", "minor"), ("blues", "sweep", "minor"),
+    ("lydian", "sweep", "major"), ("major pentatonic", "sweep", "major"), ("half diminished", "scale", "minor"), ("maj7", "scale", "major"), ("dominant 7", "scale", "major"),
+    ("minor pentatonic", "scale", "minor pentatonic"), ("m7", "sweep", "minor 7"), ("dorian", "scale", "dorian"), ("something odd minor", "scale", "minor"), ("something odd", "sweep", "major"),
+])
+def test_the_whole_tabs_quality_is_read_by_what_it_is_not_by_how_it_is_spelled(quality, kind, expected):
+    assert pm._inherited_quality(quality, kind) == expected
+
+
+def test_a_minor_seventh_tab_gives_its_scale_part_the_minor_scale_and_a_pentatonic_tab_gives_its_sweep_a_minor_chord():
+    def drawn(parts, quality):
+        return pt.block(mix(parts, quality=quality).tab)
+
+    scale_part, sweep_part = [part("scale", 2), part("riff", 1)], [part("sweep", 2), part("riff", 1)]            # a mix needs two parts; the riff is the same in every one
+    assert drawn(scale_part, "m7") == drawn(scale_part, "minor") != drawn(scale_part, "major")            # "m7" is a minor chord, so its scale part is the minor scale
+    assert drawn(sweep_part, "pentatonic") == drawn(sweep_part, "minor") != drawn(sweep_part, "major")    # "pentatonic" is the minor pentatonic scale, so its sweep is a minor chord
+    assert drawn(scale_part, "maj7") == drawn(scale_part, "major")
+
+
+@pytest.mark.parametrize("scale, root, expected", [
+    ("minor pentatonic", 9, {9, 0, 4}),        # A C E: the notes of the A minor triad, not A D G
+    ("major pentatonic", 0, {0, 4, 7}),        # C E G
+    ("blues", 9, {9, 0, 4}),
+    ("whole tone", 0, {0, 4}),                 # no fifth in it: the root and the third
+    ("major", 0, {0, 4, 7}), ("minor", 9, {9, 0, 4}), ("dorian", 2, {2, 5, 9}),
+])
+def test_a_pattern_ends_on_the_root_third_or_fifth_of_a_short_scale_by_interval_not_by_position(scale, root, expected):
+    assert pm._tones("scale", root, pp.SCALES[scale]) == expected
+    assert pm._tones("arpeggio", 9, pp.ARPEGGIOS["minor"]) == {9, 0, 4}
+
+
+def test_a_riff_parts_own_key_is_refused_when_it_is_a_progression_even_with_a_scale_beside_it():
+    riff = part("riff", 2, key="Am F C G", scale="minor")
+    with pytest.raises(pt.PracticeTabError, match="chord progression"):
+        mix([riff, part("scale", 2)])
+    assert mix([part("riff", 2, key="Am", scale="minor"), part("scale", 2)]).tab.events      # a real key and scale are still fine

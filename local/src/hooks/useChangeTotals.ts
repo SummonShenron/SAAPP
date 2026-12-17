@@ -17,12 +17,14 @@ export function useChangeTotals(target: { runnerId: string; projectId: string } 
     let live = true;
     void (async () => {
       try {
+        const stopped = () => !live;                     // a newer read, the panel opening or another project: the job on the runner is cancelled, not polled to the end
         const { result } = await readChangeList(base => runRead({
           start: () => api.readBranchChanges(runnerId, projectId, { base }),
           get: api.getRunnerJob,
           cancel: api.cancelRunnerJob,
           sleep,
-        }));
+          stopped,
+        }), stopped);
         if (live && result.ok) onText(summaryText(result.summary.files));
       } catch {
         /* the runner is busy or away: the totals stay as they were */

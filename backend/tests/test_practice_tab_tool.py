@@ -799,3 +799,20 @@ def test_a_tab_too_long_to_save_says_how_long_it_is(counted, monkeypatch):
         return await svc.make_practice_tab({"kind": "solo", "save": True, "bars": [{"notes": plain}] * 64}, "jack")
 
     assert "stub" in asyncio.run(go()) and saved and 15_000 < saved[0] < 20_000
+
+
+# ---- review fixes 2026-12-17 (pull request 226) ----
+
+def test_a_request_to_change_or_read_some_bars_is_a_follow_up_only_after_a_practice_tab_request():
+    earlier = ["write me a 16 bar guitar solo in A minor"]
+    assert questions.asks_for_practice_tab(earlier[0]) is True
+    for text in ("change bars 5 to 8", "show me bars 5 to 8", "make bars 5 to 8 harder", "redo the last 4 bars", "rewrite bar 3", "bar 3 simpler", "tweak the first 2 bars", "fix measure 7"):
+        assert questions.asks_for_practice_tab(text, earlier) is True, text
+        assert questions.asks_for_practice_tab(text) is False, text + " with no tab before it is not one"
+        assert questions.asks_for_practice_tab(text, ["hello", "thanks"]) is False, text
+    assert questions.asks_for_practice_tab("what does bar 5 mean", earlier) is False and questions.asks_for_practice_tab("how do I change bars on a loop pedal", earlier) is False
+
+
+def test_the_service_logs_no_exception_details_only_its_fixed_sentences():
+    text = (ROOT / "backend" / "services" / "practice_tab_service.py").read_text(encoding="utf-8")
+    assert "exc_info" not in text and text.count("logger.") == 3

@@ -275,6 +275,7 @@ class Made:
     summary: List[str]
     warnings: List[str]
     ladder: List[int]
+    carry_in: Optional[List[Optional[int]]] = None       # a solo only: the length each bar starts with when its first event names none
 
 
 _CHORD = re.compile(r"^\s*([A-Ga-g])([#b\u266f\u266d]?)(.*)$")

@@ -88,7 +88,8 @@ class FakeCollection:
         if doc is None and upsert:
             # As Mongo does: the new document starts with the filter's plain equality fields, and gets an _id when the filter has none.
             doc = {key: copy.deepcopy(value) for key, value in flt.items() if not key.startswith("$") and not isinstance(value, dict)}
-            doc.setdefault("_id", f"upserted-{len(self.docs) + 1}")
+            self._inserted += 1
+            doc.setdefault("_id", f"upserted-{self._inserted}")             # a counter, not len(docs): a deleted document's id must never be handed out again
             self.docs[doc["_id"]] = doc
             inserted = True
         if doc is None:
