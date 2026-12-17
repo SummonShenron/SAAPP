@@ -359,7 +359,7 @@ def test_the_agent_hands_the_gate_the_last_few_human_messages_newest_first():
 
 
 def test_the_counters_exist_and_the_service_logs_only_three_fixed_failure_lines():
-    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 19
+    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 20
     for name in ("backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
         tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
         assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in ("logger", "logging", "print")], name
@@ -816,3 +816,25 @@ def test_a_request_to_change_or_read_some_bars_is_a_follow_up_only_after_a_pract
 def test_the_service_logs_no_exception_details_only_its_fixed_sentences():
     text = (ROOT / "backend" / "services" / "practice_tab_service.py").read_text(encoding="utf-8")
     assert "exc_info" not in text and text.count("logger.") == 3
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("give me the guitar solo in eruption tab", False), ("give me the guitar solo in Eruption tab", False), ("give me the solo in the song eruption", False),
+    ("write a solo in E", True), ("write a solo in Am", True), ("write me a guitar solo in Am", True), ("write me a guitar solo in Em7", True), ("write a lead in F#m", True),
+    ("write me a guitar solo in A minor", True), ("write me a guitar solo in my style", True), ("write a guitar solo in blues", True), ("write a guitar solo in drop d", True),
+    ("write a guitar lead in the verse", True), ("write a guitar solo in dorian", True), ("write a guitar solo in 7/8", True), ("write a solo in a hurry", False),
+])
+def test_a_named_song_in_any_case_is_a_lookup_and_a_key_in_any_form_is_a_request_to_write(text, expected):
+    assert questions.asks_for_practice_tab(text) is expected, text
+
+
+def test_two_tabs_the_writer_dropped_after_one_paragraph_come_back_in_their_own_order():
+    from backend.utils import practice_patterns as pp
+    first = pt.block(pp.make({"kind": "riff", "events": ["3:5 q", "3:7 q", "3:5 q", "3:7 q"], "title": "First"}).tab)
+    second = pt.block(pp.make({"kind": "scale", "key": "A", "quality": "minor", "title": "Second"}).tab)
+    reply = "Here is a sweep first, then a scale to go with it.\n\nPlay both slowly and check your picking hand."
+    text, at_marker, anchored, appended, had = placement.place_anchored(reply, [first, second], {1: "Here is a sweep first, then a scale to go with it.", 2: "Here is a sweep first, then a scale to go with it."})
+    assert anchored == 2 and at_marker == 0 and appended == 0
+    assert text.index(first.split("\n")[0]) < text.index(second.split("\n")[0]) < text.index("Play both slowly"), text
+    text, *_ = placement.place_anchored("Nothing here matches.", [first, second], {})
+    assert text.index(first.split("\n")[0]) < text.index(second.split("\n")[0]), "tabs added at the end keep their order too"

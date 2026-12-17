@@ -513,7 +513,7 @@ async def run(
             result = f"ERROR: {name} failed ({type(exc).__name__})."
         # What the tool gave back, for the server log: the tool's own error text when it reported one (a failure is almost always RETURNED as "ERROR: ...", not raised, so nothing logged it),
         # otherwise only a size, and never a web address (backend/utils/log_hygiene.describe_tool_result).
-        logger.info("[native_loop] tool %s: %s (%.1fs)", name, describe_tool_result(result), time.monotonic() - started)
+        logger.info("[native_loop] tool %s: %s (%.1fs)", name, describe_tool_result(result, name), time.monotonic() - started)
         if name in FETCH_ACTIONS and result.startswith(FETCH_REFUSAL_START):
             refused_fetches.add(key)
         elif name == "web_search" and not result.startswith("ERROR"):

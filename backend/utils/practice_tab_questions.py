@@ -40,12 +40,16 @@ _PIECE = re.compile(r"\b(?:solos?|lead(?: line| guitar| part)?|leads|melody|melo
 _STRONG_PIECE = re.compile(r"\b(?:lead lines?|lead guitar|guitar leads?|guitar solos?|fingerstyle(?: piece| tune| part)?|lead licks?)\b", re.IGNORECASE)
 _MODE = r"(?:minor|major|min|maj|pentatonic|blues|dorian|phrygian|lydian|mixolydian|locrian|harmonic|melodic)"
 _GUITARISH = re.compile(
-    r"\bguitars?\b|\bfret(?:board|s)?\b|\bdrop [a-g][#b]?\b|\bdadgad\b|\bhalf step down\b|\b(?:[5-9]|eight)[- ]strings?\b|\b\d{1,2}[- ]bars?\b|\b(?:in|over) (?:the key of )?[a-g][#b\u266f\u266d]? " + _MODE + r"\b"
+    r"\bguitars?\b|\bfret(?:board|s)?\b|\b(?:in|over) (?:the key of )?[A-G][#b\u266f\u266d]?(?:m(?:aj|in)?|M)?7?\b|\bdrop [a-g][#b]?\b|\bdadgad\b|\bhalf step down\b|\b(?:[5-9]|eight)[- ]strings?\b|\b\d{1,2}[- ]bars?\b|\b(?:in|over) (?:the key of )?[a-g][#b\u266f\u266d]? " + _MODE + r"\b"
     r"|\b[A-G][#b\u266f\u266d]? " + _MODE + r"\b|\b[A-G][#b]?m?(?:aj)?7?(?:\s+[A-G][#b]?m?(?:aj)?7?){2,}\b")
+# Words that, after "solo in", are a key, a style, a tuning, a part of a song or a pronoun and so not the name of a song written in lower case ("the solo in eruption" is a song; "a solo in my style" is not).
+_NOT_A_TITLE = (r"minor|major|min|maj|pentatonic|blues|dorian|phrygian|lydian|mixolydian|locrian|harmonic|melodic|key|keys|style|styles|my|your|our|his|her|their|its|this|that|these|those|an|any|some|each|every|"
+                r"one|two|three|four|five|six|seven|eight|nine|ten|time|bars?|tuning|tune|tuned|half|full|middle|end|beginning|same|spirit|vein|manner|mood|tradition|way|order|case|general|verse|chorus|bridge|"
+                r"song|songs|track|piece|rest|first|second|third|last|next|opening|closing|standard|open|drop|dadgad|the|and|or|with|for|over|under|between|about|like|each")
 _NAMED_PIECE = re.compile(
     r"(?i:\b(?:solo|intro|outro|riff|lead|melody|breakdown|ending)s?\s+(?:in|from|of|to|on)\s+)"
-    r"(?!(?i:the key of|the style|style of|a style|key of|the \w+ style|\d|drop\b|standard\b|open\b|dadgad\b|[a-g][#b\u266f\u266d]?(?![a-z])|[a-g][#b\u266f\u266d]?\s*" + _MODE + r"\b))"
-    r"(?:(?i:(?:the|that|this|his|her|their)\s+(?:song|track|album)\b)|(?i:the\s+)?[A-Z0-9])")
+    r"(?!(?i:the key of|the style|style of|a style|key of|the \w+ style|\d|drop\b|standard\b|open\b|dadgad\b|[a-g][#b\u266f\u266d]?(?![a-z])|[a-g][#b\u266f\u266d]?(?:m(?:aj|in)?)?7?(?![a-z])|[a-g][#b\u266f\u266d]?\s*" + _MODE + r"\b))"
+    r"(?:(?i:(?:the|that|this|his|her|their)\s+(?:song|track|album)\b)|(?i:the\s+)?[A-Z0-9]|(?i:the\s+)?(?!(?i:" + _NOT_A_TITLE + r")\b)[a-z]{2,})")
 _SAVE = re.compile(r"\b(?:save|keep|store|file)\b", re.IGNORECASE)          # "save that to a file" after a tab: the tool saves what code drew
 _TAB_PATH = re.compile(r"\.sonic/tabs\b", re.IGNORECASE)          # their saved tabs live there; a message naming the folder is about a practice tab
 _PLAYS = re.compile(r"\b(?:practice|practise|play|learn|work on|drill|warm up)\b", re.IGNORECASE)

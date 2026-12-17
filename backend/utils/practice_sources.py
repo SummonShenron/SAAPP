@@ -18,6 +18,10 @@ from backend.utils import practice_bars
 from backend.utils import practice_tabs as pt
 from backend.utils.practice_tabs import BARS_MAX_BARS, PracticeTabError
 
+class StaleSource(PracticeTabError):
+    """The piece an edit was made from has been changed (or removed) by another message since it was read: nothing is written."""
+
+
 COLLECTION = "sonic_folder"
 SOURCE = "tab_source"
 MAX_SOURCES = 20
@@ -73,7 +77,7 @@ def _rows(db: Any, username: str) -> List[Dict[str, Any]]:
     return sorted(list(db[COLLECTION].find({"username": username, "kind": SOURCE}, {"_id": 0})), key=lambda r: r.get("updated_at", ""), reverse=True)
 
 
-def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[datetime] = None, carry_in: Optional[List[Optional[int]]] = None) -> Optional[str]:
+def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[datetime] = None, carry_in: Optional[List[Optional[int]]] = None, expected: Optional[Tuple[str, Any]] = None) -> Optional[str]:
     """Keeps the source of a solo that was just built and returns the title it is kept under, or None when nothing was kept (no one signed in, or too big). The same title replaces the older one. Never raises
     for a source that is too big: it is simply not kept, and the caller says so."""
     if db is None or not username:
@@ -86,8 +90,14 @@ def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[d
         return None
     stamp = (now or datetime.now(timezone.utc)).isoformat()
     # ONE write that replaces the piece of this title or makes it: a failed write leaves the older source as it was, and two saves of one title cannot leave two rows.
-    db[COLLECTION].update_one({"username": username, "kind": SOURCE, "key": _key(title)},
-                              {"$set": {"title": title, "text": text, "updated_at": stamp}, "$inc": {"rev": 1}, "$setOnInsert": {"id": uuid.uuid4().hex, "created_at": stamp}}, upsert=True)
+    where = {"username": username, "kind": SOURCE, "key": _key(title)}
+    change = {"$set": {"title": title, "text": text, "updated_at": stamp}, "$inc": {"rev": 1}, "$setOnInsert": {"id": uuid.uuid4().hex, "created_at": stamp}}
+    if expected is not None and expected[1] is not None and _key(expected[0]) == _key(title):
+        # An edit of a kept piece is written only if the piece is still at the revision it was read at; another message got there first otherwise, and its bars are not overwritten with these.
+        if not db[COLLECTION].update_one({**where, "rev": expected[1]}, change).matched_count:
+            raise StaleSource("that piece was changed after it was read")
+    else:
+        db[COLLECTION].update_one(where, change, upsert=True)
     for row in _rows(db, username)[MAX_SOURCES:]:
         db[COLLECTION].delete_one({"username": username, "id": row["id"]})
     return title
@@ -109,9 +119,11 @@ def source_for(db: Any, username: str, title: Any) -> Dict[str, Any]:
         raise PracticeTabError(f"based_on: no kept piece is called '{called}'. " + (f"Pieces kept: {', '.join(have[:8])}. " if have else "No piece is kept yet. ")
                                + "A tab made before this, or saved as a file, has no source to change bar by bar: write the whole piece again as a new solo (and say so).")
     try:
-        return json.loads(row.get("text") or "{}")
+        source = json.loads(row.get("text") or "{}")
     except ValueError:
         raise PracticeTabError("based_on: that kept piece could not be read; write the whole piece again as a new solo.") from None
+    source["_rev"] = row.get("rev")                    # which revision this was read at: an edit is written only if the piece is still at it (remember), and merge leaves it out of the arguments
+    return source
 
 
 def _bar_number(bar: Any, count: int) -> int:
@@ -137,6 +149,9 @@ def merge(source: Dict[str, Any], request: Dict[str, Any]) -> Tuple[Dict[str, An
     changed: List[int] = []
     for bar in sent or []:
         number = _bar_number(bar, len(bars))
+        unknown = [name for name in bar if name not in practice_bars.BAR_FIELDS and bar.get(name) not in (None, "", [], {})]
+        if unknown:                                     # refused here, as creating the bar would: cleaning the bar first would drop the field and report the edit as done
+            raise PracticeTabError(f"bar {number}: '{unknown[0]}' is not a bar field. A bar takes {', '.join(practice_bars.BAR_FIELDS)}.")
         replacement = {**_clean_bar(bar), "n": number}
         if number > len(bars):
             bars.append(replacement)
@@ -155,7 +170,7 @@ def merge(source: Dict[str, Any], request: Dict[str, Any]) -> Tuple[Dict[str, An
         if source_bar in moved and number not in moved:
             moved.add(number)
             copies.append(number)
-    merged = {name: value for name, value in source.items() if name != "bars"}
+    merged = {name: value for name, value in source.items() if name != "bars" and not name.startswith("_")}
     for name in EDITABLE_ARGS:
         if request.get(name) not in (None, "", [], {}):
             merged[name] = request[name]

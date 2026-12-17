@@ -62,3 +62,25 @@ def test_a_successful_read_is_logged_as_a_size_and_nothing_it_said(monkeypatch, 
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("[native_loop] tool read_url"))
     assert " chars (" in line
     assert "PRIVATE_PAGE_TEXT" not in caplog.text and "secret-site" not in caplog.text
+
+
+# ---- a tool whose errors quote the person's own words (review of pull request 226) ----
+
+def _run_practice(result):
+    async def act(decision):
+        return result
+
+    replies = [Reply([{"name": "make_practice_tab", "args": {"kind": "solo"}, "id": "1"}]), Reply([], "done")]
+    return asyncio.run(native_loop.run(llm=ScriptedLLM(replies), tools=[{"name": "make_practice_tab"}], act=act, question="write it", max_steps=6))
+
+
+def test_a_practice_tab_error_is_logged_as_a_fact_and_a_size_never_the_titles_or_notes_it_quotes(monkeypatch, caplog):
+    monkeypatch.setenv("TOOL_AGENT_CHECKPOINTS", "off")
+    quoted = "ERROR: based_on: no kept piece is called 'Mum's Birthday Solo'. Pieces kept: Night Solo, Secret Lullaby. bar 3 (2:5 xx) is not a bar."
+    assert describe_tool_result(quoted, "make_practice_tab") == f"an error, {len(quoted)} chars"
+    assert describe_tool_result("PRACTICE TAB 1 built " * 10, "make_practice_tab").endswith("chars") and "Secret" not in describe_tool_result(quoted, "make_practice_tab")
+    assert describe_tool_result(BLOCKED, "read_url").startswith("ERROR: could not read <url>"), "another tool's error is still logged with its reason"
+    with caplog.at_level(logging.INFO, logger="SASS Logger"):
+        _run_practice(quoted)
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("[native_loop] tool make_practice_tab"))
+    assert "an error" in line and "Birthday" not in caplog.text and "Lullaby" not in caplog.text and "2:5" not in caplog.text

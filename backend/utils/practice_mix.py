@@ -105,7 +105,7 @@ def fit(events: List[Event], alt: Optional[List[Event]], target: int, measure: i
     sequence = [_copy(events[i % len(events)]) for i in range(slots)]
     per_bar = max(1, measure // ticks)
     for strict in (True, False):
-        for keep in range(slots - 1, max(0, slots - per_bar), -1):
+        for keep in range(slots if slots == 1 else slots - 1, max(0, slots - per_bar), -1):          # one note for the whole part: it is kept and held (range(0, 0) would find no ending)
             last = sequence[keep - 1]
             held = (slots - keep + 1) * ticks
             played = [n for n in last.notes if n.fret is not None]

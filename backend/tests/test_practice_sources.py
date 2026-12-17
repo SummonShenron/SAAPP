@@ -154,7 +154,7 @@ def test_show_text_lists_the_bars_as_written_with_chords_sections_and_copies_and
 
 def test_a_solo_built_for_a_signed_in_person_is_kept_and_the_answer_says_how_to_change_it(served, counted):
     text = call(eight_bar_solo())
-    assert counted == [{"practice_tab_solo": 1, "practice_tab_warned": 1}, {"practice_tab_source_saved": 1}]
+    assert counted == [{"practice_tab_source_saved": 1}, {"practice_tab_solo": 1, "practice_tab_warned": 1}]          # kept first, then shown: an edit that lost a race is never shown
     assert "The bars are kept as 'Night Solo'. To change some later" in text and "based_on 'Night Solo' and ONLY the bars that change" in text
     assert [b["n"] for b in kept(served)[0]["bars"]] == list(range(1, 9))
 
@@ -176,7 +176,7 @@ def test_changing_bars_in_a_later_call_builds_the_whole_piece_again_with_every_o
     assert [b for i, b in enumerate(after["bars"], 1) if i not in (5, 6)] == [b for i, b in enumerate(before["bars"], 1) if i not in (5, 6)], "every other bar is the same, bar for bar"
     assert after["bars"][4]["notes"] == HARDER and after["bars"][5] == before["bars"][5] and after["title"] == "Night Solo" and len(kept(served)) == 1
     assert "Changed bars: 5. Bars that copy a changed bar (like) changed with it: 6. Every other bar is exactly as it was before" in text
-    assert counted == [{"practice_tab_solo": 1, "practice_tab_warned": 1}, {"practice_tab_source_saved": 1}, {"practice_tab_edited": 1}]
+    assert counted == [{"practice_tab_source_saved": 1}, {"practice_tab_solo": 1, "practice_tab_warned": 1}, {"practice_tab_edited": 1}]
     assert text.startswith("PRACTICE TAB 1 (built") and "8 bars of 4/4 at 100 bpm" in text
 
 
@@ -291,3 +291,69 @@ def test_a_failed_write_leaves_the_older_source_as_it_was_and_one_title_is_one_r
 def test_two_edits_of_one_piece_in_one_step_run_one_after_the_other_in_the_models_order():
     from backend.services import native_loop
     assert "make_practice_tab" in native_loop._SERIAL_TOOLS and "make_practice_tab" in native_loop.PRACTICE_TOOLS and not native_loop.PRACTICE_TOOLS & native_loop._SOLO_TOOLS
+
+
+# ---- review of pull request 226, round two ----
+
+def go(request, username="jack"):
+    async def run():
+        turn = llm_turns.Turn()
+        llm_turns._current.set(turn)
+        return await svc.make_practice_tab(request, username), turn
+
+    return asyncio.run(run())
+
+
+def test_an_edit_made_from_a_piece_that_another_message_has_since_changed_is_refused_and_overwrites_nothing(served, counted):
+    call(eight_bar_solo())
+    old_read = src.source_for(served, "jack", "Night Solo")                                  # message B reads the piece here...
+    first, _ = go({"based_on": "Night Solo", "bars": [{"n": 5, "notes": HARDER, "chord": "Am"}]})      # ...message A changes bar 5 and is kept (revision 2)...
+    assert not first.startswith("ERROR")
+    after_a = kept(served)[0]
+    counted.clear()
+    real = src.source_for
+    try:
+        src.source_for = lambda *a, **k: dict(old_read)                                       # ...and B, still holding what it read, now sends its own change to bar 2
+        text, turn = go({"based_on": "Night Solo", "bars": [{"n": 2, "notes": BAR.replace("2:8b", "2:12b"), "chord": "F"}]})
+    finally:
+        src.source_for = real
+    assert text.startswith("ERROR") and "changed by another message" in text and "action show" in text and "NOT applied" in text
+    assert turn.practice_tabs == [], "no tab is shown for an edit that was not applied"
+    assert kept(served)[0] == after_a, "A's bar 5 is still HARDER and B's change did not overwrite anything"
+    assert src.source_for(served, "jack", "night solo")["_rev"] == 2
+    assert counted == [{"practice_tab_refused": 1, "practice_tab_edit_stale": 1}]
+    again, _ = go({"based_on": "Night Solo", "bars": [{"n": 2, "notes": BAR.replace("2:8b", "2:12b"), "chord": "F"}]})      # read afresh, the same change is applied
+    assert not again.startswith("ERROR") and kept(served)[0]["bars"][4]["notes"] == HARDER and "2:12b" in kept(served)[0]["bars"][1]["notes"]
+
+
+def test_remember_writes_an_edit_only_at_the_revision_it_was_read_at_and_a_new_title_is_a_new_piece(db):
+    src.remember(db, "jack", eight_bar_solo(), now=NOW)
+    row = lambda: db[src.COLLECTION].find_one({"username": "jack", "kind": src.SOURCE})
+    with pytest.raises(src.StaleSource):
+        src.remember(db, "jack", eight_bar_solo(tempo=150), now=NOW, expected=("Night Solo", 7))
+    assert row()["rev"] == 1 and json.loads(row()["text"])["tempo"] == 100
+    src.remember(db, "jack", eight_bar_solo(tempo=150), now=NOW, expected=("night solo", 1))
+    assert row()["rev"] == 2 and json.loads(row()["text"])["tempo"] == 150
+    src.remember(db, "jack", eight_bar_solo(title="Night Solo 2", tempo=90), now=NOW, expected=("Night Solo", 1))        # renamed: another piece, the old revision means nothing for it
+    assert sorted(src.titles(db, "jack")) == ["Night Solo", "Night Solo 2"]
+    db[src.COLLECTION].delete_many({"username": "jack", "kind": src.SOURCE, "key": "night solo"})
+    with pytest.raises(src.StaleSource):                                                     # removed since it was read
+        src.remember(db, "jack", eight_bar_solo(), now=NOW, expected=("Night Solo", 2))
+
+
+def test_a_field_a_bar_does_not_take_is_refused_in_an_edit_as_it_is_in_a_new_piece_and_the_revision_never_reaches_the_builder(served):
+    call(eight_bar_solo())
+    before = kept(served)
+    text, _ = go({"based_on": "Night Solo", "bars": [{"n": 1, "notes": BAR, "build": "sweep"}]})
+    assert text.startswith("ERROR") and "'build' is not a bar field" in text and kept(served) == before
+    merged, _, _ = src.merge(src.source_for(served, "jack", "Night Solo"), {"bars": [{"n": 1, "notes": BAR}]})
+    assert "_rev" not in merged and merged["kind"] == "solo"
+    with pytest.raises(pt.PracticeTabError, match="not a bar field"):
+        src.merge({"bars": [{"n": 1, "notes": BAR}]}, {"bars": [{"n": 1, "notes": BAR, "sweep": "yes"}]})
+
+
+def test_action_make_is_the_same_as_leaving_it_out(served):
+    plain, _ = go({"kind": "solo", "title": "Plain", "bars": [{"notes": BAR}]})
+    said, _ = go({"kind": "solo", "title": "Said", "action": "make", "bars": [{"notes": BAR}]})
+    assert plain.startswith("PRACTICE TAB") and said.startswith("PRACTICE TAB"), said
+    assert go({"kind": "solo", "action": "MAKE", "bars": [{"notes": BAR}]})[0].startswith("PRACTICE TAB")

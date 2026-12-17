@@ -391,3 +391,9 @@ def test_a_riff_parts_own_key_is_refused_when_it_is_a_progression_even_with_a_sc
     with pytest.raises(pt.PracticeTabError, match="chord progression"):
         mix([riff, part("scale", 2)])
     assert mix([part("riff", 2, key="Am", scale="minor"), part("scale", 2)]).tab.events      # a real key and scale are still fine
+
+
+def test_a_part_of_one_bar_with_one_note_for_the_whole_bar_is_made_and_held():
+    made = pp.make({"kind": "mix", "time": "1/4", "key": "A", "quality": "minor", "parts": [
+        {"kind": "sweep", "bars": 1, "rhythm": "quarters", "label": "Chord"}, {"kind": "scale", "bars": 1, "rhythm": "quarters", "label": "Scale"}]})
+    assert [e.ticks for e in made.tab.events] == [pt.BASE["q"], pt.BASE["q"]], "one quarter note for each one-bar part, held for the whole bar"

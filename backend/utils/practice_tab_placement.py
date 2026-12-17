@@ -120,8 +120,8 @@ def place_anchored(text: str, blocks: Iterable[str], where: "Dict[int, str] | No
 
     body = _MARKER.sub(swap, body)
     had = anchored = 0
-    added: List[str] = []
-    for index, block in enumerate(found):
+    added: List[Tuple[int, str]] = []
+    for index, block in reversed(list(enumerate(found))):          # last tab first: each goes in right after its paragraph, so tabs that share one end up in their own order
         if index in used:
             continue
         rows = _rows(block)
@@ -133,8 +133,9 @@ def place_anchored(text: str, blocks: Iterable[str], where: "Dict[int, str] | No
             if put:
                 anchored += 1
                 continue
-        added.append(fenced(block))
+        added.append((index, fenced(block)))
     body = re.sub(r"\n{3,}", "\n\n", body).strip()
     if added:
-        body = f"{body}\n\n" + "\n\n".join(added) if body else "\n\n".join(added)
+        tail = [text for _, text in sorted(added)]
+        body = f"{body}\n\n" + "\n\n".join(tail) if body else "\n\n".join(tail)
     return body, at_marker, anchored, len(added), had
