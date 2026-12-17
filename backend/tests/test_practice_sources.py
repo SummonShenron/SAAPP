@@ -357,3 +357,105 @@ def test_action_make_is_the_same_as_leaving_it_out(served):
     said, _ = go({"kind": "solo", "title": "Said", "action": "make", "bars": [{"notes": BAR}]})
     assert plain.startswith("PRACTICE TAB") and said.startswith("PRACTICE TAB"), said
     assert go({"kind": "solo", "action": "MAKE", "bars": [{"notes": BAR}]})[0].startswith("PRACTICE TAB")
+
+
+# ---- review of pull request 226, round three ----
+
+def test_an_edit_that_could_not_be_kept_is_refused_not_shown_as_done_and_a_new_piece_still_is_shown(served, counted, monkeypatch):
+    call(eight_bar_solo())
+    before = kept(served)
+    real = src.remember
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(src, "remember", broken)
+    counted.clear()
+    text, turn = go({"based_on": "Night Solo", "bars": [{"n": 5, "notes": HARDER, "chord": "Am"}]})
+    assert text.startswith("ERROR") and "NOT applied" in text and "try the same call again" in text and turn.practice_tabs == [] and kept(served) == before
+    assert counted == [{"practice_tab_refused": 1, "practice_tab_edit_unkept": 1}]
+    fresh, fresh_turn = go(eight_bar_solo(title="A New One"))
+    assert fresh.startswith("PRACTICE TAB 1") and "could not be kept" in fresh and len(fresh_turn.practice_tabs) == 1, "a new piece is still given to the person; only keeping it is best effort"
+    monkeypatch.setattr(src, "remember", real)
+    monkeypatch.setattr(src, "MAX_SOURCE_CHARS", 500)
+    big, big_turn = go({"based_on": "Night Solo", "bars": [{"n": 5, "notes": HARDER, "chord": "Am"}]})
+    assert big.startswith("ERROR") and "too big to keep" in big and "500" in big and big_turn.practice_tabs == [] and kept(served) == before
+    assert "practice_tab_edit_unkept" in {k for c in counted for k in c}
+
+
+def test_show_says_the_revision_and_an_edit_that_sends_an_older_one_is_refused_before_anything_is_built(served, counted, monkeypatch):
+    call(eight_bar_solo())
+    shown = call({"action": "show", "based_on": "Night Solo"})
+    assert "revision 1" in shown and "revision set to the revision number below" in shown
+    assert not go({"based_on": "Night Solo", "revision": 1, "bars": [{"n": 5, "notes": HARDER, "chord": "Am"}]})[0].startswith("ERROR")        # still at revision 1: applied (now revision 2)
+    assert "revision 2" in call({"action": "show", "based_on": "Night Solo"})
+    after = kept(served)
+    counted.clear()
+    builds = []
+    real_make = svc.patterns.make
+    monkeypatch.setattr(svc.patterns, "make", lambda request: builds.append(1) or real_make(request))
+    text, turn = go({"based_on": "Night Solo", "revision": "1", "bars": [{"n": 2, "notes": BAR.replace("2:8b", "2:12b"), "chord": "F"}]})          # composed from the first show
+    assert builds == [], "an older revision is refused before the piece is built again"
+    monkeypatch.setattr(svc.patterns, "make", real_make)
+    assert text.startswith("ERROR") and "changed by another message" in text and turn.practice_tabs == [] and kept(served) == after
+    assert counted == [{"practice_tab_refused": 1, "practice_tab_edit_stale": 1}]
+    assert not go({"based_on": "Night Solo", "revision": 2, "bars": [{"n": 2, "notes": BAR.replace("2:8b", "2:12b"), "chord": "F"}]})[0].startswith("ERROR")
+    assert not go({"based_on": "Night Solo", "bars": [{"n": 3, "like": 1}]})[0].startswith("ERROR"), "no revision sent: the latest is used, as before"
+    odd = go({"based_on": "Night Solo", "revision": "latest", "bars": [{"n": 3, "like": 1}]})[0]
+    assert odd.startswith("ERROR") and "revision number that action show printed" in odd
+
+
+def test_one_unique_index_per_person_and_title_is_asked_for_once_and_two_first_saves_at_one_instant_leave_one_row(db, monkeypatch):
+    made = []
+    monkeypatch.setattr(src, "_index_ready", False)
+    monkeypatch.setattr(db[src.COLLECTION], "create_index", lambda *a, **k: made.append((a, k)))
+    src.remember(db, "jack", eight_bar_solo(), now=NOW)
+    src.remember(db, "jack", eight_bar_solo(tempo=120), now=NOW)
+    assert len(made) == 1, "asked for once, not on every save"
+    (keys,), options = made[0]
+    assert keys == [("username", 1), ("kind", 1), ("key", 1)] and options["unique"] is True and options["partialFilterExpression"] == {"kind": src.SOURCE}, "only the kept pieces, never the folder's other rows"
+
+    class DuplicateKeyError(Exception):
+        pass
+
+    real = db[src.COLLECTION].update_one
+    tries = []
+
+    def raced(*args, **kwargs):
+        tries.append(1)
+        if len(tries) == 1:
+            real(*args, **kwargs)                      # the other message's first save lands...
+            raise DuplicateKeyError("E11000")          # ...so this one's insert is refused by the index
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db[src.COLLECTION], "update_one", raced)
+    src.remember(db, "jack", eight_bar_solo(title="Raced", tempo=90), now=NOW)
+    assert len(tries) == 2 and db[src.COLLECTION].count_documents({"username": "jack", "kind": src.SOURCE, "key": "raced"}) == 1
+    other = []
+    monkeypatch.setattr(db[src.COLLECTION], "update_one", lambda *a, **k: other.append(1) or (_ for _ in ()).throw(ValueError("a different failure")))
+    with pytest.raises(ValueError):
+        src.remember(db, "jack", eight_bar_solo(title="Other"), now=NOW)
+    assert other == [1], "only a duplicate-key refusal is retried; any other failure is raised at once"
+
+
+def test_after_an_edit_lost_a_race_the_same_show_and_the_same_edit_may_be_called_again_but_a_plain_repeat_is_still_a_repeat(monkeypatch):
+    from backend.services import native_loop
+    from backend.tests.test_tool_result_logging import Reply, ScriptedLLM
+    monkeypatch.setenv("TOOL_AGENT_CHECKPOINTS", "off")
+    show = {"name": "make_practice_tab", "args": {"action": "show", "based_on": "Night Solo"}, "id": "1"}
+    edit = {"name": "make_practice_tab", "args": {"based_on": "Night Solo", "bars": [{"n": 2, "like": 1}]}, "id": "2"}
+    stale = f"ERROR: 'Night Solo' {src.STALE_EDIT}, so these edits were NOT applied."
+
+    def run(calls_by_step, answers):
+        ran = []
+
+        async def act(decision):
+            ran.append(decision["args"].get("action") or "edit")
+            return answers[len(ran) - 1]
+
+        replies = [Reply([dict(c, id=str(i))]) for i, c in enumerate(calls_by_step)] + [Reply([], "done")]
+        asyncio.run(native_loop.run(llm=ScriptedLLM(replies), tools=[{"name": "make_practice_tab"}], act=act, question="change bar 2", max_steps=8))
+        return ran
+
+    assert run([show, edit, show, edit], ["KEPT BARS", stale, "KEPT BARS now", "PRACTICE TAB 1"]) == ["show", "edit", "show", "edit"], "after the refusal the model can read the piece again and retry"
+    assert run([show, show], ["KEPT BARS", "KEPT BARS"]) == ["show"], "without a refusal an identical repeat is still not run again"

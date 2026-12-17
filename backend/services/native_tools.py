@@ -133,6 +133,7 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
                      "chord": {"type": "string", "description": "the chord the bar is played over, like Am, F, Bb, E7; drawn above the bar"},
                      "section": {"type": "string", "description": "a name drawn above the bar where a section starts, like Verse or Solo"}}}},
         "based_on": {"type": "string", "description": "change a kept solo: its title (the answer of the call that made it says it). Send ONLY the bars that change in bars, each with n; every bar you do not send stays exactly as it was. Use kind solo."},
+        "revision": {"type": "integer", "description": "with based_on: the revision number action show printed for the piece. If another message has changed the piece since, the change is refused instead of overwriting theirs."},
         "action": {"type": "string", "description": "show: read the kept bars of a solo first (with based_on; with none, it lists the pieces kept) before changing some. Leave out to make or change a tab (kind solo with action show)."},
         "first": {"type": "integer", "description": "with action show: the first bar to read"},
         "last": {"type": "integer", "description": "with action show: the last bar to read"},

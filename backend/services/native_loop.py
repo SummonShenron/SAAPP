@@ -43,6 +43,7 @@ from backend.services.tool_agent_memory import FETCH_ACTIONS, FETCH_REFUSAL_STAR
 from backend.utils import research as research_rules
 from backend.utils import act_not_suggest, advisor as advisor_module, after_edit_check, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
 from backend.utils.log_hygiene import describe_tool_result
+from backend.utils.practice_sources import STALE_EDIT
 from backend.utils.prompt_meter import PromptMeter
 from backend.utils.agent_utils import _UnsafeActionRequested, build_tool_facts, build_trace_subject, new_trace_step_id
 
@@ -514,6 +515,9 @@ async def run(
         # What the tool gave back, for the server log: the tool's own error text when it reported one (a failure is almost always RETURNED as "ERROR: ...", not raised, so nothing logged it),
         # otherwise only a size, and never a web address (backend/utils/log_hygiene.describe_tool_result).
         logger.info("[native_loop] tool %s: %s (%.1fs)", name, describe_tool_result(result, name), time.monotonic() - started)
+        if name in PRACTICE_TOOLS and STALE_EDIT in result:
+            for earlier in [k for k in seen if k.startswith(f"{name}|")]:          # an edit lost a race: the model must read the piece again and send its change again, which the repeat guard above would refuse as "already made"
+                del seen[earlier]
         if name in FETCH_ACTIONS and result.startswith(FETCH_REFUSAL_START):
             refused_fetches.add(key)
         elif name == "web_search" and not result.startswith("ERROR"):

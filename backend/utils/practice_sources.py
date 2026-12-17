@@ -22,6 +22,7 @@ class StaleSource(PracticeTabError):
     """The piece an edit was made from has been changed (or removed) by another message since it was read: nothing is written."""
 
 
+STALE_EDIT = "was changed by another message after you read it"          # the words of the refusal; the tool loop reads them to let the model read the piece again and retry (services/native_loop.py)
 COLLECTION = "sonic_folder"
 SOURCE = "tab_source"
 MAX_SOURCES = 20
@@ -30,6 +31,20 @@ SHOW_CHARS = 7_000                 # what one show returns at most
 KEPT_ARGS = ("kind", "title", "key", "scale", "tuning", "tempo", "time")
 EDITABLE_ARGS = ("title", "key", "scale", "tuning", "tempo", "time")
 _TITLE_CHARS = 80
+_index_ready = False
+
+
+def _ensure_index(db: Any) -> None:
+    """One kept piece per person and title, whatever happens at the same moment: a unique index on the `tab_source` rows only (the folder's other rows are not touched). Best effort and once; without it
+    remember still works, and two first saves of one title at the same instant could leave two rows."""
+    global _index_ready
+    if _index_ready:
+        return
+    try:
+        db[COLLECTION].create_index([("username", 1), ("kind", 1), ("key", 1)], unique=True, partialFilterExpression={"kind": SOURCE}, name="tab_source_one_per_title")
+        _index_ready = True
+    except Exception:
+        pass
 
 
 def _key(title: Any) -> str:
@@ -97,7 +112,13 @@ def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[d
         if not db[COLLECTION].update_one({**where, "rev": expected[1]}, change).matched_count:
             raise StaleSource("that piece was changed after it was read")
     else:
-        db[COLLECTION].update_one(where, change, upsert=True)
+        _ensure_index(db)
+        try:
+            db[COLLECTION].update_one(where, change, upsert=True)
+        except Exception as problem:
+            if type(problem).__name__ != "DuplicateKeyError":
+                raise
+            db[COLLECTION].update_one(where, change, upsert=True)          # another message saved this title in the same instant: this one now replaces it (the row exists, so this cannot duplicate)
     for row in _rows(db, username)[MAX_SOURCES:]:
         db[COLLECTION].delete_one({"username": username, "id": row["id"]})
     return title
@@ -139,7 +160,7 @@ def _bar_number(bar: Any, count: int) -> int:
 def merge(source: Dict[str, Any], request: Dict[str, Any]) -> Tuple[Dict[str, Any], List[int], List[int]]:
     """(the arguments for a whole solo, the bars that were replaced or added, the bars that are copies of one of those and so change with it). `request` carries only the bars that change, each with n, plus any
     whole-piece argument to change (title, key, scale, tuning, tempo, time). Everything else is the kept source, unchanged. Raises PracticeTabError. Pure."""
-    stray = [name for name in request if name not in ("kind", "based_on", "action", "save", "bars", *EDITABLE_ARGS) and request.get(name) not in (None, "", [], {})]
+    stray = [name for name in request if name not in ("kind", "based_on", "action", "save", "bars", "revision", *EDITABLE_ARGS) and request.get(name) not in (None, "", [], {})]
     if stray:
         raise PracticeTabError(f"{', '.join(stray)}: not an argument when changing a kept piece. Send only bars (each with n) and whole-piece changes ({', '.join(EDITABLE_ARGS)}).")
     bars = [dict(bar) for bar in source.get("bars") or []]
@@ -190,7 +211,8 @@ def show_text(source: Dict[str, Any], first: Any = None, last: Any = None) -> st
             return default
 
     start, end = number(first, 1) if first not in (None, "") else 1, number(last, len(bars)) if last not in (None, "") else len(bars)
-    head = [f"{source.get('title', 'Solo')}: {len(bars)} bars" + "".join(f", {name} {source[name]}" for name in ("time", "tempo", "key", "scale", "tuning") if source.get(name))]
+    head = [f"{source.get('title', 'Solo')}: {len(bars)} bars" + "".join(f", {name} {source[name]}" for name in ("time", "tempo", "key", "scale", "tuning") if source.get(name))
+            + (f", revision {source['_rev']}" if source.get("_rev") is not None else "")]
     lines: List[str] = []
     used = 0
     for index in range(start - 1, end):

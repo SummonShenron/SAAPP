@@ -72,21 +72,27 @@ async def _save(username: str, title: str, text: str) -> str:
     return f"{prefix} as {sonic_folder.TABS_DIR}/{name}. {where}"
 
 
-async def _remember(request: Dict[str, Any], username: str, carry_in: Any = None, expected: Any = None) -> Tuple[str, bool]:
-    """(what to tell the model, whether the edit was refused as stale). Keeps the bars of a solo that was just built (backend/utils/practice_sources.py). `expected` is (the title, the revision) the edit was
-    made from: when another message changed that piece since, nothing is written. Never raises."""
+async def _remember(request: Dict[str, Any], username: str, carry_in: Any = None, expected: Any = None) -> Tuple[str, str]:
+    """(what to tell the model, "kept", "stale", "failed" or "too_big"). Keeps the bars of a solo that was just built (backend/utils/practice_sources.py). `expected` is (the title, the revision) the edit was
+    made from: when another message changed that piece since, nothing is written ("stale"). Never raises."""
     try:
         title = await asyncio.to_thread(lambda db: sources.remember(db, username, request, carry_in=carry_in, expected=expected), await _db())
     except sources.StaleSource:
-        return "", True
+        return "", "stale"
     except Exception:
         logger.warning("[practice tabs] could not keep the bars of a piece.")
-        return "The bars could not be kept just now, so this piece cannot be changed bar by bar later; say so only if they ask to change it.", False
+        return "The bars could not be kept just now, so this piece cannot be changed bar by bar later; say so only if they ask to change it.", "failed"
     if title is None:
-        return "The piece is too big to keep for changing bar by bar; if they ask to change it later it has to be written again.", False
+        return "The piece is too big to keep for changing bar by bar; if they ask to change it later it has to be written again.", "too_big"
     await _count("practice_tab_source_saved")
     return (f"The bars are kept as '{title}'. To change some later (even in a later message), call make_practice_tab with based_on '{title}' and ONLY the bars that change, each with its n "
-            "(action show with based_on reads the kept bars first)."), False
+            "(action show with based_on reads the kept bars first, and says the revision to send back with the change)."), "kept"
+
+
+async def _stale(title: str) -> str:
+    await _count("practice_tab_refused", "practice_tab_edit_stale")
+    return (f"ERROR: '{title or 'that piece'}' {sources.STALE_EDIT}, so these edits were NOT applied and nothing was made or kept. Call make_practice_tab with action show "
+            "and based_on set to the piece to read its bars as they are now, then send the bars to change again (with the new revision).")
 
 
 def _note(turn: Any) -> List[str]:
@@ -114,8 +120,8 @@ async def _show(request: Dict[str, Any], username: str) -> str:
         logger.warning("[practice tabs] could not read a kept piece.")
         return "ERROR: the kept pieces could not be read just now. Say so plainly."
     await _count("practice_tab_shown")
-    return ("KEPT BARS (as they were written; `like N` means a copy of bar N). To change some, call make_practice_tab with based_on set to this piece's title and ONLY the bars that change, each with its n; every bar "
-            "you do not send stays exactly as it is.\n" + sources.show_text(source, request.get("first"), request.get("last")))
+    return ("KEPT BARS (as they were written; `like N` means a copy of bar N). To change some, call make_practice_tab with based_on set to this piece's title, revision set to the revision number below, and ONLY the "
+            "bars that change, each with its n; every bar you do not send stays exactly as it is. If another message changes the piece first, your change is refused instead of overwriting theirs.\n" + sources.show_text(source, request.get("first"), request.get("last")))
 
 
 async def make_practice_tab(args: Any, username: str = "") -> str:
@@ -131,12 +137,22 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
     edited: List[int] = []
     copies: List[int] = []
     expected = None
-    if str(request.get("based_on") or "").strip():
+    editing = bool(str(request.get("based_on") or "").strip())
+    if editing:
         try:
             if str(request.get("kind") or "solo").strip().lower() != "solo":
                 raise pt.PracticeTabError("based_on: only a solo can be changed bar by bar; leave kind out or use solo.")
             source = await asyncio.to_thread(sources.source_for, await _db() if username else None, username, request.get("based_on"))
-            expected = (str(source.get("title") or ""), source.get("_rev")) if source.get("_rev") is not None else None
+            current = source.get("_rev")
+            read_at = current
+            if str(request.get("revision") if request.get("revision") is not None else "").strip():
+                try:
+                    read_at = int(str(request.get("revision")).strip())
+                except ValueError:
+                    raise pt.PracticeTabError("revision: give the revision number that action show printed for the piece.") from None
+            if current is not None and read_at != current:
+                return await _stale(str(source.get("title") or ""))          # the bars were read at an older revision: refused before anything is built
+            expected = (str(source.get("title") or ""), read_at) if read_at is not None else None
             merged, edited, copies = await asyncio.to_thread(sources.merge, source, request)
         except pt.PracticeTabError as problem:
             await _count("practice_tab_refused", "practice_tab_bar_refused")
@@ -158,11 +174,13 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
     kind = str(request.get("kind") or "").strip().lower()
     kept = ""
     if kind == "solo" and username:
-        kept, stale = await _remember(request, username, made.carry_in, expected)          # before the tab is added to the answer: an edit another message got in front of is not shown as done
-        if stale:
-            await _count("practice_tab_refused", "practice_tab_edit_stale")
-            return (f"ERROR: '{expected[0] if expected else 'that piece'}' was changed by another message after you read it, so these edits were NOT applied and nothing was made or kept. Call make_practice_tab with action show "
-                    "and based_on set to the piece to read its bars as they are now, then send the bars to change again.")
+        kept, outcome = await _remember(request, username, made.carry_in, expected)          # before the tab is added to the answer: an edit that was not kept is not shown as done
+        if outcome == "stale":
+            return await _stale(expected[0] if expected else "")
+        if editing and outcome in ("failed", "too_big"):
+            await _count("practice_tab_refused", "practice_tab_edit_unkept")
+            return ("ERROR: the changed piece could not be kept just now, so these edits were NOT applied and nothing was made. Say so plainly and try the same call again." if outcome == "failed" else
+                    f"ERROR: with these changes the piece is too big to keep bar by bar (at most {sources.MAX_SOURCE_CHARS} characters), so they were NOT applied and nothing was made. Shorten the piece or use like for repeated bars.")
     block = pt.block(made.tab)
     repeat = block in held          # the same tab again (a redraw to save it, or asked twice): shown once, not twice in the answer
     number = held.index(block) + 1 if repeat else len(held) + 1

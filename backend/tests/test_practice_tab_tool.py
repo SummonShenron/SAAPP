@@ -359,7 +359,7 @@ def test_the_agent_hands_the_gate_the_last_few_human_messages_newest_first():
 
 
 def test_the_counters_exist_and_the_service_logs_only_three_fixed_failure_lines():
-    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 20
+    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 21
     for name in ("backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
         tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
         assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in ("logger", "logging", "print")], name
@@ -782,6 +782,8 @@ def test_the_model_is_told_about_the_bar_form_in_the_menu_and_the_schema_and_a_s
     assert bars["type"] == "array" and bars["items"]["type"] == "object" and {"n", "notes", "like", "shift", "chord", "section"} == set(bars["items"]["properties"]) and "solo" in declared["properties"]["kind"]["description"]
     assert "kind solo" in seen["prompt"] and "BAR BY BAR" in seen["prompt"] and "EVERY bar must add up" in seen["prompt"] and "up to 64 bars" in seen["prompt"]
     assert seen["observations"][0].startswith("PRACTICE TAB 1 (built and checked by code") and "3 bars of 4/4" in seen["observations"][0]
+    assert declared["properties"]["revision"]["type"] == "integer" and "action show printed" in declared["properties"]["revision"]["description"]
+    assert "send it back as revision with the change" in seen["prompt"], "the model is told to carry the revision from a show into the edit"
 
 
 def test_a_tab_too_long_to_save_says_how_long_it_is(counted, monkeypatch):
