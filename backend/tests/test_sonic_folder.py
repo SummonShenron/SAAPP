@@ -305,3 +305,9 @@ def test_saving_a_tab_logs_nothing_made_from_the_data():
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in ("save_tab", "list_tabs", "tab_file_name"):
             assert not [n for n in ast.walk(node) if isinstance(n, ast.Name) and n.id == "logger"], node.name
+
+
+def test_a_tab_over_the_limit_is_refused_with_its_length_so_the_model_can_say_so_plainly(db):
+    with pytest.raises(sf.FolderError) as problem:
+        sf.save_tab(db, "jack", "long", "x" * (sf.MAX_TAB_CHARS + 5))
+    assert f"at most {sf.MAX_TAB_CHARS} characters, and this one is {sf.MAX_TAB_CHARS + 5}" in str(problem.value) and "too long to save as one file" in str(problem.value)

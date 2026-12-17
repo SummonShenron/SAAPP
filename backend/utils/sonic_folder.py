@@ -299,7 +299,7 @@ def save_tab(db: Any, username: str, title: Any, text: Any, *, now: Optional[dat
     if not body.strip():
         raise FolderError("There is no tab text to save.")
     if len(body) > MAX_TAB_CHARS:
-        raise FolderError(f"A saved tab can be at most {MAX_TAB_CHARS} characters.")
+        raise FolderError(f"A saved tab can be at most {MAX_TAB_CHARS} characters, and this one is {len(body)}. It is too long to save as one file: offer to save it in two parts, or a shorter one.")
     body += "\n"
     saved = list_tabs(db, username)
     taken = {t.get("key"): t for t in saved}

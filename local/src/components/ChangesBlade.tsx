@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import Icon from './icons';
 import ChangeTotals from './ChangeTotals';
-import { parseFileDiff, parseNewFile, parseSummary, runRead, summaryText, type ChangedFile, type FileDiff, type ReadJob, type Summary } from './changesLogic';
+import { parseFileDiff, parseNewFile, readChangeList, runRead, summaryText, type ChangedFile, type FileDiff, type ReadJob, type Summary } from './changesLogic';
 import { readStoredPick, writeStoredPick, type TerminalChoice } from './terminalLogic';
 import './__styles__/TerminalBlade.css';
 import './__styles__/ChangesBlade.css';
@@ -65,14 +65,7 @@ export const ChangesBlade: React.FC<Props> = ({ runnerId, projectId, projectName
     setLoading(true);
     setError(null);
     try {
-      let compare: 'main' | 'master' = 'main';
-      let job = await read(compare);
-      let result = parseSummary(job.output_tail ?? '', !!job.truncated);
-      if (!result.ok && result.problem === 'no_base') {
-        compare = 'master';
-        job = await read(compare);
-        result = parseSummary(job.output_tail ?? '', !!job.truncated);
-      }
+      const { compare, result } = await readChangeList(base => read(base));
       if (mine !== round.current) return;
       if (!result.ok) { setSummary(null); setError(result.text); setOpen({}); return; }
       setBase(compare);

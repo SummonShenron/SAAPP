@@ -94,9 +94,16 @@ _URL = re.compile(r"https?://\S+")
 _QUOTED_HOST = re.compile(r"(\bhost )'[^']*'")
 
 
-def describe_tool_result(text: Any) -> str:
+ECHOES_THE_PERSON = frozenset({"make_practice_tab"})        # tools whose error sentences quote what the person wrote (a piece's title, a bar's notes, the titles of the pieces they keep)
+
+
+def describe_tool_result(text: Any, tool: Any = None) -> str:
     """describe_observation for a log line about a tool's result, with the web addresses taken out. A tool's own error text can name the page it was asked
-    for ("ERROR: could not read https://...: the site answered HTTP 403"), and that address is what the person was reading: the reason stays, the address does not."""
+    for ("ERROR: could not read https://...: the site answered HTTP 403"), and that address is what the person was reading: the reason stays, the address does not.
+    For a tool in ECHOES_THE_PERSON only the fact and the size are logged: its error quotes their own text, which the person still gets in full."""
+    if tool in ECHOES_THE_PERSON:
+        raw = text if isinstance(text, str) else str(text or "")
+        return f"an error, {len(raw)} chars" if raw.startswith("ERROR") else f"{len(raw)} chars"
     return _QUOTED_HOST.sub(r"\1'<host>'", _URL.sub("<url>", describe_observation(text)))
 
 

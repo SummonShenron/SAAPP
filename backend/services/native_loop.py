@@ -43,6 +43,7 @@ from backend.services.tool_agent_memory import FETCH_ACTIONS, FETCH_REFUSAL_STAR
 from backend.utils import research as research_rules
 from backend.utils import act_not_suggest, advisor as advisor_module, after_edit_check, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
 from backend.utils.log_hygiene import describe_tool_result
+from backend.utils.practice_sources import RETRY_EDIT, STALE_EDIT
 from backend.utils.prompt_meter import PromptMeter
 from backend.utils.agent_utils import _UnsafeActionRequested, build_tool_facts, build_trace_subject, new_trace_step_id
 
@@ -162,7 +163,9 @@ PAGE_TOOLS = frozenset({"browser_navigate", "browser_read_text", "browser_click"
 # The admin datastore query also runs one at a time, in the model's order, never beside another call in its step.
 # Sonic's own folder (backend/utils/sonic_folder.py) is shared state too: a script is written and then run, and two saves to one note must not cross.
 FOLDER_TOOLS = frozenset({"save_note", "read_notes", "scratch_file", "run_scratch"})
-_SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | frozenset({"run_sandbox_tests"})
+# A practice tab keeps and edits the bars of a piece (backend/utils/practice_sources.py): two calls of one step that change the same piece must not read the same bars and overwrite each other.
+PRACTICE_TOOLS = frozenset({"make_practice_tab"})
+_SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | PRACTICE_TOOLS | frozenset({"run_sandbox_tests"})
 # Scratch work is how a change gets checked, not looking around: a step of it hands its one step back (backend/utils/combo.py), never the bonus an edit or a real check earns.
 FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
 _SOLO_TOOLS = frozenset({"run_mongo_query", "run_repo_tests", "run_snippet"})      # starts only after every other call of its step has finished; several run one at a time, in the model's order
@@ -511,7 +514,16 @@ async def run(
             result = f"ERROR: {name} failed ({type(exc).__name__})."
         # What the tool gave back, for the server log: the tool's own error text when it reported one (a failure is almost always RETURNED as "ERROR: ...", not raised, so nothing logged it),
         # otherwise only a size, and never a web address (backend/utils/log_hygiene.describe_tool_result).
-        logger.info("[native_loop] tool %s: %s (%.1fs)", name, describe_tool_result(result), time.monotonic() - started)
+        logger.info("[native_loop] tool %s: %s (%.1fs)", name, describe_tool_result(result, name), time.monotonic() - started)
+        if name in PRACTICE_TOOLS:
+            if STALE_EDIT in result:
+                for earlier in [k for k in seen if k.startswith(f"{name}|")]:      # an edit lost a race: the model must read the piece again and send its change again, which the repeat guard above would refuse as "already made"
+                    del seen[earlier]
+            elif result.startswith("PRACTICE TAB"):
+                for earlier in [k for k in seen if k.startswith(f"{name}|") and '"action": "show"' in k]:      # a change was written: reading the piece again shows the new bars, not a repeat (a repeated WRITE is still refused)
+                    del seen[earlier]
+            elif result.startswith("ERROR") and RETRY_EDIT in result:
+                seen.pop(key, None)                    # the change could not be kept just now and nothing was applied: the same call may be sent again
         if name in FETCH_ACTIONS and result.startswith(FETCH_REFUSAL_START):
             refused_fetches.add(key)
         elif name == "web_search" and not result.startswith("ERROR"):

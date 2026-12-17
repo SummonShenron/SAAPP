@@ -111,6 +111,23 @@ export function summaryText(files: ReadonlyArray<ChangedFile>): string {
   return [`${files.length} ${files.length === 1 ? 'file' : 'files'}`, `+${added} −${removed}`, ...(fresh ? [`${fresh} new`] : [])].join(', ');
 }
 
+/**
+ * The list of changed files, compared with main, or with master when there is no main. The Changes panel and the session column's totals both read the list through this one function, so the
+ * "+12 −3" in the column can never disagree with the panel it opens. `read` starts one read of the list against the named branch and waits for it (runRead).
+ */
+export async function readChangeList(read: (base: 'main' | 'master') => Promise<ReadJob>, stopped?: () => boolean): Promise<{ compare: 'main' | 'master'; result: SummaryResult }> {
+  let compare: 'main' | 'master' = 'main';
+  let job = await read(compare);
+  let result = parseSummary(job.output_tail ?? '', !!job.truncated);
+  if (!result.ok && result.problem === 'no_base') {
+    if (stopped?.()) throw new Error(STOPPED);             // nobody wants this answer any more: the second read is not started
+    compare = 'master';
+    job = await read(compare);
+    result = parseSummary(job.output_tail ?? '', !!job.truncated);
+  }
+  return { compare, result };
+}
+
 /** A totals line cut into pieces, so that "+4" can be drawn green and "−2" red. */
 export function totalParts(text: string): Array<{ text: string; tone: 'add' | 'del' | null }> {
   return text.split(/([+−]\d+)/).filter(Boolean).map(part => ({ text: part, tone: /^\+\d+$/.test(part) ? 'add' : /^−\d+$/.test(part) ? 'del' : null }));
@@ -123,7 +140,11 @@ export interface ReadDeps {
   get: (id: string) => Promise<ReadJob>;
   cancel: (id: string) => Promise<unknown>;
   sleep: (ms: number) => Promise<void>;
+  /** True once nobody wants the answer (the panel opened, the project changed, a newer read began): the job is cancelled at the next look instead of being polled to the end. */
+  stopped?: () => boolean;
 }
+
+export const STOPPED = 'The read was stopped.';
 
 export const POLL_MS = 700;
 export const MAX_POLLS = 40;           // about half a minute
@@ -134,6 +155,10 @@ export async function runRead(deps: ReadDeps): Promise<ReadJob> {
   for (let poll = 0; poll < MAX_POLLS; poll += 1) {
     if (job.status === 'done') return job;
     if (job.status === 'failed' || job.status === 'cancelled' || job.status === 'expired') throw new Error(job.error || 'The runner could not read the changes.');
+    if (deps.stopped?.()) {
+      await deps.cancel(job.id).catch(() => undefined);
+      throw new Error(STOPPED);
+    }
     await deps.sleep(POLL_MS);
     try { job = await deps.get(job.id); } catch { /* one lost request: ask again */ }
   }

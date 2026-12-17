@@ -53,6 +53,7 @@ import MemorySourceDialog from '../components/MemorySourceDialog';
 import BudgetBanner from '../components/BudgetBanner';
 import SessionColumn, { type ConnectionProps, type FolderControls, type RepoControls } from '../components/SessionColumn';
 import { useRunnerPick } from '../hooks/useRunnerPick';
+import { useChangeTotals } from '../hooks/useChangeTotals';
 import { useTurnWaiting } from '../hooks/useTurnWaiting';
 import { theyAnswered, turnAsked, turnMovedOn } from '../components/turnWaiting';
 import SessionRail from '../components/SessionRail';
@@ -850,6 +851,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   const changesProject = terminal ? `${terminal.runnerId}|${terminal.projectId}` : '';
   const noteChanges = useCallback((text: string) => setChangesSummary({ project: changesProject, text }), [changesProject]);
   const closeChanges = useCallback(() => setShowChanges(false), []);
+  useChangeTotals(terminal ? { runnerId: terminal.runnerId, projectId: terminal.projectId } : null, changesStamp, showChanges, noteChanges);          // the totals in the column without opening the panel
   const changesEntry = terminal
     ? { open: showChanges, summary: changesSummary?.project === changesProject ? changesSummary.text : '', onToggle: () => setShowChanges(open => !open) }
     : null;

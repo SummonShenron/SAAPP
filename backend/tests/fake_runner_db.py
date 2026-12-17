@@ -58,10 +58,12 @@ class FakeCursor(list):
 class FakeCollection:
     def __init__(self) -> None:
         self.docs: Dict[Any, Dict[str, Any]] = {}
+        self._inserted = 0
 
     def insert_one(self, doc: Dict[str, Any]) -> None:
         doc = copy.deepcopy(doc)
-        doc.setdefault("_id", f"inserted-{len(self.docs) + 1}")       # as Mongo does when none is given
+        self._inserted += 1
+        doc.setdefault("_id", f"inserted-{self._inserted}")             # as Mongo does when none is given: never an id that a deleted document had or that is held now
         self.docs[doc["_id"]] = doc
 
     def find(self, flt: Optional[Dict[str, Any]] = None, projection: Any = None) -> List[Dict[str, Any]]:
@@ -86,7 +88,8 @@ class FakeCollection:
         if doc is None and upsert:
             # As Mongo does: the new document starts with the filter's plain equality fields, and gets an _id when the filter has none.
             doc = {key: copy.deepcopy(value) for key, value in flt.items() if not key.startswith("$") and not isinstance(value, dict)}
-            doc.setdefault("_id", f"upserted-{len(self.docs) + 1}")
+            self._inserted += 1
+            doc.setdefault("_id", f"upserted-{self._inserted}")             # a counter, not len(docs): a deleted document's id must never be handed out again
             self.docs[doc["_id"]] = doc
             inserted = True
         if doc is None:
