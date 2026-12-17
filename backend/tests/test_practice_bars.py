@@ -323,3 +323,40 @@ def test_a_chord_and_a_section_name_wider_than_a_short_bar_are_never_cut_off():
     text = pt.block(made.tab)
     assert "1 Am7" in text and "Verse" in text and "2 F#m7b5" in text and "Pre-chorus" in text, text
     assert read_back(text, made.tab) == written(made.tab), "making a bar wider for its label must not move or lose a note"
+
+
+# ---- review of pull request 226, round four ----
+
+FIVE_IN_A_BEAT = ["3:5 {0}", "3:7 {0}", "3:5 {0}", "3:7 {0}", "3:5 {0}"]
+
+
+def test_two_different_rhythms_that_have_no_beat_counting_do_not_draw_the_same_tab():
+    quick = pp.make({"kind": "riff", "title": "T", "events": [e.format("s5") for e in FIVE_IN_A_BEAT] + ["3:7 q", "3:5 h"]})
+    slow = pp.make({"kind": "riff", "title": "T", "events": [e.format("e5") for e in FIVE_IN_A_BEAT] + ["3:7 q", "3:5 q"]})
+    assert [e.ticks for e in quick.tab.events][-2:] != [e.ticks for e in slow.tab.events][-2:] and sum(e.ticks for e in quick.tab.events) == sum(e.ticks for e in slow.tab.events)
+    drawn_quick, drawn_slow = pt.render(quick.tab), pt.render(slow.tab)
+    assert drawn_quick != drawn_slow, "the same seven notes in two different rhythms must not look identical"
+    last_row = lambda text: text.split("\n")[-1]
+    assert last_row(drawn_quick).split() == ["s5", "s5", "s5", "s5", "s5", "q", "h"] and last_row(drawn_slow).split() == ["e5", "e5", "e5", "e5", "e5", "q", "q"]
+    assert "letters under the notes are note lengths" in pt.legend(quick.tab) and "5 = quintuplet" in pt.legend(quick.tab)
+    assert read_back(drawn_quick, quick.tab) == written(quick.tab), "the lengths under the notes do not disturb reading the notes back"
+
+
+def test_a_bar_that_has_beat_counting_still_shows_it_and_no_length_letters():
+    sixteenths = pp.make({"kind": "riff", "title": "T", "events": ["3:5 s", "3:7 s", "3:5 s", "3:7 s"] * 4})
+    drawn = pt.render(sixteenths.tab)
+    assert drawn.split("\n")[-1].split()[:4] == ["1", "e", "&", "a"] and "letters under the notes" not in pt.legend(sixteenths.tab)
+    seven_eight = pp.make({"kind": "riff", "title": "T", "time": "7/8", "events": ["3:5 e"] * 7})
+    assert "letters under the notes" not in pt.legend(seven_eight.tab), "bars that are not in quarter-note beats are left as they were"
+
+
+def test_each_length_word_stands_exactly_under_its_own_note_and_every_row_has_the_same_length():
+    made = pp.make({"kind": "riff", "title": "T", "events": [e.format("s5") for e in FIVE_IN_A_BEAT] + ["3:7 q", "3:5 h"]})
+    rows = pt.render(made.tab).split("\n")
+    string_rows = [row for row in rows if re.match(r"^[A-Za-z#]\S?\s*\|", row)]
+    length_row = rows[-1]
+    third = next(row for row in string_rows if "5" in row and "7" in row)
+    note_starts = [m.start() for m in re.finditer(r"\d+", third[third.index("|") + 1:])]
+    prefix = third.index("|") + 1
+    assert [start + prefix for start in note_starts] == [start for start in (m.start() for m in re.finditer(r"\S+", length_row))], (third, length_row)
+    assert len({len(row) for row in string_rows}) == 1 and len(length_row.rstrip()) <= len(string_rows[0])

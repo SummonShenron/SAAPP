@@ -459,3 +459,59 @@ def test_after_an_edit_lost_a_race_the_same_show_and_the_same_edit_may_be_called
 
     assert run([show, edit, show, edit], ["KEPT BARS", stale, "KEPT BARS now", "PRACTICE TAB 1"]) == ["show", "edit", "show", "edit"], "after the refusal the model can read the piece again and retry"
     assert run([show, show], ["KEPT BARS", "KEPT BARS"]) == ["show"], "without a refusal an identical repeat is still not run again"
+
+
+# ---- review of pull request 226, round four ----
+
+def test_a_failure_while_tidying_old_pieces_cannot_turn_a_kept_edit_into_a_failure(db, monkeypatch):
+    for number in range(src.MAX_SOURCES):
+        src.remember(db, "jack", eight_bar_solo(title=f"Piece {number}"), now=NOW + timedelta(minutes=number))
+    monkeypatch.setattr(db[src.COLLECTION], "delete_one", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the database went away")))
+    assert src.remember(db, "jack", eight_bar_solo(title="Piece 20", tempo=77), now=NOW + timedelta(hours=1)) == "Piece 20"
+    row = db[src.COLLECTION].find_one({"username": "jack", "kind": src.SOURCE, "key": "piece 20"})
+    assert row["rev"] == 1 and json.loads(row["text"])["tempo"] == 77, "the write is there"
+    assert db[src.COLLECTION].count_documents({"username": "jack", "kind": src.SOURCE}) == src.MAX_SOURCES + 1, "nothing was removed, and the next save will"
+
+
+def test_the_oldest_piece_is_not_removed_when_it_was_edited_after_the_list_of_old_ones_was_read(db, monkeypatch):
+    for number in range(src.MAX_SOURCES):
+        src.remember(db, "jack", eight_bar_solo(title=f"Piece {number}"), now=NOW + timedelta(minutes=number))
+    real_rows = src._rows
+
+    def rows_then_an_edit_of_the_oldest(database, username):
+        listed = real_rows(database, username)
+        database[src.COLLECTION].update_one({"username": username, "kind": src.SOURCE, "key": "piece 0"}, {"$inc": {"rev": 1}, "$set": {"updated_at": (NOW + timedelta(days=1)).isoformat()}})       # another message edits it now
+        return listed
+
+    monkeypatch.setattr(src, "_rows", rows_then_an_edit_of_the_oldest)
+    src.remember(db, "jack", eight_bar_solo(title="Piece 20"), now=NOW + timedelta(hours=1))
+    monkeypatch.undo()
+    have = src.titles(db, "jack")
+    assert "Piece 0" in have and len(have) == src.MAX_SOURCES + 1, "the edit that had just been made kept its piece"
+    src.remember(db, "jack", eight_bar_solo(title="Piece 21"), now=NOW + timedelta(hours=2))
+    assert len(src.titles(db, "jack")) == src.MAX_SOURCES and "Piece 0" in src.titles(db, "jack"), "and the next save tidies the oldest by its real age"
+
+
+def test_after_a_written_change_the_same_show_reads_the_new_bars_and_a_failed_keep_may_be_sent_again_but_a_repeated_write_is_still_a_repeat(monkeypatch):
+    from backend.services import native_loop
+    from backend.tests.test_tool_result_logging import Reply, ScriptedLLM
+    monkeypatch.setenv("TOOL_AGENT_CHECKPOINTS", "off")
+    show = {"name": "make_practice_tab", "args": {"action": "show", "based_on": "Night Solo"}}
+    edit = {"name": "make_practice_tab", "args": {"based_on": "Night Solo", "bars": [{"n": 2, "like": 1}]}}
+    unkept = "ERROR: the changed piece could not be kept just now, so these edits were NOT applied and nothing was made. Say so plainly and " + src.RETRY_EDIT + "."
+
+    def run(calls, answers):
+        ran = []
+
+        async def act(decision):
+            ran.append(decision["args"].get("action") or "edit")
+            return answers[len(ran) - 1]
+
+        replies = [Reply([dict(c, id=str(i))]) for i, c in enumerate(calls)] + [Reply([], "done")]
+        asyncio.run(native_loop.run(llm=ScriptedLLM(replies), tools=[{"name": "make_practice_tab"}], act=act, question="change bar 2", max_steps=8))
+        return ran
+
+    assert run([show, edit, show], ["KEPT BARS r1", "PRACTICE TAB 1 (built", "KEPT BARS r2"]) == ["show", "edit", "show"]
+    assert run([edit, edit], [unkept, "PRACTICE TAB 1 (built"]) == ["edit", "edit"], "a change that could not be kept is sent again as it was"
+    assert run([edit, edit], ["PRACTICE TAB 1 (built", "PRACTICE TAB 1 (built"]) == ["edit"], "the same written change twice is still one"
+    assert run([edit, edit], ["ERROR: bar 2 is 2 sixteenths short", "PRACTICE TAB 1"]) == ["edit"], "an ordinary refusal is still not retried unchanged"

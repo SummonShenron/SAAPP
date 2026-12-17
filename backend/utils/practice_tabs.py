@@ -512,13 +512,15 @@ def render(tab: Tab, max_width: int = 62) -> str:
     columns_by_bar: List[List[Dict[str, Any]]] = []
     for bar in bars:
         counts = _count_labels(bar, tab.measure_ticks, quarter_bars)
+        if counts is None and quarter_bars:
+            counts = [length_word(event.ticks) for event in bar]          # no beat counting fits (quintuplets, 32nds, two grids in a bar): the note lengths themselves go under the notes, so two rhythms never look alike
         columns_by_bar.append([
             {"cells": {s: _cell(event, s) for s in strings}, "pick": PICK_MARK.get(event.pick, " "), "count": counts[i] if counts else " "}
             for i, event in enumerate(bar)
         ])
     for columns in columns_by_bar:
         for column in columns:
-            column["width"] = max([len(text) for _, text in column["cells"].values()] + [1])
+            column["width"] = max([len(text) for _, text in column["cells"].values()] + [len(column["count"]), 1])
     use_picks = any(e.pick for e in tab.events)
     use_counts = any(c["count"] != " " for columns in columns_by_bar for c in columns)
     use_marks = bool(tab.part_starts) or tab.bar_numbers or bool(tab.bar_chords)          # a mixed tab or a piece by bar: section names, bar numbers and chords go above the bars
@@ -553,7 +555,7 @@ def render(tab: Tab, max_width: int = 62) -> str:
             if not line["empty"] and line["width"] + 1 + column["width"] > max_width:
                 emit()                                                   # a bar longer than a whole line carries on without a bar line
             line["pick"] += " " + column["pick"] + " " * (column["width"] - 1)
-            line["count"] += " " + column["count"] + " " * (column["width"] - 1)
+            line["count"] += " " + column["count"].ljust(column["width"])
             for s in strings:
                 connector, text = column["cells"][s]
                 line["rows"][s - 1] += connector + text.ljust(column["width"], "-")
@@ -575,7 +577,8 @@ def legend(tab: Tab) -> str:
                 if TECH_LABELS[key] not in used:
                     used.append(TECH_LABELS[key])
     picks = [f"{PICK_MARK[p]} = {'down' if p == DOWN else 'up'} pick" for p in (DOWN, UP) if any(e.pick == p for e in tab.events)]
-    return ", ".join(picks + used)
+    lengths = tab.measure_ticks % TPQ == 0 and any(_count_labels(bar, tab.measure_ticks, True) is None for bar in _bars(tab)[0])
+    return ", ".join(picks + used + (["letters under the notes are note lengths (w whole, h half, q quarter, e eighth, s sixteenth; 5 = quintuplet, t = triplet, . = dotted)"] if lengths else []))
 
 
 def block(tab: Tab, max_width: int = 62) -> str:

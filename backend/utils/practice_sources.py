@@ -22,6 +22,7 @@ class StaleSource(PracticeTabError):
     """The piece an edit was made from has been changed (or removed) by another message since it was read: nothing is written."""
 
 
+RETRY_EDIT = "try the same call again"                                                                    # the words of a refusal that is worth sending again exactly as it was (services/native_loop.py)
 STALE_EDIT = "was changed by another message after you read it"          # the words of the refusal; the tool loop reads them to let the model read the piece again and retry (services/native_loop.py)
 COLLECTION = "sonic_folder"
 SOURCE = "tab_source"
@@ -119,8 +120,11 @@ def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[d
             if type(problem).__name__ != "DuplicateKeyError":
                 raise
             db[COLLECTION].update_one(where, change, upsert=True)          # another message saved this title in the same instant: this one now replaces it (the row exists, so this cannot duplicate)
-    for row in _rows(db, username)[MAX_SOURCES:]:
-        db[COLLECTION].delete_one({"username": username, "id": row["id"]})
+    try:
+        for row in _rows(db, username)[MAX_SOURCES:]:
+            db[COLLECTION].delete_one({"username": username, "id": row["id"], "rev": row.get("rev")})          # only if nobody has edited it since the list was read: an edit made a moment ago keeps its piece
+    except Exception:
+        pass                                           # housekeeping after a write that has already happened: it must not turn a kept edit into a reported failure; the next save removes what is left
     return title
 
 

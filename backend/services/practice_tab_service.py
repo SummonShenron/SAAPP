@@ -179,7 +179,7 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
             return await _stale(expected[0] if expected else "")
         if editing and outcome in ("failed", "too_big"):
             await _count("practice_tab_refused", "practice_tab_edit_unkept")
-            return ("ERROR: the changed piece could not be kept just now, so these edits were NOT applied and nothing was made. Say so plainly and try the same call again." if outcome == "failed" else
+            return ("ERROR: the changed piece could not be kept just now, so these edits were NOT applied and nothing was made. Say so plainly and " + sources.RETRY_EDIT + "." if outcome == "failed" else
                     f"ERROR: with these changes the piece is too big to keep bar by bar (at most {sources.MAX_SOURCE_CHARS} characters), so they were NOT applied and nothing was made. Shorten the piece or use like for repeated bars.")
     block = pt.block(made.tab)
     repeat = block in held          # the same tab again (a redraw to save it, or asked twice): shown once, not twice in the answer
