@@ -1741,7 +1741,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 tally(turn_counts, "working_notes_chat_read")
             prompt = build_voice_prompt(
                 grounding_block=GROUNDING_BLOCKS.get(source_type, KB_STRICT_GROUNDING),
-                data=data,
+                data=(data + practice_tab_placement.voice_note(len(llm_turn.practice_tabs))) if llm_turn.practice_tabs else data,          # on a turn that made a tab: keep each [[tab N]] marker line
                 turn_record_context=writer_turn_record(dict(llm_turn.tools), list(llm_turn.applied)),
                 history=format_history_as_text(messages_state),
                 question=final_state.get("original_question", question),
@@ -2436,11 +2436,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     tally(turn_counts, "claim_denial_dropped")
             own_words = full_response          # before anything of Sonic's own is placed in it: what the memory note is written from, so its reading is never saved as theirs
             if llm_turn.practice_tabs:
-                # Practice tabs built by make_practice_tab are drawn into the reply by code at their [[tab N]] marker (a tab the writer left out is added at the end), so no rewording can move a fret
+                # Practice tabs built by make_practice_tab are drawn into the reply by code at their [[tab N]] marker (a tab the writer left out goes after the paragraph the marker followed in the tool agent's answer, else at the end), so no rewording can move a fret
                 # (backend/utils/practice_tab_placement.py). What memory is written from has neither the markers nor the drawing.
                 own_words = practice_tab_placement.without_markers(full_response)
-                full_response, tabs_at_marker, tabs_appended, tabs_already = practice_tab_placement.place(full_response, llm_turn.practice_tabs)
-                for _key, _times in (("practice_tab_at_marker", tabs_at_marker), ("practice_tab_appended", tabs_appended), ("practice_tab_already_there", tabs_already)):
+                full_response, tabs_at_marker, tabs_anchored, tabs_appended, tabs_already = practice_tab_placement.place_anchored(full_response, llm_turn.practice_tabs, practice_tab_placement.anchors(data))
+                for _key, _times in (("practice_tab_at_marker", tabs_at_marker), ("practice_tab_anchored", tabs_anchored), ("practice_tab_appended", tabs_appended), ("practice_tab_already_there", tabs_already)):
                     if _times:
                         turn_counts[_key] = turn_counts.get(_key, 0) + _times
             placed_own = bool(step_back_entry) or reply_was_cut          # nothing of its own after a broken sentence; otherwise at most one piece of Sonic's own material is placed by code per reply, and none beside a step-back question: a shape story, else a record case, else a relatable line (backend/utils/placement.py)

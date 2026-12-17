@@ -2419,13 +2419,15 @@ CHANGELOG = [
         "requires": [
             "backend/services/practice_tab_service.py::def make_practice_tab",
             "backend/utils/practice_patterns.py::def sweep",
+            "backend/utils/practice_mix.py::def make_mix",
+            "backend/utils/practice_bars.py::def make_solo",
             "backend/utils/practice_tabs.py::def check",
             "backend/utils/sonic_folder.py::def save_tab",
         ],
         "month": "2026-12",
         "title": "Practice tabs",
         "line": (
-            "I can write original practice tabs (sweeps, scales, arpeggios, short riffs) in any key and tuning; code checks every fret and adds a tempo ladder. Ask me to save one and it goes in your .sonic/tabs folder. Not a song's own tab."
+            "I can write original practice tabs (sweeps, scales, arpeggios, riffs, tapping, solos up to 64 bars) in any key and tuning, join several styles into one tab; code checks every fret and bar. Ask me to save one to your .sonic/tabs folder. Not a song's own tab."
         ),
         "keywords": ["practice tab", "sweep picking", "arpeggio exercise", "scale exercise", "write a riff", "warm-up", "save a tab"],
         "volunteer": [],

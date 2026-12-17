@@ -111,6 +111,22 @@ export function summaryText(files: ReadonlyArray<ChangedFile>): string {
   return [`${files.length} ${files.length === 1 ? 'file' : 'files'}`, `+${added} −${removed}`, ...(fresh ? [`${fresh} new`] : [])].join(', ');
 }
 
+/**
+ * The list of changed files, compared with main, or with master when there is no main. The Changes panel and the session column's totals both read the list through this one function, so the
+ * "+12 −3" in the column can never disagree with the panel it opens. `read` starts one read of the list against the named branch and waits for it (runRead).
+ */
+export async function readChangeList(read: (base: 'main' | 'master') => Promise<ReadJob>): Promise<{ compare: 'main' | 'master'; result: SummaryResult }> {
+  let compare: 'main' | 'master' = 'main';
+  let job = await read(compare);
+  let result = parseSummary(job.output_tail ?? '', !!job.truncated);
+  if (!result.ok && result.problem === 'no_base') {
+    compare = 'master';
+    job = await read(compare);
+    result = parseSummary(job.output_tail ?? '', !!job.truncated);
+  }
+  return { compare, result };
+}
+
 /** A totals line cut into pieces, so that "+4" can be drawn green and "−2" red. */
 export function totalParts(text: string): Array<{ text: string; tone: 'add' | 'del' | null }> {
   return text.split(/([+−]\d+)/).filter(Boolean).map(part => ({ text: part, tone: /^\+\d+$/.test(part) ? 'add' : /^−\d+$/.test(part) ? 'del' : null }));

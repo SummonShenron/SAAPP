@@ -358,14 +358,14 @@ def test_the_agent_hands_the_gate_the_last_few_human_messages_newest_first():
     assert aw._practice_tab_wanted(state) is False
 
 
-def test_the_counters_exist_and_the_service_logs_nothing_but_the_one_save_failure_line():
-    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 12
+def test_the_counters_exist_and_the_service_logs_only_three_fixed_failure_lines():
+    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 19
     for name in ("backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
         tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
         assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in ("logger", "logging", "print")], name
     tree = ast.parse((ROOT / "backend/services/practice_tab_service.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "logger"]
-    assert len(calls) == 1 and len(calls[0].args) == 1 and isinstance(calls[0].args[0], ast.Constant), "the one log line is a fixed sentence: no title, key, tab or error text"
+    assert len(calls) == 3 and all(len(c.args) == 1 and isinstance(c.args[0], ast.Constant) for c in calls), "the three log lines (a save, reading a kept piece, keeping one) are fixed sentences: no title, key, bar, tab or error text"
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "print"]
 
 
@@ -461,18 +461,20 @@ class Voice:
 class Graph:
     """Stands in for the whole graph: the tool agent made a tab, as it would through the loop (the real tool, on this turn), and then the voice writes the reply."""
 
-    def __init__(self, calls):
-        self.calls = calls
+    def __init__(self, calls, answer=None):
+        self.calls, self.answer = calls, answer          # `answer`: what the tool agent wrote (marker included), which reaches the voice as DATA
 
     async def astream_events(self, state, version, config):
         for args in self.calls:
             await svc.make_practice_tab(args)
-        output = {**state, "relevance_grade": "conversational", "voice_payload": {"source_type": "conversational", "data": ""}, "emotional_state": merge_emotional_state(None, None, datetime.now(timezone.utc)),
+        tool_turn = self.answer is not None
+        output = {**state, "relevance_grade": "tool_agent" if tool_turn else "conversational",
+                  "voice_payload": {"source_type": "tool_output", "data": self.answer, "relevance_grade": "tool_agent"} if tool_turn else {"source_type": "conversational", "data": ""}, "emotional_state": merge_emotional_state(None, None, datetime.now(timezone.utc)),
                   "safety_state": None, "documents": []}
         yield {"event": "on_chain_end", "data": {"output": output}}
 
 
-def a_turn(monkeypatch, reply, calls):
+def a_turn(monkeypatch, reply, calls, answer=None):
     saved, counts, remembered = [], {}, []
 
     def spawn(coro):
@@ -508,7 +510,7 @@ def a_turn(monkeypatch, reply, calls):
     monkeypatch.setattr(app_module, "spawn_background_task", spawn)
     monkeypatch.setattr(app_module.user_activity, "touch_safely", lambda username: None)
     monkeypatch.setattr(app_module.llm_usage, "flush", lambda: None)
-    monkeypatch.setitem(app_module.services, "compiled_workflow", Graph(calls))
+    monkeypatch.setitem(app_module.services, "compiled_workflow", Graph(calls, answer))
     app_module.chat_sessions.pop(KEY, None)
 
     async def go():
@@ -553,3 +555,247 @@ def test_a_tab_the_voice_dropped_is_added_by_code_and_a_tab_it_garbled_is_replac
 def test_a_turn_with_no_tab_is_left_exactly_as_written(monkeypatch):
     done = a_turn(monkeypatch, "Just words. [[tab 1]] stays as the writer wrote it.", [])
     assert done.final == "Just words. [[tab 1]] stays as the writer wrote it." and not any(k.startswith("practice_tab") for k in done.counts)
+
+
+# ---- one tab with several styles (2026-12-16) ------------------------------------------------------------------------------------------------------------------------------
+
+MIX = {"kind": "mix", "title": "A minor study", "key": "A", "quality": "minor", "tempo": 100,
+       "parts": [{"label": "Riff", "kind": "riff", "bars": 1, "events": ["3:5 s d", "3:7 s u"] * 8},
+                 {"label": "Legato", "kind": "scale", "bars": 2, "technique": "legato"},
+                 {"label": "Sweeps", "kind": "sweep", "bars": 4, "chords": ["Am", "F", "C", "G"]}]}
+
+
+@pytest.mark.parametrize("text,earlier", [
+    ("combine those into one tab", ["write me a riff"]), ("put them together in one tab", ["write me a sweep tab", "and a scale one"]), ("mix in some sweeps", ["write me a riff"]),
+    ("make it all one tab", ["write me a riff tab"]), ("merge them", ["give me a legato run tab"]), ("can you do that as a single tab", ["write me a riff tab"]), ("put them into one tab please", ["a sweep tab"]),
+    ("give me one tab with a chuggy riff, a legato run, sweeps over Am F C G and a melodic ending", []),
+])
+def test_asking_for_several_styles_in_one_tab_goes_to_the_tool_agent_even_as_a_short_follow_up(text, earlier):
+    assert questions.asks_for_practice_tab(text, earlier) is True
+
+
+@pytest.mark.parametrize("text,earlier", [
+    ("combine those into one tab", []), ("combine those into one tab", ["how was your day"]), ("mix in some flour", []), ("merge the two branches", ["how are you"]),
+    ("put them together in one tab " + "x" * 250, ["write me a riff"]),
+])
+def test_the_same_words_with_no_tab_request_before_them_are_not(text, earlier):
+    assert questions.asks_for_practice_tab(text, earlier) is False
+
+
+def test_a_mix_is_built_by_the_real_service_counted_under_its_own_name_and_the_facts_name_each_part(counted):
+    async def go():
+        turn = fresh_turn()
+        return turn, await svc.make_practice_tab(MIX)
+
+    turn, text = asyncio.run(go())
+    assert counted == [{"practice_tab_mix": 1, "practice_tab_warned": 1}] and len(turn.practice_tabs) == 1
+    assert text.startswith("PRACTICE TAB 1 (built and checked by code") and "[[tab 1]]" in text and "A minor study" in text
+    assert "3 parts in one tab, 7 bars of 4/4 at 100 bpm." in text and "Part 2 'Legato' (scale, bars 2 to 3)" in text and "Part 3 'Sweeps' (sweep, bars 4 to 7): Am: " in text
+    assert "one tab made of parts" in text and "e|" not in text
+    drawn = turn.practice_tabs[0]
+    assert drawn.count("A minor study") == 1 and "Riff" in drawn and "Legato" in drawn and "4 Am" in drawn and "7 G" in drawn
+
+
+def test_a_mix_with_a_stray_argument_or_a_riff_that_does_not_add_up_is_an_error_the_model_can_fix(counted):
+    bad = [{**MIX, "parts": [MIX["parts"][0], {**MIX["parts"][1], "events": ["3:5 q"]}, MIX["parts"][2]]},
+           {**MIX, "parts": [{**MIX["parts"][0], "events": ["3:5 s d"] * 15}, MIX["parts"][1]]}]
+
+    async def go():
+        turn = fresh_turn()
+        return turn, [await svc.make_practice_tab(a) for a in bad]
+
+    turn, texts = asyncio.run(go())
+    assert "events: does not belong to a scale part" in texts[0] and "bar 1 is short" in texts[1] and "part 1 'Riff' (riff)" in texts[1]
+    assert all(t.startswith("ERROR: ") and t.endswith("fix that and call make_practice_tab again.") for t in texts)
+    assert turn.practice_tabs == [] and counted == [{"practice_tab_refused": 1}] * 2
+
+
+def test_the_model_is_told_about_mix_in_the_menu_and_the_schema_and_a_mix_call_reaches_the_real_service(monkeypatch, counted):
+    seen = run(drive(monkeypatch, "give me one tab with a riff, a legato run and sweeps over Am F C G", [{"tool_action": "make_practice_tab", "args": MIX}]))
+    declared = seen["tools"]["make_practice_tab"]["parameters"]
+    parts = declared["properties"]["parts"]
+    assert parts["type"] == "array" and parts["items"]["type"] == "object" and parts["items"]["required"] == ["kind", "bars"]
+    assert {"label", "kind", "bars", "events", "chords", "technique", "position"} <= set(parts["items"]["properties"]) and "mix" in declared["properties"]["kind"]["description"]
+    assert "kind mix" in seen["prompt"] and "ONE tab" in seen["prompt"] and "never several tabs" in seen["prompt"] and "never a progression" in seen["prompt"]
+    assert seen["observations"][0].startswith("PRACTICE TAB 1 (built and checked by code") and "3 parts in one tab" in seen["observations"][0]
+
+
+# ---- the marker survives the voice (2026-12-16) ----------------------------------------------------------------------------------------------------------------------------------
+
+AGENT_ANSWER = ("Here is an A minor sweep to start your practice today.\n\n[[tab 1]]\n\nStart at 60 beats a minute and climb the tempo ladder only when each pass is clean. "
+                "Keep the picking hand in one smooth motion across the strings.")
+
+
+def test_the_voice_is_told_to_keep_each_marker_only_on_a_turn_that_made_a_tab():
+    note = placement.voice_note(2)
+    assert "[[tab 1]], [[tab 2]]" in note and "Keep each marker line from DATA" in note and "Never draw, retype" in note
+    assert placement.voice_note(0) == "" and "[[tab 1]]" in placement.voice_note(1) and "[[tab 2]]" not in placement.voice_note(1)
+
+
+def test_the_paragraph_before_a_marker_in_the_tool_agents_answer_is_remembered_per_tab():
+    draft = "Intro line here.\n\nFirst riff, in drop d.\n\n[[tab 1]]\n\nThen a sweep:\n[[tab 2]]\n\nclosing words\n[[tab 1]]"
+    assert placement.anchors(draft) == {1: "First riff, in drop d.", 2: "Then a sweep:"}
+    assert placement.anchors("[[tab 1]]\n\nOnly after.") == {} and placement.anchors("") == {} and placement.anchors(None) == {}
+    assert placement.anchors("```\ncode\n```\n\nReal words.\n[[tab 1]]") == {1: "Real words."}
+    assert placement.anchors("Intro sentence here.\n\n```\ncode\n```\n[[tab 1]]") == {1: "Intro sentence here."}
+
+
+def test_a_tab_whose_marker_the_voice_dropped_goes_after_the_paragraph_that_says_what_the_marker_followed():
+    reply = "Hey! Here is an A minor sweep to kick off today's practice.\n\nStart at 60 and climb the ladder when each pass is clean.\n\nHave fun!"
+    where = {1: "Here is an A minor sweep to start your practice today."}
+    body, at_marker, anchored, appended, had = placement.place_anchored(reply, [BLOCK_A], where)
+    assert (at_marker, anchored, appended, had) == (0, 1, 0, 0)
+    assert body == f"Hey! Here is an A minor sweep to kick off today's practice.\n\n```\n{BLOCK_A}\n```\n\nStart at 60 and climb the ladder when each pass is clean.\n\nHave fun!"
+    body, at_marker, anchored, appended, had = placement.place_anchored(reply, [BLOCK_A], {1: "completely unrelated zebra xylophone words"})
+    assert (at_marker, anchored, appended) == (0, 0, 1) and body.endswith(f"```\n{BLOCK_A}\n```"), "no paragraph matches: the end, as before"
+    body, *counts = placement.place_anchored(reply, [BLOCK_A], None)
+    assert counts == [0, 0, 1, 0] and body.endswith(f"```\n{BLOCK_A}\n```")
+    body, at_marker, anchored, appended, had = placement.place_anchored("Take it slow.\n\n[[tab 1]]\n\nThen faster.", [BLOCK_A], where)
+    assert (at_marker, anchored) == (1, 0), "a marker the voice kept still wins over the anchor"
+    assert placement.place(reply, [BLOCK_A])[1:] == (0, 1, 0), "place keeps its old four answers"
+
+
+def test_the_anchor_never_lands_inside_a_code_block_or_in_another_tab_and_each_tab_finds_its_own_paragraph():
+    reply = "The riff in drop d is the heavy one for your picking hand.\n\n```\nsome code\n\nHere is the A minor sweep for your practice today\n```\n\nThe A minor sweep comes next for your practice today.\n\nGood luck."
+    where = {1: "The riff in drop d is the heavy one for your picking hand.", 2: "The A minor sweep comes next for your practice today."}
+    body, _, anchored, appended, _ = placement.place_anchored(reply, [BLOCK_B, BLOCK_A], where)
+    assert anchored == 2 and appended == 0
+    first, second = body.index(BLOCK_B), body.index(BLOCK_A)
+    assert body.index("heavy one") < first < body.index("```\nsome code") and second > body.index("comes next") and second < body.index("Good luck.")
+    assert body.count(BLOCK_A) == 1 and body.count(BLOCK_B) == 1
+
+
+def test_a_real_turn_starts_from_the_tool_agents_answer_the_voice_is_told_about_the_marker_and_a_dropped_marker_still_lands_by_its_paragraph(monkeypatch):
+    voice_reply = "Okay! Here is an A minor sweep to kick off your practice today.\n\nStart at 60 beats a minute and climb the ladder when each pass is clean. Keep the picking hand smooth."
+    done = a_turn(monkeypatch, voice_reply, [SWEEP], answer=AGENT_ANSWER)
+    assert "PRACTICE TAB MARKERS" in done.voice.prompts[0] and "[[tab 1]]" in done.voice.prompts[0] and AGENT_ANSWER in done.voice.prompts[0]
+    assert done.final.startswith("Okay! Here is an A minor sweep to kick off your practice today.\n\n```\n") and done.final.index(BLOCK_A) < done.final.index("Start at 60")
+    assert done.counts["practice_tab_anchored"] == 1 and "practice_tab_appended" not in done.counts and "practice_tab_at_marker" not in done.counts
+    assert done.remembered == [voice_reply], "memory still gets only the writer's own words"
+    kept = a_turn(monkeypatch, "Here is your sweep.\n\n[[tab 1]]\n\nStart at 60 and climb.", [SWEEP], answer=AGENT_ANSWER)
+    assert kept.counts["practice_tab_at_marker"] == 1 and "practice_tab_anchored" not in kept.counts
+    plain = a_turn(monkeypatch, "Just a chat reply.", [], answer="No tool ran.")
+    assert "PRACTICE TAB MARKERS" not in plain.voice.prompts[0]
+
+
+@pytest.mark.parametrize("text", [
+    "write me a guitar solo in A minor", "write a solo tab in A minor", "make me a 16 bar solo", "compose a lead line over Am F C G", "make a breakdown in drop a", "write a fingerstyle piece tab",
+    "write me a solo in a minor", "give me an intro in E phrygian", "write a guitar solo in the style of Hendrix", "make me a melody tab in G major", "write a lead guitar part for a ballad",
+    "i want a 12 bar blues solo in E", "write an outro for a metal track, drop c", "can you write a solo for me? guitar, harmonic minor",
+])
+def test_a_request_for_a_solo_a_lead_line_a_melody_an_intro_or_a_breakdown_reaches_the_tool(text):
+    assert questions.asks_for_practice_tab(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "I went on a solo trip", "she leads the team", "write an intro for my essay", "write a song about my dog", "tab for the solo in Stairway to Heaven", "give me the guitar solo in Eruption tab",
+    "what is a solo", "tips on writing a solo", "write me a melody for my poem", "make a breakdown of my costs", "write a solo performance review", "write the intro in Stairway to Heaven",
+    "what's the lead time on this", "extend the deadline", "how do I play the intro to Blackbird", "explain what a lead line is",
+])
+def test_ordinary_talk_and_a_named_songs_own_solo_do_not(text):
+    assert questions.asks_for_practice_tab(text) is False
+
+
+@pytest.mark.parametrize("text", ["add 8 more bars", "change the ending", "extend it", "now add a harmony part", "add a harmony part", "add some more bars", "4 more bars please", "extend that a little"])
+def test_a_follow_up_to_make_a_tab_longer_or_change_it_is_one_only_after_a_tab_request(text):
+    assert questions.asks_for_practice_tab(text, ["write me a riff"]) is True
+    assert questions.asks_for_practice_tab(text, []) is False and questions.asks_for_practice_tab(text, ["how was your day"]) is False
+
+
+def test_the_follow_up_words_in_other_talk_after_a_tab_are_not_follow_ups():
+    for text in ("extend the deadline", "change the subject", "what does a harmony part mean?", "why add more bars"):
+        assert questions.asks_for_practice_tab(text, ["write me a riff"]) is False, text
+
+
+@pytest.mark.parametrize("text", [
+    "my guitar solo in A minor went badly", "the lead guitar part in drop d is hard", "I love a good solo in E minor", "he played a fingerstyle piece last night", "that breakdown in drop a was heavy",
+    "give me the tab for Enter Sandman intro", "i need the tab for Hey Joe solo", "want the tabs for Metallica intro",
+])
+def test_a_piece_word_without_a_request_or_with_a_named_songs_tab_does_not_reach_the_tool(text):
+    assert questions.asks_for_practice_tab(text) is False
+
+
+def test_a_tab_is_never_placed_after_a_code_block_that_happens_to_repeat_the_anchors_words():
+    where = {1: "Here is an A minor sweep to start your practice today."}
+    reply = "Have a go at this one.\n\n```\nHere is an A minor sweep to start your practice today\n```\n\nGood luck."
+    body, at_marker, anchored, appended, had = placement.place_anchored(reply, [BLOCK_A], where)
+    assert (anchored, appended) == (0, 1) and body.endswith(f"```\n{BLOCK_A}\n```") and body.count("Here is an A minor sweep") == 1
+
+
+# ---- a piece written bar by bar (2026-12-16) -------------------------------------------------------------------------------------------------------------------------------
+
+BAR_A = "2:8b q. 2:8 e 2:5 e 3:7 e 3:5~ q"
+SOLO = {"kind": "solo", "title": "Night solo", "key": "A", "scale": "minor pentatonic", "tempo": 110, "bars": [
+    {"n": 1, "chord": "Am", "section": "Opening", "notes": BAR_A}, {"n": 2, "chord": "F", "notes": "1:5 s d 1:8 s u 2:5 s d 2:8 s u 3:5 e 3:7 e 4:7 h"}, {"n": 3, "chord": "Am", "like": 1}]}
+
+
+def test_a_solo_is_built_by_the_real_service_counted_under_its_own_name_with_bar_numbers_in_the_drawing(counted):
+    async def go():
+        turn = fresh_turn()
+        return turn, await svc.make_practice_tab(SOLO)
+
+    turn, text = asyncio.run(go())
+    assert counted == [{"practice_tab_solo": 1}] and len(turn.practice_tabs) == 1
+    assert text.startswith("PRACTICE TAB 1 (built and checked by code") and "3 bars of 4/4 at 110 bpm, 17 events; in A minor pentatonic." in text and "Sections: Opening (bar 1)." in text
+    assert "written bar by bar" in text and "do not claim it sounds good" in text and "2:8b" not in text and "e|" not in text
+    drawn = turn.practice_tabs[0]
+    assert drawn.count("Night solo") == 1 and "1 Am" in drawn and "2 F" in drawn and "3 Am" in drawn and "Opening" in drawn
+
+
+def test_a_solo_with_bad_bars_is_an_error_naming_each_and_counted_as_a_bar_refusal(counted):
+    bad = {**SOLO, "bars": [{"notes": "2:8 q 2:5 q 3:7 q 3:5 q 1:5 s"}, {"notes": BAR_A}, {"notes": "2:8 q"}]}
+
+    async def go():
+        turn = fresh_turn()
+        return turn, await svc.make_practice_tab(bad)
+
+    turn, text = asyncio.run(go())
+    assert text.startswith("ERROR: 2 bars cannot be used: bar 1 is 1 sixteenth too long") and "bar 3 is 12 sixteenths short" in text and text.endswith("fix that and call make_practice_tab again.")
+    assert turn.practice_tabs == [] and counted == [{"practice_tab_refused": 1, "practice_tab_bar_refused": 1}]
+    other = {"kind": "riff", "events": ["3:5 q"] * 5}
+
+    async def again():
+        fresh_turn()
+        return await svc.make_practice_tab(other)
+
+    counted.clear()
+    asyncio.run(again())
+    assert counted == [{"practice_tab_refused": 1}], "a riff that does not add up is refused too, but only a solo counts as a bar refusal"
+
+
+def test_hundreds_of_warnings_of_one_kind_reach_the_model_as_a_few_lines(counted):
+    leap = " ".join(f"{1 + i % 2}:{1 if i % 2 else 14} s" for i in range(16))
+
+    async def go():
+        fresh_turn()
+        return await svc.make_practice_tab({"kind": "solo", "bars": [{"notes": leap}] * 40})
+
+    text = asyncio.run(go())
+    heads_up = [line for line in text.splitlines() if line.startswith("Heads-up")]
+    assert len(heads_up) == 1 and "times, e.g. bar 1, event 2: the hand has to move" in heads_up[0] and len(heads_up[0]) < 1200
+
+
+def test_the_model_is_told_about_the_bar_form_in_the_menu_and_the_schema_and_a_solo_call_reaches_the_real_service(monkeypatch, counted):
+    seen = run(drive(monkeypatch, "write me a guitar solo in A minor, 8 bars", [{"tool_action": "make_practice_tab", "args": SOLO}]))
+    declared = seen["tools"]["make_practice_tab"]["parameters"]
+    bars = declared["properties"]["bars"]
+    assert bars["type"] == "array" and bars["items"]["type"] == "object" and {"n", "notes", "like", "shift", "chord", "section"} == set(bars["items"]["properties"]) and "solo" in declared["properties"]["kind"]["description"]
+    assert "kind solo" in seen["prompt"] and "BAR BY BAR" in seen["prompt"] and "EVERY bar must add up" in seen["prompt"] and "up to 64 bars" in seen["prompt"]
+    assert seen["observations"][0].startswith("PRACTICE TAB 1 (built and checked by code") and "3 bars of 4/4" in seen["observations"][0]
+
+
+def test_a_tab_too_long_to_save_says_how_long_it_is(counted, monkeypatch):
+    saved = []
+
+    async def fake_save(username, title, text):
+        saved.append(len(text))
+        return "stub"
+
+    monkeypatch.setattr(svc, "_save", fake_save)
+    plain = " ".join(f"{1 + i % 4}:{3 + (i * 2) % 7} s" for i in range(16))
+
+    async def go():
+        fresh_turn()
+        return await svc.make_practice_tab({"kind": "solo", "save": True, "bars": [{"notes": plain}] * 64}, "jack")
+
+    assert "stub" in asyncio.run(go()) and saved and 15_000 < saved[0] < 20_000

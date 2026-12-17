@@ -36,7 +36,7 @@ _SCALE_ALIASES = {"min": "minor", "m": "minor", "aeolian": "minor", "natural min
 _ARP_ALIASES = {"min": "minor", "m": "minor", "maj": "major", "dim": "diminished", "aug": "augmented", "dom7": "dominant 7", "dominant": "dominant 7", "7": "dominant 7", "dominant seventh": "dominant 7",
                 "maj7": "major 7", "major seventh": "major 7", "m7": "minor 7", "min7": "minor 7", "minor seventh": "minor 7", "m7b5": "half diminished", "min7b5": "half diminished", "dim7": "diminished 7",
                 "diminished seventh": "diminished 7", "minmaj7": "minor major 7", "m maj7": "minor major 7", "major triad": "major", "minor triad": "minor", "triad": "major"}
-KINDS = ("scale", "arpeggio", "sweep", "riff")
+KINDS = ("scale", "arpeggio", "sweep", "riff", "mix", "solo")
 RHYTHMS = {"16ths": pt.BASE["s"], "sixteenths": pt.BASE["s"], "8ths": pt.BASE["e"], "eighths": pt.BASE["e"], "triplets": pt.BASE["e"] * 2 // 3, "quarters": pt.BASE["q"]}
 VARIATIONS = ("straight", "groups3", "groups4", "thirds")
 SWEEP_WINDOW = 4
@@ -157,14 +157,21 @@ def _run(notes: List[Tuple[int, int, int]], variation: str, legato: bool, ticks:
 
 
 def scale_or_arpeggio(kind: str, tuning: List[int], root: int, intervals: Sequence[int], *, how_many: Optional[int], lowest: Optional[int], position: Optional[int], variation: str,
-                      legato: bool, direction: str, ticks: int) -> Pattern:
+                      legato: bool, direction: str, ticks: int, near: Optional[int] = None) -> Pattern:
+    """`near` (a mixed tab, practice_mix.py): with no `position`, the box nearest this fret is used (the same box an octave up) instead of the one the root lands on first."""
     total = len(tuning)
     used = _used_strings(total, how_many, lowest, total)
     lo = _auto_low(tuning, root, used[0], position)
     span = ARPEGGIO_SPAN if kind == "arpeggio" else SCALE_SPAN
     pcs = [(root + i) % 12 for i in intervals]
-    notes = _window_notes(tuning, pcs, used, lo, lo + span - 1)
-    if len(notes) < max(5, len(intervals) // 2 + 3):
+    lows = [lo]
+    if position is None and near is not None:
+        lows = sorted({c for c in (lo, lo + 12) if c <= pt.MAX_FRET - 3}, key=lambda c: (abs(c - near), c))
+    for lo in lows:
+        notes = _window_notes(tuning, pcs, used, lo, lo + span - 1)
+        if len(notes) >= max(5, len(intervals) // 2 + 3):
+            break
+    else:
         raise PracticeTabError(f"{kind}: frets {lo} to {lo + span - 1} on those strings hold only {len(notes)} notes of it; try another position or more strings.")
     variation = variation if kind == "scale" and variation in VARIATIONS else "straight"
     events = _run(notes, variation, legato, ticks, direction)
@@ -270,12 +277,114 @@ class Made:
     ladder: List[int]
 
 
+_CHORD = re.compile(r"^\s*([A-Ga-g])([#b\u266f\u266d]?)(.*)$")
+
+
+def parse_chord(text: Any) -> Optional[Tuple[int, str, str]]:
+    """(pitch class of the root, the quality's name in ARPEGGIOS, the root as a note name with its sign: "F#", "Bb") for a chord written the usual way: A, Am, F#m7, Bbmaj7, Dm7b5, G7, Cdim7, Caug, EM7. None when it is not one this can build (slash chords, sus, add9, 5)
+    or not a chord at all. Pure."""
+    match = _CHORD.match(str(text or ""))
+    if not match or "/" in str(text):
+        return None
+    sign = {"#": "#", "\u266f": "#", "b": "b", "\u266d": "b"}.get(match.group(2), "")
+    root = pt.pc_of(match.group(1).upper() + sign)
+    rest = match.group(3).strip()
+    if root is None:
+        return None
+    name = match.group(1).upper() + sign
+    if rest in ("M", "M7", "\u0394", "\u03947"):                 # capital M is major: the lower case lookup below would read it as minor
+        return root, "major 7" if rest != "M" else "major", name
+    quality = find_arpeggio(rest) if rest else "major"
+    return (root, quality, name) if quality else None
+
+
+def looks_like_progression(text: Any) -> bool:
+    """True for "Am F C G": two or more words that are each a chord. A key with a quality ("A minor") is not one. Pure."""
+    words = str(text or "").split()
+    return len(words) >= 2 and all(parse_chord(w) is not None for w in words)
+
+
+def _leftover(key_text: Any, rest: str, what: str) -> PracticeTabError:
+    """The error for text after the key's note that nothing used: a progression gets told how to ask for one, anything else where to put it."""
+    if looks_like_progression(key_text) and what == "solo":
+        return PracticeTabError(f"key: '{key_text}' is a chord progression, but a solo takes one key (A, or A with scale minor). Put each bar's chord on the bar: {{\"n\": 1, \"chord\": \"Am\", \"notes\": \"...\"}}.")
+    if looks_like_progression(key_text) and what == "mixed tab":
+        return PracticeTabError(f"key: '{key_text}' is a chord progression, but the key of a mixed tab is one note (A or Am). Put the chords on the part that plays them: chords: [\"Am\", \"F\", \"C\", \"G\"] "
+                                f"(the part's bars are shared out between them).")
+    if looks_like_progression(key_text):
+        return PracticeTabError(f"key: '{key_text}' is a chord progression, but a {what} takes one key or one chord. For a progression (Am F C G) make a mixed tab: kind mix with a part whose chords are "
+                                f"[\"Am\", \"F\", \"C\", \"G\"] (the bars are shared out between them); or ask for one chord at a time.")
+    return PracticeTabError(f"key: '{key_text}' has '{rest}' after the note, which I cannot use. Give the root note alone (A, F#, Bb) and put the quality in quality.")
+
+
+@dataclass
+class Built:
+    pattern: Pattern
+    root: int
+    intervals: Sequence[int]
+    name: str
+    ticks: int
+    default_title: str
+
+
+def build_pattern(kind: str, args: Dict[str, Any], tuning: List[int], near: Optional[int] = None) -> Built:
+    """The scale, arpeggio or sweep for `args` (key, quality, strings, lowest_string, position, direction, rhythm, technique, variation, flourish) on `tuning`. `near` (a mixed tab) is the fret to stay close to
+    when no position was given. Raises PracticeTabError. Pure."""
+    root, rest = parse_key(args.get("key"))
+    if root is None:
+        raise PracticeTabError("key: give the root note, like A, F# or Bb.")
+    quality_text = args.get("quality") or rest
+    table, finder = (ARPEGGIOS, find_arpeggio) if kind in ("arpeggio", "sweep") else (SCALES, find_scale)
+    quality = finder(quality_text)
+    if args.get("quality") and rest and finder(rest) is None and find_scale(rest) is None and find_arpeggio(rest) is None:
+        raise _leftover(args.get("key"), rest, kind)
+    if quality is None and not str(quality_text or "").strip():
+        quality = "major"
+    if quality is None:
+        if not args.get("quality") and looks_like_progression(args.get("key")):
+            raise _leftover(args.get("key"), rest, kind)
+        raise PracticeTabError(f"quality: '{quality_text}' is not one I can build. Use one of: {', '.join(table)}.")
+    intervals = table[quality]
+    flats = spell_flats(args.get("key"), root, quality)
+    rhythm = _norm(args.get("rhythm") or "16ths")
+    if rhythm not in RHYTHMS:
+        raise PracticeTabError(f"rhythm: use one of {', '.join(sorted(set(RHYTHMS)))}.")
+    ticks = RHYTHMS[rhythm]
+    direction = _norm(args.get("direction") or "both")
+    direction = {"updown": "both", "up down": "both", "up and down": "both", "ascending": "up", "descending": "down"}.get(direction, direction)
+    if direction not in ("up", "down", "both"):
+        raise PracticeTabError("direction: use up, down or both.")
+    how_many = _int(args.get("strings"), "strings", 2, len(tuning))
+    lowest = _int(args.get("lowest_string"), "lowest_string", 1, len(tuning))
+    position = _int(args.get("position"), "position", 0, pt.MAX_FRET - 3)
+    name = f"{pt.pc_name(root, flats)} {quality}"
+    if kind == "sweep":
+        pattern = sweep(tuning, root, intervals, how_many=how_many, lowest=lowest, position=position if position is not None else near, direction=direction,
+                        flourish=str(args.get("flourish", "true")).lower() not in ("false", "0", "no"), ticks=ticks)
+        return Built(pattern, root, intervals, name, ticks, f"{name} sweep on {pattern.strings} strings")
+    variation = _norm(args.get("variation") or "straight").replace(" ", "")
+    if variation not in VARIATIONS:
+        raise PracticeTabError(f"variation: use one of {', '.join(VARIATIONS)}.")
+    legato = str(args.get("technique") or "").strip().lower() in ("legato", "hammer", "hammer-on", "hammers")
+    pattern = scale_or_arpeggio(kind, tuning, root, intervals, how_many=how_many, lowest=lowest, position=position, variation=variation, legato=legato, direction=direction, ticks=ticks, near=near)
+    title = f"{name} {'arpeggio' if kind == 'arpeggio' else 'scale'}" + (" (legato)" if legato else "") + ("" if variation == "straight" else f", {variation}")
+    return Built(pattern, root, intervals, name, ticks, title)
+
+
 def make(args: Dict[str, Any]) -> Made:
-    """A checked tab from the tool's arguments: kind (scale, arpeggio, sweep or riff), and for the first three key and quality, for a riff events. Raises PracticeTabError with a sentence that says what to change.
-    Pure; the same arguments always give the same tab."""
+    """A checked tab from the tool's arguments: kind (scale, arpeggio, sweep, riff or mix), and for the first three key and quality, for a riff events, for a mix its parts (backend/utils/practice_mix.py). Raises
+    PracticeTabError with a sentence that says what to change. Pure; the same arguments always give the same tab."""
     kind = _norm(args.get("kind"))
     if kind not in KINDS:
         raise PracticeTabError(f"kind: use one of {', '.join(KINDS)}.")
+    if kind == "mix":
+        from backend.utils import practice_mix                      # imported here: practice_mix builds its parts with the functions above
+
+        return practice_mix.make_mix(args)
+    if kind == "solo":
+        from backend.utils import practice_bars                     # imported here: practice_bars uses parse_meter and the helpers above
+
+        return practice_bars.make_solo(args)
     tuning_name, tuning = pt.tuning_for(args.get("tuning"))
     tempo = _int(args.get("tempo"), "tempo", 30, 300)
     title = " ".join(str(args.get("title") or "").split())[:80]
@@ -288,6 +397,10 @@ def make(args: Dict[str, Any]) -> Made:
         measure, label = parse_meter(args.get("time"))
         tab = Tab(tuning, events, measure, label, tuning_name, title or "Riff", tempo, False)
         root_scale = None
+        if args.get("key"):
+            key_root, key_rest = parse_key(args.get("key"))
+            if key_root is not None and key_rest and find_scale(key_rest) is None and find_arpeggio(key_rest) is None:
+                raise _leftover(args.get("key"), key_rest, "riff")
         if args.get("key") and args.get("scale"):
             root, rest = parse_key(args.get("key"))
             scale_name = find_scale(args.get("scale") or rest)
@@ -295,44 +408,12 @@ def make(args: Dict[str, Any]) -> Made:
                 raise PracticeTabError("key and scale: give a note like A and a scale like minor pentatonic, or leave both out.")
             root_scale = (root, SCALES[scale_name], f"{pt.pc_name(root, _flats(root, scale_name))} {scale_name}")
     else:
-        root, rest = parse_key(args.get("key"))
-        if root is None:
-            raise PracticeTabError("key: give the root note, like A, F# or Bb.")
-        quality_text = args.get("quality") or rest
-        table, finder = (ARPEGGIOS, find_arpeggio) if kind in ("arpeggio", "sweep") else (SCALES, find_scale)
-        quality = finder(quality_text)
-        if quality is None and not str(quality_text or "").strip():
-            quality = "major"
-        if quality is None:
-            raise PracticeTabError(f"quality: '{quality_text}' is not one I can build. Use one of: {', '.join(table)}.")
-        intervals = table[quality]
-        flats = spell_flats(args.get("key"), root, quality)
-        rhythm = _norm(args.get("rhythm") or "16ths")
-        if rhythm not in RHYTHMS:
-            raise PracticeTabError(f"rhythm: use one of {', '.join(sorted(set(RHYTHMS)))}.")
-        ticks = RHYTHMS[rhythm]
-        direction = _norm(args.get("direction") or "both")
-        direction = {"updown": "both", "up down": "both", "up and down": "both", "ascending": "up", "descending": "down"}.get(direction, direction)
-        if direction not in ("up", "down", "both"):
-            raise PracticeTabError("direction: use up, down or both.")
-        how_many = _int(args.get("strings"), "strings", 2, len(tuning))
-        lowest = _int(args.get("lowest_string"), "lowest_string", 1, len(tuning))
-        position = _int(args.get("position"), "position", 0, pt.MAX_FRET - 3)
-        name = f"{pt.pc_name(root, flats)} {quality}"
-        if kind == "sweep":
-            pattern = sweep(tuning, root, intervals, how_many=how_many, lowest=lowest, position=position, direction=direction, flourish=str(args.get("flourish", "true")).lower() not in ("false", "0", "no"), ticks=ticks)
-            default_title = f"{name} sweep on {pattern.strings} strings"
-        else:
-            variation = _norm(args.get("variation") or "straight").replace(" ", "")
-            if variation not in VARIATIONS:
-                raise PracticeTabError(f"variation: use one of {', '.join(VARIATIONS)}.")
-            legato = str(args.get("technique") or "").strip().lower() in ("legato", "hammer", "hammer-on", "hammers")
-            pattern = scale_or_arpeggio(kind, tuning, root, intervals, how_many=how_many, lowest=lowest, position=position, variation=variation, legato=legato, direction=direction, ticks=ticks)
-            default_title = f"{name} {'arpeggio' if kind == 'arpeggio' else 'scale'}" + (" (legato)" if legato else "") + ("" if variation == "straight" else f", {variation}")
+        built = build_pattern(kind, args, tuning)
+        pattern = built.pattern
         total = sum(e.ticks for e in pattern.events)
-        tab = Tab(tuning, pattern.events, total, _meter_for(total, ticks), tuning_name, title or default_title, tempo, True)
+        tab = Tab(tuning, pattern.events, total, _meter_for(total, built.ticks), tuning_name, title or built.default_title, tempo, True)
         summary, warnings = pattern.summary, list(pattern.warnings)
-        root_scale = (root, intervals, name)
+        root_scale = (built.root, built.intervals, built.name)
     errors, found = pt.check(tab)
     if errors:
         raise PracticeTabError("the tab did not pass its checks: " + " ".join(errors[:6]))

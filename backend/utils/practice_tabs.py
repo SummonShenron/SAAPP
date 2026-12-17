@@ -7,7 +7,8 @@ backend/utils/practice_patterns.py; a free-form riff comes in as notes, never as
 THE NOTE LANGUAGE (one string per event; the order is the order played):
     notes   `S:F` is string S (1 = the highest string) and fret F (0 to 24, or x for a muted note). `+` plays several together (`5:7+4:7`). `r` is a rest.
             A technique letter after the fret says how that note is reached: `h` hammer-on, `p` pull-off, `/` slide up into it, `\\` slide down into it (all four need the note before to be on the SAME string,
-            `h` and `/` need a higher fret than that note and `p` and `\\` a lower one), `b` bend up, `~` vibrato.   Example: `1:12h`.
+            `h` and `/` need a higher fret than that note and `p` and `\\` a lower one), `b` bend up, `~` vibrato, `t` tap (the picking hand taps that fret: no pick, one note at a time, fret 1 to 24, and it is not counted in the
+            shift of the fretting hand). A tap is followed by pull-offs `p` to the fretting hand's notes on the same string: `1:17t 1:12p 1:8p`.   Example: `1:12h`.
     length  `w h q e s` (whole to sixteenth); `.` after it makes it dotted (`e.`), `t` after it a triplet (`et`). Left out, it is the length of the event before (the first is `e`).
     pick    `d` down, `u` up. Left out, none is shown. (Hammer-ons, pull-offs and slides are not picked.)
     Example events:  "3:5 s d", "2:5 s d", "1:5 s d", "1:8h", "1:5p", "2:5 s u"
@@ -21,18 +22,24 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-TPQ = 24                          # ticks in a quarter note: divides evenly into dotted sixteenths, sixteenth and eighth triplets
+TPQ = 480                         # ticks in a quarter note (2026-12-16, was 24): holds a dotted 32nd (45), a sixteenth quintuplet (96) and sextuplet (80) as whole numbers. Write lengths in terms of TPQ and BASE, never as raw ticks
 MAX_FRET = 24
 MAX_EVENTS = 160                  # a practice tab is a pattern, not a song
 MAX_BARS = 16
+MIX_MAX_EVENTS = 512              # a mixed tab (several parts in one, practice_mix.py): 32 bars of sixteenths fit
+MIX_MAX_BARS = 32
+BARS_MAX_EVENTS = 1024            # a piece written bar by bar (practice_bars.py): 64 bars of sixteenths
+BARS_MAX_BARS = 64
 MAX_SPAN = 5                      # frets one hand covers without moving: index finger to pinky
 MAX_SHIFT = 5
-BASE = {"w": 4 * TPQ, "h": 2 * TPQ, "q": TPQ, "e": TPQ // 2, "s": TPQ // 4}
-_LENGTH = re.compile(r"^(w|h|q|e|s)(\.|t)?$")
-_NOTE = re.compile(r"^(\d{1,2}):(\d{1,2}|x)([hp/\\b~]?)$")
-TECH_LABELS = {"h": "h = hammer-on", "p": "p = pull-off", "/": "/ = slide up", "\\": "\\ = slide down", "b": "b = bend", "~": "~ = vibrato", "x": "x = muted"}
+BASE = {"w": 4 * TPQ, "h": 2 * TPQ, "q": TPQ, "e": TPQ // 2, "s": TPQ // 4, "32": TPQ // 8}
+_LENGTH = re.compile(r"^(w|h|q|e|s|32)(\.|t|5|6)?$")
+SUFFIX_RATIO = {"": (1, 1), ".": (3, 2), "t": (2, 3), "5": (4, 5), "6": (4, 6)}      # dotted; triplet (3 in the time of 2); quintuplet (5 in the time of 4); sextuplet (6 in the time of 4)
+_NOTE = re.compile(r"^(\d{1,2}):(\d{1,2}|x)([hp/\\b~t]?)$")
+TECH_LABELS = {"h": "h = hammer-on", "p": "p = pull-off", "/": "/ = slide up", "\\": "\\ = slide down", "b": "b = bend", "~": "~ = vibrato", "t": "t = tap", "x": "x = muted"}
 CONNECTORS = ("h", "p", "/", "\\")
-SUFFIXES = ("b", "~")
+SUFFIXES = ("b", "~", "t")
+TAP = "t"
 DOWN, UP = "d", "u"
 PICK_MARK = {DOWN: "v", UP: "^"}
 
@@ -169,6 +176,9 @@ class Tab:
     tempo: Optional[int] = None
     repeat: bool = False
     notes_for_reader: List[str] = field(default_factory=list)
+    part_starts: Dict[int, str] = field(default_factory=dict)    # a mixed tab (practice_mix.py) or a piece written by bar (practice_bars.py): the bar (1 is the first) each part or section starts on -> its label, drawn above that bar
+    bar_chords: Dict[int, str] = field(default_factory=dict)     # bar -> the chord it is played over, drawn above the bar
+    bar_numbers: bool = False                                    # draw each bar's number above it (a long piece written bar by bar); a mixed tab always does
 
 
 def length_ticks(token: str) -> Optional[int]:
@@ -176,25 +186,38 @@ def length_ticks(token: str) -> Optional[int]:
     match = _LENGTH.match(str(token or "").strip().lower())
     if not match:
         return None
-    base = BASE[match.group(1)]
-    return base * 3 // 2 if match.group(2) == "." else base * 2 // 3 if match.group(2) == "t" else base
+    top, bottom = SUFFIX_RATIO[match.group(2) or ""]
+    return BASE[match.group(1)] * top // bottom
 
 
 def length_word(ticks: int) -> str:
     for letter, base in BASE.items():
-        for suffix, value in (("", base), (".", base * 3 // 2), ("t", base * 2 // 3)):
-            if value == ticks:
+        for suffix, (top, bottom) in SUFFIX_RATIO.items():
+            if base * top // bottom == ticks:
                 return letter + suffix
     return f"{ticks} ticks"
 
 
-def parse_events(items: Any, string_count: int) -> Tuple[List[Event], List[str]]:
-    """(events, errors) from a list of event strings in the note language (see the top of this file). Every error names the event by number. Never raises."""
+def split_events(text: Any) -> List[str]:
+    """The events of a bar written as ONE string, no commas needed: "2:8 e 2:5 e d 3:7 q. r e". A word with a colon in it (3:5, 5:7+4:7, 1:12h) or `r` starts a new event and the length and pick words after it
+    belong to it. Commas are read as spaces. Returns the events as strings for parse_events; a string that begins with a length or pick word gives a first "event" that parse_events refuses by name. Pure."""
+    events: List[str] = []
+    for word in re.sub(r"[,;]+", " ", str(text or "")).split():
+        if ":" in word or word.lower() == "r" or not events:
+            events.append(word)
+        else:
+            events[-1] += " " + word
+    return events
+
+
+def parse_events(items: Any, string_count: int, first_length: Optional[int] = None) -> Tuple[List[Event], List[str]]:
+    """(events, errors) from a list of event strings in the note language (see the top of this file). Every error names the event by number. `first_length` is what an event with no length gets at the start
+    (an eighth when None; a bar written after another passes the length the last bar ended on). Never raises."""
     errors: List[str] = []
     events: List[Event] = []
     if not isinstance(items, (list, tuple)) or not items:
         return [], ["events: give a list of events, one string each, like \"3:5 s d\"."]
-    last = BASE["e"]
+    last = first_length or BASE["e"]
     for number, raw in enumerate(items, 1):
         tokens = str(raw or "").strip().split()
         if not tokens:
@@ -207,7 +230,7 @@ def parse_events(items: Any, string_count: int) -> Tuple[List[Event], List[str]]
             for part in spec.split("+"):
                 match = _NOTE.match(part)
                 if not match:
-                    problem = f"event {number} ({raw}): '{part}' is not string:fret like 3:5 (a technique letter may follow the fret: h p / \\ b ~)."
+                    problem = f"event {number} ({raw}): '{part}' is not string:fret like 3:5 (a technique letter may follow the fret: h p / \\ b ~ t)."
                     break
                 string, fret, tech = int(match.group(1)), match.group(2), match.group(3)
                 if fret == "x":
@@ -228,7 +251,7 @@ def parse_events(items: Any, string_count: int) -> Tuple[List[Event], List[str]]
             elif word in (DOWN, UP):
                 pick = word
             else:
-                problem = f"event {number} ({raw}): '{token}' is neither a length (w h q e s, dotted '.', triplet 't') nor a pick (d or u)."
+                problem = f"event {number} ({raw}): '{token}' is neither a length (w h q e s or 32, with '.' dotted, 't' triplet, '5' quintuplet, '6' sextuplet) nor a pick (d or u)."
                 break
         if problem:
             errors.append(problem)
@@ -266,7 +289,7 @@ def _bars(tab: Tab) -> Tuple[List[List[Event]], List[str]]:
 
 def _rests(ticks: int) -> List[Event]:
     out: List[Event] = []
-    for size in sorted({v for v in (*BASE.values(), *(b * 3 // 2 for b in BASE.values()), *(b * 2 // 3 for b in BASE.values()))}, reverse=True):
+    for size in sorted({b * top // bottom for b in BASE.values() for top, bottom in (SUFFIX_RATIO[k] for k in ("", ".", "t"))}, reverse=True):
         while ticks >= size:
             out.append(Event(size))
             ticks -= size
@@ -275,53 +298,148 @@ def _rests(ticks: int) -> List[Event]:
     return out
 
 
-def check(tab: Tab) -> Tuple[List[str], List[str]]:
-    """(errors, warnings). Errors mean the tab must not be shown. Pure."""
+def sixteenths(ticks: int) -> str:
+    """A length in plain words for a message: "3 sixteenths", "1 sixteenth"; "5 32nds" when it is a whole number of 32nds but not of sixteenths; else in ticks. Pure."""
+    count = ticks / BASE["s"]
+    if count == int(count):
+        return f"{int(count)} sixteenth{'s' if count != 1 else ''}"
+    fine = ticks / BASE["32"]
+    return f"{int(fine)} 32nd{'s' if fine != 1 else ''}" if fine == int(fine) else f"{ticks} ticks (a quarter note is {TPQ})"
+
+
+def bar_problems(events: List[Event], measure_ticks: int, meter: str, whole_bars: Optional[int] = None, who: str = "") -> List[str]:
+    """What stops `events` from filling whole bars of `meter` exactly (each message names the bar and the event), or [] when they do. With `whole_bars` they must also be exactly that many bars. `who` starts each
+    message ("the part 'Ending' (riff)"). The first bar that does not add up is reported, because every later bar line moves with it. Pure."""
+    used, bar = 0, 1
+    for number, event in enumerate(events, 1):
+        if used + event.ticks > measure_ticks:
+            left = measure_ticks - used
+            return [f"{who}event {number} runs over the bar line of bar {bar}: it is {sixteenths(event.ticks)} long but only {sixteenths(left)} of {meter} is left in that bar. Shorten it, or change the lengths before it so "
+                    f"bar {bar} adds up to {meter} ({sixteenths(measure_ticks)})."]
+        used += event.ticks
+        if used == measure_ticks:
+            bar, used = bar + 1, 0
+    total = sum(e.ticks for e in events)
+    if used:
+        return [f"{who}bar {bar} is short: the events add up to {bar - 1} bar{'s' if bar - 1 != 1 else ''} and {sixteenths(used)} of {meter}, so bar {bar} ends {sixteenths(measure_ticks - used)} early. "
+                f"Every bar must add up to exactly {meter} ({sixteenths(measure_ticks)}); add the missing {sixteenths(measure_ticks - used)}, or check that no earlier event is too long."]
+    if whole_bars is not None and total != whole_bars * measure_ticks:
+        have = total // measure_ticks
+        return [f"{who}the events fill {have} bar{'s' if have != 1 else ''} of {meter} but {whole_bars} {'was' if whole_bars == 1 else 'were'} asked for: "
+                f"{'add' if have < whole_bars else 'remove'} {abs(whole_bars - have)} bar{'s' if abs(whole_bars - have) != 1 else ''} of notes, or change bars."]
+    return []
+
+
+def _events_per_bar(events: List[Event], measure_ticks: int) -> List[int]:
+    """How many events each bar holds, the last (unfinished) bar included: the way to see where a length slipped."""
+    counts, used, held = [], 0, 0
+    for event in events:
+        used += event.ticks
+        held += 1
+        if used >= measure_ticks:
+            counts.append(held)
+            used, held = used - measure_ticks, 0
+    if held:
+        counts.append(held)
+    return counts
+
+
+def shift_between(previous: Optional[Event], event: Event) -> Optional[Tuple[int, int]]:
+    """(lowest fret, highest fret) when the hand has to MOVE between two events (more than five frets apart, and not a slide, which is how the hand moves), else None. Pure."""
+    fretted = [n.fret for n in event.notes if n.fret and n.tech != TAP]            # a tapped note is the picking hand's: the fretting hand does not move for it
+    before = [n.fret for n in previous.notes if n.fret and n.tech != TAP] if previous else []
+    if fretted and before and not any(n.tech in ("/", "\\") for n in event.notes) and max(fretted + before) - min(fretted + before) > MAX_SHIFT:
+        return min(fretted + before), max(fretted + before)
+    return None
+
+
+def check(tab: Tab, max_events: int = MAX_EVENTS, max_bars: int = MAX_BARS, names: Optional[Any] = None, joins: Optional[Dict[int, str]] = None) -> Tuple[List[str], List[str]]:
+    """(errors, warnings). Errors mean the tab must not be shown. `names(number)` says where event `number` is in words (a mixed tab: "Legato, event 3"); `joins` maps the first event of a part to
+    "Legato to Sweeps" so a move across a join is named. Pure."""
     errors: List[str] = []
     warnings: List[str] = []
     count = len(tab.tuning)
+    where = names or (lambda number: f"event {number}")
     if not tab.events:
         return ["the tab has no events."], warnings
-    if len(tab.events) > MAX_EVENTS:
-        return [f"too long: {len(tab.events)} events (a practice tab is at most {MAX_EVENTS})."], warnings
+    if len(tab.events) > max_events:
+        return [f"too long: {len(tab.events)} events (a practice tab is at most {max_events})."], warnings
     previous: Optional[Event] = None
     for number, event in enumerate(tab.events, 1):
         seen = set()
         for note in event.notes:
             if not 1 <= note.string <= count:
-                errors.append(f"event {number}: string {note.string} does not exist (this tuning has {count} strings, 1 = the highest).")
+                errors.append(f"{where(number)}: string {note.string} does not exist (this tuning has {count} strings, 1 = the highest).")
             elif note.string in seen:
-                errors.append(f"event {number}: two notes on string {note.string} at once.")
+                errors.append(f"{where(number)}: two notes on string {note.string} at once.")
             seen.add(note.string)
             if note.fret is not None and not 0 <= note.fret <= MAX_FRET:
-                errors.append(f"event {number}: fret {note.fret} is off the neck (0 to {MAX_FRET}).")
+                errors.append(f"{where(number)}: fret {note.fret} is off the neck (0 to {MAX_FRET}).")
             if note.tech in CONNECTORS:
                 before = next((n for n in previous.notes if n.string == note.string and n.fret is not None), None) if previous else None
                 if before is None or note.fret is None:
-                    errors.append(f"event {number}: '{note.tech}' needs the event before it to have a played note on the same string (string {note.string}).")
+                    errors.append(f"{where(number)}: '{note.tech}' needs the event before it to have a played note on the same string (string {note.string}).")
                 elif note.tech in ("h", "/") and note.fret <= before.fret:
-                    errors.append(f"event {number}: '{note.tech}' goes UP to a higher fret than {before.fret} on string {note.string}, but this is fret {note.fret}.")
+                    errors.append(f"{where(number)}: '{note.tech}' goes UP to a higher fret than {before.fret} on string {note.string}, but this is fret {note.fret}.")
                 elif note.tech in ("p", "\\") and note.fret >= before.fret:
-                    errors.append(f"event {number}: '{note.tech}' goes DOWN to a lower fret than {before.fret} on string {note.string}, but this is fret {note.fret}.")
+                    errors.append(f"{where(number)}: '{note.tech}' goes DOWN to a lower fret than {before.fret} on string {note.string}, but this is fret {note.fret}.")
                 if event.pick:
-                    warnings.append(f"event {number}: a '{note.tech}' note is not picked, so its pick mark was left out.")
+                    warnings.append(f"{where(number)}: a '{note.tech}' note is not picked, so its pick mark was left out.")
+                    event.pick = ""
+            if note.tech == TAP:
+                if note.fret is None or note.fret < 1:
+                    errors.append(f"{where(number)}: a tapped note ('t') needs a fretted note (fret 1 to {MAX_FRET}); an open string cannot be tapped.")
+                if len(event.notes) > 1:
+                    errors.append(f"{where(number)}: tapping is one note at a time; this event taps string {note.string} together with another note.")
+                if event.pick:
+                    warnings.append(f"{where(number)}: a tapped note is not picked, so its pick mark was left out.")
                     event.pick = ""
         fretted = [n.fret for n in event.notes if n.fret]
         if fretted and max(fretted) - min(fretted) > MAX_SPAN - 1:
-            warnings.append(f"event {number}: frets {min(fretted)} to {max(fretted)} together is a stretch of {max(fretted) - min(fretted)} frets.")
-        before_fretted = [n.fret for n in previous.notes if n.fret] if previous else []
-        if fretted and before_fretted and not any(n.tech in ("/", "\\") for n in event.notes) and max(fretted + before_fretted) - min(fretted + before_fretted) > MAX_SHIFT:
-            warnings.append(f"event {number}: the hand has to move: frets {min(fretted + before_fretted)} to {max(fretted + before_fretted)} are used in two events running.")
+            warnings.append(f"{where(number)}: frets {min(fretted)} to {max(fretted)} together is a stretch of {max(fretted) - min(fretted)} frets.")
+        moved = shift_between(previous, event)
+        if moved:
+            if joins and number in joins:
+                warnings.append(f"{joins[number]}: the hand has to move between the parts: frets {moved[0]} to {moved[1]} are used in two events running ({where(number)}).")
+            else:
+                warnings.append(f"{where(number)}: the hand has to move: frets {moved[0]} to {moved[1]} are used in two events running.")
         previous = event if event.notes else None
     bars, bar_errors = _bars(tab)
     errors.extend(bar_errors)
     if not bar_errors:
-        if len(bars) > MAX_BARS:
-            errors.append(f"too long: {len(bars)} bars (a practice tab is at most {MAX_BARS}).")
+        if len(bars) > max_bars:
+            errors.append(f"too long: {len(bars)} bars (a practice tab is at most {max_bars}).")
         total = sum(e.ticks for e in tab.events)
         if total % tab.measure_ticks:
-            warnings.append(f"the last bar was short by {length_word_sum(tab.measure_ticks - total % tab.measure_ticks)} and is filled with rests.")
+            short = tab.measure_ticks - total % tab.measure_ticks
+            if len(bars) > 1:
+                # Over one bar a short last bar is a slip, not a choice: one note too long or too short earlier moves every note after it, and filling the end with rests hides it (2026-12-16).
+                held = _events_per_bar(tab.events, tab.measure_ticks)
+                errors.append(f"the bars do not add up: the notes fill {total // tab.measure_ticks} bar{'s' if total // tab.measure_ticks != 1 else ''} of {tab.meter} and {sixteenths(total % tab.measure_ticks)} more, so the last "
+                              f"bar ends {sixteenths(short)} early, which means a length before it is wrong and every note after that slipped. Every bar must add up to exactly {tab.meter} "
+                              f"({sixteenths(tab.measure_ticks)}). Events in each bar as written: {', '.join(f'bar {i} has {n}' for i, n in enumerate(held, 1))}; look for the bar that holds an odd number "
+                              f"of events, or a long note where a short one was meant.")
+            else:
+                warnings.append(f"the last bar was short by {length_word_sum(short)} and is filled with rests.")
     return errors, _dedupe(warnings)
+
+
+def group_warnings(warnings: Iterable[str], examples: int = 3) -> List[str]:
+    """Warnings with the same wording (only the numbers differ) become ONE line when there are more than `examples` of them: "12 times, e.g. <the first>; also at <where>, <where>". A long piece gives hundreds
+    of near-identical lines otherwise, and every one is handed to the model. Order is kept; fewer than that stay as they are. Pure."""
+    groups: Dict[str, List[str]] = {}
+    for item in warnings:
+        text = str(item)
+        head, sep, rest = text.partition(": ")
+        groups.setdefault(re.sub(r"\d+", "#", rest if sep else text), []).append(text)
+    out: List[str] = []
+    for items in groups.values():
+        if len(items) <= examples:
+            out.extend(items)
+            continue
+        places = [i.partition(": ")[0] for i in items[1:examples] if ": " in i]
+        out.append(f"{len(items)} times, e.g. {items[0]}" + (f"; also at {', '.join(places)}" if places else ""))
+    return out
 
 
 def length_word_sum(ticks: int) -> str:
@@ -354,16 +472,18 @@ def outside_scale(tab: Tab, root_pc: int, intervals: Iterable[int]) -> List[str]
 # ---- drawing ---------------------------------------------------------------------------------------------------------------------------------------------
 
 def _count_labels(bar: List[Event], measure_ticks: int, quarter_bars: bool) -> Optional[List[str]]:
-    """Counting for a bar of quarter-note beats whose events all sit on the sixteenth-note grid: 1 e & a 2 e & a. None otherwise."""
+    """Counting for a bar of quarter-note beats: 1 e & a 2 e & a when every event starts on the sixteenth-note grid, or 1 & a 2 & a (three to a beat) when every one starts on the eighth-triplet grid. None
+    otherwise (a quintuplet, a 32nd, a mix of the two grids): no counting is better than a wrong one. Pure."""
     if not quarter_bars:
         return None
-    labels, at = [], 0
-    for event in bar:
-        if at % (TPQ // 4):
-            return None
-        labels.append(("1234567890"[(at // TPQ) % 10] if at % TPQ == 0 else "e" if at % TPQ == TPQ // 4 else "&" if at % TPQ == TPQ // 2 else "a"))
-        at += event.ticks
-    return labels
+    for grid, names in ((TPQ // 4, ("", "e", "&", "a")), (TPQ // 3, ("", "&", "a"))):
+        starts, at = [], 0
+        for event in bar:
+            starts.append(at)
+            at += event.ticks
+        if all(start % grid == 0 for start in starts):
+            return ["1234567890"[(start // TPQ) % 10] if start % TPQ == 0 else names[(start % TPQ) // grid] for start in starts]
+    return None
 
 
 def _cell(event: Event, string: int) -> Tuple[str, str]:
@@ -375,6 +495,11 @@ def _cell(event: Event, string: int) -> Tuple[str, str]:
                 return note.tech, fret
             return "-", fret + (note.tech if note.tech in SUFFIXES else "")
     return "-", ""
+
+
+def _put(row: str, at: int, text: str) -> str:
+    """`text` placed at column `at` of `row` (padded with spaces up to it); after one space if the row already runs past it."""
+    return (row.ljust(at) if len(row) <= at else row + " ") + text
 
 
 def render(tab: Tab, max_width: int = 62) -> str:
@@ -396,9 +521,10 @@ def render(tab: Tab, max_width: int = 62) -> str:
             column["width"] = max([len(text) for _, text in column["cells"].values()] + [1])
     use_picks = any(e.pick for e in tab.events)
     use_counts = any(c["count"] != " " for columns in columns_by_bar for c in columns)
+    use_marks = bool(tab.part_starts) or tab.bar_numbers or bool(tab.bar_chords)          # a mixed tab or a piece by bar: section names, bar numbers and chords go above the bars
 
     def fresh() -> Dict[str, Any]:
-        return {"pick": " " * prefix, "count": " " * prefix, "rows": [labels[s - 1] + "|" for s in strings], "width": prefix, "empty": True}
+        return {"pick": " " * prefix, "count": " " * prefix, "rows": [labels[s - 1] + "|" for s in strings], "width": prefix, "empty": True, "names": "", "numbers": ""}
 
     blocks: List[str] = []
     line = fresh()
@@ -406,12 +532,19 @@ def render(tab: Tab, max_width: int = 62) -> str:
     def emit() -> None:
         nonlocal line
         if not line["empty"]:
-            blocks.append("\n".join(([line["pick"].rstrip()] if use_picks else []) + line["rows"] + ([line["count"].rstrip()] if use_counts else [])))
+            above = ([line["names"].rstrip()] if line["names"].strip() else []) + ([line["numbers"].rstrip()] if use_marks else [])
+            blocks.append("\n".join(above + ([line["pick"].rstrip()] if use_picks else []) + line["rows"] + ([line["count"].rstrip()] if use_counts else [])))
         line = fresh()
 
-    for columns in columns_by_bar:
+    for bar_number, columns in enumerate(columns_by_bar, 1):
         if not line["empty"] and line["width"] + sum(1 + c["width"] for c in columns) + 1 > max_width:
             emit()                                                       # the bar does not fit in what is left of this line: it starts the next one
+        if use_marks:
+            room = max(1, sum(1 + c["width"] for c in columns))          # text above a bar stops before the next bar's own text
+            chord = tab.bar_chords.get(bar_number, "")
+            line["numbers"] = _put(line["numbers"], line["width"], (f"{bar_number} {chord}".strip())[:room])
+            if bar_number in tab.part_starts:
+                line["names"] = _put(line["names"], line["width"], tab.part_starts[bar_number][:room])
         for column in columns:
             if not line["empty"] and line["width"] + 1 + column["width"] > max_width:
                 emit()                                                   # a bar longer than a whole line carries on without a bar line

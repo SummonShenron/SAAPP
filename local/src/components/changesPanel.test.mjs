@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MAX_POLLS, parseFileDiff, parseNewFile, parseSummary, runRead, summaryText, totalParts, unquotePath } from './changesLogic.ts';
+import { MAX_POLLS, parseFileDiff, parseNewFile, parseSummary, readChangeList, runRead, summaryText, totalParts, unquotePath } from './changesLogic.ts';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -156,4 +156,49 @@ test('it looks and sits like the terminal, with its own help', () => {
   assert.match(read('./ChangesBlade.tsx'), /className="terminal-blade changes-blade"/);
   const tips = read('./helpTips.ts');
   assert.ok(tips.includes("'chat.changesPanel'") && tips.includes("'session.changes'"));
+});
+
+// ---- the totals in the session column without opening the panel (2026-12-17) ----
+
+test('the list is read against main, then against master when there is no main, and the answer says which', async () => {
+  const asked = [];
+  const reads = { main: { id: '1', status: 'done', output_tail: SUMMARY }, master: { id: '2', status: 'done', output_tail: SUMMARY } };
+  const first = await readChangeList(async base => { asked.push(base); return reads[base]; });
+  assert.deepEqual(asked, ['main']);
+  assert.equal(first.compare, 'main');
+  assert.equal(summaryText(first.result.summary.files), '6 files, +5 −2, 2 new');
+
+  asked.length = 0;
+  const fallback = await readChangeList(async base => { asked.push(base); return base === 'main' ? { id: '1', status: 'done', output_tail: NO_MASTER.replace('master', 'main') } : reads.master; });
+  assert.deepEqual(asked, ['main', 'master']);
+  assert.equal(fallback.compare, 'master');
+  assert.equal(fallback.result.ok, true);
+
+  asked.length = 0;
+  const neither = await readChangeList(async base => { asked.push(base); return { id: '3', status: 'done', output_tail: NO_MASTER.replace('master', base) }; });
+  assert.deepEqual(asked, ['main', 'master']);
+  assert.equal(neither.result.ok, false);
+  assert.equal(neither.result.problem, 'no_base');
+
+  asked.length = 0;
+  const notGit = await readChangeList(async base => { asked.push(base); return { id: '4', status: 'done', output_tail: NOT_GIT, truncated: true }; });
+  assert.deepEqual(asked, ['main'], 'a folder that is not a repository is not asked about again');
+  assert.equal(notGit.result.problem, 'not_git');
+});
+
+test('a failed read is thrown to the caller, which keeps the totals it had', async () => {
+  await assert.rejects(readChangeList(async () => { throw new Error('runner away'); }), /runner away/);
+});
+
+test('the column reads the totals itself, only while the panel is shut, and the panel reads the list through the same function', () => {
+  const hook = read('../hooks/useChangeTotals.ts');
+  assert.match(hook, /if \(!runnerId \|\| !projectId \|\| paused\) return undefined;/);
+  assert.match(hook, /\[runnerId, projectId, stamp, paused, onText\]/);
+  assert.match(hook, /if \(live && result\.ok\) onText\(summaryText\(result\.summary\.files\)\)/);
+  assert.match(hook, /readChangeList\(base => runRead\(\{/);
+  assert.doesNotMatch(hook, /path:/, 'only the list is read, never a file\'s lines');
+  assert.match(read('./ChangesBlade.tsx'), /await readChangeList\(base => read\(base\)\)/);
+  assert.doesNotMatch(read('./ChangesBlade.tsx'), /parseSummary\(job/);
+  const chat = read('../pages/Chat.tsx');
+  assert.match(chat, /useChangeTotals\(terminal \? \{ runnerId: terminal\.runnerId, projectId: terminal\.projectId \} : null, changesStamp, showChanges, noteChanges\)/);
 });

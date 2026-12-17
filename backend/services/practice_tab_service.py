@@ -15,6 +15,7 @@ from typing import Any, Dict, List
 from backend.utils import llm_turns
 from backend.utils import sonic_folder
 from backend.utils import practice_patterns as patterns
+from backend.utils import practice_sources as sources
 from backend.utils import practice_tab_placement as placement
 from backend.utils import practice_tabs as pt
 from backend.utils.db_utils import get_db
@@ -31,6 +32,10 @@ PRACTICE_ADVICE = {
     "arpeggio": "Play it with alternate picking, slowly, with a metronome; let each note ring only until the next one. Move up a tempo step when it is clean three times in a row.",
     "scale": "Use alternate picking (down, up, down, up) with a metronome, keeping the fretting hand close to the neck. Move up a tempo step when it is clean three times in a row.",
     "riff": "Play it slowly with a metronome and loop the bar; speed it up one step at a time only when it is clean.",
+    "solo": "It is written bar by bar. Play it one section at a time at the lowest tempo below, then join the sections, and only then the whole piece. Say in a line what each section does musically; do not go "
+            "through it note by note, and do not claim it sounds good: code only proves the bars add up and the frets exist.",
+    "mix": "It is one tab made of parts. Practise one part at a time, slowly, with a metronome, then play two neighbouring parts together to get across the join (the join facts say where the hand has to move), and "
+           "only then the whole tab. Say in a line what each part is for; do not describe the tab note by note.",
 }
 
 
@@ -67,13 +72,70 @@ async def _save(username: str, title: str, text: str) -> str:
     return f"{prefix} as {sonic_folder.TABS_DIR}/{name}. {where}"
 
 
+async def _remember(request: Dict[str, Any], username: str) -> str:
+    """Keeps the bars of a solo that was just built (backend/utils/practice_sources.py) and says what was kept. Never raises."""
+    try:
+        title = await asyncio.to_thread(sources.remember, await _db(), username, request)
+    except Exception:
+        logger.warning("[practice tabs] could not keep the bars of a piece.", exc_info=True)
+        return "The bars could not be kept just now, so this piece cannot be changed bar by bar later; say so only if they ask to change it."
+    if title is None:
+        return "The piece is too big to keep for changing bar by bar; if they ask to change it later it has to be written again."
+    await _count("practice_tab_source_saved")
+    return (f"The bars are kept as '{title}'. To change some later (even in a later message), call make_practice_tab with based_on '{title}' and ONLY the bars that change, each with its n "
+            "(action show with based_on reads the kept bars first).")
+
+
 def _note(turn: Any) -> List[str]:
     return turn.practice_tabs if turn is not None and isinstance(getattr(turn, "practice_tabs", None), list) else []
 
 
+async def _db() -> Any:
+    return await asyncio.to_thread(get_db)
+
+
+async def _show(request: Dict[str, Any], username: str) -> str:
+    """The kept bars of a piece as they were written, or the list of pieces kept. Starts with ERROR when there is nothing to show."""
+    if not username:
+        return "ERROR: kept pieces need a signed-in account."
+    try:
+        db = await _db()
+        if not str(request.get("based_on") or "").strip():
+            have = await asyncio.to_thread(sources.titles, db, username)
+            return ("PIECES KEPT (newest first): " + ", ".join(have) + ". Call again with action show and based_on set to one of them to read its bars.") if have else \
+                "No piece is kept yet. A solo built with make_practice_tab is kept automatically for changing bar by bar; tabs made earlier have no source, so write those again as a new solo."
+        source = await asyncio.to_thread(sources.source_for, db, username, request.get("based_on"))
+    except pt.PracticeTabError as problem:
+        return f"ERROR: {problem}"
+    except Exception:
+        logger.warning("[practice tabs] could not read a kept piece.", exc_info=True)
+        return "ERROR: the kept pieces could not be read just now. Say so plainly."
+    await _count("practice_tab_shown")
+    return ("KEPT BARS (as they were written; `like N` means a copy of bar N). To change some, call make_practice_tab with based_on set to this piece's title and ONLY the bars that change, each with its n; every bar "
+            "you do not send stays exactly as it is.\n" + sources.show_text(source, request.get("first"), request.get("last")))
+
+
 async def make_practice_tab(args: Any, username: str = "") -> str:
-    """What Sonic is told. Starts with ERROR when no tab was made (the sentence says what to change). With `save` true (they asked to keep it) the tab is also saved to their `.sonic/tabs/` folder."""
+    """What Sonic is told. Starts with ERROR when no tab was made (the sentence says what to change). With `save` true (they asked to keep it) the tab is also saved to their `.sonic/tabs/` folder. A solo is
+    kept bar by bar for a signed-in person; `based_on` changes bars of a kept one (only the sent bars change) and `action` show reads them."""
     request: Dict[str, Any] = args if isinstance(args, dict) else {}
+    action = str(request.get("action") or "").strip().lower()
+    if action == "show":
+        return await _show(request, username)
+    if action not in ("", "make"):
+        return "ERROR: action must be show (to read a kept piece's bars) or left out (to make or change a tab)."
+    edited: List[int] = []
+    copies: List[int] = []
+    if str(request.get("based_on") or "").strip():
+        try:
+            if str(request.get("kind") or "solo").strip().lower() != "solo":
+                raise pt.PracticeTabError("based_on: only a solo can be changed bar by bar; leave kind out or use solo.")
+            source = await asyncio.to_thread(sources.source_for, await _db() if username else None, username, request.get("based_on"))
+            merged, edited, copies = await asyncio.to_thread(sources.merge, source, request)
+        except pt.PracticeTabError as problem:
+            await _count("practice_tab_refused", "practice_tab_bar_refused")
+            return f"ERROR: {problem} Nothing was made; fix that and call make_practice_tab again."
+        request = {**merged, "save": request.get("save")}
     turn = llm_turns.current()
     held = _note(turn)
     if turn is not None and len(held) >= MAX_TABS_PER_TURN:
@@ -82,7 +144,7 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
     try:
         made = await asyncio.to_thread(patterns.make, request)
     except pt.PracticeTabError as problem:
-        await _count("practice_tab_refused")
+        await _count("practice_tab_refused", *(["practice_tab_bar_refused"] if str(request.get("kind") or "").strip().lower() == "solo" else []))
         return f"ERROR: {problem} Nothing was made; fix that and call make_practice_tab again."
     except Exception:
         await _count("practice_tab_refused")
@@ -103,11 +165,18 @@ async def make_practice_tab(args: Any, username: str = "") -> str:
     ]
     lines.extend(made.summary)
     if made.warnings:
-        lines.append("Heads-up (say these plainly): " + " ".join(made.warnings))
+        lines.append("Heads-up (say these plainly): " + " ".join(pt.group_warnings(made.warnings)))
     if made.ladder:
         lines.append("Tempo ladder to practise up to the target: " + ", ".join(str(t) for t in made.ladder) + " bpm (quarter note).")
     if _flag(request.get("save")):
         lines.append(await _save(username, made.tab.title or str(request.get("title") or ""), block))
+    if kind == "solo" and username:
+        kept = await _remember(request, username)
+        if edited:
+            await _count("practice_tab_edited")
+            lines.append(f"Changed bars: {', '.join(str(n) for n in edited)}." + (f" Bars that copy a changed bar (like) changed with it: {', '.join(str(n) for n in copies)}." if copies else "")
+                         + " Every other bar is exactly as it was before; say which bars changed and why, not the rest.")
+        lines.append(kept)
     lines.append(PRACTICE_ADVICE.get(kind, PRACTICE_ADVICE["riff"]))
     lines.append(SONG_NOTE)
     return "\n".join(lines)

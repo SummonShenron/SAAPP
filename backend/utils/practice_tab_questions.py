@@ -25,9 +25,24 @@ _STRONG_ITEM = re.compile(
 _MAKE = re.compile(
     r"\b(?:write|make|give|generate|create|come up with|design|build|put together|draft|compose|produce|whip up|cook up|invent|need|want|got any|have any|any)\b"
     r"|\bcan you (?:do|show|tab)\b|\b(?:tab|tabs) (?:me|out|up|this|that|it)\b", re.IGNORECASE)
-_A_QUESTION = re.compile(r"\b(?:tips?|advice|how (?:do|to|can|should|does)|explain|what(?:'s| is| are)|why|difference between|which is|history of|who (?:invented|plays))\b", re.IGNORECASE)
+_A_QUESTION = re.compile(r"\b(?:tips?|advice|how (?:do|to|can|should|does)|explain|what(?:'s| is| are| does| do)|why|difference between|which is|history of|who (?:invented|plays))\b", re.IGNORECASE)
 _FOLLOW_UP = re.compile(r"\b(?:another|again|one more|in (?:the )?key of|but in|now (?:one|do|in|make)|same (?:but|thing)|make (?:it|that)|faster|slower|harder|easier|longer|shorter|drop [a-g]|"
-                        r"with (?:more|fewer|four|five|six|seven|three) strings|on (?:three|four|five|six|seven|\d) strings|7[- ]string)\b", re.IGNORECASE)
+                        r"with (?:more|fewer|four|five|six|seven|three) strings|on (?:three|four|five|six|seven|\d) strings|7[- ]string|"
+                        r"add (?:\d+|more|another|a|some)(?: more)? (?:bars?|measures?|parts?|sections?|harmony|verse|chorus)|\d+ more bars?|change the (?:ending|intro|start|beginning|end|last)|extend (?:it|that|this|them)|"
+                        r"(?:a )?harmony part|second guitar|combine|merge|put (?:them|those|these|it|that)(?: all)? together|mix (?:in|them|those|these|it|that)|(?:in|into|as) (?:one|a single) tab|one tab)\b", re.IGNORECASE)
+# Longer pieces (2026-12-16): a solo, a lead line, a melody, an intro, an outro, a breakdown, a fingerstyle piece. Plain words like "solo", "lead", "intro" and "melody" are common in ordinary talk ("a solo trip",
+# "she leads the team", "an intro for my essay"), so a piece word counts only with a request word AND something that makes it guitar: the word guitar, a tab word, a key or mode, a tuning, a progression, or a bar
+# count. "The solo in <a song's name>" is the song lookup (find_tabs), never this.
+_PIECE = re.compile(r"\b(?:solos?|lead(?: line| guitar| part)?|leads|melody|melodies|intro|outro|ending|breakdown|fingerstyle(?: piece| tune| part)?)\b", re.IGNORECASE)
+_STRONG_PIECE = re.compile(r"\b(?:lead lines?|lead guitar|guitar leads?|guitar solos?|fingerstyle(?: piece| tune| part)?|lead licks?)\b", re.IGNORECASE)
+_MODE = r"(?:minor|major|min|maj|pentatonic|blues|dorian|phrygian|lydian|mixolydian|locrian|harmonic|melodic)"
+_GUITARISH = re.compile(
+    r"\bguitars?\b|\bfret(?:board|s)?\b|\bdrop [a-g][#b]?\b|\bdadgad\b|\bhalf step down\b|\b(?:[5-9]|eight)[- ]strings?\b|\b\d{1,2}[- ]bars?\b|\b(?:in|over) (?:the key of )?[a-g][#b\u266f\u266d]? " + _MODE + r"\b"
+    r"|\b[A-G][#b\u266f\u266d]? " + _MODE + r"\b|\b[A-G][#b]?m?(?:aj)?7?(?:\s+[A-G][#b]?m?(?:aj)?7?){2,}\b")
+_NAMED_PIECE = re.compile(
+    r"(?i:\b(?:solo|intro|outro|riff|lead|melody|breakdown|ending)s?\s+(?:in|from|of|to|on)\s+)"
+    r"(?!(?i:the key of|the style|style of|a style|key of|the \w+ style|\d|drop\b|standard\b|open\b|dadgad\b|[a-g][#b\u266f\u266d]?(?![a-z])|[a-g][#b\u266f\u266d]?\s*" + _MODE + r"\b))"
+    r"(?:(?i:(?:the|that|this|his|her|their)\s+(?:song|track|album)\b)|(?i:the\s+)?[A-Z0-9])")
 _SAVE = re.compile(r"\b(?:save|keep|store|file)\b", re.IGNORECASE)          # "save that to a file" after a tab: the tool saves what code drew
 _TAB_PATH = re.compile(r"\.sonic/tabs\b", re.IGNORECASE)          # their saved tabs live there; a message naming the folder is about a practice tab
 _PLAYS = re.compile(r"\b(?:practice|practise|play|learn|work on|drill|warm up)\b", re.IGNORECASE)
@@ -45,6 +60,9 @@ def asks_for_practice_tab(text: Any, earlier: Any = "") -> bool:
         if _TAB.search(sample) and _ITEM.search(sample):
             return not _asks_how_only(sample)
         if _STRONG_ITEM.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample):
+            return True
+        if (_PIECE.search(sample) and not _NAMED_PIECE.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample) and not _SONG_FOR.search(sample)
+                and (_STRONG_PIECE.search(sample) or _GUITARISH.search(sample) or _TAB.search(sample))):
             return True
         if _TAB.search(sample) and _PLAYS.search(sample) and _MAKE.search(sample) and not _A_QUESTION.search(sample) and not _SONG_FOR.search(sample):
             return True

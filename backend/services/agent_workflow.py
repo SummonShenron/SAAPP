@@ -3520,12 +3520,18 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         practice_tab_tool = _practice_tab_wanted(state)
         if practice_tab_tool:
             menu_lines.append(
-                "- make_practice_tab — args: kind (sweep, arpeggio, scale or riff), key and quality (for the first three: A + minor, F# + dominant 7, D + dorian ...), tuning, strings, position, direction, rhythm, technique, "
-                "variation, flourish, tempo, title, save (true only when they ask to save or keep it); for a riff: events (a list of strings like '6:3 e d'), time, and optionally key + scale (to check its notes against). Builds ORIGINAL practice tab with code: the notes of a "
+                "- make_practice_tab — args: kind (sweep, arpeggio, scale, riff or mix), key and quality (for the first three: A + minor, F# + dominant 7, D + dorian ...; the root note alone, never a progression), tuning, strings, position, direction, rhythm, technique, "
+                "variation, flourish, tempo, title, save (true only when they ask to save or keep it); for a riff: events (a list of strings like '6:3 e d'), time, and optionally key + scale (to check its notes against). "
+                "When they want more than one style or technique (a riff and a legato run and sweeps), make ONE tab with kind mix, never several tabs: parts is a list of 2 to 8 parts, each with kind, label, bars (its events must add up to exactly that many bars), "
+                "and what its own kind takes; chords on a sweep or arpeggio part (['Am', 'F', 'C', 'G']) share its bars out; key, tuning, tempo and time are set once on the mix. For a SOLO, lead line, melody, intro or "
+                "breakdown of any length (up to 64 bars) use kind solo and write it BAR BY BAR in bars: [{n: 1, chord: 'Am', section: 'Opening', notes: '2:8b q. 2:8 e 2:5 e 3:7 e 3:5~ q'}, {n: 2, like: 1, shift: 2}, ...]; notes is one string "
+                "with no commas (a word with a colon, or r, starts an event; the length and pick after it belong to it), like copies an earlier bar exactly, and EVERY bar must add up to exactly the time signature (4/4 = 16 sixteenths) or the call "
+                "is refused naming each bad bar: count them. For tapping, a tapped note is t after the fret ('1:17t s') and the pull-offs after it are p on the same string ('1:12p 1:8p'). Write the whole piece in one call; a phrase repeated is a like, not retyped. A solo is kept bar by bar: to change some bars of it later "
+                "(even in another message) call with based_on (its title) and ONLY the changed bars, each with n, so nothing else drifts; action show with based_on reads the kept bars first. Builds ORIGINAL practice tab with code: the notes of a "
                 "scale, arpeggio or sweep are calculated from the tuning (right in every key), a riff's events are checked for playability, and the drawing is aligned, with a tempo ladder. Use it for ANY tab "
                 "the person asks you to write for them to practise (riffs, licks, scales, arpeggios, sweep picking); never draw a tab by hand. Put [[tab 1]] on its own line in your answer where the tab belongs "
                 "(the number it returns): the system places the tab there exactly, so do not retype it. For a riff you choose the notes yourself as events, in the key and style they asked for; keep it short "
-                "(one to four bars) and playable. When they ask to save or keep a tab, call it with save true: code writes the drawn tab to a file in their own .sonic/tabs folder (the folder icon opens it); never write a tab "
+                "(one to four bars) and playable; a longer piece is a solo. When they ask to save or keep a tab, call it with save true: code writes the drawn tab to a file in their own .sonic/tabs folder (the folder icon opens it); never write a tab "
                 "into their project folder. When they ask to change, extend or redo a saved tab (a file under .sonic/tabs, more strings, another key), build the new version with this tool and save it (a new file): "
                 "never rewrite a tab by hand or edit it as a file of their project. Never write a real song's own notes from memory (find_tabs gives a link). An ERROR says what to change: fix it and call again"
             )
@@ -4852,8 +4858,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if tool_action == "make_practice_tab":
                 if not practice_tab_tool or plan_phase == code_plan.PLAN_PHASE:
                     return "ERROR: that tool is not available in this turn."
-                # the arguments (kind, key, quality, tuning, strings, lowest_string, position, direction, rhythm, technique, variation, flourish, tempo, time, events, scale, title) are read by name in
-                # backend/utils/practice_patterns.py make(); a name it does not know is ignored, a value it cannot use comes back as an ERROR the model can fix
+                # the arguments (kind, key, quality, tuning, strings, lowest_string, position, direction, rhythm, technique, variation, flourish, tempo, time, events, scale, title, and for kind mix: parts, each
+                # with label, bars, chords and its own kind's arguments; and for kind solo: bars, a list of {n, notes, like, shift, chord, section}) are read by name in backend/utils/practice_patterns.py make() and, for a mix,
+                # backend/utils/practice_mix.py and, for a solo, backend/utils/practice_bars.py; a name a plain kind does not
+                # know is ignored, but one a mix or its part does not take is an ERROR; a value it cannot use comes back as an ERROR the model can fix
                 # `save` (true when they asked to keep the tab) is read by practice_tab_service.make_practice_tab, which writes it to their .sonic/tabs folder
                 return await practice_tab_service.make_practice_tab(args, username)
             if tool_action == "api_saved":

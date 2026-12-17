@@ -58,10 +58,12 @@ class FakeCursor(list):
 class FakeCollection:
     def __init__(self) -> None:
         self.docs: Dict[Any, Dict[str, Any]] = {}
+        self._inserted = 0
 
     def insert_one(self, doc: Dict[str, Any]) -> None:
         doc = copy.deepcopy(doc)
-        doc.setdefault("_id", f"inserted-{len(self.docs) + 1}")       # as Mongo does when none is given
+        self._inserted += 1
+        doc.setdefault("_id", f"inserted-{self._inserted}")             # as Mongo does when none is given: never an id that a deleted document had or that is held now
         self.docs[doc["_id"]] = doc
 
     def find(self, flt: Optional[Dict[str, Any]] = None, projection: Any = None) -> List[Dict[str, Any]]:

@@ -1,0 +1,174 @@
+"""The source of a piece written bar by bar, kept so a later message can change some bars and leave the rest exactly as they were (2026-12-16).
+
+WHY. Only the DRAWING of a tab reaches the history the model sees later (and an old reply is cut to 1,500 characters there), so "make bars 5 to 8 harder" used to mean inventing the whole piece again, and every
+other bar could change. Here the bars of every solo built for a signed-in person (backend/utils/practice_bars.py) are kept as written, a few at a time, and a later call can name that piece (`based_on`) and send
+ONLY the bars that change: code lays them over the kept ones, builds the whole piece again and checks all of it. The bars not sent are the same strings as before, so they cannot drift.
+
+THE ROW. One row per piece in the `sonic_folder` collection (kind "tab_source", backend/utils/sonic_folder.py), keyed by the title folded to lower case; the same title replaces the older source (rev + 1). At most
+MAX_SOURCES pieces are kept per person, the oldest dropped. It is never shown in the folder panel (that lists tabs, memory and scratch only) and is erased with everything else they have ("forget everything").
+Tabs saved before this, or made by another kind, have no source: `source_for` says so and the model offers to rebuild the piece as a new one; a source is never guessed from a drawing.
+
+Owner-scoped: every query carries the username. No title, bar or note is logged: this module does not log. The database is passed in, so it is tested without one."""
+import json
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from backend.utils import practice_bars
+from backend.utils.practice_tabs import BARS_MAX_BARS, PracticeTabError
+
+COLLECTION = "sonic_folder"
+SOURCE = "tab_source"
+MAX_SOURCES = 20
+MAX_SOURCE_CHARS = 60_000
+SHOW_CHARS = 7_000                 # what one show returns at most
+KEPT_ARGS = ("kind", "title", "key", "scale", "tuning", "tempo", "time")
+EDITABLE_ARGS = ("title", "key", "scale", "tuning", "tempo", "time")
+_TITLE_CHARS = 80
+
+
+def _key(title: Any) -> str:
+    return " ".join(str(title or "").split())[:_TITLE_CHARS].casefold()
+
+
+def _clean_bar(bar: Any) -> Dict[str, Any]:
+    """One bar as kept: only the fields a bar takes, text as given (bounded), numbers as numbers where they are numbers."""
+    out: Dict[str, Any] = {}
+    for name in practice_bars.BAR_FIELDS:
+        value = bar.get(name) if isinstance(bar, dict) else None
+        if value in (None, "", [], {}):
+            continue
+        out[name] = value if isinstance(value, (int, float, list)) else str(value)[:2000]
+    return out
+
+
+def source_of(request: Dict[str, Any]) -> Dict[str, Any]:
+    """What is kept of a solo's arguments: the whole-piece arguments and every bar, with the bars numbered 1.. in order. Pure."""
+    kept = {name: request[name] for name in KEPT_ARGS if request.get(name) not in (None, "", [], {})}
+    kept["kind"] = "solo"
+    kept["bars"] = [{**_clean_bar(bar), "n": number} for number, bar in enumerate(request.get("bars") or [], 1)]
+    return kept
+
+
+def _rows(db: Any, username: str) -> List[Dict[str, Any]]:
+    return sorted(list(db[COLLECTION].find({"username": username, "kind": SOURCE}, {"_id": 0})), key=lambda r: r.get("updated_at", ""), reverse=True)
+
+
+def remember(db: Any, username: str, request: Dict[str, Any], *, now: Optional[datetime] = None) -> Optional[str]:
+    """Keeps the source of a solo that was just built and returns the title it is kept under, or None when nothing was kept (no one signed in, or too big). The same title replaces the older one. Never raises
+    for a source that is too big: it is simply not kept, and the caller says so."""
+    if db is None or not username:
+        return None
+    source = source_of(request)
+    title = " ".join(str(source.get("title") or "Solo").split())[:_TITLE_CHARS] or "Solo"
+    source["title"] = title
+    text = json.dumps(source, ensure_ascii=False, separators=(",", ":"))
+    if len(text) > MAX_SOURCE_CHARS:
+        return None
+    stamp = (now or datetime.now(timezone.utc)).isoformat()
+    older = db[COLLECTION].find_one({"username": username, "kind": SOURCE, "key": _key(title)}, {"_id": 0})
+    rev = int((older or {}).get("rev") or 0) + 1
+    if older:
+        db[COLLECTION].delete_one({"username": username, "kind": SOURCE, "key": _key(title)})
+    db[COLLECTION].insert_one({"id": uuid.uuid4().hex, "username": username, "kind": SOURCE, "title": title, "key": _key(title), "text": text, "rev": rev, "created_at": (older or {}).get("created_at") or stamp, "updated_at": stamp})
+    for row in _rows(db, username)[MAX_SOURCES:]:
+        db[COLLECTION].delete_one({"username": username, "id": row["id"]})
+    return title
+
+
+def titles(db: Any, username: str) -> List[str]:
+    """The pieces they can change, newest first."""
+    return [row.get("title", "") for row in _rows(db, username)] if db is not None and username else []
+
+
+def source_for(db: Any, username: str, title: Any) -> Dict[str, Any]:
+    """The kept source of a piece, found by its title (case and spacing ignored). Raises PracticeTabError saying what to do when there is none. Pure apart from the read."""
+    if db is None or not username:
+        raise PracticeTabError("based_on: no pieces are kept without a signed-in account.")
+    row = db[COLLECTION].find_one({"username": username, "kind": SOURCE, "key": _key(title)}, {"_id": 0}) if _key(title) else None
+    if row is None:
+        have = titles(db, username)
+        called = " ".join(str(title or "").split())[:40]
+        raise PracticeTabError(f"based_on: no kept piece is called '{called}'. " + (f"Pieces kept: {', '.join(have[:8])}. " if have else "No piece is kept yet. ")
+                               + "A tab made before this, or saved as a file, has no source to change bar by bar: write the whole piece again as a new solo (and say so).")
+    try:
+        return json.loads(row.get("text") or "{}")
+    except ValueError:
+        raise PracticeTabError("based_on: that kept piece could not be read; write the whole piece again as a new solo.") from None
+
+
+def _bar_number(bar: Any, count: int) -> int:
+    try:
+        number = int(str(bar.get("n") if isinstance(bar, dict) else "").strip())
+    except ValueError:
+        number = 0
+    if not 1 <= number <= count + 1:
+        raise PracticeTabError(f"bars: a changed bar needs n, the number of the bar it replaces (1 to {count}), or {count + 1} to add one at the end; this has {bar.get('n') if isinstance(bar, dict) else bar!r}.")
+    return number
+
+
+def merge(source: Dict[str, Any], request: Dict[str, Any]) -> Tuple[Dict[str, Any], List[int], List[int]]:
+    """(the arguments for a whole solo, the bars that were replaced or added, the bars that are copies of one of those and so change with it). `request` carries only the bars that change, each with n, plus any
+    whole-piece argument to change (title, key, scale, tuning, tempo, time). Everything else is the kept source, unchanged. Raises PracticeTabError. Pure."""
+    stray = [name for name in request if name not in ("kind", "based_on", "action", "save", "bars", *EDITABLE_ARGS) and request.get(name) not in (None, "", [], {})]
+    if stray:
+        raise PracticeTabError(f"{', '.join(stray)}: not an argument when changing a kept piece. Send only bars (each with n) and whole-piece changes ({', '.join(EDITABLE_ARGS)}).")
+    bars = [dict(bar) for bar in source.get("bars") or []]
+    sent = request.get("bars")
+    if sent is not None and not isinstance(sent, (list, tuple)):
+        raise PracticeTabError("bars: give the changed bars as a list like [{\"n\": 5, \"notes\": \"...\"}].")
+    changed: List[int] = []
+    for bar in sent or []:
+        number = _bar_number(bar, len(bars))
+        replacement = {**_clean_bar(bar), "n": number}
+        if number > len(bars):
+            bars.append(replacement)
+        else:
+            bars[number - 1] = replacement
+        changed.append(number)
+    if len(bars) > BARS_MAX_BARS:
+        raise PracticeTabError(f"bars: a solo is at most {BARS_MAX_BARS} bars.")
+    moved: Set[int] = set(changed)
+    copies: List[int] = []
+    for number, bar in enumerate(bars, 1):                              # a copy of a bar that changed changes with it, down the chain
+        try:
+            source_bar = int(str(bar.get("like")).strip()) if bar.get("like") not in (None, "") else 0
+        except ValueError:
+            source_bar = 0
+        if source_bar in moved and number not in moved:
+            moved.add(number)
+            copies.append(number)
+    merged = {name: value for name, value in source.items() if name != "bars"}
+    for name in EDITABLE_ARGS:
+        if request.get(name) not in (None, "", [], {}):
+            merged[name] = request[name]
+    merged["kind"] = "solo"
+    merged["bars"] = bars
+    return merged, sorted(set(changed)), copies
+
+
+def show_text(source: Dict[str, Any], first: Any = None, last: Any = None) -> str:
+    """The bars `first` to `last` (the whole piece when left out) as they were written, one line a bar, for the model to read before it changes some. Cut at SHOW_CHARS with a line saying so. Pure."""
+    bars = source.get("bars") or []
+
+    def number(value: Any, default: int) -> int:
+        try:
+            return max(1, min(len(bars), int(str(value).strip())))
+        except ValueError:
+            return default
+
+    start, end = number(first, 1) if first not in (None, "") else 1, number(last, len(bars)) if last not in (None, "") else len(bars)
+    head = [f"{source.get('title', 'Solo')}: {len(bars)} bars" + "".join(f", {name} {source[name]}" for name in ("time", "tempo", "key", "scale", "tuning") if source.get(name))]
+    lines: List[str] = []
+    used = 0
+    for index in range(start - 1, end):
+        bar = bars[index]
+        body = f"like {bar['like']}" + (f" shift {bar['shift']}" if bar.get("shift") else "") if bar.get("like") not in (None, "") else str(bar.get("notes") if not isinstance(bar.get("notes"), list) else " ".join(bar["notes"]))
+        line = f"bar {index + 1}" + (f" [{bar['chord']}]" if bar.get("chord") else "") + (f" ({bar['section']})" if bar.get("section") else "") + f": {body}"
+        if used + len(line) > SHOW_CHARS:
+            lines.append(f"...cut here: bars {index + 1} to {end} not shown; ask for them with first and last.")
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(head + lines)
