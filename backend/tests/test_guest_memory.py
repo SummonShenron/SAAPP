@@ -188,4 +188,5 @@ def test_a_guest_who_says_remember_this_is_told_it_was_not_kept_and_nothing_is_s
     out = asyncio.run(aw.memory_save_node(state, Untouchable()))
     assert out["memory_facts"] == [] and out["relevance_grade"] == "conversational"
     assert out["insight_answer"].startswith("Nothing was saved to memory") and "never say or imply that it was remembered" in out["insight_answer"]
+    assert "keeps nothing" not in out["insight_answer"] and "never promise that the conversation itself is deleted or private" in out["insight_answer"], "the chat itself IS stored for a guest, so the reply must not promise otherwise"
     assert out["raw_generation"] == out["content_to_format"] == out["insight_answer"]

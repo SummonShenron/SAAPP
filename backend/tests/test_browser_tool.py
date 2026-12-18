@@ -229,7 +229,7 @@ async def test_ensure_started_seeds_guest_auth_and_connects_once(monkeypatch):
 
     monkeypatch.setattr(bt, "async_playwright", lambda: fake_playwright_ctx)
 
-    session = bt.BrowserSession("wss://fake-endpoint?token=abc")
+    session = bt.BrowserSession("wss://fake-endpoint?token=abc", url_guard=None)          # about seeding and connecting, not the address guard (test_browser_url_guard.py)
     await session._ensure_started()
     await session._ensure_started()  # second call must be a no-op — only one connection made
 
@@ -271,7 +271,7 @@ async def test_ensure_started_tolerates_live_url_not_being_available(monkeypatch
     fake_playwright_ctx.start = AsyncMock(return_value=fake_playwright_driver)
     monkeypatch.setattr(bt, "async_playwright", lambda: fake_playwright_ctx)
 
-    session = bt.BrowserSession("wss://fake-endpoint?token=abc")
+    session = bt.BrowserSession("wss://fake-endpoint?token=abc", url_guard=None)          # about seeding and connecting, not the address guard (test_browser_url_guard.py)
     await session._ensure_started()
 
     assert session.live_url is None

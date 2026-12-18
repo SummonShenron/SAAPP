@@ -824,3 +824,69 @@ def test_a_good_store_still_deletes_the_originals_after_the_summary_is_in(monkey
     _compact_with_store(monkeypatch, fake_db, works)
     assert seen == [2]
     assert [d["_id"] for d in fake_db["user_memory_chunks"].find({"username": "jack"})] == ["summary"]
+
+
+# ---------------------------------------------------------------------------
+# review of PR 227: a cluster that was not merged leaves no archive rows behind, and the fact id travels into the archive
+# ---------------------------------------------------------------------------
+
+def test_a_failed_store_takes_back_its_archive_copies_so_a_retry_ties_the_summary_to_its_originals(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert fake_db[mc.ARCHIVE_COLLECTION].docs == [], "nothing was merged, so nothing stays archived under the failed attempt's ids"
+
+    stored = []
+
+    def works(vector_store, username, text, source_type="manual", source_ref=None, **k):
+        stored.append(source_ref)
+        fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
+
+    _compact_with_store(monkeypatch, fake_db, works)
+    archived = fake_db[mc.ARCHIVE_COLLECTION].docs
+    assert sorted(d["_id"] for d in archived) == ["id-a1", "id-a2"]
+    assert {d["cluster_id"] for d in archived} == {stored[0].rsplit("#", 1)[1]}, "every archived original carries the cluster id its summary names, so an undo or a delete finds them"
+
+
+def test_the_archive_cleanup_touches_only_the_failed_attempts_own_rows_and_only_for_this_person(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    fake_db[mc.ARCHIVE_COLLECTION].insert_one({"_id": "old-merge", "username": "jack", "cluster_id": "0123456789ab", "text": "an earlier merge's original"})
+    fake_db[mc.ARCHIVE_COLLECTION].insert_one({"_id": "theirs", "username": "other", "cluster_id": "aaaaaaaaaaaa", "text": "x"})          # the same cluster id as the failed attempt, on someone else's row
+    monkeypatch.setattr(mc.uuid, "uuid4", lambda: SimpleNamespace(hex="aaaaaaaaaaaa" + "0" * 20))
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert sorted(d["_id"] for d in fake_db[mc.ARCHIVE_COLLECTION].docs) == ["old-merge", "theirs"], "only this person's rows from this attempt went"
+
+
+def test_a_cleanup_that_fails_does_not_stop_the_run(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    real = fake_db[mc.ARCHIVE_COLLECTION]
+
+    def broken(filt):
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(real, "delete_many", broken)
+    result, _ = _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert result["status"] == "completed" and result["clusters_skipped"] == 1
+    assert fake_db["user_memory_chunks"].count_documents({"username": "jack"}) == 2
+
+
+def test_the_fact_id_is_asked_for_and_copied_into_the_archive():
+    asked = {}
+
+    class Recorder:
+        def find(self, filt, projection=None):
+            asked["projection"] = projection
+            return []
+
+    class Db(dict):
+        pass
+
+    mc._fetch_chunks(Db({"user_memory_chunks": Recorder()}), "jack", {"$in": ["manual"]})
+    assert asked["projection"].get("fact_id") == 1, "without it the archived copy of a remembered note cannot be tied to its fact"
+    fake_db = FakeDB()
+    chunk = {"_id": "n1", "text": "Likes jazz.", "fact_id": "f1", "source_type": "manual"}
+    mc._archive_cluster(fake_db, "jack", [chunk], tier=1, run_id="r", cluster_id="c")
+    assert fake_db[mc.ARCHIVE_COLLECTION].docs[0]["fact_id"] == "f1"

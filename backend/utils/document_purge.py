@@ -10,17 +10,26 @@ The rule, the same as for reading a stored file (stored_file_access.py):
 - every query that follows is scoped to that library as well: the vector sweep, and the cleanup of older files with the same base name.
 Pure (queries and one rule); nothing is logged.
 """
+import os
 import re
 from typing import Any, Dict, Mapping, Optional
 
+# A browser's copy suffix at the END of the name (before the extension): " (1)", " - Copy", "_copy", " - Copy (2)". Only there: "copyright.pdf" and "photocopy.pdf" are not copies of anything.
+_COPY_TAIL = re.compile(r"(?:[\s\-_]*\(\d+\)|[\s\-_]+copy)+$", re.IGNORECASE)
+
 
 def base_name(filename: str) -> str:
-    """The file name without a browser's copy suffix: "jack facts (1).pdf" and "jack facts - Copy.pdf" are "jack facts.pdf"."""
-    return re.sub(r'[\s\-_]*\(\d+\)|[\s\-_]*copy', '', str(filename or ""), flags=re.IGNORECASE)
+    """The file name without a browser's copy suffix: "jack facts (1).pdf" and "jack facts - Copy.pdf" are "jack facts.pdf"; a name that merely contains "copy" is left alone."""
+    name = str(filename or "")
+    stem, extension = os.path.splitext(name)
+    trimmed = _COPY_TAIL.sub("", stem)
+    return trimmed + extension if trimmed.strip() else name
 
 
 def owns(file_metadata: Optional[Mapping[str, Any]], affiliate: str, is_admin: bool = False) -> bool:
     """Whether the library named in the request is the file's own library (a file that names none: only a global admin)."""
+    if (file_metadata or {}).get("kind") == "chat_attachment":
+        return False          # a photo someone attached in a chat has no library either, and is theirs alone (stored_file_access.py): not a library document, not even for a global admin
     owner = (file_metadata or {}).get("affiliate")
     if not owner:
         return bool(is_admin)
@@ -28,15 +37,16 @@ def owns(file_metadata: Optional[Mapping[str, Any]], affiliate: str, is_admin: b
 
 
 def vector_query(raw_filename: str, base_filename: str, affiliate: str) -> Dict[str, Any]:
-    """The chunks of this file in this library, and only this library: the source-name sweep (exact, or ending in the name, at the top level or under metadata) AND the library."""
-    safe_raw, safe_base = re.escape(raw_filename), re.escape(base_filename)
+    """The chunks of this file in this library, and only this library: the source-name sweep (exact, or ending in the name after a path separator, at the top level or under metadata) AND the library.
+    "notes.pdf" never sweeps "meeting-notes.pdf": the name must be the whole source or the last part of a path."""
+    safe_raw, safe_base = f"(^|[\\\\/]){re.escape(raw_filename)}$", f"(^|[\\\\/]){re.escape(base_filename)}$"
     return {"$and": [
         {"$or": [{"affiliate": affiliate}, {"metadata.affiliate": affiliate}]},
         {"$or": [
             {"source": raw_filename}, {"source": base_filename},
-            {"source": {"$regex": f".*{safe_raw}$", "$options": "i"}}, {"source": {"$regex": f".*{safe_base}$", "$options": "i"}},
+            {"source": {"$regex": safe_raw, "$options": "i"}}, {"source": {"$regex": safe_base, "$options": "i"}},
             {"metadata.source": raw_filename}, {"metadata.source": base_filename},
-            {"metadata.source": {"$regex": f".*{safe_raw}$", "$options": "i"}}, {"metadata.source": {"$regex": f".*{safe_base}$", "$options": "i"}},
+            {"metadata.source": {"$regex": safe_raw, "$options": "i"}}, {"metadata.source": {"$regex": safe_base, "$options": "i"}},
         ]},
     ]}
 

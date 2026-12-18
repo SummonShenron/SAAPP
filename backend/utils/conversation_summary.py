@@ -74,7 +74,8 @@ PLAIN_WINDOW = 10                                 # the old fixed window, still 
 # The most a single fold reads. It was 24, but a fold is due at FOLD_AT_MESSAGES and folds everything but the tail (44 messages), so every fold moved its pointer past 44 messages while reading only the
 # newest 24: the oldest 20 of each stretch were never summarised, at the first fold and every one after (architecture audit, 2026-12-17). It now matches what is waiting when a fold is due or paused (the
 # prompt never sends more than HARD_MAX_MESSAGES, so nothing older than that is word for word anyway). A very old thread (only its tail loaded) still folds just its recent end.
-# Cost: at most 46 x FOLD_MESSAGE_CHARS characters (about 7,000 tokens) on the lite model, about once per 44 messages.
+# A meeting (Office Hours) is kept word for word and unfolded until it passes MEETING_MAX_MESSAGES, so its first fold is that much larger: the cap allows for it, or the first messages of every meeting would be
+# skipped. Cost: 46 x FOLD_MESSAGE_CHARS characters (about 7,000 tokens) on the lite model for an ordinary fold, once per 44 messages; up to 76 x FOLD_MESSAGE_CHARS (about 11,000 tokens) for a meeting's.
 FOLD_MESSAGE_CHARS = 600
 RETRY_AFTER_MESSAGES = 2                          # after a fold the model's answer could not be used, wait this many messages before asking again
 MIN_FOLD_MESSAGES = 2
@@ -185,8 +186,8 @@ def _unfolded_chars(summary: Optional[Dict[str, Any]], messages: Any) -> int:
 
 
 def fold_input_messages() -> int:
-    """The most a single fold reads: everything a turn can be holding when a fold is due or paused, apart from the tail (see the note above). Pure."""
-    return HARD_MAX_MESSAGES - KEEP_TAIL_MESSAGES
+    """The most a single fold reads: everything a turn can be holding when a fold is due or paused (a meeting's whole window included), apart from the tail (see the note above). Pure."""
+    return max(HARD_MAX_MESSAGES, MEETING_MAX_MESSAGES + 2) - KEEP_TAIL_MESSAGES
 
 
 def fold_range(summary: Optional[Dict[str, Any]], messages: Any) -> Tuple[int, int]:

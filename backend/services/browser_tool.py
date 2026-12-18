@@ -16,6 +16,7 @@ import base64
 import logging
 import os
 import re
+import time
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
@@ -53,13 +54,17 @@ def public_only(url: str) -> Optional[str]:
     return check_url_allowed(url)
 
 
+# What the guard does NOT cover (so nobody assumes it does): it checks an address the way the SERVER resolves it, while the browser (on browserless.io's network) resolves it on its own, so a name that
+# changes its answer between the two (DNS rebinding, split-horizon DNS) is not caught; and a redirect the browser follows on its own is not shown to the route handler again (Playwright routes only the
+# first URL), so a subresource that redirects to a private address is not stopped, only a page that ENDS on one (browser_navigate parks it). Closing both needs egress rules on the browser's network.
+VERDICT_TTL_SECONDS = 60.0          # a host's answer is trusted this long, so a name that later points somewhere private is asked again
 _NO_NETWORK_SCHEMES = ("data", "blob", "about")          # these make no network request (about:blank is where a refused page is parked)
 _NETWORK_SCHEMES = {"http": "http", "https": "https", "ws": "http", "wss": "https"}          # a websocket is checked as the web address it opens
 
 
-async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdicts: Dict[Tuple[str, str], Optional[str]]) -> Optional[str]:
+async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdicts: Dict[Tuple[str, str], Tuple[float, Optional[str]]]) -> Optional[str]:
     """Why the browser may not make this request (None: it may). The page's own requests count as much as the address the model typed: a redirect, an iframe, a script or an image can name an address the model never
-    did. The check resolves the host name (blocking), so it runs in a worker thread, and a host's answer is kept for the session so a page with 80 requests to one site is checked once. Never raises."""
+    did. The check resolves the host name (blocking), so it runs in a worker thread, and a host's answer is kept for VERDICT_TTL_SECONDS so a page with 80 requests to one site is checked once. Never raises."""
     try:
         parts = urlsplit(str(url or ""))
         scheme = (parts.scheme or "").lower()
@@ -70,9 +75,11 @@ async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdi
         if not parts.netloc:
             return "no host in the address"
         key = (_NETWORK_SCHEMES[scheme], parts.netloc.lower())
-        if key not in verdicts:
-            verdicts[key] = await asyncio.to_thread(guard, urlunsplit((key[0], parts.netloc, "/", "", "")))
-        return verdicts[key]
+        known = verdicts.get(key)
+        if known is None or time.monotonic() - known[0] > VERDICT_TTL_SECONDS:
+            known = (time.monotonic(), await asyncio.to_thread(guard, urlunsplit((key[0], parts.netloc, "/", "", ""))))
+            verdicts[key] = known
+        return known[1]
     except Exception:
         return "the address could not be checked"
 
@@ -85,7 +92,7 @@ class BrowserSession:
     def __init__(self, ws_endpoint: str, action_timeout_ms: int = BROWSER_ACTION_TIMEOUT_MS_DEFAULT, url_guard: Optional[Callable[[str], Optional[str]]] = public_only):
         self.ws_endpoint = ws_endpoint
         self.url_guard = url_guard          # decides which addresses this browser may load; None only in tests that stand in for the network
-        self._verdicts: Dict[Tuple[str, str], Optional[str]] = {}
+        self._verdicts: Dict[Tuple[str, str], Tuple[float, Optional[str]]] = {}
         self.blocked_requests = 0
         self.action_timeout_ms = action_timeout_ms
         self._playwright = None
@@ -101,13 +108,22 @@ class BrowserSession:
 
         self._playwright = await async_playwright().start()
         self._browser = await self._playwright.chromium.connect_over_cdp(self.ws_endpoint)
-        self._context = await self._browser.new_context()
+        guarded = self.url_guard is not None and os.getenv("BROWSER_REQUEST_GUARD", "").strip().lower() not in ("0", "off", "false", "no")
+        # A page's service worker makes requests the route handler never sees (older Playwright versions allow them by default), so with the guard on there are none.
+        self._context = await (self._browser.new_context(service_workers="block") if guarded else self._browser.new_context())
         await self._context.add_init_script(GUEST_SEED_INIT_SCRIPT)
-        if self.url_guard is not None and os.getenv("BROWSER_REQUEST_GUARD", "").strip().lower() not in ("0", "off", "false", "no"):
+        if guarded:
             try:
-                await self._context.route("**/*", self._guard_request)          # every request the pages make, redirects and iframes included
+                await self._context.route("**/*", self._guard_request)          # every request the pages make, subresources and iframes included
+                route_web_socket = getattr(self._context, "route_web_socket", None)          # a WebSocket handshake is not a routed request: it has its own hook (Playwright 1.48+)
+                if route_web_socket is not None:
+                    await route_web_socket("**/*", self._guard_websocket)
             except Exception:
-                logger.warning("[browser_tool] could not install the request guard; an address is still checked before it is loaded and again where the page ends.")
+                # Fails closed: a browser whose pages could reach private addresses unchecked is not handed out (BROWSER_REQUEST_GUARD=off is the explicit way to run without the guard).
+                logger.error("[browser_tool] could not install the request guard; the browser session was not started.")
+                await self.close()
+                self._playwright = self._browser = self._context = self.page = None
+                raise RuntimeError("the browser could not be made safe to use, so it was not started")
         self.page = await self._context.new_page()
         self.page.set_default_timeout(self.action_timeout_ms)
         await self._mint_live_url()
@@ -123,6 +139,18 @@ class BrowserSession:
                 await route.continue_()
         except Exception:
             pass          # the page closed, or the request was already handled
+
+    async def _guard_websocket(self, ws) -> None:
+        """A page's WebSocket is opened only for an address that may be loaded; otherwise the handshake is closed before it reaches the server. Allowed ones connect through unchanged."""
+        refusal = await request_refusal(getattr(ws, "url", ""), self.url_guard, self._verdicts)
+        try:
+            if refusal:
+                self.blocked_requests += 1
+                await ws.close(code=1008, reason="blocked")
+            else:
+                ws.connect_to_server()
+        except Exception:
+            pass          # the page closed
 
     async def _mint_live_url(self) -> None:
         """Best-effort: browserless.io's LiveURL feature returns a shareable link to watch this
@@ -181,7 +209,11 @@ async def browser_navigate(session: BrowserSession, url: str | None) -> str:
     target = _with_scheme(url)
     if session.url_guard is not None:
         # Before anything is contacted: the same rule read_url and the Browser pane use (a private, loopback or metadata address, or anything but http(s), is refused).
-        why = "only http(s) addresses can be loaded" if urlsplit(target).scheme.lower() not in ("http", "https") else await request_refusal(target, session.url_guard, session._verdicts)
+        try:
+            scheme = urlsplit(target).scheme.lower()
+        except ValueError:          # a malformed address such as "http://[" cannot even be read
+            return "ERROR: could not load it: that is not a valid web address."
+        why = "only http(s) addresses can be loaded" if scheme not in ("http", "https") else await request_refusal(target, session.url_guard, session._verdicts)
         if why:
             return f"ERROR: could not load it: {why}. Say so; do not try to reach it another way."
     blocked_before = session.blocked_requests

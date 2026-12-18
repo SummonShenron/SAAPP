@@ -62,7 +62,12 @@ def forget_chunks_of_fact(db: Any, username: str, fact_id: str, fact_text: str) 
         clauses.append({"fact_id": str(fact_id)})
     text = str(fact_text or "").strip()
     if text:
-        clauses.append({"source_type": "manual", "text": text})
+        # Older notes carry no fact id: matched by their exact text, and only if nothing says they belong to ANOTHER fact. Tidying relabels a note it could not merge as a summary without changing its text,
+        # so those count too; a real merge (its source_ref starts "compacted:") is a different note and is left alone.
+        clauses.append({
+            "text": text, "fact_id": {"$exists": False},
+            "$or": [{"source_type": "manual"}, {"source_type": {"$in": list(_MERGED_TYPES)}, "source_ref": {"$not": {"$regex": "^compacted:"}}}],
+        })
     if not clauses:
         return 0
     query = {"username": username, "$or": clauses}

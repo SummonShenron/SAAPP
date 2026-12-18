@@ -230,5 +230,44 @@ def test_every_query_the_delete_runs_names_the_library_and_a_file_name_cannot_wi
     assert dp.orphan_query("a.pdf", "A") == {"filename": "a.pdf", "metadata.affiliate": "A"}
     nasty = dp.vector_query(".*", ".*", "A")                 # a name made of regex symbols is escaped, never a wildcard
     patterns = [c[key]["$regex"] for c in nasty["$and"][1]["$or"] for key in c if isinstance(c[key], dict)]
-    assert patterns and all(pattern == ".*" + re.escape(".*") + "$" for pattern in patterns)
+    assert patterns and all(pattern == "(^|[\\\\/])" + re.escape(".*") + "$" for pattern in patterns)
     assert dp.base_name("jack facts (1).pdf") == "jack facts.pdf" and dp.base_name("report - Copy.pdf") == "report.pdf" and dp.base_name(None) == ""
+
+
+# ---- review findings on PR 227: names that only look alike, and chat photos ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name, base", [
+    ("jack facts (1).pdf", "jack facts.pdf"), ("jack facts - Copy.pdf", "jack facts.pdf"), ("report - Copy (2).pdf", "report.pdf"), ("a_copy.txt", "a.txt"), ("x(1).pdf", "x.pdf"), ("noext - copy", "noext"),
+    ("copyright.pdf", "copyright.pdf"), ("photocopy.pdf", "photocopy.pdf"), ("my copy of notes.pdf", "my copy of notes.pdf"), ("copy.pdf", "copy.pdf"), ("", ""),
+    ("(1).pdf", "(1).pdf"), (" - Copy.pdf", " - Copy.pdf"),          # nothing would be left of the name, so it is kept as it is
+])
+def test_only_a_copy_marker_at_the_end_of_the_name_is_taken_off(name, base):
+    assert dp.base_name(name) == base
+
+
+def test_deleting_copyright_does_not_touch_right_pdf_and_its_chunks(store):
+    mine = store.add_file("copyright.pdf", "A", status="pages")
+    store.add_file("right.pdf", "A", status="pages")
+    store.add_chunk("copyright.pdf", "A")
+    store.add_chunk("right.pdf", "A")
+    delete(mine, "A", "alice")
+    assert store.names() == [("right.pdf", "A")] and store.sources() == [("right.pdf", "A")] and ("right.pdf", "A") not in store.edge_calls
+    assert [source for source, _ in store.edge_calls] == ["copyright.pdf"], "only the knowledge-graph edges of the file itself went"
+
+
+def test_deleting_notes_pdf_does_not_sweep_meeting_notes_or_classnotes(store):
+    mine = store.add_file("notes.pdf", "A", status="pages")
+    for source in ("notes.pdf", "uploads/notes.pdf", "C:\\uploads\\notes.pdf", "meeting-notes.pdf", "classnotes.pdf", "notes.pdf.bak"):
+        store.add_chunk(source, "A")
+        store.add_chunk(source, "A", nested=True)
+    delete(mine, "A", "alice")
+    assert sorted(set(source for source, _ in store.sources())) == ["classnotes.pdf", "meeting-notes.pdf", "notes.pdf.bak"], "the file's own chunks, with or without a folder in front, went; look-alikes stayed"
+    assert len(store.chunks) == 6
+
+
+def test_a_chat_photo_is_not_a_library_document_even_for_a_global_admin(store):
+    photo = store.add_file("holiday.jpg", None, kind="chat_attachment", username="alice")
+    store.add_chunk("holiday.jpg", "A")
+    assert refused(photo, "A", "root") == 404 and refused(photo, "A", "alice") == 404
+    assert len(store.files) == 1 and len(store.chunks) == 1, "nothing was deleted"
+    assert not dp.owns({"kind": "chat_attachment"}, "A", is_admin=True) and not dp.owns({"kind": "chat_attachment", "affiliate": "A"}, "A")

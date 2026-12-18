@@ -725,14 +725,24 @@ def test_across_a_long_conversation_every_message_up_to_the_last_fold_is_read_by
     assert read == list(range(summary["folded_upto"])), "every message from the first to the last folded was read, once"
 
 
-def test_a_fold_reads_what_a_turn_can_hold_apart_from_the_tail_and_never_more(production_sizes):
-    assert cs.fold_input_messages() == 46
-    paused = transcript(cs.HARD_MAX_MESSAGES)          # the most a turn ever holds word for word: a fold that was waiting
-    start, end = cs.fold_range(None, paused)
-    assert start == 0 and end - start == 46, "the whole waiting stretch fits in one fold"
-    start, end = cs.fold_range(None, transcript(cs.HARD_MAX_MESSAGES + 30))
-    assert end - start == 46, "never more than the cap, however long it waited"
-    assert cs.fold_input_messages() * cs.FOLD_MESSAGE_CHARS <= 28000, "the input stays about 7,000 tokens"
+def test_a_fold_reads_what_a_turn_can_hold_apart_from_the_tail_and_never_more(production_sizes, monkeypatch):
+    monkeypatch.setattr(cs, "MEETING_MAX_MESSAGES", 80)
+    assert cs.fold_input_messages() == 80 + 2 - 6, "room for a meeting's whole window, the largest thing that waits to be folded"
+    start, end = cs.fold_range(None, transcript(cs.HARD_MAX_MESSAGES))          # the most an ordinary turn holds: a fold that was waiting
+    assert start == 0 and end == 46, "the whole waiting stretch fits in one fold"
+    start, end = cs.fold_range(None, transcript(120))
+    assert end - start == 76, "never more than the cap, however long it waited"
+    assert cs.fold_input_messages() * cs.FOLD_MESSAGE_CHARS <= 46000, "the input stays about 11,000 tokens"
+
+
+def test_a_meetings_first_fold_reads_its_whole_window_not_just_the_last_46(production_sizes, monkeypatch):
+    """A meeting keeps up to 80 messages word for word and pauses folding until it passes that; a fold capped at 46 read positions 28-73 and moved the pointer to 74, so the opening 28 were never summarised."""
+    monkeypatch.setattr(cs, "MEETING_MAX_MESSAGES", 80)
+    messages = transcript(80)
+    start, end = cs.fold_range(None, messages)
+    assert (start, end) == (0, 74)
+    assert cs.fold_range(None, transcript(82)) == (0, 76), "still all of it one message past the threshold"
+
 
 def test_an_old_thread_with_few_messages_loaded_never_reads_before_the_first_loaded_one(production_sizes):
     messages = transcript(40, base=3000)          # fewer than a fold can read: only the loaded part exists to be folded

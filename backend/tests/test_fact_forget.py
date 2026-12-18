@@ -26,6 +26,12 @@ def matches(doc, query):
             for op, arg in want.items():
                 if op == "$in" and doc.get(key) not in arg:
                     return False
+                if op == "$exists" and (key in doc) != arg:
+                    return False
+                if op == "$not" and not isinstance(arg, dict):
+                    raise AssertionError("only {$not: {$regex: ...}} is used")
+                if op == "$not" and re.search(arg["$regex"], str(doc.get(key) or "")):
+                    return False
         elif doc.get(key) != want:
             return False
     return True
@@ -73,10 +79,22 @@ def test_a_note_saved_before_notes_carried_an_id_is_matched_by_its_exact_text():
         note("legacy", "Likes jazz.", source_type="manual"),
         note("similar", "Likes jazz a lot.", source_type="manual"),
         note("same-words-from-a-chat", "Likes jazz.", source_type="conversation_turn"),
-        note("merged", "Likes jazz.", source_type="compacted_summary"),
+        note("merged", "Likes jazz.", source_type="compacted_summary", source_ref="compacted:2 chunks #0123456789ab"),
     ])
     assert memory_notes.forget_chunks_of_fact(db, ME, "f1", "  Likes jazz. ") == 1
     assert db[memory_search.USER_MEMORY_COLLECTION].ids() == ["merged", "same-words-from-a-chat", "similar"], "only the remembered sentence itself goes, not a look-alike or a merged summary"
+
+
+def test_a_legacy_note_that_tidying_relabelled_without_merging_is_found_but_a_real_merge_and_another_facts_note_are_not():
+    db = db_with([
+        note("relabelled", "Likes jazz.", source_type="compacted_summary", source_ref="session-1"),
+        note("relabelled-meta", "Likes jazz.", source_type="compacted_meta_summary"),
+        note("merge", "Likes jazz.", source_type="compacted_summary", source_ref="compacted:3 chunks (session-1) #0123456789ab"),
+        note("other-facts", "Likes jazz.", source_type="manual", fact_id="f2"),
+        note("untagged", "Likes jazz.", source_type="manual"),
+    ])
+    assert memory_notes.forget_chunks_of_fact(db, ME, "f1", "Likes jazz.") == 3
+    assert db[memory_search.USER_MEMORY_COLLECTION].ids() == ["merge", "other-facts"]
 
 
 def test_nothing_of_another_persons_goes_even_with_the_same_text_or_fact_id():
@@ -227,3 +245,23 @@ def test_it_returns_false_when_nothing_was_stored_and_never_raises():
     assert memory_search.embed_and_store_memory_chunk(Store(), ME, "") is False
     guest = Store()
     assert memory_search.embed_and_store_memory_chunk(guest, "guest-recruiter@example.com", "Likes jazz.") is False and guest.added == []
+
+
+# ---- the endpoint does its blocking database work off the event loop -----------------------------------------------------------------------------------------------------------
+
+def test_the_delete_endpoint_runs_the_blocking_delete_in_a_worker_thread(monkeypatch):
+    import threading
+
+    from backend.tests.import_app import import_app
+
+    app_module = import_app()
+    seen = {}
+
+    def delete(username, fact_id):
+        seen["thread"] = threading.current_thread()
+        return True
+
+    monkeypatch.setattr(app_module, "delete_user_fact", delete)
+    out = asyncio.run(app_module.delete_memory_fact("f1", {"sub": ME}))
+    assert out == {"status": "deleted", "id": "f1"}
+    assert seen["thread"] is not threading.main_thread(), "called straight from the async endpoint it would block every other request while the database answers"

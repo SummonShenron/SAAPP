@@ -167,14 +167,19 @@ def test_a_navigation_the_request_guard_cancelled_is_reported_as_a_stop_not_as_a
 
 # ---- the guard is installed when the session starts ----------------------------------------------------------------------------------------------------------------------------
 
-def started(monkeypatch, guard, route_fails=False, switch=None):
+def started(monkeypatch, guard, route_fails=False, switch=None, ws_hook=True, ws_fails=False):
     context = MagicMock()
     context.add_init_script = AsyncMock()
     context.new_page = AsyncMock(return_value=fake_page())
     context.new_cdp_session = AsyncMock(side_effect=RuntimeError("no live view"))
     context.route = AsyncMock(side_effect=RuntimeError("not supported") if route_fails else None)
+    context.route_web_socket = AsyncMock(side_effect=RuntimeError("not supported") if ws_fails else None)
+    context.close = AsyncMock()
+    if not ws_hook:
+        del context.route_web_socket          # an older Playwright has no hook for WebSockets
     browser = MagicMock()
     browser.new_context = AsyncMock(return_value=context)
+    browser.close = AsyncMock()
     driver = SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=AsyncMock(return_value=browser)), stop=AsyncMock())
     handle = MagicMock()
     handle.start = AsyncMock(return_value=driver)
@@ -185,21 +190,107 @@ def started(monkeypatch, guard, route_fails=False, switch=None):
         monkeypatch.setenv("BROWSER_REQUEST_GUARD", switch)
     session = bt.BrowserSession("wss://x", url_guard=guard)
     run(session._ensure_started())
-    return session, context
+    return session, context, browser
 
 
 def test_the_request_guard_is_installed_for_every_request_before_the_first_page_opens(monkeypatch):
-    session, context = started(monkeypatch, make_guard())
+    session, context, browser = started(monkeypatch, make_guard())
     context.route.assert_awaited_once()
     assert context.route.call_args.args[0] == "**/*" and context.route.call_args.args[1] == session._guard_request
     assert session.page is not None
 
 
-def test_it_is_not_installed_when_switched_off_or_there_is_no_rule_and_a_browser_that_refuses_it_still_starts(monkeypatch):
-    for switch in ("off", "0", "false", "no"):
-        _, context = started(monkeypatch, make_guard(), switch=switch)
+def test_a_websocket_is_guarded_too_and_service_workers_are_blocked_so_neither_goes_round_the_guard(monkeypatch):
+    session, context, browser = started(monkeypatch, make_guard())
+    context.route_web_socket.assert_awaited_once()
+    assert context.route_web_socket.call_args.args == ("**/*", session._guard_websocket)
+    browser.new_context.assert_awaited_once_with(service_workers="block")
+    session, context, browser = started(monkeypatch, make_guard(), ws_hook=False)
+    assert session.page is not None, "an older Playwright without the WebSocket hook still starts (with the request guard)"
+
+
+def test_without_the_guard_the_context_is_made_as_before(monkeypatch):
+    for switch, guard in (("off", make_guard()), (None, None)):
+        session, context, browser = started(monkeypatch, guard, switch=switch)
         context.route.assert_not_awaited()
-    _, context = started(monkeypatch, None)
-    context.route.assert_not_awaited()
-    session, _ = started(monkeypatch, make_guard(), route_fails=True)
-    assert session.page is not None, "the session comes up; the address is still checked before and after loading"
+        context.route_web_socket.assert_not_awaited()
+        browser.new_context.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("failing", [{"route_fails": True}, {"ws_fails": True}], ids=["request route", "websocket route"])
+def test_a_browser_that_cannot_be_guarded_is_not_started_and_is_closed(monkeypatch, failing):
+    """Fails closed: handing out a usable page that can reach private addresses unchecked is worse than no browser."""
+    holder = {}
+    try:
+        started(monkeypatch, make_guard(), **failing)
+    except RuntimeError as error:
+        assert "not started" in str(error)
+        holder["raised"] = True
+    assert holder.get("raised")
+
+
+def test_the_session_is_torn_down_when_the_guard_cannot_be_installed_and_can_start_again(monkeypatch):
+    context = MagicMock()
+    context.add_init_script, context.close = AsyncMock(), AsyncMock()
+    context.route = AsyncMock(side_effect=RuntimeError("not supported"))
+    browser = MagicMock()
+    browser.new_context, browser.close = AsyncMock(return_value=context), AsyncMock()
+    driver = SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=AsyncMock(return_value=browser)), stop=AsyncMock())
+    handle = MagicMock()
+    handle.start = AsyncMock(return_value=driver)
+    monkeypatch.setattr(bt, "async_playwright", lambda: handle)
+    monkeypatch.delenv("BROWSER_REQUEST_GUARD", raising=False)
+    session = bt.BrowserSession("wss://x", url_guard=make_guard())
+    with pytest.raises(RuntimeError):
+        run(session._ensure_started())
+    context.close.assert_awaited_once()
+    browser.close.assert_awaited_once()
+    driver.stop.assert_awaited_once()
+    assert session.page is None and session._context is None and session._browser is None and session._playwright is None
+    result = run(bt.browser_navigate(session, "https://example.com"))
+    assert result.startswith("ERROR: could not load https://example.com: the browser could not be made safe")
+
+
+# ---- a WebSocket handshake ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_websocket_to_a_private_address_is_closed_and_a_public_one_connects():
+    session = bt.BrowserSession("wss://x", url_guard=make_guard())
+    refused = SimpleNamespace(url="ws://169.254.169.254/socket", close=AsyncMock(), connect_to_server=MagicMock())
+    run(session._guard_websocket(refused))
+    refused.close.assert_awaited_once()
+    refused.connect_to_server.assert_not_called()
+    assert session.blocked_requests == 1
+    allowed = SimpleNamespace(url="wss://live.example.com/socket", close=AsyncMock(), connect_to_server=MagicMock())
+    run(session._guard_websocket(allowed))
+    allowed.connect_to_server.assert_called_once()
+    allowed.close.assert_not_awaited()
+    assert session.blocked_requests == 1
+    gone = SimpleNamespace(url="ws://localhost/x", close=AsyncMock(side_effect=RuntimeError("page closed")), connect_to_server=MagicMock())
+    run(session._guard_websocket(gone))          # must not raise
+
+
+# ---- a host's answer is not trusted for ever ----------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_hosts_answer_is_asked_again_after_it_expires(monkeypatch):
+    calls, verdicts = [], {}
+    guard = make_guard(calls)
+    now = {"t": 1000.0}
+    monkeypatch.setattr(bt.time, "monotonic", lambda: now["t"])
+    run(bt.request_refusal("https://example.com/a", guard, verdicts))
+    now["t"] += bt.VERDICT_TTL_SECONDS - 1
+    run(bt.request_refusal("https://example.com/b", guard, verdicts))
+    assert len(calls) == 1, "still fresh"
+    now["t"] += 2
+    run(bt.request_refusal("https://example.com/c", guard, verdicts))
+    assert len(calls) == 2, "asked again once it expired, so a name that now points somewhere private is caught"
+
+
+# ---- a malformed address --------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_malformed_address_is_an_error_result_not_an_exception():
+    page = fake_page()
+    session = session_on(page, make_guard())
+    result = run(bt.browser_navigate(session, "http://["))
+    assert result == "ERROR: could not load it: that is not a valid web address."
+    page.goto.assert_not_awaited()
+    assert run(bt.request_refusal("http://[", make_guard(), {})) is not None, "and the per-request check refuses it too"

@@ -87,7 +87,7 @@ def _count_all_chunks(db, username: str) -> int:
 def _fetch_chunks(db, username: str, source_type_filter: dict) -> List[dict]:
     cursor = db[USER_MEMORY_COLLECTION].find(
         {"username": username, "source_type": source_type_filter, "stale": {"$ne": True}},
-        {"text": 1, "embedding": 1, "source_type": 1, "source_ref": 1, "created_at": 1, "latest_at": 1, "username": 1, "stale": 1},
+        {"text": 1, "embedding": 1, "source_type": 1, "source_ref": 1, "created_at": 1, "latest_at": 1, "username": 1, "stale": 1, "fact_id": 1},          # fact_id: the archive copy keeps it, so forgetting a fact finds that copy too
     )
     return list(cursor)
 
@@ -333,6 +333,12 @@ async def _run_compaction(
                 # after a failed insert (a down embedding service, an empty summary), and the merge was never made. They stay and are tried again on the next run.
                 logger.warning("[MemoryCompaction] The summary of a cluster of %d for %s could not be stored; leaving the originals in place.", len(cluster), username)
                 clusters_skipped += 1
+                try:
+                    # Take back the archive copies staged for THIS attempt (they carry its run and cluster ids): a retry makes fresh ids, and the archive keeps the tags of whoever inserted a row first,
+                    # so rows left behind would tie the later summary to the wrong cluster and an undo or a delete could not find its originals.
+                    await asyncio.to_thread(lambda: db[ARCHIVE_COLLECTION].delete_many({"username": username, "cluster_id": cluster_id}))
+                except Exception:
+                    logger.exception("[MemoryCompaction] Could not remove the archive copies of a cluster that was not merged for %s.", username)
                 continue
             await asyncio.to_thread(lambda: db[USER_MEMORY_COLLECTION].delete_many({"_id": {"$in": [c["_id"] for c in cluster]}}))
 

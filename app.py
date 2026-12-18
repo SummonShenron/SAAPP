@@ -4163,7 +4163,7 @@ async def delete_memory_link(fact_id: str, other_id: str, current_user = Depends
 @app.delete("/api/memory/{fact_id}")
 async def delete_memory_fact(fact_id: str, current_user = Depends(get_member_user)):
     username = current_user.get("sub")
-    deleted = delete_user_fact(username, fact_id)
+    deleted = await asyncio.to_thread(delete_user_fact, username, fact_id)          # blocking database calls: off the event loop, like the neighbouring memory endpoints
     if not deleted:
         raise HTTPException(status_code=404, detail="Memory fact not found")
     return {"status": "deleted", "id": fact_id}

@@ -1451,8 +1451,8 @@ async def memory_save_node(state: GraphState, memory_vector_store=None) -> dict:
 
         if is_guest_username(username):
             # Every guest is one identity, so a fact saved here would be read back to the next visitor (backend/utils/guest_names.py): nothing is saved, and the reply must not say it was.
-            not_kept = ("Nothing was saved to memory: this is the guest demo, which keeps nothing between visits (a signed-in account does). Say that plainly in one sentence, never say or imply "
-                        "that it was remembered, then respond to the rest of the user's message normally.")
+            not_kept = ("Nothing was saved to memory: this is the guest demo, which does not keep personal memory notes (a signed-in account does). Say that plainly in one sentence, never say or imply "
+                        "that it was remembered, and never promise that the conversation itself is deleted or private (it is stored), then respond to the rest of the user's message normally.")
             state["memory_facts"] = []
             state["raw_generation"] = not_kept
             state["content_to_format"] = not_kept
