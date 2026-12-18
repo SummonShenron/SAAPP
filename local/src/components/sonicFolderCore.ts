@@ -6,6 +6,8 @@ import { decideAutoApply, type ApprovalLevel, type AutoDecision } from '../editA
 import type { EditProposal, EditProposalFile } from '../localEditsCore.ts';
 
 export const MEMORY_PATH = '.sonic/memory.md';
+/** Where a notes file's card says it is: `.sonic/notes/<name>` (backend/utils/sonic_folder.py TOPICS_PATH). */
+export const NOTES_PATH = '.sonic/notes/';
 /** Fired on the window after memory.md is saved from a card, so an open folder panel can read it again. */
 export const MEMORY_SAVED_EVENT = 'sonic-memory-saved';
 
@@ -14,7 +16,9 @@ export interface MemoryProposal {
   summary: string;
   folder: string;
   files: EditProposalFile[];
-  /** The revision of memory.md the change was made from: the server refuses the save when the file has moved on. */
+  /** The notes file the change is to (`guitar.md`), or '' for memory.md. */
+  file: string;
+  /** The revision of the file the change was made from: the server refuses the save when the file has moved on. */
   base_rev: number;
   before: string;
   after: string;
@@ -29,7 +33,7 @@ export interface MemoryProposal {
   autoSkipReason?: string;
 }
 
-/** The proposal from a `memory_proposal` event, or null when it cannot be drawn or saved (no id, no diff, no text, no revision, or a file that is not memory.md). */
+/** The proposal from a `memory_proposal` event, or null when it cannot be drawn or saved (no id, no diff, no text, no revision, or a file that is neither memory.md nor the notes file `file` names). */
 export function parseMemoryProposal(payload: unknown): MemoryProposal | null {
   if (!payload || typeof payload !== 'object') return null;
   const raw = payload as Record<string, unknown>;
@@ -37,12 +41,16 @@ export function parseMemoryProposal(payload: unknown): MemoryProposal | null {
   const files = Array.isArray(raw.files) ? (raw.files as EditProposalFile[]) : [];
   const rev = typeof raw.base_rev === 'number' && Number.isInteger(raw.base_rev) && raw.base_rev >= 0 ? raw.base_rev : null;
   if (!id || rev === null || typeof raw.before !== 'string' || typeof raw.after !== 'string') return null;
-  if (files.length !== 1 || files[0]?.path !== MEMORY_PATH || typeof files[0].diff !== 'string') return null;
+  const file = typeof raw.file === 'string' ? raw.file : '';
+  if (files.length !== 1 || typeof files[0]?.diff !== 'string') return null;
+  if (files[0].path !== (file ? NOTES_PATH + file : MEMORY_PATH)) return null;          // the diff must be of the file the save will go to
+  if (file.includes('/') || file.includes('\\')) return null;
   return {
     proposal_id: id,
     summary: typeof raw.summary === 'string' ? raw.summary : '',
     folder: typeof raw.folder === 'string' ? raw.folder : '',
     files,
+    file,
     base_rev: rev,
     before: raw.before,
     after: raw.after,
@@ -77,7 +85,17 @@ export function withMemoryProposal(existing: MemoryProposal[] | undefined, propo
   return [...(existing ?? []).filter(p => p.proposal_id !== proposal.proposal_id), proposal];
 }
 
-export type SaveMemory = (text: string, baseRev: number, source: 'card' | 'undo' | 'editor') => Promise<{ text: string; rev: number }>;
+/** Saves memory.md, or the notes file `file` ('' for memory.md; text '' on a notes file removes it, which is how Undo of a new file works). */
+export type SaveMemory = (text: string, baseRev: number, source: 'card' | 'undo' | 'editor', file: string) => Promise<{ text: string; rev: number }>;
+
+/** The words on a card, by the file it is about. */
+export function memoryCardWording(file: string) {
+  const name = file ? `notes/${file}` : 'memory.md';
+  return {
+    applied: `Saved to ${name}.`, autoApplied: `Saved to ${name} automatically (your edit-approval setting).`, undone: `Undone. ${name} is as it was before.`,
+    declined: `Declined. ${name} was not changed.`, apply: `Save to ${name}`,
+  };
+}
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -86,12 +104,12 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * overwrite a change made in between. `saved` is called after each save that worked.
  */
 export function memoryCardActions(save: SaveMemory, saved: () => void = () => {}) {
-  const applied = new Map<string, { rev: number; before: string }>();
+  const applied = new Map<string, { rev: number; before: string; file: string }>();
   return {
     async apply(proposal: MemoryProposal): Promise<{ ok: true; filesChanged: number } | { ok: false; errors: string[] }> {
       try {
-        const result = await save(proposal.after, proposal.base_rev, 'card');
-        applied.set(proposal.proposal_id, { rev: result.rev, before: proposal.before });
+        const result = await save(proposal.after, proposal.base_rev, 'card', proposal.file);
+        applied.set(proposal.proposal_id, { rev: result.rev, before: proposal.before, file: proposal.file });
         saved();
         return { ok: true, filesChanged: 1 };
       } catch (error) {
@@ -100,9 +118,9 @@ export function memoryCardActions(save: SaveMemory, saved: () => void = () => {}
     },
     async undo(proposalId: string): Promise<{ ok: true; filesRestored: number } | { ok: false; errors: string[] }> {
       const done = applied.get(proposalId);
-      if (!done) return { ok: false, errors: ['This page no longer knows what was there before. Edit memory.md from the folder icon up top.'] };
+      if (!done) return { ok: false, errors: ['This page no longer knows what was there before. Edit the file from the folder icon up top.'] };
       try {
-        await save(done.before, done.rev, 'undo');
+        await save(done.before, done.rev, 'undo', done.file);
         applied.delete(proposalId);
         saved();
         return { ok: true, filesRestored: 1 };

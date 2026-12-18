@@ -219,7 +219,7 @@ def test_the_page_listing_holds_both_areas_and_never_the_owner(db):
     page = sf.page_listing(db, "jack")
     assert page["memory"] == {"text": "words\n", "rev": 1, "updated_at": NOW.isoformat()} and [f["title"] for f in page["scratch"]] == ["a.py"]
     assert set(page["scratch"][0]) == {"id", "kind", "title", "text", "rev", "session_id", "created_at", "updated_at"}
-    assert page["limits"] == {"max_memory": 40000, "top_chars": 1500, "scratch_days": 7, "max_tabs": 100} and page["tabs"] == []
+    assert page["limits"] == {"max_memory": 40000, "top_chars": 1500, "scratch_days": 7, "max_tabs": 100, "max_topics": 40, "max_topic_chars": 20000} and page["tabs"] == [] and page["notes"] == []
 
 
 def test_forget_everything_erases_the_folder_for_that_person_only(db, monkeypatch):

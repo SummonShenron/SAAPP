@@ -242,8 +242,8 @@ CACHE_KEYS = ("native_stable_tools", "native_narrow_fallback")
 STRUGGLE_KEYS = ("struggle_turns", "struggle_episodes", "struggle_recurring", "step_back_offered", "step_back_asked", "step_back_pressed", "step_back_deflected", "step_back_engaged")
 # Sonic's own folder (backend/utils/sonic_folder.py): changes to memory.md proposed (and those that had to ask because outside text was read), refused, applied, undone, refused as out of date;
 # their own edits; the file read, and its start shown with a turn; scratch files written, refused and run (and runs that failed); a project-log change sent to memory.md instead; and a note
-# request that saved no memory fact. Counts only.
-FOLDER_KEYS = ("memory_proposed", "memory_proposed_asked", "memory_refused", "memory_read", "memory_top_shown", "memory_applied", "memory_undone", "memory_edited_by_hand", "memory_save_stale",
+# request that saved no memory fact; and notes files (`.sonic/notes/`): cards proposed for one, saved by a press or the setting, and read. Counts only.
+FOLDER_KEYS = ("notes_file_proposed", "notes_file_applied", "notes_file_read", "memory_proposed", "memory_proposed_asked", "memory_refused", "memory_read", "memory_top_shown", "memory_applied", "memory_undone", "memory_edited_by_hand", "memory_save_stale",
                "scratch_written", "scratch_refused", "scratch_run", "scratch_run_failed", "project_note_redirected", "note_memory_skipped",
                # Changes Sonic offered without being asked: in a tool turn, and from the look after a plain reply (backend/utils/memory_milestones.py: looks made, cards shown, answers refused).
                "memory_proposed_unasked", "memory_check_run", "memory_check_proposed", "memory_check_refused")

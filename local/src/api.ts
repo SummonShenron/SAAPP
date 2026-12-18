@@ -2608,7 +2608,7 @@ export async function clearMemoryFacts(): Promise<any> {
 /** A file in Sonic's own folder (backend/utils/sonic_folder.py): a throwaway scratch file of one conversation, or a practice tab saved in `.sonic/tabs/` (kept until deleted). */
 export interface SonicFolderItem {
   id: string;
-  kind: 'scratch' | 'tab';
+  kind: 'scratch' | 'tab' | 'topic';
   title: string;
   text: string;
   rev: number;
@@ -2623,7 +2623,9 @@ export interface SonicFolder {
   scratch: SonicFolderItem[];
   /** Practice tabs Sonic saved for them, newest first. */
   tabs: SonicFolderItem[];
-  limits: { max_memory: number; top_chars: number; scratch_days: number; max_tabs: number };
+  /** Their notes files (`.sonic/notes/`), A to Z: the detail memory.md points to. Editable like memory.md, each with its own revision. */
+  notes: SonicFolderItem[];
+  limits: { max_memory: number; top_chars: number; scratch_days: number; max_tabs: number; max_topics: number; max_topic_chars: number };
 }
 
 /** The server's own reason when it refused (a 400, or a 409 for a save that is out of date), else the plain line. */
@@ -2642,15 +2644,15 @@ export async function getSonicFolder(): Promise<SonicFolder> {
   return res.json();
 }
 
-/** Saves memory.md over the revision it was written from: `source` says whether it was a card of Sonic's, its Undo, or their own edit. Rejects with the server's reason when out of date. */
-export async function saveSonicMemory(text: string, baseRev: number, source: 'card' | 'undo' | 'editor'): Promise<{ text: string; rev: number; updated_at: string }> {
+/** Saves memory.md (or the notes file `file`) over the revision it was written from: `source` says whether it was a card of Sonic's, its Undo, or their own edit. Rejects with the server's reason when out of date. */
+export async function saveSonicMemory(text: string, baseRev: number, source: 'card' | 'undo' | 'editor', file = ''): Promise<{ text: string; rev: number; updated_at: string }> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/sonic-folder/memory`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify({ text, base_rev: baseRev, source })
+    body: JSON.stringify({ text, base_rev: baseRev, source, file })
   });
-  if (!res.ok) throw await sonicFolderError(res, 'Failed to save memory.md.');
+  if (!res.ok) throw await sonicFolderError(res, file ? 'Failed to save that file.' : 'Failed to save memory.md.');
   return res.json();
 }
 
