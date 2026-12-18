@@ -92,6 +92,7 @@ from backend.utils import api_collection as api_collection_utils
 from backend.utils import conversation_edit
 from backend.utils import conversation_fork
 from backend.utils.stored_file_access import can_read_stored_file, first_readable
+from backend.utils import document_purge
 from backend.utils.docx_writer import DOCX_MIME, render_docx, validate_document
 from backend.utils.docx_edit import DocxEditError, apply_edits as apply_docx_edits
 from backend.utils.memory_utils import (
@@ -2369,8 +2370,12 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if source_type in REWARD_EVAL_SOURCE_TYPES and not (page_kind_asked and page_requests.has_page(full_response)) and budget_guard.allows("answer_recheck", budget_state):
                 verdict = await evaluate_response(prompt, full_response, source_type, tools=dict(llm_turn.tools), applied=list(llm_turn.applied))
                 tally(turn_counts, "reward_evaluated")
+                if llm_turn.practice_tabs:
+                    tally(turn_counts, "practice_tab_turn_checked")          # the answer check judged a turn that made a tab, and (below) how often it failed one: the writer sees a marker, never the drawing (read the two together)
                 if verdict["verdict"] == "fail":
                     tally(turn_counts, "reward_failed", verdict.get("tag"))
+                    if llm_turn.practice_tabs:
+                        tally(turn_counts, "practice_tab_turn_flagged")
                     if not is_guest_username(username):
                         spawn_background_task(experience_capture.run_capture(
                             "answer_check", {"request": question, "reply": full_response, "tools": list(llm_turn.tools), "followup": "", "reason": str(verdict.get("reason") or "")},
@@ -3538,36 +3543,22 @@ async def delete_document(
     except Exception:
         raise HTTPException(status_code=404, detail="Document not found")
 
+    # The library in the request must be the library the FILE belongs to (backend/utils/document_purge.py): managing library A says nothing about a file id that belongs to library B. Same "not found" either way.
+    if not document_purge.owns(getattr(file_obj, "metadata", None), affiliate, is_global_admin(load_directory(), user_id)):
+        raise HTTPException(status_code=404, detail="Document not found")
+
     # 1. Normalize filename: Strip browser copy suffixes like " (1)", " (2)", " - Copy"
     # e.g., "jack facts (1).pdf" -> "jack facts.pdf"
-    base_filename = re.sub(r'[\s\-_]*\(\d+\)|[\s\-_]*copy', '', raw_filename, flags=re.IGNORECASE)
-
-    # 2. Escape special characters for regex matching
-    safe_raw = re.escape(raw_filename)
-    safe_base = re.escape(base_filename)
+    base_filename = document_purge.base_name(raw_filename)
 
     logger.info(f"Sweeping MongoDB Atlas 'documents' for: '{raw_filename}' and base target: '{base_filename}'")
     
     try:
         vector_collection = db["documents"]
-        
-        # Sweep both root-level 'source' AND nested 'metadata.source'
-        query = {
-            "$or": [
-                # 1. Root-level field checks (Matches your chunk payload)
-                {"source": raw_filename},
-                {"source": base_filename},
-                {"source": {"$regex": f".*{safe_raw}$", "$options": "i"}},
-                {"source": {"$regex": f".*{safe_base}$", "$options": "i"}},
-                
-                # 2. Nested field fallback (if other ingestors use metadata)
-                {"metadata.source": raw_filename},
-                {"metadata.source": base_filename},
-                {"metadata.source": {"$regex": f".*{safe_raw}$", "$options": "i"}},
-                {"metadata.source": {"$regex": f".*{safe_base}$", "$options": "i"}}
-            ]
-        }
-        
+
+        # This file's chunks in THIS library only (the source-name sweep alone would also take another library's file of the same name)
+        query = document_purge.vector_query(raw_filename, base_filename, affiliate)
+
         result = vector_collection.delete_many(query)
         logger.info(f"Successfully cleared {result.deleted_count} vector fragments.")
         # The knowledge-graph edges that file produced go with it (backend/state/graph_db.py)
@@ -3577,7 +3568,7 @@ async def delete_document(
         fs.delete(ObjectId(doc_id))
 
         # 5. Optional: Clean up older orphaned GridFS file objects matching base name
-        orphan_files = db["fs.files"].find({"filename": base_filename})
+        orphan_files = db["fs.files"].find(document_purge.orphan_query(base_filename, affiliate))
         for orphan in orphan_files:
             fs.delete(orphan["_id"])
             logger.info(f"Cleaned orphaned GridFS file record for: {base_filename}")
@@ -3681,6 +3672,9 @@ async def store_feedback(
     payload: FeedbackPayload, 
     current_user = Depends(get_current_user)
 ):
+    if is_guest_username(current_user.get("sub")):
+        # The shared guest keeps nothing (backend/utils/guest_names.py): say so instead of reporting it as indexed.
+        return {"status": "not_saved", "message": "Guest feedback is not kept (a signed-in account's feedback is)."}
     db = get_db()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection unavailable")
@@ -4172,7 +4166,7 @@ async def delete_memory_link(fact_id: str, other_id: str, current_user = Depends
 @app.delete("/api/memory/{fact_id}")
 async def delete_memory_fact(fact_id: str, current_user = Depends(get_member_user)):
     username = current_user.get("sub")
-    deleted = delete_user_fact(username, fact_id)
+    deleted = await asyncio.to_thread(delete_user_fact, username, fact_id)          # blocking database calls: off the event loop, like the neighbouring memory endpoints
     if not deleted:
         raise HTTPException(status_code=404, detail="Memory fact not found")
     return {"status": "deleted", "id": fact_id}

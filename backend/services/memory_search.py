@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage
 from langchain_mongodb import MongoDBAtlasVectorSearch
 
 from backend.utils.time_utils import describe_gap
+from backend.utils.guest_names import is_guest
 
 logger = logging.getLogger("SASS Logger")
 
@@ -50,13 +51,15 @@ def embed_and_store_memory_chunk(
     source_ref: Optional[str] = None,
     created_at: Optional[str] = None,
     latest_at: Optional[str] = None,
-) -> None:
-    """Fire-and-forget-safe: embeds and stores one chunk of personal memory text.
+    fact_id: Optional[str] = None,
+) -> bool:
+    """Fire-and-forget-safe: embeds and stores one chunk of personal memory text. Never raises. Returns True only when the note was stored, so a caller that is about to delete something
+    it replaces (compaction) can tell a failed store from a good one. `fact_id` ties the note to the saved fact it repeats, so forgetting that fact can remove it too.
 
     `created_at` is when the remembered thing happened; it defaults to now. A compacted summary passes the OLDEST date of the
     notes it replaces (and `latest_at`, the newest), so folding a months-old memory into a summary never makes it look new."""
-    if vector_store is None or not text or not text.strip():
-        return
+    if vector_store is None or not text or not text.strip() or is_guest(username):          # the shared guest keeps nothing between visits (backend/utils/guest_names.py)
+        return False
     try:
         metadata = {
             "username": username,
@@ -66,9 +69,13 @@ def embed_and_store_memory_chunk(
         }
         if latest_at and latest_at != metadata["created_at"]:
             metadata["latest_at"] = latest_at
+        if fact_id:
+            metadata["fact_id"] = str(fact_id)
         vector_store.add_texts(texts=[text.strip()], metadatas=[metadata])
+        return True
     except Exception:
         logger.exception("[MemorySearch] Failed to embed memory chunk for %s", username)
+        return False
 
 
 def mongo_ids(ids) -> list:
@@ -140,6 +147,8 @@ def retrieve_user_memory(
     returned (so a question about something never stored finds nothing instead of its nearest unrelated notes); without it, the
     `top_k` nearest, however far."""
     if vector_store is None or not query or not query.strip():
+        return []
+    if is_guest(username):
         return []
     try:
         pre_filter = {"username": username, "stale": {"$ne": True}}
@@ -286,7 +295,7 @@ def retrieve_relevant_memory_items(
 
     `standout` applies the stand-out gate above (off for a search the agent asked for itself). `stats`, when given, is filled with "recalled" (how many came back) and
     "standout_held" (how many cleared the cutoff but not the gate)."""
-    if vector_store is None or not query or not query.strip():
+    if vector_store is None or not query or not query.strip() or is_guest(username):
         return []
     pool = max(top_k, STANDOUT_POOL) if standout else top_k
     try:
@@ -457,7 +466,7 @@ def recall_explicit(vector_store, username: str, message: str, invoke=None, top_
     """The notes that answer a "do you remember ..." question, best first: those scoring at least EXPLICIT_RECALL_SURE, plus those between
     EXPLICIT_RECALL_FLOOR and that which the small model confirms. [] when nothing qualifies, which the caller must say plainly."""
     query = strip_recall_phrasing(message)
-    if vector_store is None or not query or not query.strip():
+    if vector_store is None or not query or not query.strip() or is_guest(username):
         return []
     try:
         scored = vector_store.similarity_search_with_score(query, k=top_k, pre_filter={"username": username, "stale": {"$ne": True}})

@@ -163,6 +163,7 @@ async def test_compact_user_memory_inserts_before_deleting_and_promotes_facts(mo
             "_id": "compacted-1", "username": username, "text": text,
             "embedding": [1.0, 0.0, 0.0], "source_type": source_type, "source_ref": source_ref,
         })
+        return True          # the real function says whether the note was stored; compaction deletes the originals only on True
 
     monkeypatch.setattr(mc, "embed_and_store_memory_chunk", fake_embed)
 
@@ -299,6 +300,7 @@ def _fake_embed_into(fake_db):
             "_id": f"compacted-{counter['n']}", "username": username, "text": text,
             "embedding": [1.0, 0.0, 0.0], "source_type": source_type, "source_ref": source_ref,
         })
+        return True
     return fake_embed
 
 
@@ -524,6 +526,7 @@ async def test_a_compacted_summary_keeps_the_oldest_date_of_what_it_replaced(mon
 
     def fake_embed(vector_store, username, text, source_type="manual", source_ref=None, created_at=None, latest_at=None):
         stored.append({"text": text, "created_at": created_at, "latest_at": latest_at})
+        return True
 
     monkeypatch.setattr(mc, "embed_and_store_memory_chunk", fake_embed)
     monkeypatch.setattr(mc, "save_user_fact", lambda *a, **k: None)
@@ -553,6 +556,7 @@ def _patch_llm_and_store(monkeypatch, fake_db, stored):
     def fake_embed(vector_store, username, text, source_type="manual", source_ref=None, created_at=None, latest_at=None):
         stored.append({"text": text, "source_ref": source_ref})
         fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
 
     monkeypatch.setattr(mc, "embed_and_store_memory_chunk", fake_embed)
     monkeypatch.setattr(mc, "save_user_fact", lambda *a, **k: None)
@@ -709,7 +713,7 @@ async def test_facts_promoted_from_a_compacted_cluster_start_at_the_lower_inferr
         mc.lite_llm, "ainvoke",
         AsyncMock(return_value=SimpleNamespace(content=json.dumps({"summary": "Consolidated.", "facts": [{"category": "preference", "fact": "Prefers dark mode."}]})))
     )
-    monkeypatch.setattr(mc, "embed_and_store_memory_chunk", lambda *a, **k: None)
+    monkeypatch.setattr(mc, "embed_and_store_memory_chunk", lambda *a, **k: True)
     saved = []
     monkeypatch.setattr(mc, "save_user_fact", lambda username, fact, category, source, confidence=1.0, memory_vector_store=None, domain=None: saved.append((source, confidence)))
 
@@ -760,3 +764,158 @@ def test_tier_two_promotion_is_off_unless_asked_for(monkeypatch):
     monkeypatch.delenv("MEMORY_TIER2_FACTS", raising=False)
     source = importlib.util.find_spec("backend.services.memory_compaction").loader.get_source("backend.services.memory_compaction")
     assert 'os.getenv("MEMORY_TIER2_FACTS", "off")' in source
+
+
+# ---------------------------------------------------------------------------
+# a note is deleted only after its summary is known to be stored (architecture audit, 2026-12-17)
+#
+# embed_and_store_memory_chunk catches its own errors, so returning meant nothing: compaction deleted the originals after a failed insert and the merge was simply lost
+# (the archive kept copies, but the live notes were gone). The real function now says whether it stored the note.
+# ---------------------------------------------------------------------------
+
+def _compact_with_store(monkeypatch, fake_db, store):
+    """Runs one tier-1 compaction with `store` standing in for the embedding store; returns (result, facts saved)."""
+    monkeypatch.setattr(
+        mc.lite_llm, "ainvoke",
+        AsyncMock(return_value=SimpleNamespace(content=json.dumps({"summary": "Consolidated.", "facts": [{"category": "preference", "fact": "Prefers dark mode."}]})))
+    )
+    monkeypatch.setattr(mc, "embed_and_store_memory_chunk", store)
+    promoted = []
+    monkeypatch.setattr(mc, "save_user_fact", lambda username, fact, **k: promoted.append(fact))
+    result = asyncio.run(mc.compact_user_memory(fake_db, vector_store=object(), username="jack"))
+    return result, promoted
+
+
+@pytest.mark.parametrize("answer", [False, None], ids=["said it failed", "said nothing"])
+def test_the_originals_stay_when_the_summary_could_not_be_stored(monkeypatch, answer):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    result, promoted = _compact_with_store(monkeypatch, fake_db, lambda *a, **k: answer)
+    assert sorted(d["_id"] for d in fake_db["user_memory_chunks"].find({"username": "jack"})) == ["id-a1", "id-a2"], "both originals are still there"
+    assert result["status"] == "completed" and result["clusters_skipped"] == 1
+    assert promoted == [], "facts named by a summary that was never stored are not saved either"
+
+
+def test_a_failed_store_is_tried_again_on_the_next_run_and_then_the_merge_happens(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert fake_db["user_memory_chunks"].count_documents({"username": "jack"}) == 2
+
+    def works(vector_store, username, text, source_type="manual", source_ref=None, **k):
+        fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
+
+    result, promoted = _compact_with_store(monkeypatch, fake_db, works)
+    assert [d["_id"] for d in fake_db["user_memory_chunks"].find({"username": "jack"})] == ["summary"]
+    assert result["clusters_skipped"] == 0 and promoted == ["Prefers dark mode."]
+
+
+def test_a_good_store_still_deletes_the_originals_after_the_summary_is_in(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    seen = []
+
+    def works(vector_store, username, text, source_type="manual", source_ref=None, **k):
+        seen.append(fake_db["user_memory_chunks"].count_documents({"username": username}))          # the originals are still there when the summary goes in
+        fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
+
+    _compact_with_store(monkeypatch, fake_db, works)
+    assert seen == [2]
+    assert [d["_id"] for d in fake_db["user_memory_chunks"].find({"username": "jack"})] == ["summary"]
+
+
+# ---------------------------------------------------------------------------
+# review of PR 227: a cluster that was not merged leaves no archive rows behind, and the fact id travels into the archive
+# ---------------------------------------------------------------------------
+
+def test_a_failed_store_takes_back_its_archive_copies_so_a_retry_ties_the_summary_to_its_originals(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert fake_db[mc.ARCHIVE_COLLECTION].docs == [], "nothing was merged, so nothing stays archived under the failed attempt's ids"
+
+    stored = []
+
+    def works(vector_store, username, text, source_type="manual", source_ref=None, **k):
+        stored.append(source_ref)
+        fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
+
+    _compact_with_store(monkeypatch, fake_db, works)
+    archived = fake_db[mc.ARCHIVE_COLLECTION].docs
+    assert sorted(d["_id"] for d in archived) == ["id-a1", "id-a2"]
+    assert {d["cluster_id"] for d in archived} == {stored[0].rsplit("#", 1)[1]}, "every archived original carries the cluster id its summary names, so an undo or a delete finds them"
+
+
+def test_the_archive_cleanup_touches_only_the_failed_attempts_own_rows_and_only_for_this_person(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    fake_db[mc.ARCHIVE_COLLECTION].insert_one({"_id": "old-merge", "username": "jack", "cluster_id": "0123456789ab", "text": "an earlier merge's original"})
+    fake_db[mc.ARCHIVE_COLLECTION].insert_one({"_id": "theirs", "username": "other", "cluster_id": "aaaaaaaaaaaa", "text": "x"})          # the same cluster id as the failed attempt, on someone else's row
+    monkeypatch.setattr(mc.uuid, "uuid4", lambda: SimpleNamespace(hex="aaaaaaaaaaaa" + "0" * 20))
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert sorted(d["_id"] for d in fake_db[mc.ARCHIVE_COLLECTION].docs) == ["old-merge", "theirs"], "only this person's rows from this attempt went"
+
+
+def test_a_cleanup_that_fails_does_not_stop_the_run(monkeypatch):
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    real = fake_db[mc.ARCHIVE_COLLECTION]
+
+    def broken(filt):
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(real, "delete_many", broken)
+    result, _ = _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    assert result["status"] == "completed" and result["clusters_skipped"] == 1
+    assert fake_db["user_memory_chunks"].count_documents({"username": "jack"}) == 2
+
+
+def test_the_fact_id_is_asked_for_and_copied_into_the_archive():
+    asked = {}
+
+    class Recorder:
+        def find(self, filt, projection=None):
+            asked["projection"] = projection
+            return []
+
+    class Db(dict):
+        pass
+
+    mc._fetch_chunks(Db({"user_memory_chunks": Recorder()}), "jack", {"$in": ["manual"]})
+    assert asked["projection"].get("fact_id") == 1, "without it the archived copy of a remembered note cannot be tied to its fact"
+    fake_db = FakeDB()
+    chunk = {"_id": "n1", "text": "Likes jazz.", "fact_id": "f1", "source_type": "manual"}
+    mc._archive_cluster(fake_db, "jack", [chunk], tier=1, run_id="r", cluster_id="c")
+    assert fake_db[mc.ARCHIVE_COLLECTION].docs[0]["fact_id"] == "f1"
+
+
+def test_a_retry_after_a_failed_cleanup_retags_the_leftover_archive_rows_to_the_new_summary(monkeypatch):
+    """The cleanup of a failed attempt can itself fail. The retry makes new run and cluster ids; the leftover rows must follow, or the summary points at no archived originals."""
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    real_delete = fake_db[mc.ARCHIVE_COLLECTION].delete_many
+
+    def broken(filt):
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(fake_db[mc.ARCHIVE_COLLECTION], "delete_many", broken)
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    first_tags = {d["cluster_id"] for d in fake_db[mc.ARCHIVE_COLLECTION].docs}
+    assert len(first_tags) == 1 and fake_db["user_memory_chunks"].count_documents({"username": "jack"}) == 2, "the failed attempt's rows are still there"
+
+    monkeypatch.setattr(fake_db[mc.ARCHIVE_COLLECTION], "delete_many", real_delete)
+    stored = []
+
+    def works(vector_store, username, text, source_type="manual", source_ref=None, **k):
+        stored.append(source_ref)
+        fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
+
+    _compact_with_store(monkeypatch, fake_db, works)
+    new_cluster = stored[0].rsplit("#", 1)[1]
+    archived = fake_db[mc.ARCHIVE_COLLECTION].docs
+    assert {d["cluster_id"] for d in archived} == {new_cluster} and new_cluster not in first_tags, "the rows follow the summary that now stands for them"
+    assert len({d["run_id"] for d in archived}) == 1 and archived[0]["compaction_tier"] == 1

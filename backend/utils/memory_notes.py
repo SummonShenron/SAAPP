@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from backend.services.memory_search import CHUNK_ARCHIVE_COLLECTION, USER_MEMORY_COLLECTION, mongo_ids
+from backend.utils.guest_names import is_guest
 
 logger = logging.getLogger("SASS Logger")
 
@@ -23,7 +24,7 @@ _MERGED_TYPES = ("compacted_summary", "compacted_meta_summary")
 
 def list_notes(db: Any, username: str, search: str = "", offset: int = 0, limit: int = PAGE_SIZE) -> Dict[str, Any]:
     """{"notes": [{id, text, created_at, latest_at, merged, set_aside}], "total": how many match}, newest first. Blocking. Empty without a database."""
-    if db is None or not username:
+    if db is None or not username or is_guest(username):
         return {"notes": [], "total": 0}
     query: Dict[str, Any] = {"username": username}
     words = str(search or "").strip()[:SEARCH_MAX_CHARS]
@@ -48,6 +49,31 @@ def list_notes(db: Any, username: str, search: str = "", offset: int = 0, limit:
 def _cluster_of(doc: Dict[str, Any]) -> Optional[str]:
     found = _CLUSTER_RE.search(str(doc.get("source_ref") or ""))
     return found.group(1) if found else None
+
+
+def forget_chunks_of_fact(db: Any, username: str, fact_id: str, fact_text: str) -> int:
+    """Removes the searchable copy a saved fact leaves behind ("remember that..." stores the sentence as a note as well as a fact), from the notes and from the archive so an undo cannot bring it back.
+    Matches the note tagged with the fact's id, and older ones (saved before notes carried an id) by their exact text. Raises when the database fails: the caller then leaves the fact in place so
+    forgetting can be tried again. Returns how many notes went. Blocking. A summary that tidying made from several notes is not touched: it is a different, merged note."""
+    if db is None or not username or is_guest(username):
+        return 0
+    clauses: List[Dict[str, Any]] = []
+    if fact_id:
+        clauses.append({"fact_id": str(fact_id)})
+    text = str(fact_text or "").strip()
+    if text:
+        # Older notes carry no fact id: matched by their exact text, and only if nothing says they belong to ANOTHER fact. Tidying relabels a note it could not merge as a summary without changing its text,
+        # so those count too; a real merge (its source_ref starts "compacted:") is a different note and is left alone.
+        clauses.append({
+            "text": text, "fact_id": {"$exists": False},
+            "$or": [{"source_type": "manual"}, {"source_type": {"$in": list(_MERGED_TYPES)}, "source_ref": {"$not": {"$regex": "^compacted:"}}}],
+        })
+    if not clauses:
+        return 0
+    query = {"username": username, "$or": clauses}
+    gone = db[USER_MEMORY_COLLECTION].delete_many(query).deleted_count
+    db[CHUNK_ARCHIVE_COLLECTION].delete_many(query)
+    return int(gone or 0)
 
 
 def delete_note(db: Any, username: str, note_id: str) -> bool:

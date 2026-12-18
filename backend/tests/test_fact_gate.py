@@ -109,7 +109,7 @@ def test_compaction_stores_the_named_fact_skips_the_status_one_and_counts_it(mon
     monkeypatch.setattr(mc, "_count_all_chunks", lambda db, username: len(db["user_memory_chunks"].docs))
     monkeypatch.setattr(mc, "_archive_cluster", lambda *a, **k: None)
     monkeypatch.setattr(mc, "log_compaction_event", lambda *a, **k: None)
-    monkeypatch.setattr(mc, "embed_and_store_memory_chunk", lambda *a, **k: None)
+    monkeypatch.setattr(mc, "embed_and_store_memory_chunk", lambda *a, **k: True)
     monkeypatch.setattr(mc.lite_llm, "ainvoke", AsyncMock(return_value=SimpleNamespace(content=json.dumps({"summary": "S.", "facts": [
         {"category": "project", "domain": "work", "fact": "Jack is working on an error lambda."},
         {"category": "project", "domain": "work", "fact": "Jack is working on the PAG project at Principal."},

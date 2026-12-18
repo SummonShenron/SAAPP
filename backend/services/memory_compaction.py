@@ -87,7 +87,7 @@ def _count_all_chunks(db, username: str) -> int:
 def _fetch_chunks(db, username: str, source_type_filter: dict) -> List[dict]:
     cursor = db[USER_MEMORY_COLLECTION].find(
         {"username": username, "source_type": source_type_filter, "stale": {"$ne": True}},
-        {"text": 1, "embedding": 1, "source_type": 1, "source_ref": 1, "created_at": 1, "latest_at": 1, "username": 1, "stale": 1},
+        {"text": 1, "embedding": 1, "source_type": 1, "source_ref": 1, "created_at": 1, "latest_at": 1, "username": 1, "stale": 1, "fact_id": 1},          # fact_id: the archive copy keeps it, so forgetting a fact finds that copy too
     )
     return list(cursor)
 
@@ -98,8 +98,11 @@ def _archive_cluster(db, username: str, cluster: List[dict], *, tier: int, run_i
     archived_at = datetime.now(timezone.utc).isoformat()
     for chunk in cluster:
         doc = {key: value for key, value in chunk.items() if key != "_id"}
-        doc.update({"username": username, "archived_at": archived_at, "compaction_tier": tier, "run_id": run_id, "cluster_id": cluster_id})
-        db[ARCHIVE_COLLECTION].update_one({"_id": chunk["_id"]}, {"$setOnInsert": doc}, upsert=True)
+        doc["username"] = username
+        # The copy itself is written once; the tags saying which merge it belongs to are set on EVERY attempt, so a retry after a failed or abandoned one re-ties the row to the summary it is about to make
+        # (left as first written, a later summary would point at no archived originals, and an undo of the old run could revive notes that were since deleted).
+        tags = {"archived_at": archived_at, "compaction_tier": tier, "run_id": run_id, "cluster_id": cluster_id}
+        db[ARCHIVE_COLLECTION].update_one({"_id": chunk["_id"]}, {"$setOnInsert": doc, "$set": tags}, upsert=True)
 
 
 def _span_of(cluster: List[dict]) -> dict:
@@ -324,10 +327,22 @@ async def _run_compaction(
 
             # Insert the compacted summary FIRST; only delete originals once that succeeds,
             # so a mid-run crash can never lose the underlying content.
-            await asyncio.to_thread(lambda: embed_and_store_memory_chunk(
+            stored = await asyncio.to_thread(lambda: embed_and_store_memory_chunk(
                 vector_store, username, summarized["summary"],
                 source_type=output_source_type, source_ref=provenance, **_span_of(cluster),
             ))
+            if stored is not True:
+                # embed_and_store_memory_chunk catches its own failures, so "it returned" never meant "it is stored": without this the originals went on being deleted
+                # after a failed insert (a down embedding service, an empty summary), and the merge was never made. They stay and are tried again on the next run.
+                logger.warning("[MemoryCompaction] The summary of a cluster of %d for %s could not be stored; leaving the originals in place.", len(cluster), username)
+                clusters_skipped += 1
+                try:
+                    # Take back the archive copies staged for THIS attempt (they carry its run and cluster ids): a retry makes fresh ids, and the archive keeps the tags of whoever inserted a row first,
+                    # so rows left behind would tie the later summary to the wrong cluster and an undo or a delete could not find its originals.
+                    await asyncio.to_thread(lambda: db[ARCHIVE_COLLECTION].delete_many({"username": username, "cluster_id": cluster_id}))
+                except Exception:
+                    logger.exception("[MemoryCompaction] Could not remove the archive copies of a cluster that was not merged for %s.", username)
+                continue
             await asyncio.to_thread(lambda: db[USER_MEMORY_COLLECTION].delete_many({"_id": {"$in": [c["_id"] for c in cluster]}}))
 
             for fact in summarized["facts"] if promotes_facts(tier) else []:

@@ -359,7 +359,7 @@ def test_the_agent_hands_the_gate_the_last_few_human_messages_newest_first():
 
 
 def test_the_counters_exist_and_the_service_logs_only_three_fixed_failure_lines():
-    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 21
+    assert set(self_counters.PRACTICE_TAB_KEYS) <= self_counters.KEYS and len(self_counters.PRACTICE_TAB_KEYS) == 23
     for name in ("backend/utils/practice_tab_placement.py", "backend/utils/practice_tab_questions.py"):
         tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
         assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in ("logger", "logging", "print")], name
@@ -474,7 +474,7 @@ class Graph:
         yield {"event": "on_chain_end", "data": {"output": output}}
 
 
-def a_turn(monkeypatch, reply, calls, answer=None):
+def a_turn(monkeypatch, reply, calls, answer=None, judged=None):
     saved, counts, remembered = [], {}, []
 
     def spawn(coro):
@@ -499,7 +499,12 @@ def a_turn(monkeypatch, reply, calls, answer=None):
     monkeypatch.setattr(app_module, "get_user_settings_bundle", lambda username: {"rag_mode": "open", "deep_thinking": False, "target_repo": None, "profile": {}})
     monkeypatch.setattr(app_module, "get_stream_llm", lambda *a, **k: voice)
     monkeypatch.setattr(app_module.budget_guard, "current_state", lambda *a, **k: {"level": "ok"})
-    monkeypatch.setattr(app_module.budget_guard, "allows", lambda feature, state: feature in ("memory_summaries", "open_loops"))
+    monkeypatch.setattr(app_module.budget_guard, "allows", lambda feature, state: feature in ("memory_summaries", "open_loops") + (("answer_recheck",) if judged else ()))
+    if judged:          # `judged`: the answer check's verdict for this turn, as evaluate_response returns it
+        async def judge(*a, **k):
+            return judged
+        monkeypatch.setattr(app_module, "evaluate_response", judge)
+        monkeypatch.setattr(app_module, "save_correction", lambda *a, **k: None)
     monkeypatch.setattr(app_module, "load_session_messages", lambda username, session_id: [])
     monkeypatch.setattr(app_module, "sync_session_messages", lambda *a, **k: None)
     monkeypatch.setattr(app_module, "save_conversation_turn", lambda username, session_id, messages: saved.append([(m.type, m.content) for m in messages]))
@@ -840,3 +845,21 @@ def test_two_tabs_the_writer_dropped_after_one_paragraph_come_back_in_their_own_
     assert text.index(first.split("\n")[0]) < text.index(second.split("\n")[0]) < text.index("Play both slowly"), text
     text, *_ = placement.place_anchored("Nothing here matches.", [first, second], {})
     assert text.index(first.split("\n")[0]) < text.index(second.split("\n")[0]), "tabs added at the end keep their order too"
+
+
+# ---- how often the answer check fails a turn that made a tab (2026-12-17) -----------------------------------------------------------------------------------------------
+
+FAIL = {"verdict": "fail", "tag": "hallucination", "reason": "the reply says nothing was built"}
+PASS = {"verdict": "pass", "tag": None, "reason": None}
+
+
+def test_the_answer_check_is_counted_on_a_turn_that_made_a_tab_and_a_failed_one_is_counted_again(monkeypatch):
+    flagged = a_turn(monkeypatch, "Here is your sweep.\n\n[[tab 1]]\n\nStart at 60.", [SWEEP], answer=AGENT_ANSWER, judged=FAIL)
+    assert flagged.counts["practice_tab_turn_checked"] == 1 and flagged.counts["practice_tab_turn_flagged"] == 1 and flagged.counts["reward_failed_hallucination"] == 1
+    passed = a_turn(monkeypatch, "Here is your sweep.\n\n[[tab 1]]\n\nStart at 60.", [SWEEP], answer=AGENT_ANSWER, judged=PASS)
+    assert passed.counts["practice_tab_turn_checked"] == 1 and "practice_tab_turn_flagged" not in passed.counts
+
+
+def test_a_judged_turn_that_made_no_tab_counts_for_neither_tab_counter(monkeypatch):
+    other = a_turn(monkeypatch, "A plain answer.", [], answer="No tool made a tab.", judged=FAIL)
+    assert other.counts["reward_failed_hallucination"] == 1 and "practice_tab_turn_checked" not in other.counts and "practice_tab_turn_flagged" not in other.counts

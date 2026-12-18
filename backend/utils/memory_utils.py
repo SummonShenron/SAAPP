@@ -1,3 +1,4 @@
+import functools
 import os
 import json
 import threading
@@ -16,6 +17,7 @@ from backend.components.constraints import FACT_CONFLICT_PROMPT, GOAL_STATUS_PRO
 from backend.models.models import lite_llm
 from backend.utils import conversation_people, fact_links, name_aliases, named_facts, recent_facts
 from backend.services.memory_search import flag_stale_chunks_for_superseded_fact
+from backend.utils.guest_names import is_guest
 
 logger = logging.getLogger("SASS Logger")
 
@@ -294,7 +296,9 @@ def _cached_facts(db, username: str) -> List[UserFact]:
 
 
 def load_user_facts(username: str, category: Optional[str] = None) -> List[UserFact]:
-    """Loads persistent facts from MongoDB (through the in-memory copy above), falling back to a local JSON file."""
+    """Loads persistent facts from MongoDB (through the in-memory copy above), falling back to a local JSON file. None for the shared guest: every visitor is one identity, so nothing is kept for it."""
+    if is_guest(username):
+        return []
     facts: List[UserFact] = []
     db = get_db()
 
@@ -316,9 +320,31 @@ def load_user_facts(username: str, category: Optional[str] = None) -> List[UserF
     return facts
 
 
+_user_write_locks: Dict[str, "threading.RLock"] = {}
+_user_write_locks_guard = threading.Lock()
+
+
+def _user_write_lock(username: str) -> "threading.RLock":
+    with _user_write_locks_guard:
+        return _user_write_locks.setdefault(str(username), threading.RLock())
+
+
+def _one_writer_at_a_time(function):
+    """Runs a read-modify-write of one person's whole fact list alone: two of them at once (two deletes now run in worker threads, a chat save beside a Memory-page edit) each read the same list and the
+    later save restored what the earlier one removed. Re-entrant, so a writer may call another. This covers the threads of one server process; several server instances would need a stored revision check."""
+    @functools.wraps(function)
+    def run(username, *args, **kwargs):
+        with _user_write_lock(username):
+            return function(username, *args, **kwargs)
+
+    return run
+
+
 def save_user_facts(username: str, facts: List[UserFact]) -> None:
     """Saves the full fact list to MongoDB, or to the local JSON fallback when Mongo isn't
-    configured — mirroring load_user_facts' own either/or (not both) source of truth."""
+    configured — mirroring load_user_facts' own either/or (not both) source of truth. Nothing is saved for the shared guest."""
+    if is_guest(username):
+        return
     facts_dicts = [f.dict() for f in facts]
 
     db = get_db()
@@ -475,6 +501,7 @@ def _prune_excess_facts(facts: List["UserFact"], protect_id: Optional[str] = Non
     return protected + kept_other
 
 
+@_one_writer_at_a_time
 def save_user_fact(
     username: str,
     fact: str,
@@ -587,11 +614,17 @@ def save_user_fact(
     return result
 
 
+@_one_writer_at_a_time
 def delete_user_fact(username: str, fact_id: str) -> bool:
+    """Forgets one fact, and the searchable copy of it ("remember that..." keeps one) so recall cannot bring it back. The copy goes first: if that fails this raises with the fact still saved,
+    so deleting it again finishes the job (the other order would leave a fact that is gone from the page and still recalled)."""
     all_facts = load_user_facts(username)
-    remaining = [f for f in all_facts if f.id != fact_id]
-    if len(remaining) == len(all_facts):
+    forgotten = next((f for f in all_facts if f.id == fact_id), None)
+    if forgotten is None:
         return False
+    from backend.utils import memory_notes
+    memory_notes.forget_chunks_of_fact(get_db(), username, forgotten.id, forgotten.fact)
+    remaining = [f for f in all_facts if f.id != fact_id]
     fact_links.drop_dangling_links(remaining)     # nothing stays linked to what was just forgotten
     save_user_facts(username, remaining)
     return True
@@ -601,6 +634,7 @@ class FactEditError(ValueError):
     """The edit cannot be made; the message is safe to show the person."""
 
 
+@_one_writer_at_a_time
 def edit_user_fact(
     username: str, fact_id: str, text: Optional[str], category: Optional[str] = None, memory_vector_store=None, domain: Optional[str] = None,
 ) -> Optional[UserFact]:
@@ -670,6 +704,7 @@ def edit_user_fact(
     return fact
 
 
+@_one_writer_at_a_time
 def link_user_facts(username: str, fact_id: str, other_id: str) -> bool:
     """Links two saved facts both ways because the person said they belong together (no embedding or model guess), within the per-fact cap. False when either is
     gone, they are the same fact, they were already linked, or a cap stopped it."""
@@ -684,6 +719,7 @@ def link_user_facts(username: str, fact_id: str, other_id: str) -> bool:
     return True
 
 
+@_one_writer_at_a_time
 def unlink_user_facts(username: str, fact_id: str, other_id: str) -> bool:
     """Removes the link between two facts, both ways (the person disagrees that they belong together). False when there was no such link."""
     all_facts = load_user_facts(username)
@@ -709,6 +745,7 @@ def linked_fact_summaries(fact: "UserFact", by_id: dict, limit: int = 6) -> list
     return out
 
 
+@_one_writer_at_a_time
 def delete_all_user_facts(username: str) -> None:
     save_user_facts(username, [])
 
