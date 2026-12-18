@@ -51,6 +51,26 @@ def _cluster_of(doc: Dict[str, Any]) -> Optional[str]:
     return found.group(1) if found else None
 
 
+def forget_chunks_of_fact(db: Any, username: str, fact_id: str, fact_text: str) -> int:
+    """Removes the searchable copy a saved fact leaves behind ("remember that..." stores the sentence as a note as well as a fact), from the notes and from the archive so an undo cannot bring it back.
+    Matches the note tagged with the fact's id, and older ones (saved before notes carried an id) by their exact text. Raises when the database fails: the caller then leaves the fact in place so
+    forgetting can be tried again. Returns how many notes went. Blocking. A summary that tidying made from several notes is not touched: it is a different, merged note."""
+    if db is None or not username or is_guest(username):
+        return 0
+    clauses: List[Dict[str, Any]] = []
+    if fact_id:
+        clauses.append({"fact_id": str(fact_id)})
+    text = str(fact_text or "").strip()
+    if text:
+        clauses.append({"source_type": "manual", "text": text})
+    if not clauses:
+        return 0
+    query = {"username": username, "$or": clauses}
+    gone = db[USER_MEMORY_COLLECTION].delete_many(query).deleted_count
+    db[CHUNK_ARCHIVE_COLLECTION].delete_many(query)
+    return int(gone or 0)
+
+
 def delete_note(db: Any, username: str, note_id: str) -> bool:
     """Permanently deletes one of this person's notes, with every archived copy it was made from. False when they have no such note. Raises when the database fails: the note then stays listed, to try again.
     Blocking."""

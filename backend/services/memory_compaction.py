@@ -324,10 +324,16 @@ async def _run_compaction(
 
             # Insert the compacted summary FIRST; only delete originals once that succeeds,
             # so a mid-run crash can never lose the underlying content.
-            await asyncio.to_thread(lambda: embed_and_store_memory_chunk(
+            stored = await asyncio.to_thread(lambda: embed_and_store_memory_chunk(
                 vector_store, username, summarized["summary"],
                 source_type=output_source_type, source_ref=provenance, **_span_of(cluster),
             ))
+            if stored is not True:
+                # embed_and_store_memory_chunk catches its own failures, so "it returned" never meant "it is stored": without this the originals went on being deleted
+                # after a failed insert (a down embedding service, an empty summary), and the merge was never made. They stay and are tried again on the next run.
+                logger.warning("[MemoryCompaction] The summary of a cluster of %d for %s could not be stored; leaving the originals in place.", len(cluster), username)
+                clusters_skipped += 1
+                continue
             await asyncio.to_thread(lambda: db[USER_MEMORY_COLLECTION].delete_many({"_id": {"$in": [c["_id"] for c in cluster]}}))
 
             for fact in summarized["facts"] if promotes_facts(tier) else []:

@@ -593,10 +593,15 @@ def save_user_fact(
 
 
 def delete_user_fact(username: str, fact_id: str) -> bool:
+    """Forgets one fact, and the searchable copy of it ("remember that..." keeps one) so recall cannot bring it back. The copy goes first: if that fails this raises with the fact still saved,
+    so deleting it again finishes the job (the other order would leave a fact that is gone from the page and still recalled)."""
     all_facts = load_user_facts(username)
-    remaining = [f for f in all_facts if f.id != fact_id]
-    if len(remaining) == len(all_facts):
+    forgotten = next((f for f in all_facts if f.id == fact_id), None)
+    if forgotten is None:
         return False
+    from backend.utils import memory_notes
+    memory_notes.forget_chunks_of_fact(get_db(), username, forgotten.id, forgotten.fact)
+    remaining = [f for f in all_facts if f.id != fact_id]
     fact_links.drop_dangling_links(remaining)     # nothing stays linked to what was just forgotten
     save_user_facts(username, remaining)
     return True

@@ -1506,7 +1506,7 @@ async def memory_save_node(state: GraphState, memory_vector_store=None) -> dict:
         await asyncio.to_thread(
             lambda: embed_and_store_memory_chunk(
                 memory_vector_store, username, saved.fact,
-                source_type="manual", source_ref=state.get("session_id")
+                source_type="manual", source_ref=state.get("session_id"), fact_id=saved.id,
             )
         )
 

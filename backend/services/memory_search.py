@@ -51,13 +51,15 @@ def embed_and_store_memory_chunk(
     source_ref: Optional[str] = None,
     created_at: Optional[str] = None,
     latest_at: Optional[str] = None,
-) -> None:
-    """Fire-and-forget-safe: embeds and stores one chunk of personal memory text.
+    fact_id: Optional[str] = None,
+) -> bool:
+    """Fire-and-forget-safe: embeds and stores one chunk of personal memory text. Never raises. Returns True only when the note was stored, so a caller that is about to delete something
+    it replaces (compaction) can tell a failed store from a good one. `fact_id` ties the note to the saved fact it repeats, so forgetting that fact can remove it too.
 
     `created_at` is when the remembered thing happened; it defaults to now. A compacted summary passes the OLDEST date of the
     notes it replaces (and `latest_at`, the newest), so folding a months-old memory into a summary never makes it look new."""
     if vector_store is None or not text or not text.strip() or is_guest(username):          # the shared guest keeps nothing between visits (backend/utils/guest_names.py)
-        return
+        return False
     try:
         metadata = {
             "username": username,
@@ -67,9 +69,13 @@ def embed_and_store_memory_chunk(
         }
         if latest_at and latest_at != metadata["created_at"]:
             metadata["latest_at"] = latest_at
+        if fact_id:
+            metadata["fact_id"] = str(fact_id)
         vector_store.add_texts(texts=[text.strip()], metadatas=[metadata])
+        return True
     except Exception:
         logger.exception("[MemorySearch] Failed to embed memory chunk for %s", username)
+        return False
 
 
 def mongo_ids(ids) -> list:
