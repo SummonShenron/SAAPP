@@ -1,3 +1,4 @@
+import { PROJECT_FILES_CHANGED_EVENT } from '../components/projectSonic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { disconnectLocalWorkspace, getLocalWorkspaceStatus } from '../api';
 import { applyProposal, latestUndoBatch, undoBatch, type ApplyResult, type UndoResult } from '../localEdits';
@@ -238,6 +239,7 @@ export function useLocalWorkspace({ enabled }: UseLocalWorkspaceOptions) {
     const handle = handleRef.current;
     if (!handle) return { ok: false, errors: ['Connect your local folder first.'] };
     const result = await applyProposal(handle, proposal);
+    window.dispatchEvent(new Event(PROJECT_FILES_CHANGED_EVENT));          // an open .sonic drawer reads the folder again
     // Force the next message to re-scan the folder so Sonic sees what was just written.
     lastSyncAtRef.current = 0;
     // Only the Undo button's label: it must never hold up telling the waiting turn that the files are written.
@@ -249,6 +251,7 @@ export function useLocalWorkspace({ enabled }: UseLocalWorkspaceOptions) {
     const handle = handleRef.current;
     if (!handle) return { ok: false, errors: ['Connect your local folder first.'] };
     const result = await undoBatch(handle, proposalId);
+    window.dispatchEvent(new Event(PROJECT_FILES_CHANGED_EVENT));
     lastSyncAtRef.current = 0;
     await refreshLastEdit();
     return result;

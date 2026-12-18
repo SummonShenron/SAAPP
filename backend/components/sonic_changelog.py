@@ -2342,6 +2342,7 @@ CHANGELOG = [
         "id": "own_folder",
         "requires": [
             "backend/utils/sonic_folder.py::def write_memory",
+            "backend/utils/sonic_folder.py::def write_topic",
             "backend/utils/memory_milestones.py::async def propose_update",
             "backend/services/sandbox_tests.py::async def run_script",
             "local/src/components/SonicFolderDrawer.tsx",
@@ -2349,9 +2350,9 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "A folder of my own",
         "line": (
-            "I propose changes to my memory.md when you ask, or when something has happened or a milestone passes, and show the diff. The folder icon up top opens it. I see its first part each time. Coding, I can run throwaway Python."
+            "I keep notes in a folder of my own: memory.md as a short index, and longer topics in notes files it points to. I propose each change as a diff, when you ask or at a milestone. The folder icon opens them. Coding, I can run throwaway Python."
         ),
-        "keywords": ["scratchpad", "scratch", "notes", "make a note", "write that down", "memory.md", ".sonic folder", "memory file", "throwaway", "temp folder", "temporary folder"],
+        "keywords": ["scratchpad", "scratch", "notes", "make a note", "write that down", "memory.md", ".sonic folder", "memory file", "notes file", "throwaway", "temp folder", "temporary folder"],
         "volunteer": [],
     },
     {

@@ -4127,6 +4127,7 @@ class SonicMemorySave(BaseModel):
     text: str
     base_rev: int               # the revision it was written from: a save made from an older one is refused
     source: str = "editor"      # "card" (Apply on Sonic's diff) | "undo" | "editor" (their own edit in the folder panel): only chooses which counter is counted
+    file: str = ""              # "" saves memory.md; a name saves that notes file (`.sonic/notes/<name>`): text "" removes it, base_rev 0 makes it
 
 
 class MemoryEdit(BaseModel):
@@ -4531,18 +4532,22 @@ async def get_sonic_folder(current_user = Depends(get_member_user)):
 
 @app.put("/api/sonic-folder/memory")
 async def save_sonic_memory(payload: SonicMemorySave, current_user = Depends(get_member_user)):
-    """Saves their memory.md: a change of Sonic's they applied or undid, or their own edit. 409 when the file has changed since the revision this was written from."""
+    """Saves their memory.md (or, with `file`, one of their notes files): a change of Sonic's they applied or undid, or their own edit. 409 when the file has changed since the revision this was written from."""
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Your .sonic folder is not available right now.")
     try:
-        saved = await asyncio.to_thread(sonic_folder_utils.write_memory, db, current_user.get("sub"), payload.text, payload.base_rev)
+        if payload.file.strip():
+            saved = await asyncio.to_thread(sonic_folder_utils.write_topic, db, current_user.get("sub"), payload.file, payload.text, payload.base_rev)
+        else:
+            saved = await asyncio.to_thread(sonic_folder_utils.write_memory, db, current_user.get("sub"), payload.text, payload.base_rev)
     except sonic_folder_utils.MemoryChanged as problem:
         await asyncio.to_thread(record_turn_counts, {"memory_save_stale": 1})
         raise HTTPException(status_code=409, detail=str(problem))
     except sonic_folder_utils.FolderError as problem:
         raise HTTPException(status_code=400, detail=str(problem))
-    await asyncio.to_thread(record_turn_counts, {sonic_folder_utils.SAVE_COUNTERS.get(payload.source, "memory_edited_by_hand"): 1})
+    await asyncio.to_thread(record_turn_counts, {sonic_folder_utils.SAVE_COUNTERS.get(payload.source, "memory_edited_by_hand"): 1,
+                                                 **({"notes_file_applied": 1} if payload.file.strip() and payload.source == "card" else {})})
     return saved
 
 

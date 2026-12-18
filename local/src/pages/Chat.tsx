@@ -16,7 +16,7 @@ import AbPickCard from '../components/AbPickCard';
 import { closedAbPick, parseAbPick, type AbPickData } from '../components/abPickLogic';
 import NoteFixCard from '../components/NoteFixCard';
 import { parseNoteFix, type NoteFixItem } from '../components/noteFixLogic';
-import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions, parseMemoryProposal, withMemoryProposal, type MemoryProposal } from '../components/sonicFolderCore';
+import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions, memoryCardWording, parseMemoryProposal, withMemoryProposal, type MemoryProposal } from '../components/sonicFolderCore';
 import CommandStepsCard from '../components/CommandStepsCard';
 import type { CommandStep } from '../stepsLogic';
 import ApprovalButtons from '../components/ApprovalButtons';
@@ -114,15 +114,11 @@ function guestReplyModelChoice(): ReplyModel {
 }
 
 /** How long a message waits for the folder sync and the git branch before it is sent anyway. */
-// Apply and Undo for Sonic's changes to memory.md (components/sonicFolderCore.ts). One for the page's life: Undo needs the revision its Apply made.
+// Apply and Undo for Sonic's changes to memory.md and to its notes files (components/sonicFolderCore.ts). One for the page's life: Undo needs the revision its Apply made.
 const memoryActions = memoryCardActions(
-  (text, baseRev, source) => api.saveSonicMemory(text, baseRev, source),
+  (text, baseRev, source, file) => api.saveSonicMemory(text, baseRev, source, file),
   () => window.dispatchEvent(new Event(MEMORY_SAVED_EVENT)),
 );
-const MEMORY_CARD_WORDING = {
-  applied: 'Saved to memory.md.', autoApplied: 'Saved to memory.md automatically (your edit-approval setting).', undone: 'Undone. memory.md is as it was before.',
-  declined: 'Declined. memory.md was not changed.', apply: 'Save to memory.md',
-};
 const COMPACTION_RECHECK_MS = 6_000;      // the compaction meter is read again this long after a reply: compaction runs in the background just after a note is written
 const PRE_SEND_SYNC_MS = 20_000;
 const PRE_SEND_BRANCH_MS = 5_000;
@@ -440,7 +436,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
               proposal={asEditProposal(proposal)}
               canApply
               declinable
-              wording={MEMORY_CARD_WORDING}
+              wording={memoryCardWording(proposal.file)}
               onApply={() => memoryActions.apply(proposal)}
               onUndo={proposalId => memoryActions.undo(proposalId)}
               onDecision={(proposalId, outcome, reason) => localEditActionsRef.current.decideMemory(proposalId, outcome, reason)}

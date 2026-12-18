@@ -122,7 +122,7 @@ test('the chat draws a diff card for the event the server sends, with its own wo
   assert.match(app, /'event': 'memory_proposal'/);
   assert.match(chat, /payload\.event === 'memory_proposal'/);
   assert.match(chat, /decideMemoryAuto\(approvalLevelRef\.current, proposal, autoAppliedAtRef\.current, Date\.now\(\)\)/);
-  assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}\s+proposal=\{asEditProposal\(proposal\)\}\s+canApply\s+declinable\s+wording=\{MEMORY_CARD_WORDING\}\s+onApply=\{\(\) => memoryActions\.apply\(proposal\)\}\s+onUndo=\{proposalId => memoryActions\.undo\(proposalId\)\}\s+onDecision=\{[^\n]+\}\s+\/>/);
+  assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}\s+proposal=\{asEditProposal\(proposal\)\}\s+canApply\s+declinable\s+wording=\{memoryCardWording\(proposal\.file\)\}\s+onApply=\{\(\) => memoryActions\.apply\(proposal\)\}\s+onUndo=\{proposalId => memoryActions\.undo\(proposalId\)\}\s+onDecision=\{[^\n]+\}\s+\/>/);
   assert.match(chat, /\(\) => window\.dispatchEvent\(new Event\(MEMORY_SAVED_EVENT\)\)/);
   const card = read('./LocalEditCard.tsx');
   assert.match(card, /\(proposal\.awaiting \|\| declinable\) && phase === 'pending'/);
@@ -140,12 +140,12 @@ test('the folder button is in the top bar for signed-in people only, and opens t
 
 test('the panel edits memory.md through the same save, and the api names the revision', () => {
   const drawer = read('./SonicFolderDrawer.tsx');
-  assert.match(drawer, /api\.saveSonicMemory\(draft, editor\.rev, 'editor'\)/);
+  assert.match(drawer, /api\.saveSonicMemory\(draft, editor\.rev, 'editor'\)/);          // memory.md: no file named
   assert.match(drawer, /window\.addEventListener\(MEMORY_SAVED_EVENT, reload\)/);
   assert.match(drawer, /window\.confirm\('Close without saving your changes to memory\.md\?'\)/);
   const api = read('../api.ts');
   assert.match(api, /\/api\/sonic-folder\/memory`, \{\s+method: 'PUT'/);
-  assert.match(api, /JSON\.stringify\(\{ text, base_rev: baseRev, source \}\)/);
+  assert.match(api, /JSON\.stringify\(\{ text, base_rev: baseRev, source, file \}\)/);
   assert.match(read('../../../app.py'), /@app\.put\("\/api\/sonic-folder\/memory"\)/);
 });
 
@@ -166,8 +166,10 @@ test('the panel lists saved tabs under tabs/ with Copy, Download and Delete, and
   assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => \{ void copyTab\(file\.text\); \}\}>Copy</);
   assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => downloadTab\(file\.title, file\.text\)\}>Download</);
   assert.match(drawer, /scratch: now\.scratch\.filter\(f => f\.id !== id\), tabs: now\.tabs\.filter\(f => f\.id !== id\)/);
-  assert.match(drawer, /link\.download = tabDownloadName\(title\)/);
+  assert.match(drawer, /fileName = tabDownloadName\(title\)\) =>/);          // a saved tab's file name still comes from its title, cleaned
+  assert.match(drawer, /link\.download = fileName/);
+  assert.match(drawer, /downloadTab\(file\.title, file\.text\)/);          // and the tab's button passes no name of its own
   const api = read('../api.ts');
   assert.match(api, /tabs: SonicFolderItem\[\];/);
-  assert.match(api, /kind: 'scratch' \| 'tab';/);
+  assert.match(api, /kind: 'scratch' \| 'tab' \| 'topic';/);
 });

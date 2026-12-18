@@ -3703,11 +3703,13 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             )
         if own_notes:
             menu_lines.append(
-                "- save_note — args: text, title (optional: the section heading), old_text (optional: exact text to replace). Proposes a change to THEIR memory.md in your own folder in SAAPP, only when they ask you "
-                "to note, remember in writing or write something down; never for the work log of the connected project. They see a diff and apply it."
+                "- save_note — args: text, title (optional: the section heading), old_text (optional: exact text to replace), file (optional: a notes file such as guitar.md, in place of memory.md). Proposes a change "
+                "to THEIR memory.md in your own folder in SAAPP, only when they ask you to note, remember in writing or write something down; never for the work log of the connected project. They see a diff and apply it. "
+                "Keep memory.md SHORT, an index: for anything longer than a few lines, or a topic of its own, put it in a notes file (file) and then add one line to memory.md in the form '- what it holds: notes/name.md'."
             )
             menu_lines.append(
-                "- read_notes — args: query (optional: words, to get only the sections holding them). Reads their memory.md, which you propose changes to and they can edit."
+                "- read_notes — args: query (optional: words, to get only the sections holding them), file (optional: one of their notes files). Reads their memory.md, which you propose changes to and they can edit. "
+                "When a line in it points to a notes file that bears on what they ask, read that file."
             )
         if own_scratch:
             menu_lines.append(
@@ -4577,6 +4579,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     if card is None:
                         await asyncio.to_thread(record_turn_counts, {"memory_refused": 1})
                         return told
+                    notes_file = str(card.get("file") or "")
+                    folder_label = f"notes/{notes_file}" if notes_file else "memory.md"
                     memory_proposals["n"] += 1
                     memory_proposals["open"] = True
                     # One they asked for is held as a change to a file of theirs is: the turn waits for Save or Decline, so what is said afterwards is what happened (and Mini Patchy watches the card).
@@ -4588,7 +4592,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     if not asked:
                         card = {**card, "summary": memory_milestones.SUMMARY}
                     await safe_emit_event("memory_proposal", {**card, "awaiting_decision": waiting})
-                    await asyncio.to_thread(record_turn_counts, {"memory_proposed": 1, **({"memory_proposed_asked": 1} if outside else {}), **({} if asked else {"memory_proposed_unasked": 1})})
+                    await asyncio.to_thread(record_turn_counts, {"memory_proposed": 1, **({"memory_proposed_asked": 1} if outside else {}), **({} if asked else {"memory_proposed_unasked": 1}),
+                                                                 **({"notes_file_proposed": 1} if notes_file else {})})
                     if not waiting:
                         return told if asked else told + sonic_folder_tools.UNASKED_NOTE
 
@@ -4601,10 +4606,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     finally:
                         local_edit_decisions.forget(card["proposal_id"])
                     memory_proposals["open"] = decision is None          # with no answer the card is still undecided, so no second one
-                    return sonic_folder_tools.decided(decision, local_edit_decisions.WAIT_SECONDS)
+                    return sonic_folder_tools.decided(decision, local_edit_decisions.WAIT_SECONDS, folder_label)
                 if name == "read_notes":
                     told = await asyncio.to_thread(sonic_folder_tools.read, db, username, args)
-                    await asyncio.to_thread(record_turn_counts, {"memory_read": 1})
+                    await asyncio.to_thread(record_turn_counts, {"memory_read": 1, **({"notes_file_read": 1} if str(args.get("file") or "").strip() and not told.startswith("ERROR") else {})})
                     return told
                 if name == "scratch_file":
                     told, did = await asyncio.to_thread(sonic_folder_tools.scratch, db, username, session_id, args)
