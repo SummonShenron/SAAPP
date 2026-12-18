@@ -11,9 +11,13 @@ every browser_* action within a single tool_agent_node call and closed exactly o
 call's tool loop ends (see agent_workflow.py's finally block around the tool loop). It cannot be
 checkpointed between turns: the next turn that needs a page connects a fresh session.
 """
+import asyncio
 import base64
 import logging
+import os
 import re
+from typing import Awaitable, Callable, Dict, Optional, Tuple
+from urllib.parse import urlsplit, urlunsplit
 
 from langchain_core.messages import HumanMessage
 
@@ -41,13 +45,48 @@ window.localStorage.setItem('guest_token', 'guest-sandbox-token');
 """
 
 
+def public_only(url: str) -> Optional[str]:
+    """None if the browser may load this address, else why not: only http(s) to a host whose every address is public (url_reader.check_url_allowed, the rule read_url and the Browser pane already use).
+    Imported when used: url_reader imports this module."""
+    from backend.services.url_reader import check_url_allowed
+
+    return check_url_allowed(url)
+
+
+_NO_NETWORK_SCHEMES = ("data", "blob", "about")          # these make no network request (about:blank is where a refused page is parked)
+_NETWORK_SCHEMES = {"http": "http", "https": "https", "ws": "http", "wss": "https"}          # a websocket is checked as the web address it opens
+
+
+async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdicts: Dict[Tuple[str, str], Optional[str]]) -> Optional[str]:
+    """Why the browser may not make this request (None: it may). The page's own requests count as much as the address the model typed: a redirect, an iframe, a script or an image can name an address the model never
+    did. The check resolves the host name (blocking), so it runs in a worker thread, and a host's answer is kept for the session so a page with 80 requests to one site is checked once. Never raises."""
+    try:
+        parts = urlsplit(str(url or ""))
+        scheme = (parts.scheme or "").lower()
+        if scheme in _NO_NETWORK_SCHEMES:
+            return None
+        if scheme not in _NETWORK_SCHEMES:
+            return f"only http(s) addresses can be loaded, not '{scheme or 'none'}'"
+        if not parts.netloc:
+            return "no host in the address"
+        key = (_NETWORK_SCHEMES[scheme], parts.netloc.lower())
+        if key not in verdicts:
+            verdicts[key] = await asyncio.to_thread(guard, urlunsplit((key[0], parts.netloc, "/", "", "")))
+        return verdicts[key]
+    except Exception:
+        return "the address could not be checked"
+
+
 class BrowserSession:
     """One CDP connection, one context, one page — lazily created on first use, reused after
     that. Not safe for concurrent use from multiple tasks at once; the tool loop (native_loop.py)
     runs the page tools one at a time, in order, so this is never an issue in practice."""
 
-    def __init__(self, ws_endpoint: str, action_timeout_ms: int = BROWSER_ACTION_TIMEOUT_MS_DEFAULT):
+    def __init__(self, ws_endpoint: str, action_timeout_ms: int = BROWSER_ACTION_TIMEOUT_MS_DEFAULT, url_guard: Optional[Callable[[str], Optional[str]]] = public_only):
         self.ws_endpoint = ws_endpoint
+        self.url_guard = url_guard          # decides which addresses this browser may load; None only in tests that stand in for the network
+        self._verdicts: Dict[Tuple[str, str], Optional[str]] = {}
+        self.blocked_requests = 0
         self.action_timeout_ms = action_timeout_ms
         self._playwright = None
         self._browser = None
@@ -64,9 +103,26 @@ class BrowserSession:
         self._browser = await self._playwright.chromium.connect_over_cdp(self.ws_endpoint)
         self._context = await self._browser.new_context()
         await self._context.add_init_script(GUEST_SEED_INIT_SCRIPT)
+        if self.url_guard is not None and os.getenv("BROWSER_REQUEST_GUARD", "").strip().lower() not in ("0", "off", "false", "no"):
+            try:
+                await self._context.route("**/*", self._guard_request)          # every request the pages make, redirects and iframes included
+            except Exception:
+                logger.warning("[browser_tool] could not install the request guard; an address is still checked before it is loaded and again where the page ends.")
         self.page = await self._context.new_page()
         self.page.set_default_timeout(self.action_timeout_ms)
         await self._mint_live_url()
+
+    async def _guard_request(self, route, request) -> None:
+        """Lets a request through only when its address may be loaded; anything else is cancelled before it leaves the browser (fails closed: an address that cannot be checked is refused)."""
+        refusal = await request_refusal(getattr(request, "url", ""), self.url_guard, self._verdicts)
+        try:
+            if refusal:
+                self.blocked_requests += 1
+                await route.abort("blockedbyclient")
+            else:
+                await route.continue_()
+        except Exception:
+            pass          # the page closed, or the request was already handled
 
     async def _mint_live_url(self) -> None:
         """Best-effort: browserless.io's LiveURL feature returns a shareable link to watch this
@@ -122,17 +178,34 @@ async def browser_navigate(session: BrowserSession, url: str | None) -> str:
         return "ERROR: no url given"
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+    target = _with_scheme(url)
+    if session.url_guard is not None:
+        # Before anything is contacted: the same rule read_url and the Browser pane use (a private, loopback or metadata address, or anything but http(s), is refused).
+        why = "only http(s) addresses can be loaded" if urlsplit(target).scheme.lower() not in ("http", "https") else await request_refusal(target, session.url_guard, session._verdicts)
+        if why:
+            return f"ERROR: could not load it: {why}. Say so; do not try to reach it another way."
+    blocked_before = session.blocked_requests
     try:
         await session._ensure_started()
         response = await session.page.goto(
-            _with_scheme(url), wait_until="domcontentloaded", timeout=session.action_timeout_ms
+            target, wait_until="domcontentloaded", timeout=session.action_timeout_ms
         )
+        if session.url_guard is not None:
+            landed = await request_refusal(session.page.url, session.url_guard, session._verdicts)
+            if landed:          # a redirect led somewhere that may not be loaded (the request guard normally cancels it first): park the page and say so
+                try:
+                    await session.page.goto("about:blank")
+                except Exception:
+                    pass
+                return f"ERROR: could not load it: the page ended at an address that may not be loaded ({landed}). Say so; do not try to reach it another way."
         title = await session.page.title()
         status = response.status if response is not None else "unknown"
         return f"Navigated to {session.page.url} (status {status}). Page title: '{title}'"
     except PlaywrightTimeoutError:
         return f"ERROR: timed out loading {url}"
     except Exception as e:
+        if session.blocked_requests > blocked_before:
+            return "ERROR: could not load it: the page tried to go to an address that is not a public website, so it was stopped. Say so; do not try to reach it another way."
         return f"ERROR: could not load {url}: {e}"
 
 

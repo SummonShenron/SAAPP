@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.services.repo_checkout import CheckoutHandle
+from backend.utils.guest_names import GUEST_USERNAMES
 from backend.utils import demo_project, docx_edit, spreadsheet_utils
 
 logger = logging.getLogger("SASS Logger")
@@ -47,7 +48,7 @@ _MAX_REJECTIONS_REPORTED = 20
 
 # These are the sub values get_current_user returns for the shared guest sandbox identities.
 # Every guest shares one identity, so a per-user snapshot for one would be visible to all of them.
-_GUEST_USERNAMES = {"guest-recruiter@example.com", "guest_bty@bty.local", "guest_bty", "guest"}
+_GUEST_USERNAMES = GUEST_USERNAMES          # one list for the whole app (backend/utils/guest_names.py)
 
 # Defense in depth: the browser already skips all of this before uploading, but this module never
 # trusts the client — secrets and vendored/build directories are refused here regardless.

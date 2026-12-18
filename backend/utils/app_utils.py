@@ -22,6 +22,7 @@ from backend.utils.time_utils import SENT_AT_KEY, history_gap_marker
 from fastapi import HTTPException
 import subprocess
 import sys
+from backend.utils.guest_names import is_guest
 
 logger = logging.getLogger("SASS Logger")
 DEFAULT_TARGET_REPO = os.getenv("DEFAULT_TARGET_REPO", "SummonShenron/SAAPP")
@@ -534,7 +535,7 @@ def save_correction(username: str, user_prompt: str, bad_response: str, reason: 
     gave it ("user", or "evaluator" for the answer checker) so the Sonic Health page can tell them apart. `voice` is the stamp of the reply being rated (which voice wrote it and which examples and notes
     it was shown: backend/utils/reply_stamp.py), kept so feedback can be counted by voice; ids and labels only."""
     db = get_db()
-    if db is None:
+    if db is None or is_guest(username):          # the shared guest's feedback would be shown to the next visitor (backend/utils/guest_names.py)
         return
     stamp = reply_stamp.clean(voice)
     db["corrections"].insert_one({
@@ -609,7 +610,7 @@ def _fetch_relevant_corrections_by_embedding(db, username: str, question_embeddi
 
 def fetch_relevant_corrections(username: str, question: str) -> str:
     db = get_db()
-    if db is None or not question or _too_bare(question):
+    if db is None or not question or _too_bare(question) or is_guest(username):
         return ""
 
     try:
@@ -710,6 +711,8 @@ async def index_conversation_turn(vector_store, username: str, question: str, an
     """Fire-and-forget: summarizes a completed turn and embeds it into the user's semantic memory.
     Meant to be called via asyncio.create_task off the response-streaming critical path;
     failures are logged, never raised, so they can never break chat streaming."""
+    if is_guest(username):
+        return          # no note, and no model call to write one: the shared guest keeps nothing between visits (backend/utils/guest_names.py)
     if vector_store is None or not answer:
         logger.debug("[MemoryIndex] Skipping turn index for %s: no vector store or empty answer.", username)
         return

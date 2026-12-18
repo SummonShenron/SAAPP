@@ -16,6 +16,7 @@ from backend.components.constraints import FACT_CONFLICT_PROMPT, GOAL_STATUS_PRO
 from backend.models.models import lite_llm
 from backend.utils import conversation_people, fact_links, name_aliases, named_facts, recent_facts
 from backend.services.memory_search import flag_stale_chunks_for_superseded_fact
+from backend.utils.guest_names import is_guest
 
 logger = logging.getLogger("SASS Logger")
 
@@ -294,7 +295,9 @@ def _cached_facts(db, username: str) -> List[UserFact]:
 
 
 def load_user_facts(username: str, category: Optional[str] = None) -> List[UserFact]:
-    """Loads persistent facts from MongoDB (through the in-memory copy above), falling back to a local JSON file."""
+    """Loads persistent facts from MongoDB (through the in-memory copy above), falling back to a local JSON file. None for the shared guest: every visitor is one identity, so nothing is kept for it."""
+    if is_guest(username):
+        return []
     facts: List[UserFact] = []
     db = get_db()
 
@@ -318,7 +321,9 @@ def load_user_facts(username: str, category: Optional[str] = None) -> List[UserF
 
 def save_user_facts(username: str, facts: List[UserFact]) -> None:
     """Saves the full fact list to MongoDB, or to the local JSON fallback when Mongo isn't
-    configured — mirroring load_user_facts' own either/or (not both) source of truth."""
+    configured — mirroring load_user_facts' own either/or (not both) source of truth. Nothing is saved for the shared guest."""
+    if is_guest(username):
+        return
     facts_dicts = [f.dict() for f in facts]
 
     db = get_db()

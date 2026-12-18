@@ -44,7 +44,7 @@ def _fake_page(**overrides):
 def _session_with_fake_page(fake_page):
     """Bypasses the real Playwright connection entirely — _ensure_started is a no-op and
     `page` is pre-seeded, exactly as if a prior action in the same turn had already connected."""
-    session = bt.BrowserSession("wss://fake-endpoint")
+    session = bt.BrowserSession("wss://fake-endpoint", url_guard=None)          # no address check here: these tests stand in for the network (the guard has its own tests in test_browser_url_guard.py)
     session._ensure_started = AsyncMock()
     session.page = fake_page
     return session

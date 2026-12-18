@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from backend.services.memory_search import CHUNK_ARCHIVE_COLLECTION, USER_MEMORY_COLLECTION, mongo_ids
+from backend.utils.guest_names import is_guest
 
 logger = logging.getLogger("SASS Logger")
 
@@ -23,7 +24,7 @@ _MERGED_TYPES = ("compacted_summary", "compacted_meta_summary")
 
 def list_notes(db: Any, username: str, search: str = "", offset: int = 0, limit: int = PAGE_SIZE) -> Dict[str, Any]:
     """{"notes": [{id, text, created_at, latest_at, merged, set_aside}], "total": how many match}, newest first. Blocking. Empty without a database."""
-    if db is None or not username:
+    if db is None or not username or is_guest(username):
         return {"notes": [], "total": 0}
     query: Dict[str, Any] = {"username": username}
     words = str(search or "").strip()[:SEARCH_MAX_CHARS]

@@ -38,6 +38,7 @@ from backend.utils.flat_answer import COLLECTION as ANSWER_LENGTHS_COLLECTION
 from backend.utils.edit_landing import COLLECTION as EDIT_LANDING_COLLECTION
 from backend.utils.training_pairs import COLLECTION as TRAINING_PAIRS_COLLECTION, SNAPSHOTS as TRAINING_SNAPSHOTS_COLLECTION, RATINGS as TRAINING_RATINGS_COLLECTION
 from backend.utils.ab_picks import USAGE as AB_PICK_USAGE_COLLECTION
+from backend.utils.guest_names import is_guest
 from backend.utils.github_watch import COLLECTION as GITHUB_NOTICES_COLLECTION
 from backend.utils.pr_watches import COLLECTION as GITHUB_WATCHES_COLLECTION, USAGE as GITHUB_INVESTIGATIONS_COLLECTION
 
@@ -53,7 +54,7 @@ ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARC
 def stored_counts(db: Any, username: str) -> Dict[str, int]:
     """What exists besides the facts the page lists: {"notes": notes from past conversations, "archived": archived copies of notes and
     facts}. Zeros when there is no database. Never raises."""
-    if db is None:
+    if db is None or is_guest(username):
         return {"notes": 0, "archived": 0}
     try:
         notes = db[USER_MEMORY_COLLECTION].count_documents({"username": username})
