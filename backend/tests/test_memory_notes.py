@@ -72,8 +72,11 @@ class Collection:
         return len(self.find(query))
 
     def update_one(self, query, update, upsert=False):
-        if not any(_matches(d, query) for d in self.docs) and upsert:
-            self.docs.append({**{k: v for k, v in query.items()}, **update.get("$setOnInsert", {})})
+        found = next((d for d in self.docs if _matches(d, query)), None)          # as MongoDB does: $set applies to a found row and to a new one, $setOnInsert only to a new one
+        if found is not None:
+            found.update(update.get("$set", {}))
+        elif upsert:
+            self.docs.append({**{k: v for k, v in query.items()}, **update.get("$setOnInsert", {}), **update.get("$set", {})})
 
     def update_many(self, query, update):
         for doc in self.docs:

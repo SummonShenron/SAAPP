@@ -890,3 +890,32 @@ def test_the_fact_id_is_asked_for_and_copied_into_the_archive():
     chunk = {"_id": "n1", "text": "Likes jazz.", "fact_id": "f1", "source_type": "manual"}
     mc._archive_cluster(fake_db, "jack", [chunk], tier=1, run_id="r", cluster_id="c")
     assert fake_db[mc.ARCHIVE_COLLECTION].docs[0]["fact_id"] == "f1"
+
+
+def test_a_retry_after_a_failed_cleanup_retags_the_leftover_archive_rows_to_the_new_summary(monkeypatch):
+    """The cleanup of a failed attempt can itself fail. The retry makes new run and cluster ids; the leftover rows must follow, or the summary points at no archived originals."""
+    fake_db = FakeDB()
+    _two_similar(fake_db)
+    real_delete = fake_db[mc.ARCHIVE_COLLECTION].delete_many
+
+    def broken(filt):
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(fake_db[mc.ARCHIVE_COLLECTION], "delete_many", broken)
+    _compact_with_store(monkeypatch, fake_db, lambda *a, **k: False)
+    first_tags = {d["cluster_id"] for d in fake_db[mc.ARCHIVE_COLLECTION].docs}
+    assert len(first_tags) == 1 and fake_db["user_memory_chunks"].count_documents({"username": "jack"}) == 2, "the failed attempt's rows are still there"
+
+    monkeypatch.setattr(fake_db[mc.ARCHIVE_COLLECTION], "delete_many", real_delete)
+    stored = []
+
+    def works(vector_store, username, text, source_type="manual", source_ref=None, **k):
+        stored.append(source_ref)
+        fake_db["user_memory_chunks"].insert_one({"_id": "summary", "username": username, "text": text, "source_type": source_type, "source_ref": source_ref})
+        return True
+
+    _compact_with_store(monkeypatch, fake_db, works)
+    new_cluster = stored[0].rsplit("#", 1)[1]
+    archived = fake_db[mc.ARCHIVE_COLLECTION].docs
+    assert {d["cluster_id"] for d in archived} == {new_cluster} and new_cluster not in first_tags, "the rows follow the summary that now stands for them"
+    assert len({d["run_id"] for d in archived}) == 1 and archived[0]["compaction_tier"] == 1

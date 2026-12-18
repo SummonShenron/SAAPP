@@ -191,10 +191,11 @@ def fold_input_messages() -> int:
 
 
 def fold_range(summary: Optional[Dict[str, Any]], messages: Any) -> Tuple[int, int]:
-    """(start, end) absolute positions of the messages a fold would read: everything unfolded except the last KEEP_TAIL_MESSAGES, at most fold_input_messages() of it (the latest), and nothing before the
-    first loaded message. start >= end means nothing to fold. Pure."""
-    end = total_of(messages) - KEEP_TAIL_MESSAGES
-    start = max(covered(summary, messages), end - fold_input_messages(), base_of(messages))
+    """(start, end) absolute positions of the messages a fold would read: from the oldest message not yet covered (nothing before the first loaded one) through everything unfolded except the last
+    KEEP_TAIL_MESSAGES, at most fold_input_messages() of it. The pointer then moves to `end`, so it only ever moves over messages that were read: after a long pause (low-power mode, a failing fold) the
+    rest is folded by the next fold, oldest first, instead of being marked as covered unread. start >= end means nothing to fold. Pure."""
+    start = max(covered(summary, messages), base_of(messages))
+    end = min(total_of(messages) - KEEP_TAIL_MESSAGES, start + fold_input_messages())
     return start, end
 
 

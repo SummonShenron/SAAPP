@@ -98,8 +98,11 @@ def _archive_cluster(db, username: str, cluster: List[dict], *, tier: int, run_i
     archived_at = datetime.now(timezone.utc).isoformat()
     for chunk in cluster:
         doc = {key: value for key, value in chunk.items() if key != "_id"}
-        doc.update({"username": username, "archived_at": archived_at, "compaction_tier": tier, "run_id": run_id, "cluster_id": cluster_id})
-        db[ARCHIVE_COLLECTION].update_one({"_id": chunk["_id"]}, {"$setOnInsert": doc}, upsert=True)
+        doc["username"] = username
+        # The copy itself is written once; the tags saying which merge it belongs to are set on EVERY attempt, so a retry after a failed or abandoned one re-ties the row to the summary it is about to make
+        # (left as first written, a later summary would point at no archived originals, and an undo of the old run could revive notes that were since deleted).
+        tags = {"archived_at": archived_at, "compaction_tier": tier, "run_id": run_id, "cluster_id": cluster_id}
+        db[ARCHIVE_COLLECTION].update_one({"_id": chunk["_id"]}, {"$setOnInsert": doc, "$set": tags}, upsert=True)
 
 
 def _span_of(cluster: List[dict]) -> dict:

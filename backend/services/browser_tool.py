@@ -17,7 +17,7 @@ import logging
 import os
 import re
 import time
-from typing import Awaitable, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 from langchain_core.messages import HumanMessage
@@ -62,7 +62,7 @@ _NO_NETWORK_SCHEMES = ("data", "blob", "about")          # these make no network
 _NETWORK_SCHEMES = {"http": "http", "https": "https", "ws": "http", "wss": "https"}          # a websocket is checked as the web address it opens
 
 
-async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdicts: Dict[Tuple[str, str], Tuple[float, Optional[str]]]) -> Optional[str]:
+async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdicts: Dict[Tuple[str, str], Any]) -> Optional[str]:
     """Why the browser may not make this request (None: it may). The page's own requests count as much as the address the model typed: a redirect, an iframe, a script or an image can name an address the model never
     did. The check resolves the host name (blocking), so it runs in a worker thread, and a host's answer is kept for VERDICT_TTL_SECONDS so a page with 80 requests to one site is checked once. Never raises."""
     try:
@@ -76,9 +76,19 @@ async def request_refusal(url: str, guard: Callable[[str], Optional[str]], verdi
             return "no host in the address"
         key = (_NETWORK_SCHEMES[scheme], parts.netloc.lower())
         known = verdicts.get(key)
+        if isinstance(known, asyncio.Future):
+            return await asyncio.shield(known)          # another request to this host is already being looked up: wait for that answer instead of starting a second lookup
         if known is None or time.monotonic() - known[0] > VERDICT_TTL_SECONDS:
-            known = (time.monotonic(), await asyncio.to_thread(guard, urlunsplit((key[0], parts.netloc, "/", "", ""))))
-            verdicts[key] = known
+            lookup = asyncio.ensure_future(asyncio.to_thread(guard, urlunsplit((key[0], parts.netloc, "/", "", ""))))
+            verdicts[key] = lookup
+            try:
+                verdict = await asyncio.shield(lookup)
+            except BaseException:
+                if verdicts.get(key) is lookup:
+                    del verdicts[key]          # a failed lookup is not remembered
+                raise
+            verdicts[key] = (time.monotonic(), verdict)
+            return verdict
         return known[1]
     except Exception:
         return "the address could not be checked"
@@ -92,7 +102,7 @@ class BrowserSession:
     def __init__(self, ws_endpoint: str, action_timeout_ms: int = BROWSER_ACTION_TIMEOUT_MS_DEFAULT, url_guard: Optional[Callable[[str], Optional[str]]] = public_only):
         self.ws_endpoint = ws_endpoint
         self.url_guard = url_guard          # decides which addresses this browser may load; None only in tests that stand in for the network
-        self._verdicts: Dict[Tuple[str, str], Tuple[float, Optional[str]]] = {}
+        self._verdicts: Dict[Tuple[str, str], Any] = {}          # a host's (checked at, answer), or the lookup in flight for it
         self.blocked_requests = 0
         self.action_timeout_ms = action_timeout_ms
         self._playwright = None
@@ -115,9 +125,10 @@ class BrowserSession:
         if guarded:
             try:
                 await self._context.route("**/*", self._guard_request)          # every request the pages make, subresources and iframes included
-                route_web_socket = getattr(self._context, "route_web_socket", None)          # a WebSocket handshake is not a routed request: it has its own hook (Playwright 1.48+)
-                if route_web_socket is not None:
-                    await route_web_socket("**/*", self._guard_websocket)
+                route_web_socket = getattr(self._context, "route_web_socket", None)          # a WebSocket handshake is not a routed request: it has its own hook (Playwright 1.48+, the minimum in requirements.txt)
+                if route_web_socket is None:
+                    raise RuntimeError("this Playwright cannot guard WebSockets")
+                await route_web_socket("**/*", self._guard_websocket)
             except Exception:
                 # Fails closed: a browser whose pages could reach private addresses unchecked is not handed out (BROWSER_REQUEST_GUARD=off is the explicit way to run without the guard).
                 logger.error("[browser_tool] could not install the request guard; the browser session was not started.")

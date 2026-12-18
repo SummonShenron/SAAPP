@@ -190,3 +190,25 @@ def test_a_guest_who_says_remember_this_is_told_it_was_not_kept_and_nothing_is_s
     assert out["insight_answer"].startswith("Nothing was saved to memory") and "never say or imply that it was remembered" in out["insight_answer"]
     assert "keeps nothing" not in out["insight_answer"] and "never promise that the conversation itself is deleted or private" in out["insight_answer"], "the chat itself IS stored for a guest, so the reply must not promise otherwise"
     assert out["raw_generation"] == out["content_to_format"] == out["insight_answer"]
+
+
+# ---- thumbs from a guest (PR 227 review) ---------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_guests_thumb_is_reported_as_not_kept_and_a_members_is_still_indexed(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("something was stored for a guest's thumb")
+
+    body = {"user_prompt": "hi", "bad_response": "hello", "reason": "Positive feedback", "tag": "positive", "rating": "like", "session_id": "s1"}
+    monkeypatch.setattr(app_module, "save_correction", boom)
+    monkeypatch.setattr(app_module, "get_db", boom)
+    for guest in (GUEST, BTY):
+        out = asyncio.run(app_module.store_feedback(app_module.FeedbackPayload(**body), {"sub": guest}))
+        assert out["status"] == "not_saved" and "not kept" in out["message"] and "indexed" not in out["message"]
+    saved = []
+    monkeypatch.setattr(app_module, "get_db", lambda: object())
+    monkeypatch.setattr(app_module, "save_correction", lambda *a, **k: saved.append(a))
+    monkeypatch.setattr(app_module.reply_stamp, "find", lambda *a, **k: None)
+    monkeypatch.setattr(app_module.reply_stamp, "find_saved", lambda *a, **k: None)
+    monkeypatch.setattr(app_module.training_pairs, "enabled_for", lambda username: False)
+    out = asyncio.run(app_module.store_feedback(app_module.FeedbackPayload(**body), {"sub": MEMBER}))
+    assert out["status"] == "success" and saved, "a signed-in person's thumb is stored as before"

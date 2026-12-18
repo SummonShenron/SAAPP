@@ -193,11 +193,11 @@ def test_positions_are_absolute_when_only_the_end_of_a_long_thread_is_loaded():
     messages = transcript(loaded, base=3000)
     assert cs.total_of(messages) == 3000 + loaded and cs.base_of(messages) == 3000 and cs.base_of([1, 2]) == 0
     start, end = cs.fold_range(None, messages)
-    assert (start, end) == (3000 + loaded - cs.KEEP_TAIL_MESSAGES - cs.fold_input_messages(), 3000 + loaded - cs.KEEP_TAIL_MESSAGES), "a first fold of an old thread reads only its recent end"
+    assert (start, end) == (3000, 3000 + cs.fold_input_messages()), "a first fold of an old thread starts at its first loaded message and reads one batch; the rest is for the next fold"
     summary = fold_now(None, messages)
     assert summary["folded_upto"] == end
     longer = transcript(loaded + 1, base=3000)
-    assert cs.covered(summary, longer) == end and len(cs.history_window(longer, summary, active=True)) == loaded + 1 - (end - 3000)
+    assert cs.covered(summary, longer) == end and len(cs.history_window(longer, summary, active=True)) == min(cs.HARD_MAX_MESSAGES, loaded + 1 - (end - 3000))
 
 
 # ---- a summary that no longer matches ------------------------------------------------------------------------------------------------------------
@@ -748,3 +748,19 @@ def test_an_old_thread_with_few_messages_loaded_never_reads_before_the_first_loa
     messages = transcript(40, base=3000)          # fewer than a fold can read: only the loaded part exists to be folded
     start, end = cs.fold_range(None, messages)
     assert (start, end) == (3000, 3040 - cs.KEEP_TAIL_MESSAGES)
+
+
+def test_after_a_long_pause_folds_work_through_the_backlog_oldest_first_and_the_pointer_only_moves_over_what_was_read(production_sizes, monkeypatch):
+    """Folding paused (low-power mode, a failing fold) until 120 messages waited: the pointer used to jump to 114 after reading only the last 76, marking the first 38 as summarised unread."""
+    monkeypatch.setattr(cs, "MEETING_MAX_MESSAGES", 80)
+    messages = transcript(300)
+    summary, read = None, []
+    while True:
+        start, end = cs.fold_range(summary, messages)
+        if end - start < cs.MIN_FOLD_MESSAGES:
+            break
+        read.extend(range(start, end))
+        summary = fold_now(summary, messages)
+    assert read == list(range(300 - cs.KEEP_TAIL_MESSAGES)), "every message but the tail was read, once, in order"
+    first = cs.fold_range(None, transcript(120))
+    assert first == (0, 76), "the first fold reads the OLDEST 76, not the newest"

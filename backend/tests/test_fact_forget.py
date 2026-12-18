@@ -265,3 +265,30 @@ def test_the_delete_endpoint_runs_the_blocking_delete_in_a_worker_thread(monkeyp
     out = asyncio.run(app_module.delete_memory_fact("f1", {"sub": ME}))
     assert out == {"status": "deleted", "id": "f1"}
     assert seen["thread"] is not threading.main_thread(), "called straight from the async endpoint it would block every other request while the database answers"
+
+
+# ---- two writers at once for one person (PR 227 review) ---------------------------------------------------------------------------------------------------------------------
+
+def test_two_deletes_for_one_person_at_once_both_take_effect_and_one_does_not_restore_the_other(local_facts, monkeypatch):
+    import threading
+    import time
+
+    a = memory_utils.save_user_fact(ME, "Likes jazz.", category="preference")
+    b = memory_utils.save_user_fact(ME, "Works at Acme.", category="identity")
+    assert len(memory_utils.load_user_facts(ME)) == 2
+    monkeypatch.setattr(memory_notes, "forget_chunks_of_fact", lambda *args: time.sleep(0.15) or 0)          # the gap between reading the list and saving it, in which the other delete used to read the same list
+    results = {}
+    threads = [threading.Thread(target=lambda fact=fact: results.__setitem__(fact.id, memory_utils.delete_user_fact(ME, fact.id))) for fact in (a, b)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == {a.id: True, b.id: True}
+    assert memory_utils.load_user_facts(ME) == [], "both were deleted: neither save restored the other's fact"
+
+
+def test_every_writer_of_the_fact_list_runs_one_at_a_time_per_person_and_different_people_do_not_wait_for_each_other():
+    for writer in (memory_utils.save_user_fact, memory_utils.delete_user_fact, memory_utils.edit_user_fact, memory_utils.link_user_facts, memory_utils.unlink_user_facts, memory_utils.delete_all_user_facts):
+        assert hasattr(writer, "__wrapped__"), f"{writer.__name__} is not serialized"
+    assert memory_utils._user_write_lock(ME) is memory_utils._user_write_lock(ME)
+    assert memory_utils._user_write_lock(ME) is not memory_utils._user_write_lock(OTHER)

@@ -205,8 +205,6 @@ def test_a_websocket_is_guarded_too_and_service_workers_are_blocked_so_neither_g
     context.route_web_socket.assert_awaited_once()
     assert context.route_web_socket.call_args.args == ("**/*", session._guard_websocket)
     browser.new_context.assert_awaited_once_with(service_workers="block")
-    session, context, browser = started(monkeypatch, make_guard(), ws_hook=False)
-    assert session.page is not None, "an older Playwright without the WebSocket hook still starts (with the request guard)"
 
 
 def test_without_the_guard_the_context_is_made_as_before(monkeypatch):
@@ -217,7 +215,7 @@ def test_without_the_guard_the_context_is_made_as_before(monkeypatch):
         browser.new_context.assert_awaited_once_with()
 
 
-@pytest.mark.parametrize("failing", [{"route_fails": True}, {"ws_fails": True}], ids=["request route", "websocket route"])
+@pytest.mark.parametrize("failing", [{"route_fails": True}, {"ws_fails": True}, {"ws_hook": False}], ids=["request route", "websocket route", "no websocket hook in this Playwright"])
 def test_a_browser_that_cannot_be_guarded_is_not_started_and_is_closed(monkeypatch, failing):
     """Fails closed: handing out a usable page that can reach private addresses unchecked is worse than no browser."""
     holder = {}
@@ -294,3 +292,49 @@ def test_a_malformed_address_is_an_error_result_not_an_exception():
     assert result == "ERROR: could not load it: that is not a valid web address."
     page.goto.assert_not_awaited()
     assert run(bt.request_refusal("http://[", make_guard(), {})) is not None, "and the per-request check refuses it too"
+
+
+# ---- one lookup per host at a time ---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_burst_of_requests_to_one_new_host_shares_one_lookup_and_other_hosts_are_looked_up_separately():
+    import threading
+    import time as real_time
+
+    calls, lock = [], threading.Lock()
+
+    def slow_guard(url):
+        with lock:
+            calls.append(url)
+        real_time.sleep(0.05)          # long enough for the others to arrive while this one is still being looked up
+        return None
+
+    async def burst():
+        verdicts = {}
+        same = [bt.request_refusal(f"https://cdn.example.com/asset{i}.js", slow_guard, verdicts) for i in range(12)]
+        other = [bt.request_refusal("https://api.example.org/x", slow_guard, verdicts)]
+        return await asyncio.gather(*same, *other)
+
+    answers = run(burst())
+    assert answers == [None] * 13
+    assert sorted(calls) == ["https://api.example.org/", "https://cdn.example.com/"], "one lookup for each host, not one for each request"
+
+
+def test_a_lookup_that_fails_is_not_remembered_and_every_request_waiting_on_it_is_refused():
+    state = {"fail": True, "calls": 0}
+
+    def flaky(url):
+        state["calls"] += 1
+        if state["fail"]:
+            raise RuntimeError("dns down")
+        return None
+
+    async def go():
+        verdicts = {}
+        first = await asyncio.gather(*[bt.request_refusal("https://example.com/a", flaky, verdicts) for _ in range(3)])
+        state["fail"] = False
+        second = await bt.request_refusal("https://example.com/a", flaky, verdicts)
+        return first, second
+
+    first, second = run(go())
+    assert first == ["the address could not be checked"] * 3
+    assert second is None and state["calls"] == 2, "asked again after the failure instead of remembering it"

@@ -3672,6 +3672,9 @@ async def store_feedback(
     payload: FeedbackPayload, 
     current_user = Depends(get_current_user)
 ):
+    if is_guest_username(current_user.get("sub")):
+        # The shared guest keeps nothing (backend/utils/guest_names.py): say so instead of reporting it as indexed.
+        return {"status": "not_saved", "message": "Guest feedback is not kept (a signed-in account's feedback is)."}
     db = get_db()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection unavailable")
