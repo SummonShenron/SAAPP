@@ -25,7 +25,7 @@ SAFETY AND CARE. The summary is never a safety signal: the safety plan is comput
 Sonic's reply to it are left OUT of what the model reads, so a statement about hurting oneself is never written into a stored summary. An automatic fold waits while a safety context is in force. Nothing
 here logs a word of the conversation or of the summary: only counts.
 
-COST. A fold is one small model call (the lite model; Haiku only if CONVERSATION_SUMMARY_MODEL asks for it) about once per (FOLD_AT_MESSAGES - KEEP_TAIL_MESSAGES) messages, paused in low-power mode; the summary adds about
+COST. A fold is one small model call (the lite model; Haiku only if CONVERSATION_SUMMARY_MODEL asks for it) about once per (FOLD_AT_MESSAGES - KEEP_TAIL_MESSAGES) messages, reading all of them (up to fold_input_messages()), paused in low-power mode; the summary adds about
 2,000 characters at most to a prompt, and only once a conversation has had its first fold.
 """
 import asyncio
@@ -71,7 +71,10 @@ HARD_MAX_MESSAGES = FOLD_AT_MESSAGES + 2          # what a turn sends word for w
 # a message, so the cap is roughly 9,000 tokens a call: about $0.001 a turn on Haiku.
 MEETING_MAX_MESSAGES = max(int(os.getenv("CONVERSATION_MEETING_MAX_MESSAGES", "80")), 20)
 PLAIN_WINDOW = 10                                 # the old fixed window, still used when the feature is off for this turn
-FOLD_INPUT_MESSAGES = 24                          # the most a single fold reads (a first fold of an old, long conversation covers only its recent end)
+# The most a single fold reads. It was 24, but a fold is due at FOLD_AT_MESSAGES and folds everything but the tail (44 messages), so every fold moved its pointer past 44 messages while reading only the
+# newest 24: the oldest 20 of each stretch were never summarised, at the first fold and every one after (architecture audit, 2026-12-17). It now matches what is waiting when a fold is due or paused (the
+# prompt never sends more than HARD_MAX_MESSAGES, so nothing older than that is word for word anyway). A very old thread (only its tail loaded) still folds just its recent end.
+# Cost: at most 46 x FOLD_MESSAGE_CHARS characters (about 7,000 tokens) on the lite model, about once per 44 messages.
 FOLD_MESSAGE_CHARS = 600
 RETRY_AFTER_MESSAGES = 2                          # after a fold the model's answer could not be used, wait this many messages before asking again
 MIN_FOLD_MESSAGES = 2
@@ -181,11 +184,16 @@ def _unfolded_chars(summary: Optional[Dict[str, Any]], messages: Any) -> int:
     return sum(len(_text_of(m)) for m in list(messages or [])[start:])
 
 
+def fold_input_messages() -> int:
+    """The most a single fold reads: everything a turn can be holding when a fold is due or paused, apart from the tail (see the note above). Pure."""
+    return HARD_MAX_MESSAGES - KEEP_TAIL_MESSAGES
+
+
 def fold_range(summary: Optional[Dict[str, Any]], messages: Any) -> Tuple[int, int]:
-    """(start, end) absolute positions of the messages a fold would read: everything unfolded except the last KEEP_TAIL_MESSAGES, at most FOLD_INPUT_MESSAGES of it (the latest), and nothing before the
+    """(start, end) absolute positions of the messages a fold would read: everything unfolded except the last KEEP_TAIL_MESSAGES, at most fold_input_messages() of it (the latest), and nothing before the
     first loaded message. start >= end means nothing to fold. Pure."""
     end = total_of(messages) - KEEP_TAIL_MESSAGES
-    start = max(covered(summary, messages), end - FOLD_INPUT_MESSAGES, base_of(messages))
+    start = max(covered(summary, messages), end - fold_input_messages(), base_of(messages))
     return start, end
 
 

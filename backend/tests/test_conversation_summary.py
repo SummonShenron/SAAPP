@@ -189,14 +189,15 @@ def test_the_word_for_word_part_averages_about_the_old_ten():
 
 
 def test_positions_are_absolute_when_only_the_end_of_a_long_thread_is_loaded():
-    messages = transcript(40, base=3000)
-    assert cs.total_of(messages) == 3040 and cs.base_of(messages) == 3000 and cs.base_of([1, 2]) == 0
+    loaded = cs.fold_input_messages() + cs.KEEP_TAIL_MESSAGES + 14          # more than one fold can read, so the cap bites
+    messages = transcript(loaded, base=3000)
+    assert cs.total_of(messages) == 3000 + loaded and cs.base_of(messages) == 3000 and cs.base_of([1, 2]) == 0
     start, end = cs.fold_range(None, messages)
-    assert (start, end) == (3040 - cs.KEEP_TAIL_MESSAGES - cs.FOLD_INPUT_MESSAGES, 3040 - cs.KEEP_TAIL_MESSAGES), "a first fold of an old thread reads only its recent end"
+    assert (start, end) == (3000 + loaded - cs.KEEP_TAIL_MESSAGES - cs.fold_input_messages(), 3000 + loaded - cs.KEEP_TAIL_MESSAGES), "a first fold of an old thread reads only its recent end"
     summary = fold_now(None, messages)
     assert summary["folded_upto"] == end
-    longer = transcript(41, base=3000)
-    assert cs.covered(summary, longer) == end and len(cs.history_window(longer, summary, active=True)) == 41 - (end - 3000)
+    longer = transcript(loaded + 1, base=3000)
+    assert cs.covered(summary, longer) == end and len(cs.history_window(longer, summary, active=True)) == loaded + 1 - (end - 3000)
 
 
 # ---- a summary that no longer matches ------------------------------------------------------------------------------------------------------------
@@ -698,3 +699,42 @@ def test_who_counts_as_having_chosen_claude(monkeypatch):
     monkeypatch.setattr(settings, 'get_user_execute_model', lambda u: {'a': None, 'b': None, 'c': 'claude', 'd': 'same', 'e': None, 'f': 'sonnet'}[u])
     assert [cs._chose_claude(u) for u in 'abcdef'] == [True, True, True, False, False, True]          # Code or Execute counts
     assert cs._chose_claude(None) is False and cs._chose_claude('') is False and cs._chose_claude('unknown-person') is False       # a lookup problem is no consent
+
+
+# ---- every message is read by some fold (architecture audit, 2026-12-17) ---------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def production_sizes(monkeypatch):
+    """The thresholds the app really runs with (the file-wide fixture shrinks them so folds happen early: at 14 messages even the old cap of 24 left no gap, which is why none was seen)."""
+    monkeypatch.setattr(cs, "FOLD_AT_MESSAGES", 50)
+    monkeypatch.setattr(cs, "HARD_MAX_MESSAGES", 52)
+    monkeypatch.setattr(cs, "KEEP_TAIL_MESSAGES", 6)
+    monkeypatch.setattr(cs, "FOLD_AT_CHARS", 30000)
+
+
+def test_across_a_long_conversation_every_message_up_to_the_last_fold_is_read_by_a_fold(production_sizes):
+    """Each fold moves the pointer past everything but the tail, so each must also READ all of it. It read only the newest 24 of 44, leaving the oldest 20 of every stretch out of the summary for good."""
+    summary, read = None, []
+    for count in range(1, 400):
+        messages = transcript(count)
+        if cs.due(summary, messages):
+            start, end = cs.fold_range(summary, messages)
+            read.extend(range(start, end))
+            summary = fold_now(summary, messages)
+    assert summary["folds"] >= 8, "the conversation was long enough for many folds"
+    assert read == list(range(summary["folded_upto"])), "every message from the first to the last folded was read, once"
+
+
+def test_a_fold_reads_what_a_turn_can_hold_apart_from_the_tail_and_never_more(production_sizes):
+    assert cs.fold_input_messages() == 46
+    paused = transcript(cs.HARD_MAX_MESSAGES)          # the most a turn ever holds word for word: a fold that was waiting
+    start, end = cs.fold_range(None, paused)
+    assert start == 0 and end - start == 46, "the whole waiting stretch fits in one fold"
+    start, end = cs.fold_range(None, transcript(cs.HARD_MAX_MESSAGES + 30))
+    assert end - start == 46, "never more than the cap, however long it waited"
+    assert cs.fold_input_messages() * cs.FOLD_MESSAGE_CHARS <= 28000, "the input stays about 7,000 tokens"
+
+def test_an_old_thread_with_few_messages_loaded_never_reads_before_the_first_loaded_one(production_sizes):
+    messages = transcript(40, base=3000)          # fewer than a fold can read: only the loaded part exists to be folded
+    start, end = cs.fold_range(None, messages)
+    assert (start, end) == (3000, 3040 - cs.KEEP_TAIL_MESSAGES)
