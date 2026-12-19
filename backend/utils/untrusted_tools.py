@@ -26,4 +26,11 @@ UNTRUSTED_CONTENT_TOOLS = frozenset({
     "shared_page",           # not a tool: a page shared from their own browser with this message (backend/utils/browser_extension.py)
     "browser_pane_go",       # the page it loaded there
     "check_my_page",         # the words and errors of a page Sonic wrote, which may hold words from a web page or an email it was written from
+    "list_google_calendar_events",     # event titles, descriptions and organizers: an invite from a stranger lands on the calendar with whatever text its sender chose
+    "list_outlook_calendar_events",    # the same, for the Outlook calendar
 })
+
+# The calendar reads are untrusted for every gate EXCEPT inviting people to an event: "check my Thursday and invite Sam to lunch" is an ordinary single request, and the
+# invitation is shown on the Apply / Decline card with its attendees before anything is sent. Every other outward action (a pull request, a merge, a letter, an API write,
+# a memory.md change without a press) is still closed after a calendar read. agent_workflow.py takes these names out for the attendee check only.
+CALENDAR_READ_TOOLS = frozenset({"list_google_calendar_events", "list_outlook_calendar_events"})

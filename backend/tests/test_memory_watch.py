@@ -132,6 +132,14 @@ def test_dropping_back_under_the_line_writes_one_line_with_the_high_point_then_n
     assert m.check(132, 250, 512, None, {}) is None
 
 
+def test_recovering_with_no_reading_does_not_raise_and_still_writes_the_line():
+    m = monitor()
+    m.check(100, 470, 512, None, {})
+    level, line = m.check(130, None, 512, None, {})
+    assert level == mw.OK and "back under 70%" in line and "high point was 470 MB" in line
+    assert m.level == mw.OK
+
+
 def test_without_a_process_reading_the_line_still_reads_properly():
     level, line = monitor().check(1, 400, 512, None, {})
     assert "this process" not in line and "400 of 512 MB" in line

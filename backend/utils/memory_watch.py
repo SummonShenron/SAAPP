@@ -117,7 +117,7 @@ class Monitor:
         if level == OK:
             if self.level != OK:
                 peak, self.level, self.peak_mb = self.peak_mb, OK, used_mb or 0.0
-                return OK, f"[memory] back under {int(self.warn * 100)}% ({used_mb:.0f} of {limit_mb:.0f} MB; the high point was {peak:.0f} MB)."
+                return OK, f"[memory] back under {int(self.warn * 100)}% ({(used_mb or 0):.0f} of {(limit_mb or 0):.0f} MB; the high point was {peak:.0f} MB)."
             return None
         rising = _RANK[level] > _RANK[self.level]
         due = rising or (level == self.level and now - self.last_emit >= self.repeat)

@@ -553,3 +553,36 @@ def test_the_calendar_modules_log_nothing_the_persons_calendar_holds():
     workflow = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     body = workflow[workflow.index("async def _propose_change"):workflow.index("async def _run_local_check")]
     assert "logger." not in body
+
+
+def reads_an_empty_calendar(monkeypatch):
+    """The calendar look-up (not the write) goes through agent_workflow's own token and list call: give it a token and an empty calendar."""
+    class Oauth:
+        def get_valid_access_token(self, username):
+            return "tok"
+
+    monkeypatch.setattr(aw, "GoogleCalendarOAuth", Oauth)
+    monkeypatch.setattr(aw, "list_events_detailed", lambda *a, **k: [])
+
+
+@run_async
+async def test_inviting_people_after_only_reading_the_calendar_is_still_shown_as_a_card(monkeypatch, google):
+    """"Check my Thursday and invite Sam to lunch" is one ordinary message: the calendar read must not close the invitation (the card names who is invited), unlike a read of mail."""
+    seen = await _drive(monkeypatch, google, press("apply"), before=lambda: reads_an_empty_calendar(monkeypatch),
+                        calls=[{"tool_action": "list_google_calendar_events", "args": {"date": "2026-11-24"}},
+                               {"action": "create", "summary": "Lunch", "start": "2026-11-24T12:00", "attendees": ["sam@x.org"]}])
+    shown = [c.args[1] for c in seen["emit"].call_args_list if c.args[0] == "change_card"]
+    assert seen["observations"][1].startswith("APPLIED") and shown and shown[0]["notice"] == "Google will email an invitation to sam@x.org"
+    assert {"calendar_change_refused": 1} not in seen["counts"]
+
+
+@run_async
+async def test_inviting_people_after_reading_the_calendar_and_then_mail_is_still_refused(monkeypatch, google):
+    class NoMail:                  # as in the mail-only test above: the reads fail to connect, and a read that failed still counts as read
+        def get_valid_access_token(self, username):
+            raise aw.GoogleCalendarConnectionError("none")
+
+    seen = await _drive(monkeypatch, google, press("apply"), before=lambda: monkeypatch.setattr(aw, "GoogleCalendarOAuth", NoMail),
+                        calls=[{"tool_action": "list_google_calendar_events", "args": {"date": "2026-11-24"}}, {"tool_action": "search_gmail", "args": {"query": "from:anyone"}},
+                               {"action": "create", "summary": "Lunch", "start": "2026-11-24T12:00", "attendees": ["sam@x.org"]}])
+    assert seen["observations"][2].startswith("ERROR: this message already read content written by someone else") and google.writes() == []

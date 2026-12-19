@@ -56,3 +56,22 @@ def test_the_shared_module_is_plain_data_with_no_imports():
 def test_the_experience_note_that_followed_a_pull_request_read_is_refused_at_the_app_gate_too():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
     assert "set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS" in source          # app.py's own check reads the same list
+
+
+# ---- calendar reads (a stranger's invite lands on the calendar with text its sender chose) ----------------------------------------------------------
+
+CALENDAR_READS = ["list_google_calendar_events", "list_outlook_calendar_events"]
+
+
+@pytest.mark.parametrize("name", CALENDAR_READS)
+def test_a_calendar_read_is_untrusted_text_for_every_gate_and_for_the_experience_note_gate(name):
+    assert name in untrusted_tools.UNTRUSTED_CONTENT_TOOLS
+    assert name in aw._UNTRUSTED_CONTENT_TOOLS and name in aw._THIRD_PARTY_TEXT_TOOLS, "the pull request, merge, letter, API-write and memory.md gates all read this set"
+    assert may_write_a_note([name]) is False
+
+
+def test_the_only_exemption_is_the_invitation_gate_and_it_names_exactly_the_calendar_reads():
+    assert untrusted_tools.CALENDAR_READ_TOOLS == frozenset(CALENDAR_READS)
+    assert untrusted_tools.CALENDAR_READ_TOOLS <= untrusted_tools.UNTRUSTED_CONTENT_TOOLS
+    source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
+    assert source.count("untrusted_tools.CALENDAR_READ_TOOLS") == 1, "no other gate may take the calendar reads out"

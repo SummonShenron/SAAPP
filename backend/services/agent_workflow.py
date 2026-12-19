@@ -4927,7 +4927,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 await asyncio.to_thread(record_turn_counts, {"skill_used": 1})
                 return project_skills.result_text(skill)
             if tool_action == "propose_calendar_change":
-                if args.get("attendees") and (untrusted_used & _THIRD_PARTY_TEXT_TOOLS):
+                if args.get("attendees") and (untrusted_used & (_THIRD_PARTY_TEXT_TOOLS - untrusted_tools.CALENDAR_READ_TOOLS)):      # a calendar read alone does not block an invitation: the card shows who is invited
                     # Like a pull request or a merge: text written by someone else (a web page, an email, a shared document) must not be able to lead to an outward action, here an invitation emailed to other people, in the same message.
                     from backend.utils.self_counters import record_turn_counts
 
