@@ -8,6 +8,8 @@ import LocalEditCard from '../components/LocalEditCard';
 import RunnerCheckCard from '../components/RunnerCheckCard';
 import { withRunnerCard, type RunnerCardEntry } from '../runnerLogic';
 import ChoiceCard from '../components/ChoiceCard';
+import PrReviewCard from '../components/PrReviewCard';
+import { parseReviewCard, withReviewCard, type PrReviewCardData } from '../components/prReviewCardLogic';
 import ChangeCard from '../components/ChangeCard';
 import { LetterReply } from '../components/LetterReply';
 import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
@@ -144,6 +146,7 @@ interface Message {
   runnerChecks?: RunnerCardEntry[]; // the checks, commands and servers Sonic asked to run on the person's own machine (a Run / Cancel card each; one turn can ask for several)
   changeCard?: ChangeCardData; // one change to the person's Google Calendar (its propose_calendar_change tool): Apply / Decline, the turn is waiting for the press
   memoryProposals?: MemoryProposal[]; // changes Sonic proposes to their .sonic/memory.md (its save_note tool): a diff card each, saved only on Apply (or their edit-approval setting)
+  reviewCards?: PrReviewCardData[]; // one card per finished pull request review (its review_pull_request tool): the findings with Fix this / Dismiss / Copy; not saved with the chat
   choiceCard?: ChoiceCardData; // one question from Sonic with a few options (its ask_choice tool): the card answers it straight back to the turn that is waiting
   abPick?: AbPickData; // two replies to compare, side by side (backend/utils/ab_picks.py): the turn is waiting for the tap; only for the account that collects training pairs; not saved with the chat
   commandSteps?: { steps: CommandStep[]; runner: { id: string; name?: string | null; root_name?: string | null; project_id?: string | null } }; // a list of steps Sonic proposed, run one click at a time (components/CommandStepsCard.tsx)
@@ -485,6 +488,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
                 </div>
               )}
               {msg.abPick && <AbPickCard key={msg.abPick.choice_id} card={msg.abPick} />}
+              {msg.reviewCards?.map(reviewCard => <PrReviewCard key={reviewCard.review_id} card={reviewCard} onSendMessage={text => sendFromCardRef.current(text)} />)}
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
               {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {memoryCards(false)}
@@ -2204,6 +2208,20 @@ useEffect(() => {
               if (payload.event === 'tab_look') {
                 // Sonic wants to see the tab they chose: this page is the only way to their browser, and the turn waits for what it reads.
                 void handLook(String(payload.look_id || ''), reportTabLook);
+              }
+              if (payload.event === 'pr_review_card') {
+                // A finished pull request review: a card on the in-progress AI bubble with each finding and its Fix this, Dismiss and Copy buttons. Nothing waits on it.
+                const reviewCard = parseReviewCard(payload);
+                if (reviewCard) {
+                  setMessages(prev => {
+                    const updated = [...prev];
+                    const lastIndex = updated.length - 1;
+                    if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
+                      updated[lastIndex] = { ...updated[lastIndex], reviewCards: withReviewCard(updated[lastIndex].reviewCards, reviewCard) };
+                    }
+                    return updated;
+                  });
+                }
               }
               if (payload.event === 'choice_card') {
                 // One question with a few options: a card on the in-progress AI bubble. Sonic's turn is waiting for the answer, which the card sends straight back.

@@ -16,7 +16,7 @@ const TOOL_KIND: Readonly<Record<string, StepKind>> = {
   // Sonic's own folder: the person's notes, and its throwaway scripts
   save_note: 'add', read_notes: 'read', scratch_file: 'code', run_scratch: 'code',
   propose_local_edits: 'code', propose_commit: 'code', propose_git_commit: 'code', propose_merge: 'code', propose_append_target_doc: 'code',
-  start_local_server: 'code', stop_local_server: 'code', diff_branches: 'code', list_commits: 'code', list_pull_requests: 'code', ci_status: 'code', read_ci_log: 'code', read_pull_request: 'code', read_pr_file_diff: 'code', check_deploy_status: 'code',
+  start_local_server: 'code', stop_local_server: 'code', diff_branches: 'code', list_commits: 'code', list_pull_requests: 'code', ci_status: 'code', read_ci_log: 'code', read_pull_request: 'code', read_pr_file_diff: 'code', review_pull_request: 'code', read_working_changes: 'code', review_working_changes: 'code', check_deploy_status: 'code',
   // the web
   web_search: 'web', read_url: 'web', find_tabs: 'web', make_practice_tab: 'add', http_request: 'web', api_saved: 'web',
   // Sonic looking at the page it wrote

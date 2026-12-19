@@ -48,14 +48,17 @@ OWN_FOLDER_GUIDE = (
 )
 PROJECT_LOG_REFUSAL = (
     "ERROR: nothing was proposed. .sonic/notes.md is the work log of THIS project, and this turn has not read or changed any other file of it. If they asked you to note something, save it to their "
-    "memory.md with save_note. If it really is about work on this project, read the project file it concerns first, then propose the entry."
+    "memory.md with save_note. If it really is about work on this project, read the project file it concerns first, then propose the entry. (Changing or removing lines that are already in the log is "
+    "not held: that is tidying it.)"
 )
 
 
-def project_log_refusal(edited_paths, touched_paths) -> str:
-    """PROJECT_LOG_REFUSAL when a proposal changes nothing but the project's work log and the turn has touched no other file of the project (`touched_paths`: what it read or changed), else "". Pure."""
+def project_log_refusal(edited_paths, touched_paths, removes_lines: bool = False) -> str:
+    """PROJECT_LOG_REFUSAL when a proposal changes nothing but the project's work log and the turn has touched no other file of the project (`touched_paths`: what it read or changed), else "". The refusal is
+    for ADDING a note that does not belong in the log; a change that removes or rewrites lines already in it (`removes_lines`: ticking entries off, deleting stale ones) is tidying their own log, which
+    the person may ask for in any words, so it is never held (2026-12-19: three turns in a row could not remove lines from notes.md because the message did not name the file). Pure."""
     edited = [str(p).replace("\\", "/") for p in edited_paths or [] if p]
-    if not edited or any(p != NOTES_PATH for p in edited):
+    if not edited or any(p != NOTES_PATH for p in edited) or removes_lines:
         return ""
     if any(not str(p).replace("\\", "/").startswith(".sonic/") for p in touched_paths or [] if p):
         return ""

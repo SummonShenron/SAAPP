@@ -340,6 +340,27 @@ def review_llm():
     return _review_llm["haiku"]
 
 
+_pr_review_llm: dict = {}
+
+
+def pr_review_llm(strong: bool = False):
+    """The model that reviews a pull request, one changed file at a time (backend/services/pr_review_service.py): Claude Haiku with its own thinking, or Sonnet when the person asked for the stronger review.
+    (model, name), or None when it cannot be offered: no Claude key, or no price in LLM_PRICES (then the spend guard would not see its calls). No Gemini fallback on purpose: a failed review is no review,
+    and it must never quietly cost more or send someone's code to a provider they did not pick. The caller decides whether this person may have their code read by Claude at all."""
+    from backend.models import claude_llm
+
+    if strong and not sonnet_available():
+        return None
+    if not strong and not haiku_reply_available():
+        return None
+    name = claude_llm.SONNET_MODEL if strong else claude_llm.DEFAULT_MODEL
+    key = "sonnet" if strong else "haiku"
+    if key not in _pr_review_llm:
+        # Thinking stays ON (the API's own default): the first build had it off and each pass ended after a few cheap calls (a fifth of the cost, and 1 of Copilot's 16 comments found instead of 6, 2026-12-18).
+        _pr_review_llm[key] = claude_llm.ClaudeLLM(model_name=name, fallback=None, thinking_off=False, max_tokens=8000, drop_block=False)
+    return _pr_review_llm[key], name
+
+
 _plan_review_llm: dict = {}
 
 

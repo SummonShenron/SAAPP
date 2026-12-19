@@ -57,6 +57,19 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "path": {"type": "string", "description": "a changed file's name exactly as read_pull_request listed it"},
         "part": {"type": "integer", "description": "which part of a long patch; default 1"},
     }, ["number", "path"]),
+    # the file-by-file review (backend/services/pr_review_service.py): a cheap model gives each changed source file its own pass at the head commit; findings carry a quote that was checked against the code.
+    "review_pull_request": _object({
+        "number": {"type": "integer", "description": "the pull request number (list_pull_requests lists them)"},
+        "strong": {"type": "boolean", "description": "true only when the person asked for the stronger model; it costs about 20 times more"},
+    }, ["number"]),
+    # the person's uncommitted changes (their synced folder compared with its branch on GitHub), for any Code model; and the file-by-file review of them, on Claude
+    "read_working_changes": _object({
+        "path": {"type": "string", "description": "a changed file's name as the first call listed it; leave out to list every changed file"},
+        "part": {"type": "integer", "description": "which part of a long diff; default 1"},
+    }),
+    "review_working_changes": _object({
+        "strong": {"type": "boolean", "description": "true only when the person asked for the stronger model; it costs about 20 times more"},
+    }),
     "read_ci_log": _object({
         "job_id": {"type": "integer", "description": "a job id printed by ci_status"},
         "lines": {"type": "integer", "description": "how many lines of the failing part, default 80, max 200"},

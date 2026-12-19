@@ -225,6 +225,10 @@ CALENDAR_CHANGE_KEYS = ("calendar_change_shown", "calendar_change_applied", "cal
 PR_REPLY_KEYS = ("pr_reply_shown", "pr_reply_applied", "pr_reply_declined", "pr_reply_failed", "pr_reply_timeout", "pr_reply_refused", "pr_reply_typed")
 PR_RESOLVE_KEYS = ("pr_resolve_shown", "pr_resolve_applied", "pr_resolve_declined", "pr_resolve_failed", "pr_resolve_timeout", "pr_resolve_refused", "pr_resolve_typed")
 PR_WATCH_KEYS = ("pr_watch_shown", "pr_watch_applied", "pr_watch_declined", "pr_watch_failed", "pr_watch_timeout", "pr_watch_refused", "pr_watch_typed")
+# Sonic's own pull request review (backend/services/pr_review_service.py): reviews run, refused (no Claude for code, no price, no GitHub), failed, partial (the budget ran out), stronger-model reviews, files given a pass,
+# findings submitted, shown, dropped because their quote was not in the code, and merged as repeats. Counts only.
+PR_REVIEW_KEYS = ("pr_review_run", "pr_review_refused", "pr_review_failed", "pr_review_partial", "pr_review_strong", "pr_review_files", "pr_review_findings_submitted", "pr_review_findings_shown", "pr_review_findings_dropped", "pr_review_findings_merged",
+                  "pr_review_card_shown", "pr_review_findings_hidden", "pr_review_dismissed", "pr_review_dismiss_undone", "pr_review_working")
 # Live A/B picks (backend/utils/ab_picks.py): a second reply offered, why one was not, and how each card ended. Counts only.
 AB_PICK_KEYS = ("ab_pick_offered", "ab_pick_dropped_failed", "ab_pick_dropped_cut", "ab_pick_dropped_short", "ab_pick_dropped_alike", "ab_pick_dropped_check", "ab_pick_dropped_capped",
                 "ab_pick_first", "ab_pick_second", "ab_pick_neither", "ab_pick_skipped", "ab_pick_no_tap", "ab_pick_moved_on", "ab_pick_stopped",
@@ -284,7 +288,7 @@ TAB_KEYS = ("tabs_looked", "tabs_answered", "tabs_links_only", "tabs_site_refuse
 # writer (backend/utils/practice_tab_placement.py). Counts only: no key, no riff, no tab.
 PRACTICE_TAB_KEYS = ("practice_tab_sweep", "practice_tab_scale", "practice_tab_arpeggio", "practice_tab_riff", "practice_tab_mix", "practice_tab_solo", "practice_tab_bar_refused", "practice_tab_source_saved", "practice_tab_edited", "practice_tab_edit_stale", "practice_tab_edit_unkept", "practice_tab_shown", "practice_tab_refused", "practice_tab_warned", "practice_tab_limit",
                      "practice_tab_at_marker", "practice_tab_anchored", "practice_tab_appended", "practice_tab_already_there", "practice_tab_saved", "practice_tab_save_failed", "practice_tab_turn_checked", "practice_tab_turn_flagged")
-_PLAIN_KEYS = _PLAIN_KEYS + PRACTICE_TAB_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + AB_PICK_KEYS + THUMB_KEYS + PR_WATCH_KEYS + PR_REPLY_KEYS + PR_RESOLVE_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + PRACTICE_TAB_KEYS + REPO_SCOPE_KEYS + COMMIT_PR_KEYS + CLI_KEYS + RATE_LIMIT_KEYS + CALENDAR_CHANGE_KEYS + DOC_CHANGE_KEYS + AB_PICK_KEYS + THUMB_KEYS + PR_WATCH_KEYS + PR_REPLY_KEYS + PR_RESOLVE_KEYS + PR_REVIEW_KEYS + SKILL_KEYS + CACHE_KEYS + STRUGGLE_KEYS + FOLDER_KEYS + FLAT_KEYS + PICTURE_KEYS + WEB_FAIL_KEYS + TAB_KEYS + HTTP_KEYS + LANDING_KEYS + READER_KEYS + RESEARCH_KEYS + WEB_FIRST_KEYS + LETTER_KEYS
 KEYS = frozenset(
     list(_PLAIN_KEYS) + [f"{group}_{name}" for group, names in _GROUPS.items() for name in names]
 )

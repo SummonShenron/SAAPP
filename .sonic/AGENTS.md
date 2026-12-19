@@ -16,7 +16,7 @@ SAAPP is a FastAPI backend (`app.py`, `backend/`) with a React frontend (`local/
 
 ## How to look (it saves steps)
 - Use `search_literal` for a known string, then read only the function you need with `start_line` and `line_count`. Big files: `agent_workflow.py` is about 3,800 lines, so never read it from the top.
-- Read the test that covers the code before you change the code.
+- Read the covering test first. PR reviews: `.sonic/review-checklist.md`.
 
 ## Rules this project keeps
 - `app.py` holds endpoints and request classes only. Helpers go in `backend/utils/` or `backend/services/`.

@@ -56,3 +56,59 @@ def asks_pr_details(text: str) -> bool:
         return bool(_DETAIL.search(sample))
     except Exception:
         return False
+
+
+# A request for the file-by-file review (backend/services/pr_review_service.py) rather than the one-shot overview: the "Review with Sonic" button's own words ("Review pull request #N with Sonic: a full review,
+# file by file."), or any "full / deep / careful review", or "find the bugs in PR 4". Plain "review PR #4" stays the overview.
+_DEEP_REVIEW = re.compile(
+    r"\b(?:(?:full|deep|thorough|thoroughly|careful|carefully|detailed|agentic|proper|real|code|file[- ]by[- ]file|line[- ]by[- ]line)\s+(?:code\s+)?review|review\b[^.\n]{0,60}\bwith sonic|"
+    r"(?:find|look for|hunt for|check for|spot|catch)\s+(?:any |all |the )?(?:bugs?|problems?|issues?|defects?|mistakes?|vulnerabilit(?:y|ies))\b)",
+    re.IGNORECASE,
+)
+_STRONG_REVIEW = re.compile(r"\b(?:stronger|strongest|better|bigger|smarter|best|more (?:capable|careful))\s+(?:model|review)|\bsonnet\b|\bextra careful\b|\bmost careful\b", re.IGNORECASE)
+
+
+def asks_deep_review(text: str) -> bool:
+    """True when the message names a pull request AND asks for a real, file-by-file review of it (not a summary). Pure; never raises."""
+    try:
+        sample = str(text or "")
+        return bool(sample.strip() and _PR.search(sample) and _DEEP_REVIEW.search(sample))
+    except Exception:
+        return False
+
+
+# A request to review the person's own uncommitted changes (no pull request named): "review the current working changes", "look over my changes", "review what I changed", "code review my uncommitted work".
+# A message that names a pull request is a pull request question, whatever else it says.
+_WORKING_REVIEW = re.compile(
+    r"\b(?:review|look over|look through|go over|audit|critique|proofread|check(?: over)?|code[- ]review)\b[^.\n]{0,40}?"
+    r"(?:\b(?:working|uncommitted|unstaged|unpushed|unmerged|pending|local|current)(?:[- ]tree)?\s+(?:changes?|edits?|diffs?|work|code|files?|tree|copy)\b"
+    r"|\b(?:my|our)\s+(?:changes?|edits?|diffs?|work|working tree)\b"
+    r"|\bwhat\s+(?:i|we)\s+(?:changed|did|have changed)\b)",
+    re.IGNORECASE,
+)
+
+
+def asks_working_review(text: str) -> bool:
+    """True when the message asks to review the person's own uncommitted changes and names no pull request. Pure; never raises."""
+    try:
+        sample = str(text or "")
+        return bool(sample.strip() and not _PR.search(sample) and _WORKING_REVIEW.search(sample))
+    except Exception:
+        return False
+
+
+def asks_strong_review(text: str) -> bool:
+    """True when the message asks for the stronger (dearer) model on the review. The review is run on the cheap model otherwise, whatever the model itself would like. Pure; never raises."""
+    try:
+        return bool(_STRONG_REVIEW.search(str(text or "")))
+    except Exception:
+        return False
+
+
+def pull_request_number(value: Any) -> Any:
+    """The pull request number a tool argument names (7, "7", "#7"), or None. Pure; never raises."""
+    try:
+        text = str(value if value is not None else "").strip().lstrip("#")
+        return int(text) if text.isdigit() and 0 < int(text) < 10 ** 8 else None
+    except Exception:
+        return None

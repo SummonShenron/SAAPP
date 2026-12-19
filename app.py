@@ -239,7 +239,7 @@ from backend.services import meeting_sweep
 from backend.utils import user_tasks as user_tasks_utils
 from backend.utils import meetings as meetings_utils
 from backend.utils import calendar_headsups as headsups_utils
-from backend.utils import github_watch, pr_watches
+from backend.utils import github_watch, pr_review_dismissals, pr_watches
 from backend.utils.shared_history import CALLBACK_MARK, build_callback_block, callback_allowed
 from backend.utils import message_doing, own_views, stances as stances_utils, top_tier, view_check, volunteer, what_lands
 from backend.utils.user_settings_utils import (
@@ -498,6 +498,11 @@ class ChatRequest(BaseModel):
     shared_page: Optional[str] = Field(default=None, max_length=40)   # the id of the page shared from their own browser that they chose to use with this message (backend/utils/browser_extension.py)
     research: bool = False          # this message is marked "Research" (a per-message switch next to the message box): the tool agent gets a longer budget and the research tools, and the reply ends with a table of what was confirmed against pages it opened (backend/utils/research.py). Ignored for guests
     folder_expected: Optional[bool] = None   # the browser has a local folder connected (and may write to it), so a turn that finds none on the server can say so (the answer then used GitHub), and so an edit is only proposed where it can be applied. None: an older page that does not say
+
+class PrReviewDismissRequest(BaseModel):
+    repo: str                       # "owner/name" of the reviewed repository
+    finding_id: str                 # the finding's id from the review card (backend/utils/pr_review.py finding_id)
+    undo: bool = False              # true takes a dismissal back
 
 class EditDecisionRequest(BaseModel):
     outcome: str                    # "applied", "declined" or "undone" (an applied change taken back)
@@ -1274,6 +1279,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     # Plan first was on and this change request still could not be a plan turn: one line under the reply, saying why (the same "noted" line the page already shows).
                     if kind == "on_custom_event" and event.get("name") == "plan_skipped":
                         yield f"data: {json.dumps({'event': 'noted', 'text': str(event.get('data', {}).get('text', ''))})}\n\n"
+                        await asyncio.sleep(0.01)
+
+                    # A finished pull request review (backend/services/pr_review_service.py): the page draws a card with each finding and its Fix this, Dismiss and Copy buttons.
+                    if kind == "on_custom_event" and event.get("name") == "pr_review_card":
+                        yield f"data: {json.dumps({'event': 'pr_review_card', **event.get('data', {})})}\n\n"
                         await asyncio.sleep(0.01)
 
                     # One question with a few options (backend/services/choice_cards.py): the page shows a card, and the answer goes back to the loop that is waiting for it.
@@ -4659,6 +4669,19 @@ async def investigate_github_notice(notice_id: str, current_user = Depends(get_m
     result = await asyncio.to_thread(github_watch.investigate, get_db(), current_user.get("sub"), notice_id)
     await asyncio.to_thread(record_turn_counts, {"github_investigate_started" if result["ok"] else "github_investigate_refused": 1})
     return result
+
+
+@app.post("/api/pr-review/dismiss")
+async def dismiss_pr_review_finding(payload: PrReviewDismissRequest, current_user = Depends(get_member_user)):
+    """A finding dismissed (or, with undo, brought back) on a pull request review card: remembered for this person and repository, so a later review does not raise it again."""
+    username = current_user.get("sub")
+    if not pr_review_dismissals.valid(payload.repo, payload.finding_id):
+        raise HTTPException(status_code=400, detail="That is not a finding of a review.")
+    action = pr_review_dismissals.restore if payload.undo else pr_review_dismissals.dismiss
+    done = await asyncio.to_thread(action, get_db(), username, payload.repo, payload.finding_id)
+    if done:
+        await asyncio.to_thread(record_turn_counts, {"pr_review_dismiss_undone" if payload.undo else "pr_review_dismissed": 1})
+    return {"ok": bool(done)}
 
 
 @app.get("/api/github-watches")

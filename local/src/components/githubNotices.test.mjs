@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { INVESTIGATE_FAILED, NOTICES_SHOWN, addToDraft, investigationOf, noticesOf, visibleNotices, watchesOf } from './githubNoticesLogic.ts';
+import { INVESTIGATE_FAILED, NOTICES_SHOWN, addToDraft, investigationOf, noticesOf, pullNumberOf, reviewRequestOf, visibleNotices, watchesOf } from './githubNoticesLogic.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (...parts) => fs.readFileSync(path.join(here, ...parts), 'utf8');
@@ -68,4 +68,28 @@ test('each watch has a Stop that removes it at once and asks the server, and com
   assert.ok(strip.includes('api.stopGithubWatch(id).catch(load)'));
   assert.ok(strip.includes("I stop when it is merged or closed."));
   assert.ok(strip.includes('if (!enabled || (notices.length === 0 && watches.length === 0)) return null;'));
+});
+
+test('the review request names the repository and says "full review with Sonic", and a repository or number that is not whole gives none', () => {
+  assert.equal(reviewRequestOf('jack/my-app', 12), 'In the repo `jack/my-app`, review pull request #12 with Sonic: a full review, file by file.');
+  for (const [repo, number] of [['', 12], ['my-app', 12], ['jack/my app', 12], ['jack/my-app/x', 12], ['jack/my-app', 0], ['jack/my-app', 1.5], ['jack/my-app', '12'], ['jack/my-app', null]]) assert.equal(reviewRequestOf(repo, number), '');
+});
+
+test('the pull request a notice is about comes from its GitHub link and a failed run has none', () => {
+  assert.equal(pullNumberOf('https://github.com/jack/my-app/pull/12'), 12);
+  assert.equal(pullNumberOf('https://github.com/jack/my-app/pull/12/files#diff'), 12);
+  for (const url of ['https://github.com/jack/my-app/actions/runs/9', '', 'https://github.com.evil.example/jack/my-app/pull/12', 'https://github.com/jack/my-app/pull/0', 'https://github.com/jack/my-app/pull/abc', 'https://github.com/jack/my-app/pulls', 'see https://github.com/jack/my-app/pull/12']) assert.equal(pullNumberOf(url), null);
+});
+
+test('Review with Sonic sends the request to the chat from a notice about a pull request and from each watched one, and never from anything else', () => {
+  const strip = read('GithubNotices.tsx');
+  assert.ok(strip.includes('onInvestigate(reviewRequestOf(notice.repo, pullNumberOf(notice.url)))'));
+  assert.ok(strip.includes('onInvestigate(reviewRequestOf(watched.repo, watched.number))'));
+  assert.ok(strip.includes('{reviewRequestOf(notice.repo, pullNumberOf(notice.url)) && <button') && strip.includes('{reviewRequestOf(watched.repo, watched.number) && <button'), 'no button without a real pull request');
+  assert.equal((strip.match(/Review with Sonic/g) || []).length >= 2, true);
+});
+
+test('the words the button sends are the words the server routes to the file-by-file review (the same sentence is checked in backend/tests/test_pr_review_service.py)', () => {
+  const backend = fs.readFileSync(path.join(here, '..', '..', '..', 'backend', 'tests', 'test_pr_review_service.py'), 'utf8');
+  assert.ok(backend.includes(reviewRequestOf('jack/my-app', 12)), 'the backend test uses the exact sentence the page sends');
 });

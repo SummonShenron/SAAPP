@@ -1,0 +1,79 @@
+/* The card for a finished pull request review (PrReviewCard.tsx). Same look as the choice and change cards beside it. */
+.prr-card {
+  margin: 0.5rem 0;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 25%, transparent);
+  border-left: 4px solid var(--accent-primary);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+  background: color-mix(in srgb, var(--card-bg) 96%, transparent);
+  color: var(--text-main);
+  font-size: 0.88rem;
+}
+
+.prr-head { margin-bottom: 0.45rem; }
+.prr-title { font-weight: 600; overflow-wrap: anywhere; }
+.prr-summary { color: var(--text-muted); font-size: 0.8rem; margin-top: 0.1rem; }
+.prr-caveat { color: var(--text-muted); font-size: 0.8rem; margin: 0.15rem 0; }
+.prr-none { color: var(--text-muted); margin: 0.4rem 0; }
+
+.prr-list { list-style: none; margin: 0.4rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+
+.prr-finding {
+  border: 1px solid color-mix(in srgb, var(--text-muted) 30%, transparent);
+  border-left-width: 3px;
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+}
+.prr-finding[data-severity="blocking"] { border-left-color: var(--accent-danger, #d64545); }
+.prr-finding[data-severity="should_fix"] { border-left-color: var(--accent-warning, #d9992b); }
+.prr-finding[data-severity="note"] { border-left-color: color-mix(in srgb, var(--text-muted) 55%, transparent); }
+.prr-finding[data-dismissed="true"] { opacity: 0.65; }
+
+.prr-where { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
+.prr-badge {
+  font-weight: 600;
+  font-size: 0.7rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+.prr-badge[data-severity="blocking"] { color: var(--accent-danger, #d64545); border-color: color-mix(in srgb, var(--accent-danger, #d64545) 55%, transparent); }
+.prr-badge[data-severity="should_fix"] { color: var(--accent-warning, #d9992b); border-color: color-mix(in srgb, var(--accent-warning, #d9992b) 55%, transparent); }
+.prr-file { font-size: 0.8rem; overflow-wrap: anywhere; }
+
+.prr-claim { overflow-wrap: anywhere; }
+.prr-more { margin-top: 0.3rem; font-size: 0.8rem; color: var(--text-muted); }
+.prr-more summary { cursor: pointer; }
+.prr-quote {
+  margin: 0.3rem 0;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prr-why { margin: 0.2rem 0; overflow-wrap: anywhere; }
+.prr-notes { margin-top: 0.5rem; }
+
+.prr-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.45rem; }
+.prr-button {
+  padding: 0.3rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.prr-button:hover:not(:disabled) { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 8%, transparent); }
+.prr-button:focus-visible, .prr-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.prr-button:disabled { cursor: default; opacity: 0.7; }
+.prr-primary { border-color: color-mix(in srgb, var(--accent-primary) 60%, transparent); color: var(--accent-primary); font-weight: 600; }
+
+.prr-dismissed { color: var(--text-muted); font-size: 0.82rem; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.prr-link { background: none; border: none; padding: 0; color: var(--accent-primary); font: inherit; cursor: pointer; text-decoration: underline; }
+.prr-link:disabled { opacity: 0.6; cursor: default; }
+.prr-error { margin-top: 0.4rem; color: var(--accent-danger, #d64545); font-size: 0.82rem; }

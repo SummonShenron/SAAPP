@@ -2181,6 +2181,9 @@ async function taskRequest<T>(path: string, init: RequestInit, fallback: string)
 
 export const listGithubNotices = (): Promise<{ notices: unknown[] }> => taskRequest('/api/github-notices', {}, 'Failed to load GitHub notices.');
 export const dismissGithubNotice = (id: string): Promise<{ dismissed: boolean }> => taskRequest(`/api/github-notices/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Failed to dismiss that notice.');
+/** A finding dismissed (or, with `undo`, brought back) on a pull request review card (POST /api/pr-review/dismiss): remembered for this person and repository, so a later review does not raise it again. */
+export const dismissPrReviewFinding = (body: { repo: string; finding_id: string; undo: boolean }): Promise<{ ok: boolean }> =>
+  taskRequest('/api/pr-review/dismiss', { method: 'POST', body: JSON.stringify(body) }, 'Could not save that.');
 export const investigateGithubNotice = (id: string): Promise<{ ok: boolean; ask?: string; reason?: string }> => taskRequest(`/api/github-notices/${encodeURIComponent(id)}/investigate`, { method: 'POST' }, 'Failed to start that investigation.');
 export const listGithubWatches = (): Promise<{ watches: unknown[] }> => taskRequest('/api/github-watches', {}, 'Failed to load the watched pull requests.');
 export const stopGithubWatch = (id: string): Promise<{ stopped: boolean }> => taskRequest(`/api/github-watches/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Failed to stop watching that pull request.');
@@ -3265,6 +3268,7 @@ export const api = {
   updateOpenLoop,
   listGithubNotices,
   dismissGithubNotice,
+  dismissPrReviewFinding,
   investigateGithubNotice,
   listGithubWatches,
   stopGithubWatch,
