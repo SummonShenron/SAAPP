@@ -156,6 +156,12 @@ def _working_files(username: str, args: Dict[str, Any], api: Any, repo: str, bra
     return {p: folder[p] for p in changed if p not in left_out}, notes
 
 
+def working_files(username: str, api: Any, repo: str, branch: str) -> Tuple[Dict[str, str], List[str]]:
+    """The text of every file in the person's synced folder that differs from `branch` on GitHub, with the notes about it (what was left out and why): the same comparison a "commit the working
+    changes" uses, offered to the review of working changes. Raises GitCommitError, in words, when no folder is connected. Blocking (GitHub calls)."""
+    return _working_files(username, {}, api, repo, branch)
+
+
 def _files_to_commit(username: str, args: Dict[str, Any], api: Any, repo: str, branch: str) -> Tuple[Dict[str, str], Optional[Dict[str, Tuple[int, int]]], List[str]]:
     """(file texts, approved change sizes or None, notes for the card). scope "applied" (the default when something is waiting) is the files Sonic changed and the person applied; scope "working" (the
     default when nothing is waiting, and what "commit our working changes" means) is everything in the folder that differs from the branch on GitHub."""

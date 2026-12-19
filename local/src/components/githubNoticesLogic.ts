@@ -53,3 +53,17 @@ export function investigationOf(response: unknown): { ask: string } | { reason: 
   if (r.ok === true && text(r.ask).trim()) return { ask: text(r.ask) };
   return { reason: text(r.reason).trim() || INVESTIGATE_FAILED };
 }
+
+/** The words the "Review with Sonic" button sends (the chat sends them at once). It names the repository the way the other notice requests do, and says "full review ... with Sonic" so the server routes it to the
+ * file-by-file review (backend/utils/pr_questions.py asks_deep_review) and not to the one-shot overview. '' for a repository or number that is not whole: no button then. */
+export function reviewRequestOf(repo: string, number: unknown): string {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || typeof number !== 'number' || !Number.isInteger(number) || number < 1) return '';
+  return `In the repo \`${repo}\`, review pull request #${number} with Sonic: a full review, file by file.`;
+}
+
+/** The pull request a notice is about, read from its GitHub link (a failed run's link is not one): its number, or null. */
+export function pullNumberOf(url: string): number | null {
+  const match = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?:[/?#].*)?$/.exec(url);
+  const number = match ? Number(match[1]) : 0;
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}

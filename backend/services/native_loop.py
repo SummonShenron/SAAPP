@@ -168,7 +168,7 @@ PRACTICE_TOOLS = frozenset({"make_practice_tab"})
 _SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | PRACTICE_TOOLS | frozenset({"run_sandbox_tests"})
 # Scratch work is how a change gets checked, not looking around: a step of it hands its one step back (backend/utils/combo.py), never the bonus an edit or a real check earns.
 FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
-_SOLO_TOOLS = frozenset({"run_mongo_query", "run_repo_tests", "run_snippet"})      # starts only after every other call of its step has finished; several run one at a time, in the model's order
+_SOLO_TOOLS = frozenset({"run_mongo_query", "run_repo_tests", "run_snippet", "review_pull_request", "review_working_changes"})      # starts only after every other call of its step has finished; several run one at a time, in the model's order
 ACTION_TOOLS = frozenset({"propose_local_edits", "run_local_check", "run_local_command", "run_sandbox_tests", "propose_commit", "propose_git_commit", "propose_merge", "start_local_server", "look_at_local_page", "stop_local_server", "propose_steps"})
 ACTION_REFUND_CAP = int(os.getenv("TOOL_AGENT_ACTION_REFUND_CAP", "30"))
 # A turn marked "Research" (backend/utils/research.py) starts with more steps than MAX_STEPS allows, and earns back only for rows CONFIRMED against a page it opened (2 steps each), never for reading:

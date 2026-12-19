@@ -303,6 +303,21 @@ def test_a_change_to_the_work_log_alone_is_sent_to_memory_instead(monkeypatch, d
     assert not events(seen, "local_edit_proposal") and counted(seen, "project_note_redirected") == 1
 
 
+TIDY_LOG = {"summary": "tidy", "edits": [{"path": NOTES_FILE, "old_string": "Done: read mathy.py.\n", "new_string": ""}]}
+TICK_OFF = {"summary": "tick", "edits": [{"path": NOTES_FILE, "old_string": "## 2026-10-24\n", "new_string": "## 2026-10-24 (done)\n"}]}
+
+
+def test_removing_or_ticking_off_lines_already_in_the_work_log_is_not_held_even_when_the_message_does_not_name_the_file(monkeypatch, db):
+    for entry in (TIDY_LOG, TICK_OFF):
+        seen = drive(monkeypatch, [call("propose_local_edits", **entry)], question="mark the Oct 24 work as finished and clean up the old entry")
+        assert events(seen, "local_edit_proposal") and counted(seen, "project_note_redirected") == 0 and not seen["observations"][0].startswith("ERROR")
+
+
+def test_adding_a_note_to_the_work_log_is_still_held_when_it_removes_nothing(monkeypatch, db):
+    seen = drive(monkeypatch, [call("propose_local_edits", **LOG_ENTRY)], question="mark the Oct 24 work as finished")
+    assert seen["observations"][0] == sonic_notes.PROJECT_LOG_REFUSAL and counted(seen, "project_note_redirected") == 1
+
+
 def test_it_goes_through_once_the_turn_has_worked_on_the_project(monkeypatch, db):
     seen = drive(monkeypatch, [call("read_repo_file", path="mathy.py"), call("propose_local_edits", **LOG_ENTRY)])
     assert events(seen, "local_edit_proposal") and counted(seen, "project_note_redirected") == 0
@@ -331,6 +346,7 @@ def test_the_refusal_rule_itself():
     assert refuse([NOTES_FILE], []) and refuse([NOTES_FILE], [".sonic/AGENTS.md", NOTES_FILE]) and refuse([".sonic\\notes.md"], [None])
     assert refuse([NOTES_FILE], ["app.py"]) == "" and refuse([NOTES_FILE, "app.py"], []) == "" and refuse(["app.py"], []) == "" and refuse([], []) == ""
     assert refuse([".sonic/AGENTS.md"], []) == ""
+    assert refuse([NOTES_FILE], [], removes_lines=True) == "" and refuse([NOTES_FILE], [], removes_lines=False)
 
 
 # ---- scratch ----------------------------------------------------------------------------------------------------------------------------

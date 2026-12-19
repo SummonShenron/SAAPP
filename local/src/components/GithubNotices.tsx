@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { INVESTIGATE_FAILED, NOTICE_POLL_MS, investigationOf, noticesOf, visibleNotices, watchesOf, type GithubNotice, type WatchedPr } from './githubNoticesLogic';
+import { INVESTIGATE_FAILED, NOTICE_POLL_MS, investigationOf, noticesOf, pullNumberOf, reviewRequestOf, visibleNotices, watchesOf, type GithubNotice, type WatchedPr } from './githubNoticesLogic';
 import './__styles__/GithubNotices.css';
 
 /**
  * A strip across the top of every page while something in the person's repositories is waiting: a failed check run or a new review (backend/utils/github_watch.py). It shows nothing when there is nothing.
  * "Ask Sonic" only puts a request in the message box; nothing is sent until the person presses send. "Investigate" (only on a notice about a pull request they said yes to watching) is one press that
- * sends the investigation to the chat; the server allows one per notice and a few a day. Under the notices, each watched pull request has a Stop. A failed ask keeps what was last shown.
+ * sends the investigation to the chat; the server allows one per notice and a few a day. "Review with Sonic" (on a notice about a pull request, and on each watched one) is one press that sends the request for the file-by-file review (a few cents, on Claude) to the chat. Under the notices, each watched pull request has a Stop. A failed ask keeps what was last shown.
  */
 const GithubNotices: React.FC<{ enabled: boolean; onAsk: (text: string) => void; onInvestigate: (text: string) => void }> = ({ enabled, onAsk, onInvestigate }) => {
   const [notices, setNotices] = useState<GithubNotice[]>([]);
@@ -72,6 +72,7 @@ const GithubNotices: React.FC<{ enabled: boolean; onAsk: (text: string) => void;
           <span className="github-notice-actions">
             {notice.url && <a href={notice.url} target="_blank" rel="noreferrer">View</a>}
             {notice.can_investigate && <button type="button" disabled={busy !== ''} onClick={() => investigate(notice)}>Investigate</button>}
+            {reviewRequestOf(notice.repo, pullNumberOf(notice.url)) && <button type="button" onClick={() => onInvestigate(reviewRequestOf(notice.repo, pullNumberOf(notice.url)))}>Review with Sonic</button>}
             <button type="button" onClick={() => onAsk(notice.ask)}>Ask Sonic</button>
             <button type="button" onClick={() => dismiss(notice.id)} aria-label={`Dismiss: ${notice.title}`}>Dismiss</button>
           </span>
@@ -83,6 +84,7 @@ const GithubNotices: React.FC<{ enabled: boolean; onAsk: (text: string) => void;
         <div key={watched.id} className="github-notice github-notice-watch">
           <span className="github-notice-text">Watching {watched.repo} #{watched.number}. I stop when it is merged or closed.</span>
           <span className="github-notice-actions">
+            {reviewRequestOf(watched.repo, watched.number) && <button type="button" onClick={() => onInvestigate(reviewRequestOf(watched.repo, watched.number))}>Review with Sonic</button>}
             <button type="button" onClick={() => stop(watched.id)} aria-label={`Stop watching ${watched.repo} #${watched.number}`}>Stop</button>
           </span>
         </div>

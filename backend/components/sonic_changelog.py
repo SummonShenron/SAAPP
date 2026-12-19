@@ -540,6 +540,36 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "pull_request_review",
+        "requires": [
+            "backend/services/pr_review_service.py::def review",
+            "backend/utils/pr_review.py::def verify_quote",
+            "backend/utils/pr_questions.py::def asks_deep_review",
+            "backend/services/agent_workflow.py::_pr_review_wanted",
+            "backend/utils/pr_review_dismissals.py::def dismissed_ids",
+            "local/src/components/PrReviewCard.tsx",
+        ],
+        "month": "2026-12",
+        "title": "Reviewing a pull request file by file",
+        "line": "I can now review a pull request file by file and report only problems I can quote, with file and line. Each comes as a card with Fix this, Dismiss (I won't raise it again) and Copy. It runs on Claude and costs a few cents.",
+        "keywords": ["review pr with sonic", "full review of pr", "find the bugs in pr", "file by file review", "review my pull request", "review the pull request"],
+        "volunteer": [],
+    },
+    {
+        "id": "working_changes_review",
+        "requires": [
+            "backend/services/pr_review_service.py::def read_working_changes",
+            "backend/utils/pr_review.py::def working_diff_text",
+            "backend/utils/pr_questions.py::def asks_working_review",
+            "backend/services/commit_flow.py::def working_files",
+        ],
+        "month": "2026-12",
+        "title": "Reviewing your uncommitted changes",
+        "line": "I can now read and review your uncommitted changes: your connected folder compared with its branch on GitHub, file by file, with the same quote-checked findings and cards. Say \"review my working changes\".",
+        "keywords": ["review my working changes", "review current working changes", "review my uncommitted changes", "what did i change", "review my changes", "review the working tree"],
+        "volunteer": [],
+    },
+    {
         "id": "ci_status_and_logs",
         "requires": [
             "backend/services/ci_status.py::def ci_status",
