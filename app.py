@@ -211,7 +211,7 @@ from backend.utils import proactive_gates
 from backend.utils import reach as reach_utils
 from backend.utils import budget_guard
 from backend.utils import activation, demo_project, guest_limits, guest_nudge, guest_signup, reply_tier
-from backend.utils import context_window, llm_turns, llm_usage, loop_watchdog
+from backend.utils import context_window, llm_turns, llm_usage, loop_watchdog, memory_watch
 from backend.utils import ops_digest as ops_digest_utils
 from backend.utils import ops_suggestions as ops_suggestions_utils
 from backend.utils import duration_utils
@@ -382,6 +382,7 @@ async def lifespan(app: FastAPI):
     # Closes Browser panes left idle or open too long (backend/services/browser_pane.py): their cloud browser is billed by the minute.
     pane_sweep_task = spawn_background_task(browser_pane.sweep_forever())
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
+    memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
     if single_process_notice:
         logger.warning(single_process_notice)
@@ -2898,8 +2899,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         # Registered for the whole TURN (not the connection) so POST /api/chat/steer and /api/chat/stop have somewhere to go, and /api/chat/turn-status can say it is still running.
         run = steering.open_run(history_key, chat_sessions[history_key])
         try:
-            async for chunk in token_streamer():
-                yield chunk
+            with memory_watch.in_flight("chat_turn"):
+                async for chunk in token_streamer():
+                    yield chunk
         finally:
             leftover = steering.close_run(history_key, run)
             if leftover:

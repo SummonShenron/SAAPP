@@ -76,7 +76,7 @@ test('the chat page sends the file to the save and draws each card in its file\'
 
 test('the drawer lists the notes files, edits one over its own revision, and a save of nothing is confirmed because it deletes the file', () => {
   const drawer = read('./SonicFolderDrawer.tsx');
-  assert.match(drawer, /notes\.length > 0 && <div className="sonic-folder-group">notes\/<\/div>/);
+  assert.match(drawer, /notes\.length > 0 && <GroupHeader label="notes\/" id="notes"/);          // the header is a toggle button now, not a plain div
   assert.match(drawer, /api\.saveSonicMemory\(d\.draft, d\.rev, 'editor', item\.title\)/);
   assert.match(drawer, /if \(!d\.draft\.trim\(\) && !window\.confirm\(`Saving an empty file deletes notes\/\$\{item\.title\}\. Delete it\?`\)\) return;/);
   assert.match(drawer, /if \(result\.rev === 0\) \{/);          // the server's answer to a removal

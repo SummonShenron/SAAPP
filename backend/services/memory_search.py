@@ -58,7 +58,7 @@ def embed_and_store_memory_chunk(
 
     `created_at` is when the remembered thing happened; it defaults to now. A compacted summary passes the OLDEST date of the
     notes it replaces (and `latest_at`, the newest), so folding a months-old memory into a summary never makes it look new."""
-    if vector_store is None or not text or not text.strip() or is_guest(username):          # the shared guest keeps nothing between visits (backend/utils/guest_names.py)
+    if vector_store is None or not username or not text or not text.strip() or is_guest(username):          # the shared guest keeps nothing between visits (backend/utils/guest_names.py); no username means no owner to file it under
         return False
     try:
         metadata = {
@@ -104,7 +104,7 @@ def flag_stale_chunks_for_superseded_fact(
     _similarity_search_with_score with a precomputed embedding, the same pattern
     retrieve_relevant_memory_context's precomputed_embedding already established, rather than a
     linear scan. Returns the count flagged; 0 on any failure or no-op."""
-    if vector_store is None or not old_fact_embedding:
+    if vector_store is None or not username or not old_fact_embedding:
         return 0
     try:
         hits = vector_store._similarity_search_with_score(
@@ -146,6 +146,8 @@ def retrieve_user_memory(
     excluding any chunk flagged stale by a since-superseded fact. With `score_threshold`, only notes that score at least that are
     returned (so a question about something never stored finds nothing instead of its nearest unrelated notes); without it, the
     `top_k` nearest, however far."""
+    if not username:
+        return []
     if vector_store is None or not query or not query.strip():
         return []
     if is_guest(username):
@@ -295,6 +297,8 @@ def retrieve_relevant_memory_items(
 
     `standout` applies the stand-out gate above (off for a search the agent asked for itself). `stats`, when given, is filled with "recalled" (how many came back) and
     "standout_held" (how many cleared the cutoff but not the gate)."""
+    if not username:
+        return []
     if vector_store is None or not query or not query.strip() or is_guest(username):
         return []
     pool = max(top_k, STANDOUT_POOL) if standout else top_k
@@ -466,7 +470,7 @@ def recall_explicit(vector_store, username: str, message: str, invoke=None, top_
     """The notes that answer a "do you remember ..." question, best first: those scoring at least EXPLICIT_RECALL_SURE, plus those between
     EXPLICIT_RECALL_FLOOR and that which the small model confirms. [] when nothing qualifies, which the caller must say plainly."""
     query = strip_recall_phrasing(message)
-    if vector_store is None or not query or not query.strip() or is_guest(username):
+    if vector_store is None or not username or not query or not query.strip() or is_guest(username):
         return []
     try:
         scored = vector_store.similarity_search_with_score(query, k=top_k, pre_filter={"username": username, "stale": {"$ne": True}})

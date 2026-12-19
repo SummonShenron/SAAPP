@@ -134,7 +134,7 @@ def test_its_results_are_treated_as_other_peoples_text_everywhere():
     from backend.utils import experience_capture
 
     assert "find_tabs" in aw._UNTRUSTED_CONTENT_TOOLS and "find_tabs" in ops_incidents.BLOCKED_AFTER_INCIDENT_DATA and "find_tabs" in web_failures.WEB_TOOLS
-    assert '"find_tabs"' in open(experience_capture.__file__, encoding="utf-8").read()
+    assert "find_tabs" in experience_capture.UNTRUSTED_TOOLS
 
 
 # ---- the request and the matching -------------------------------------------------------------------------------------------------------------------

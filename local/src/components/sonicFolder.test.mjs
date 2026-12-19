@@ -161,7 +161,7 @@ test('a saved tab downloads under a safe .txt name', () => {
 
 test('the panel lists saved tabs under tabs/ with Copy, Download and Delete, and deleting takes the file out of whichever list it was in', () => {
   const drawer = read('./SonicFolderDrawer.tsx');
-  assert.match(drawer, /\{tabs\.length > 0 && <div className="sonic-folder-group">tabs\/<\/div>\}/);
+  assert.match(drawer, /\{tabs\.length > 0 && <GroupHeader label="tabs\/" id="tabs"/);          // the header is a toggle button now, not a plain div
   assert.match(drawer, /const file = scratch\.find\(f => f\.id === open\) \?\? tabs\.find\(f => f\.id === open\)/);
   assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => \{ void copyTab\(file\.text\); \}\}>Copy</);
   assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => downloadTab\(file\.title, file\.text\)\}>Download</);
@@ -172,4 +172,15 @@ test('the panel lists saved tabs under tabs/ with Copy, Download and Delete, and
   const api = read('../api.ts');
   assert.match(api, /tabs: SonicFolderItem\[\];/);
   assert.match(api, /kind: 'scratch' \| 'tab' \| 'topic';/);
+});
+
+test('each folder header is a toggle with aria-expanded, and a collapsed group hides its files', () => {
+  const drawer = read('./SonicFolderDrawer.tsx');
+  assert.match(drawer, /aria-expanded=\{expanded\}/);
+  assert.match(drawer, /!collapsed\.has\('notes'\) && notes\.map/);
+  assert.match(drawer, /!collapsed\.has\('tabs'\) && tabs\.map/);
+  assert.match(drawer, /!collapsed\.has\('scratch'\) && scratch\.map/);
+  assert.match(drawer, /!collapsed\.has\('project'\) && projectOtherFiles\.map/);
+  assert.match(drawer, /<GroupHeader label="memory\/" id="project-memory"/);
+  assert.match(drawer, /!collapsed\.has\('project-memory'\) && projectMemoryFiles\.map/);
 });

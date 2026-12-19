@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.services import local_workspace
+from backend.utils import memory_watch
 
 logger = logging.getLogger("SASS Logger")
 
@@ -407,7 +408,7 @@ async def run_tests(username: str, tests: Any, overlay: Optional[Dict[str, str]]
 
     def work() -> Dict[str, Any]:
         try:
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            with memory_watch.in_flight("sandbox_tests"), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
                 files = _build_tree(username, root, with_scratch(overlay, scratch))
                 missing = [p for p in paths if not (Path(root) / p).is_file()]
                 if missing:
@@ -503,7 +504,7 @@ async def run_script(username: str, name: str, args: Any, scratch: Dict[str, str
 
     def work() -> Dict[str, Any]:
         try:
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            with memory_watch.in_flight("sandbox_tests"), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
                 files = _build_tree(username, root, with_scratch(None, scratch))
                 path = SCRATCH_MOUNT + name
                 if not (Path(root) / path).is_file():

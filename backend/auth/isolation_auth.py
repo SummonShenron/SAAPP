@@ -122,7 +122,7 @@ def _verify_clerk_jwt(token: str) -> dict:
         jwks = get_clerk_public_key()
         key_data = next(k for k in jwks['keys'] if k['kid'] == header['kid'])
         public_key = jwt.algorithms.RSAAlgorithm.from_jwk(key_data)
-        return jwt.decode(token, public_key, algorithms=["RS256"], leeway=CLOCK_SKEW_SECONDS)
+        return jwt.decode(token, public_key, algorithms=["RS256"], leeway=CLOCK_SKEW_SECONDS, options={"require": ["exp", "iat"]})
     except jwt.ImmatureSignatureError as e:
         logger.error(f"Manual JWT verification failed: {e} [{describe_early_token(token)}]")
         raise HTTPException(status_code=401, detail="Authentication failed")

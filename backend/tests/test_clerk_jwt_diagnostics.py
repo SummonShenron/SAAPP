@@ -132,4 +132,35 @@ def test_an_early_token_is_described_by_its_timing_alone_and_a_malformed_one_doe
 
 def test_the_decode_call_passes_the_skew_as_leeway():
     source = open("backend/auth/isolation_auth.py", encoding="utf-8").read()
-    assert 'jwt.decode(token, public_key, algorithms=["RS256"], leeway=CLOCK_SKEW_SECONDS)' in source
+    assert 'jwt.decode(token, public_key, algorithms=["RS256"], leeway=CLOCK_SKEW_SECONDS, options={"require": ["exp", "iat"]})' in source
+
+
+def _signed_with_fresh_key(claims, monkeypatch):
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
+    jwk["kid"] = "test-key"
+    monkeypatch.setattr(ia, "get_clerk_public_key", lambda: {"keys": [jwk]})
+    return jwt.encode(claims, private, algorithm="RS256", headers={"kid": "test-key"})
+
+
+def test_a_token_without_exp_is_refused(monkeypatch, caplog):
+    token = _signed_with_fresh_key({"sub": "user_abc", "iat": int(time.time())}, monkeypatch)
+    with caplog.at_level("ERROR", logger="SASS Logger"):
+        with pytest.raises(HTTPException) as caught:
+            ia._verify_clerk_jwt(token)
+    assert caught.value.status_code == 401 and caught.value.detail == "Authentication failed"
+    assert any('"exp"' in r.message for r in caplog.records), "the log names the missing claim"
+
+
+def test_a_token_without_iat_is_refused(monkeypatch):
+    now = int(time.time())
+    token = _signed_with_fresh_key({"sub": "user_abc", "exp": now + 60}, monkeypatch)
+    with pytest.raises(HTTPException) as caught:
+        ia._verify_clerk_jwt(token)
+    assert caught.value.status_code == 401
+
+
+def test_a_token_with_both_exp_and_iat_is_still_accepted(monkeypatch):
+    now = int(time.time())
+    token = _signed_with_fresh_key({"sub": "user_abc", "iat": now, "exp": now + 60}, monkeypatch)
+    assert ia._verify_clerk_jwt(token)["sub"] == "user_abc"

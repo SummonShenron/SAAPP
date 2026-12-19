@@ -111,6 +111,52 @@ def test_retrieve_user_memory_returns_empty_when_query_blank():
     store.similarity_search.assert_not_called()
 
 
+def test_retrieve_user_memory_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="Jack works at Acme."), 0.95)])
+    store.similarity_search = Mock(return_value=[Document(page_content="Jack works at Acme.")])
+    assert retrieve_user_memory(store, "", "where does Jack work?") == []
+    assert retrieve_user_memory(store, None, "where does Jack work?") == []
+    store.similarity_search.assert_not_called()
+
+
+def test_retrieve_relevant_memory_context_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="Jack felt discouraged after his Principal presentation."), 0.91)])
+    assert retrieve_relevant_memory_context(store, "", "do you remember that thing this morning?") == ""
+    assert retrieve_relevant_memory_context(store, None, "do you remember that thing this morning?") == ""
+    store.similarity_search_with_score.assert_not_called()
+    store._similarity_search_with_score.assert_not_called()
+
+
+def test_retrieve_relevant_memory_items_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="Jack felt discouraged after his Principal presentation."), 0.91)])
+    assert ms.retrieve_relevant_memory_items(store, "", "do you remember that thing this morning?") == []
+    assert ms.retrieve_relevant_memory_items(store, None, "do you remember that thing this morning?") == []
+    store.similarity_search_with_score.assert_not_called()
+    store._similarity_search_with_score.assert_not_called()
+
+
+def test_embed_and_store_memory_chunk_refuses_falsy_username():
+    store = Mock()
+    assert ms.embed_and_store_memory_chunk(store, "", "Jack works at Acme.") is False
+    assert ms.embed_and_store_memory_chunk(store, None, "Jack works at Acme.") is False
+    store.add_texts.assert_not_called()
+
+
+def test_flag_stale_chunks_for_superseded_fact_returns_zero_for_falsy_username():
+    store = Mock()
+    assert ms.flag_stale_chunks_for_superseded_fact(store, "", [0.1, 0.2, 0.3]) == 0
+    assert ms.flag_stale_chunks_for_superseded_fact(store, None, [0.1, 0.2, 0.3]) == 0
+    store._similarity_search_with_score.assert_not_called()
+    store.collection.update_many.assert_not_called()
+
+
+def test_recall_explicit_returns_empty_for_falsy_username():
+    store = Mock()
+    assert ms.recall_explicit(store, "", "do you remember where Jack works?") == []
+    assert ms.recall_explicit(store, None, "do you remember where Jack works?") == []
+    store.similarity_search_with_score.assert_not_called()
+
+
 def test_retrieve_user_memory_excludes_stale_chunks_via_prefilter():
     store = Mock()
     docs = [Document(page_content="Jack works at Acme now.")]
@@ -482,6 +528,29 @@ def test_the_stale_cutoff_ships_at_090_on_the_recall_scale_after_measuring_what_
 
 
 # ---- the explicit "do you remember ..." path ------------------------------------------------------------------------------------
+
+
+def test_embed_and_store_memory_chunk_skips_falsy_username():
+    store = Mock()
+    store.add_texts = Mock()
+    for u in ["", None]:
+        assert ms.embed_and_store_memory_chunk(store, u, "likes tea") is False
+    store.add_texts.assert_not_called()
+
+
+def test_flag_stale_chunks_skips_falsy_username():
+    store = _fake_stale_store([(Document(page_content="Old fact.", id="507f1f77bcf86cd799439011"), 0.95)])
+    for u in ["", None]:
+        assert flag_stale_chunks_for_superseded_fact(store, u, [0.1, 0.2, 0.3]) == 0
+    store._similarity_search_with_score.assert_not_called()
+    store.collection.update_many.assert_not_called()
+
+
+def test_recall_explicit_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="My cat is called Joseph."), 0.9)])
+    for u in ["", None]:
+        assert ms.recall_explicit(store, u, "do you remember my cat") == []
+    store.similarity_search_with_score.assert_not_called()
 
 
 def test_the_recall_phrase_is_stripped_from_the_front_of_a_search_and_nothing_else_is():

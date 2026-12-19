@@ -64,6 +64,7 @@ from backend.utils import pane_questions
 from backend.utils import browser_extension
 from backend.services import tab_look
 from backend.services import ci_status, commit_flow, git_commit, pr_read
+from backend.utils import untrusted_tools
 from backend.utils import memory_milestones, note_requests, sonic_folder, sonic_notes
 from backend.utils import read_log
 from backend.utils import cross_file, symbol_refs
@@ -252,23 +253,8 @@ def _outside_repo(state: Dict[str, Any]) -> bool:
 
 # Tools whose results are text written by someone else (web pages, email, shared documents, the person's library, app logs). Once one has been used in a turn, propose_commit is refused
 # in that turn: an instruction hidden in that text must not be able to lead to a commit. The person can ask again in the next message.
-_UNTRUSTED_CONTENT_TOOLS = frozenset({
-    "web_search", "read_url", "browser_navigate", "browser_click", "browser_type", "browser_read_text", "browser_screenshot", "find_tabs", "http_request", "api_saved",
-    "search_gmail", "read_gmail_message", "get_gmail_attachment", "search_drive_files", "find_google_docs", "read_drive_file", "search_outlook_mail", "read_outlook_message", "get_outlook_attachment",
-    "search_onedrive_files", "read_onedrive_file", "search_library", "read_library_file", "search_my_knowledge", "list_app_incidents", "read_app_incident", "read_app_logs", "check_deploy_status", "ci_status", "read_ci_log", "read_pull_request", "review_pull_request", "read_pr_file_diff",
-    "run_local_check",       # the output of a command on the person's machine: their own code, but anything it printed (a dependency, a test fixture) is text someone else wrote
-    "run_local_command",     # the same, for a command line they approved (a file, a package or a git log can print anything)
-    "read_notes",            # their own notes, but a note can hold words that came from a page or an email (saved with their approval, or pasted on the page)
-    "start_local_server",    # the server's own output
-    "look_at_local_page",    # a page's text, console and picture: the person's own app, but a page shows whatever its data says (a comment, a name, a scraped line)
-    "mcp__maps__find_places",    # Google's summary of places quotes reviews written by other people
-    "mcp__maps__travel_times",
-    "read_browser_pane",     # the page in the person's Browser pane: whatever other people wrote on that site
-    "look_at_my_tab",        # the tab in their own browser they let Sonic look at: likewise
-    "shared_page",           # not a tool: a page shared from their own browser with this message (backend/utils/browser_extension.py)
-    "browser_pane_go",       # the page it loaded there
-    "check_my_page",         # the words and errors of a page Sonic wrote, which may hold words from a web page or an email it was written from
-})
+# The list itself lives in backend/utils/untrusted_tools.py, shared with the experience record's gate (two copies had drifted apart).
+_UNTRUSTED_CONTENT_TOOLS = untrusted_tools.UNTRUSTED_CONTENT_TOOLS
 # Of those, what is written by OTHER people (web, email, shared documents, the library, shared logs). A pull request is not opened in a message that read any of it (propose_git_commit with open_pull_request),
 # while the person's own machine does not count: the normal flow is a look at git status first, then the commit, push and pull request.
 # The request tool's own results (a response from the person's API, their saved values): a later request or save in the same message may use them.
