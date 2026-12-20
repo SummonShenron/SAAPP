@@ -58,4 +58,9 @@ PUBLIC_WRITES: FrozenSet[Route] = frozenset({
     ("POST", "/api/v1/webhooks/ingest"),
     ("POST", "/webhooks/github"),
     ("POST", "/api/billing/webhook"),
+    # Muse Step 0 probe (throwaway, backend/utils/muse_probe.py): each needs its own bearer token, and the whole probe answers 404 unless MUSE_PROBE_TOKEN is set. Remove with the probe.
+    ("POST", "/api/muse-probe/requests/{request_id}/claim"),
+    ("POST", "/api/muse-probe/requests/{request_id}/result"),
+    ("POST", "/api/muse-probe/enqueue"),
+    ("POST", "/api/muse-probe/reset"),
 })

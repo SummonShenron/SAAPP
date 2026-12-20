@@ -80,6 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
+from backend.utils import muse_probe
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -4044,6 +4045,61 @@ async def get_runner_job_screenshot(job_id: str, current_user = Depends(get_curr
     if data is None:
         raise HTTPException(status_code=404, detail="No picture for that look.")
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+# ---- Muse Step 0 probe (THROWAWAY; docs/connect-your-muse-plan.md, backend/utils/muse_probe.py) -----------------------------------------------------------------------------
+# Off (404) unless MUSE_PROBE_TOKEN is set. Holds nothing but timings in memory. Remove with the module when Step 0 is decided.
+
+async def muse_probe_key(request: Request):
+    """The probe's own bearer token. With the probe off, every route is a plain 404."""
+    if not muse_probe.enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not muse_probe.token_ok(request.headers.get("Authorization")):
+        muse_probe.PROBE.refused += 1
+        raise HTTPException(status_code=401, detail="That probe token is not valid.")
+    return True
+
+
+@app.get("/api/muse-probe/next")
+async def muse_probe_next(request: Request, wait: int = Query(25, ge=0, le=muse_probe.MAX_WAIT_SECONDS), _ok = Depends(muse_probe_key)):
+    """Holds up to `wait` seconds for a request and answers its id (it does not claim it), or null."""
+    found = await muse_probe.PROBE.wait_for_work(wait, request.headers.get("User-Agent", ""), request.is_disconnected)
+    return {"request_id": found}
+
+
+@app.post("/api/muse-probe/requests/{request_id}/claim")
+async def muse_probe_claim(request_id: str, _ok = Depends(muse_probe_key)):
+    details = muse_probe.PROBE.claim(request_id)
+    if details is None:
+        raise HTTPException(status_code=409, detail="That request is not there, or was already claimed.")
+    return details
+
+
+@app.post("/api/muse-probe/requests/{request_id}/result")
+async def muse_probe_result(request_id: str, body: Dict[str, Any] = Body(...), _ok = Depends(muse_probe_key)):
+    kept = muse_probe.PROBE.result(request_id, body)
+    if kept is None:
+        raise HTTPException(status_code=409, detail="That request is not there, or was not claimed.")
+    return {"ok": True, "kept": kept}
+
+
+@app.post("/api/muse-probe/enqueue")
+async def muse_probe_enqueue(body: Dict[str, Any] = Body(...), _ok = Depends(muse_probe_key)):
+    try:
+        return {"request_id": muse_probe.PROBE.enqueue(body.get("kind"), body.get("target"))}
+    except ValueError as problem:
+        raise HTTPException(status_code=400, detail=str(problem))
+
+
+@app.get("/api/muse-probe/report")
+async def muse_probe_report(_ok = Depends(muse_probe_key)):
+    return muse_probe.PROBE.report()
+
+
+@app.post("/api/muse-probe/reset")
+async def muse_probe_reset(_ok = Depends(muse_probe_key)):
+    muse_probe.PROBE.reset()
+    return {"ok": True}
 
 
 @app.get("/api/runner/background")
