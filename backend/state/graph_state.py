@@ -80,6 +80,7 @@ class GraphState(TypedDict):
     folder_in_browser: Optional[bool]             # this browser holds the connected folder and may write to it; False on a phone or a second browser, where an edit could not be applied (app.py sets it every turn)
     demo_project: Optional[bool]                  # the shared guest's turn started from a demo card, so the folder tools work on the server's demo project (backend/utils/demo_project.py); set fresh each turn
     research: Optional[bool]                      # this message is marked "Research": longer budget, research tools, and a table of confirmed rows at the end (backend/utils/research.py)
+    file_pane: Optional[bool]                     # the page has the file pane beside the chat (it reads the person's own folder), so the show_file tool may be offered (backend/utils/file_view.py)
     choice_cards: Optional[bool]                  # the page can show a choice card and report the answer (POST /api/chat/choice/{id}), so the ask_choice tool may be offered (backend/services/choice_cards.py)
     change_cards: Optional[bool]                # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so propose_calendar_change may be offered (backend/services/change_cards.py)
     open_tab_line: Optional[str]               # while they let Sonic look at one tab of their own browser: one line saying so and where (backend/utils/browser_extension.py tab_line)

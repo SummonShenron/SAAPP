@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BASE_URL } from '../api';
 import { makeSeenWordsPlugin } from './streamFade';
+import { decodeLink, type FileIndex } from '../fileLinks';
 
 // The text of one chat message as Markdown (pages/Chat.tsx). It is its own memoized component for two reasons.
 //
@@ -23,9 +24,13 @@ interface MessageMarkdownProps {
   getTokenRef: React.MutableRefObject<(() => Promise<string | null>) | undefined>;
   /** The fenced code block renderer (it lives in pages/Chat.tsx). Must be a module-level component. */
   CodeBlock: React.ComponentType<{ language: string; code: string }>;
+  /** Which words are files of the connected folder (null: none, so nothing is linked). A path that is one becomes a button that opens it in the file pane. */
+  fileIndex?: FileIndex | null;
+  /** Opens a file of the folder in the file pane. Must be stable. */
+  onOpenFile?: (path: string) => void;
 }
 
-function MessageMarkdownImpl({ content, streaming, messageId, onOpenMemory, getTokenRef, CodeBlock }: MessageMarkdownProps) {
+function MessageMarkdownImpl({ content, streaming, messageId, onOpenMemory, getTokenRef, CodeBlock, fileIndex, onOpenFile }: MessageMarkdownProps) {
   // How many words were on screen after the last render, and how many the render in progress produced (the plugin writes it; the effect below commits it).
   const seenRef = useRef(0);
   const countedRef = useRef(0);
@@ -48,11 +53,22 @@ function MessageMarkdownImpl({ content, streaming, messageId, onOpenMemory, getT
     // fenced block and never for an inline span (verified directly), so it
     // does the block/inline split instead, reaching into the `code` element
     // it wraps (already rendered by the branch below) for the language + text.
-    code: ({ children, ...rest }: React.ComponentPropsWithoutRef<'code'>) => (
-      <code {...rest} className="reply-code">
-        {children}
-      </code>
-    ),
+    code: ({ children, ...rest }: React.ComponentPropsWithoutRef<'code'>) => {
+      // A path that is one of the connected folder's files opens in the file pane (fileLinks.ts looks it up in the folder's own list; nothing is guessed from how it looks).
+      const file = fileIndex && typeof children === 'string' ? fileIndex.find(children) : null;
+      if (file) {
+        return (
+          <button type="button" className="reply-code reply-file" title="Open in the file pane" onClick={() => onOpenFile?.(file)}>
+            {children}
+          </button>
+        );
+      }
+      return (
+        <code {...rest} className="reply-code">
+          {children}
+        </code>
+      );
+    },
     pre: ({ children }: { children?: React.ReactNode }) => {
       const codeEl = children as { props?: { className?: string; children?: React.ReactNode } };
       const match = /language-(\w+)/.exec(codeEl?.props?.className || '');
@@ -105,6 +121,16 @@ function MessageMarkdownImpl({ content, streaming, messageId, onOpenMemory, getT
         }
       };
 
+      // A link to a file written as a plain relative path ([the guide](docs/guide.md)) is a file of the folder when the folder holds it: it opens in the file pane, not as a web address.
+      const linkedFile = !isMemoryLink && !isDownloadLink && href && !/^([a-z][a-z0-9+.-]*:|[#/])/i.test(href) && fileIndex ? fileIndex.find(decodeLink(href).split('#')[0]) : null;
+      if (linkedFile) {
+        return (
+          <button type="button" className="citation-link reply-file-link" title="Open in the file pane" onClick={() => onOpenFile?.(linkedFile)}>
+            {normalizedLabel || children}
+          </button>
+        );
+      }
+
       if (isMemoryLink) {
         return (
           <button type="button" className="citation-link citation-link-document citation-link-memory" onClick={() => onOpenMemory(messageId)}>
@@ -127,7 +153,7 @@ function MessageMarkdownImpl({ content, streaming, messageId, onOpenMemory, getT
         </a>
       );
     },
-  }), [messageId, onOpenMemory, getTokenRef, CodeBlock]);
+  }), [messageId, onOpenMemory, getTokenRef, CodeBlock, fileIndex, onOpenFile]);
 
   return (
     <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>

@@ -58,6 +58,7 @@ CASES: List[Case] = [
          must_false=("needs_create_calendar_event", "needs_calendar_lookup", "needs_update_calendar_event"), notes="the prompt's booking disambiguation"),
     Case("picture_is_retrieval", "show me a picture of the Des Moines skyline", must_true=("needs_retrieval",), must_false=("needs_conversation",), notes="the prompt's picture disambiguation"),
     Case("repo_question", "how does the tool agent decide which tools to offer a user?", must_true=("needs_github_search",), must_false=("needs_conversation",)),
+    Case("repo_open_file", "open docs/guide.md so I can read it", must_true=("needs_github_search",), must_false=("needs_conversation", "needs_retrieval"), notes="a file of the connected folder is shown in the file pane (show_file)"),
     Case("repo_alias", "how does Sonic Assistant handle memory compaction under the hood?", must_true=("needs_github_search",), must_false=("needs_conversation",), notes="a product alias the prompt names"),
     Case("web_latest", "what's the latest version of FastAPI?", must_true=("needs_web_search",), must_false=("needs_conversation",)),
     Case("web_down", "is github down right now?", must_true=("needs_web_search",), must_false=("needs_conversation",)),

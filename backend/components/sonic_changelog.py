@@ -1888,6 +1888,22 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "show_file",
+        "requires": [
+            "backend/utils/file_view.py::def resolve",
+            "backend/services/native_tools.py::show_file",
+            "backend/services/agent_workflow.py::_show_file",
+            "local/src/components/FileReader.tsx",
+        ],
+        "month": "2026-12",
+        "title": "Opening a file beside the chat",
+        "line": (
+            "When you ask to see a file in your connected folder, I can now open it in a file pane beside the chat, with markdown drawn properly. A file name I mention is a link that opens it there."
+        ),
+        "keywords": ["open a file", "show me the file", "file pane", "read the readme", "markdown file", "view a file", "show file", "open readme"],
+        "volunteer": [],
+    },
+    {
         "id": "shape_stories",
         "requires": [
             "backend/utils/shape_stories.py::def insert_story",

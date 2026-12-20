@@ -3,6 +3,13 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAffiliateScope } from '../hooks/useAffiliateScope';
 import { useLocalWorkspace } from '../hooks/useLocalWorkspace';
+import { useFolderFileIndex } from '../hooks/useFolderFileIndex';
+import { useServerFolder } from '../hooks/useServerFolder';
+import { browserFolderSource, runnerFolderSource } from '../pageSource';
+import { paneEditProposal } from '../paneEdit';
+import type { FolderSource } from '../folderSource';
+import type { SaveOutcome } from '../components/FileReader';
+import type { FileIndex } from '../fileLinks';
 import { useRunnerPing } from '../hooks/useRunnerPing';
 import LocalEditCard from '../components/LocalEditCard';
 import RunnerCheckCard from '../components/RunnerCheckCard';
@@ -295,6 +302,8 @@ interface ChatMessageListProps {
   handleFeedbackRef: React.MutableRefObject<(messageId: string, choice: 'like' | 'dislike') => void>;
   getTokenRef: React.MutableRefObject<(() => Promise<string | null>) | undefined>;
   canEditLocal: boolean;
+  /** Which words in a reply are files of the connected folder (null with no folder this browser can read): they become links that open in the file pane. */
+  fileIndex: FileIndex | null;
   /** The plan card (plan mode), shown after the last message while there is a plan. */
   planCard?: React.ReactNode;
   /** The message the plan card is drawn above (components/planPlacement.ts); null draws it after the last message. */
@@ -369,7 +378,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 const ChatMessageList = React.memo(function ChatMessageList({
   messages, earlierCount, loadingEarlier, loadEarlierRef, hasChatted, loading, agentStatus, latestStepTitle, liveSteps, theme, isEmbedded,
   chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, editSentMessageRef, sendNowRef, branchFromRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
-  canEditLocal, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer,
+  canEditLocal, fileIndex, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer,
 }: ChatMessageListProps) {
   // The reply whose "Source: Memory" citation was clicked: its viewer is open while this is set.
   const [memoryViewer, setMemoryViewer] = useState<Message | null>(null);
@@ -446,7 +455,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
             />
           ));
 
-          const markdown = <MessageMarkdown content={cleanContent} streaming={!!msg.streaming} messageId={msg.id} onOpenMemory={openMemory} getTokenRef={getTokenRef} CodeBlock={CodeBlock} />;
+          const markdown = <MessageMarkdown content={cleanContent} streaming={!!msg.streaming} messageId={msg.id} onOpenMemory={openMemory} getTokenRef={getTokenRef} CodeBlock={CodeBlock} fileIndex={fileIndex} onOpenFile={pagePanel.openFile} />;
           // A sent message that may be edited gets its Edit button (components/EditableMessage.tsx).
           const messageBody = editBack.has(msg.id) ? <EditableMessage text={msg.text} onSave={newText => editSentMessageRef.current(msg.id, newText)}>{markdown}</EditableMessage> : markdown;
 
@@ -2223,6 +2232,10 @@ useEffect(() => {
                   });
                 }
               }
+              if (payload.event === 'show_file') {
+                // Sonic put a file of the connected folder in the file pane (its show_file tool): the pane reads it from the folder in this browser, so only the path came.
+                if (typeof payload.path === 'string' && payload.path) pagePanel.openFile(payload.path, true);
+              }
               if (payload.event === 'choice_card') {
                 // One question with a few options: a card on the in-progress AI bubble. Sonic's turn is waiting for the answer, which the card sends straight back.
                 const card = parseChoiceCard(payload);
@@ -2457,7 +2470,8 @@ useEffect(() => {
         runnerPick,
         research,
         sharedPage?.id ?? null,
-        extension.tab?.url ?? null
+        extension.tab?.url ?? null,
+        !isEmbedded
       );
 
       received = true;
@@ -2726,6 +2740,23 @@ useEffect(() => {
 // The page panel (components/PagePanel.tsx): an HTML page or drawing from a reply or the connected folder, shown away from the app (pageSandbox.ts). Not offered in the embedded widget.
 const { content: pageContent } = usePagePanel();
 const getPageFolder = useCallback(() => localEditActionsRef.current.getFolderHandle(), []);
+// What the file pane reads (folderSource.ts): the copy of a folder the person's runner sent, read back from the server (a browser with no folder access), else the folder open in this browser. The server's copy
+// wins when a runner filled it, because that is the folder Sonic's answers are about.
+const folderOrigin = useServerFolder(!isEmbedded && !isGuestPrincipal(principal), `${workspace.folderName ?? ''}|${workspace.status}|${workspace.fileCount ?? ''}`);
+const folderOriginRef = useRef(folderOrigin);
+useEffect(() => { folderOriginRef.current = folderOrigin; }, [folderOrigin]);
+const getPageSource = useCallback((): FolderSource | null => {
+  if (folderOriginRef.current === 'runner') return runnerFolderSource();
+  const handle = localEditActionsRef.current.getFolderHandle();
+  return handle ? browserFolderSource(handle) : null;
+}, []);
+// A file saved from the pane goes through the same apply as Sonic's edits (paneEdit.ts): refused if the file changed on disk, all-or-nothing, with Undo.
+const savePaneEdit = useCallback(async (path: string, before: string, after: string): Promise<SaveOutcome> => {
+  const outcome = await localEditActionsRef.current.apply(paneEditProposal(path, before, after, workspace.folderName ?? '', `pane-${crypto.randomUUID()}`));
+  return outcome.ok ? { ok: true } : { ok: false, errors: outcome.errors };
+}, [workspace.folderName]);
+// The folder's files, so a path in a reply that is one of them becomes a link into the file pane (fileLinks.ts). Read again when the folder connects, finishes syncing or is edited.
+const fileIndex = useFolderFileIndex(getPageSource, `${folderOrigin ?? ''}|${workspace.folderName ?? ''}|${workspace.status}|${workspace.fileCount ?? ''}|${workspace.lastEdit?.id ?? ''}`);
 useEffect(() => { pagePanel.setAvailable(!isEmbedded); return () => pagePanel.setAvailable(false); }, [isEmbedded]);
 useEffect(() => { pagePanel.close(); }, [sessionId]);        // a page belongs to the conversation it was opened in
 useEffect(() => pagePanel.subscribe(() => { if (pagePanel.get().content) { setShowTerminal(false); setShowBrowser(false); setShowChanges(false); } }), []);        // one blade at a time: a page hides the terminal and the browser...
@@ -3011,7 +3042,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
       approval: { value: approvalLevel, onChange: value => applyApprovalLevel(value as ApprovalLevel, approvalLevel) },
       git: { value: localGitMode, onChange: value => { setLocalGitMode(value as LocalGitMode); saveLocalGitMode(value as LocalGitMode); } },
       // opening a page from the folder (components/PagePanel.tsx), then resync, disconnect and (when there is one) undo the last edit
-      actions: [{ label: 'Open a page', run: pagePanel.openFiles }, ...folderMenuEntries.slice(2).map(entry => ({ label: entry.item.label, run: entry.run }))],
+      actions: [{ label: 'Browse files', run: pagePanel.openBrowse }, { label: 'Open a page', run: pagePanel.openFiles }, ...folderMenuEntries.slice(2).map(entry => ({ label: entry.item.label, run: entry.run }))],
     } : null,
   } : null;
   const repoControls: RepoControls | null = isEmbedded ? null : {
@@ -3117,6 +3148,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
         {/* 2. CHAT MESSAGES WINDOW */}
         <ChatMessageList
           messages={messages}
+          fileIndex={fileIndex}
           putInComposer={putInComposer}
           earlierCount={historyStart}
           loadingEarlier={loadingEarlier}
@@ -3930,7 +3962,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
 
       {/* The page panel sits where the terminal does. The chat page stays mounted when another page is visited, so it is drawn only on the chat. */}
       {pageContent && routeLocation.pathname.startsWith('/chat') && createPortal(
-        <PagePanel content={pageContent} scheme={theme === 'shadow' ? 'dark' : 'light'} getFolder={getPageFolder} />,
+        <PagePanel content={pageContent} scheme={theme === 'shadow' ? 'dark' : 'light'} getFolder={getPageFolder} getSource={getPageSource} onSave={workspace.canEdit && folderOrigin !== 'runner' ? savePaneEdit : undefined} />,
         document.querySelector('.app-shell') ?? document.body,
       )}
 

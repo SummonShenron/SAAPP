@@ -1,0 +1,58 @@
+/* The file reader in the side panel (components/FileReader.tsx, MarkdownFile.tsx). It sits inside .page-panel and reuses its header, bars and buttons (PagePanel.css). */
+
+.fr-tree { margin: 0; padding: 0; list-style: none; }
+.fr-tree .fr-folder, .fr-tree .fr-file { display: flex; align-items: baseline; gap: 4px; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-main); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.fr-tree .fr-folder { color: var(--text-muted); font-weight: 600; }
+.fr-tree .fr-folder:hover, .fr-tree .fr-file:hover { background: var(--bg-surface-hover); }
+.fr-caret { display: inline-block; width: 0.9em; flex: 0 0 auto; }
+
+/* What is open: one scrolling area under the bars. */
+.fr-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px 18px 28px; }
+.fr-imagebox { display: flex; align-items: flex-start; justify-content: center; }
+.fr-img { max-width: 100%; height: auto; border-radius: 6px; }
+.fr-plain { margin: 0; padding: 12px 14px; overflow: auto; background: var(--code-bg); color: #d4d4d4; border: 1px solid var(--code-border); border-radius: 8px; font-family: Consolas, Monaco, monospace; font-size: 0.78rem; line-height: 1.5; white-space: pre; }
+.fr-front { margin: 0 0 14px; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 0.76rem; color: var(--text-muted); }
+.fr-front summary { cursor: pointer; }
+.fr-front pre { margin: 6px 0 0; overflow: auto; font-family: Consolas, Monaco, monospace; font-size: 0.74rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A markdown document. */
+.fr-md { font-size: 0.9rem; line-height: 1.65; color: var(--text-main); overflow-wrap: anywhere; }
+.fr-md > :first-child { margin-top: 0; }
+.fr-md h1, .fr-md h2, .fr-md h3, .fr-md h4, .fr-md h5, .fr-md h6 { margin: 1.5em 0 0.5em; line-height: 1.3; scroll-margin-top: 8px; }
+.fr-md h1 { font-size: 1.6rem; padding-bottom: 0.3em; border-bottom: 1px solid var(--border-color); }
+.fr-md h2 { font-size: 1.28rem; padding-bottom: 0.25em; border-bottom: 1px solid var(--border-color); }
+.fr-md h3 { font-size: 1.1rem; }
+.fr-md h4, .fr-md h5, .fr-md h6 { font-size: 0.95rem; }
+.fr-md h6 { color: var(--text-muted); }
+.fr-md p, .fr-md ul, .fr-md ol, .fr-md blockquote, .fr-md pre, .fr-md .fr-table { margin: 0.75em 0; }
+.fr-md ul, .fr-md ol { padding-left: 1.5em; }
+.fr-md li + li { margin-top: 0.25em; }
+.fr-md li > ul, .fr-md li > ol { margin: 0.25em 0; }
+.fr-md input[type="checkbox"] { margin-right: 0.45em; }
+.fr-md a { color: var(--accent-primary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.fr-md .fr-deadlink { color: var(--text-muted); text-decoration: underline dotted; cursor: help; }
+.fr-md blockquote { padding: 0 1em; border-left: 3px solid var(--border-color); color: var(--text-muted); }
+.fr-md hr { margin: 1.5em 0; border: 0; border-top: 1px solid var(--border-color); }
+.fr-md .fr-code { padding: 0.15em 0.4em; border-radius: 5px; background: var(--bg-surface-hover); font-family: Consolas, Monaco, monospace; font-size: 0.85em; }
+.fr-md pre .fr-code, .fr-md pre code { padding: 0; background: none; }
+.fr-md .fr-table { overflow-x: auto; }
+.fr-md table { border-collapse: collapse; font-size: 0.85rem; }
+.fr-md th, .fr-md td { padding: 6px 12px; border: 1px solid var(--border-color); text-align: left; vertical-align: top; }
+.fr-md th { background: var(--bg-surface-hover); font-weight: 600; }
+.fr-md .fr-noimg { display: inline-block; padding: 2px 8px; border: 1px dashed var(--border-color); border-radius: 6px; color: var(--text-muted); font-size: 0.8rem; cursor: help; }
+.fr-md img { max-width: 100%; }
+
+@media (max-width: 768px) {
+  .fr-scroll { padding: 12px 14px 24px; }
+}
+
+/* ---- editing a file in the reader ---- */
+.fr-edit {
+  flex: 1 1 auto; min-height: 0; width: 100%; box-sizing: border-box; resize: none;
+  padding: 14px 16px; border: 0; border-top: 1px solid var(--border-color); outline: none;
+  background: var(--bg-surface, transparent); color: var(--text-main);
+  font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', Consolas, monospace; font-size: 0.82rem; line-height: 1.55; tab-size: 2;
+}
+.fr-edit:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-primary); }
+.pp-linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-primary); text-decoration: underline; cursor: pointer; }
+.pp-btn:disabled { opacity: 0.5; cursor: default; }
