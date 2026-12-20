@@ -321,42 +321,50 @@ def test_status_says_what_was_asked_but_never_the_target_or_the_result(db):
 
 # ---- the held next ------------------------------------------------------------------------------------------------------------------------------------
 
-class Counting(FakeDB):
-    """Counts the reads on the requests collection."""
+def counted_next_request(monkeypatch, db):
+    """Wraps next_request so each call records how many times it read the requests collection."""
+    reads = {"n": 0}
+    collection = db[ml.REQUESTS]
+    original_find = collection.find
 
-    def __init__(self):
-        super().__init__()
-        self.reads = 0
-        original = self[ml.REQUESTS].find
-        collection = self[ml.REQUESTS]
+    def counting_find(*args, **kwargs):
+        reads["n"] += 1
+        return original_find(*args, **kwargs)
 
-        def counted(*args, **kwargs):
-            self.reads += 1
+    collection.find = counting_find
+    original = ml.next_request
+    per_call = []
+
+    def wrapped(*args, **kwargs):
+        before = reads["n"]
+        try:
             return original(*args, **kwargs)
+        finally:
+            per_call.append(reads["n"] - before)
 
-        collection.find = counted
+    monkeypatch.setattr(ml, "next_request", wrapped)
+    return per_call
 
 
-def test_a_held_call_reads_the_database_when_it_arrives_and_when_it_wakes_and_never_in_between():
+def test_a_held_call_reads_the_requests_once_when_it_arrives_and_once_when_it_wakes_and_never_in_between(monkeypatch):
     async def scenario():
-        db = Counting()
+        db = FakeDB()
         key = connect(db, now=_now())
-        began = db.reads
+        per_call = counted_next_request(monkeypatch, db)
         started = time.monotonic()
         none = await ml.wait_for_work(db, key, 1.2)
-        quiet_reads = db.reads - began
         assert none is None and time.monotonic() - started >= 1.1 and ml.held_now() == 0
+        idle = list(per_call)
         waiter = asyncio.create_task(ml.wait_for_work(db, key, 10))
         await asyncio.sleep(0.4)
         assert ml.held_now() == 1
-        before = db.reads
         request_id = await asyncio.to_thread(ask, db, "jack", "describe_post", POST, _now())            # saved from another thread, as the tool will
         found = await asyncio.wait_for(waiter, 3)
-        return quiet_reads, found, request_id, db.reads - before
+        return idle, found, request_id, per_call
 
-    quiet_reads, found, request_id, woke_reads = asyncio.run(scenario())
-    assert quiet_reads <= 3, "the arrival's sweep and look, and nothing while it waited a second"
-    assert found == request_id and woke_reads <= 10 and ml.held_now() == 0 and not ml._waiters
+    idle, found, request_id, per_call = asyncio.run(scenario())
+    assert idle == [1], "one read when it arrived, none during the second it waited"
+    assert found == request_id and per_call == [1, 1, 1] and ml.held_now() == 0 and not ml._waiters, "the idle call, then this one's arrival and wake: one read each"
 
 
 def test_a_waiting_request_is_answered_at_once_and_a_wait_of_zero_does_not_hold():
@@ -462,9 +470,11 @@ def client(monkeypatch, db):
     monkeypatch.setattr(app_module, "load_directory", lambda: {})
     monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: False)
     monkeypatch.setenv("MUSE_LINK_EVERYONE", "true")
+    ml.forget_allowed()
     app_module.app.dependency_overrides[ia.get_member_user] = lambda: {"sub": "jack"}
     yield TestClient(app_module.app, raise_server_exceptions=False)
     app_module.app.dependency_overrides.clear()
+    ml.forget_allowed()
 
 
 def bearer(key):
@@ -515,9 +525,11 @@ def test_a_runner_or_extension_key_is_not_a_muse_key(client, db):
 def test_the_key_routes_are_not_for_guests_or_for_accounts_switched_off(client, monkeypatch):
     monkeypatch.delenv("MUSE_LINK_EVERYONE")
     monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: False)
+    ml.forget_allowed()
     assert client.post("/api/muse/key").status_code == 403
     assert client.get("/api/muse").json() == {"available": False}
     monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: True)
+    ml.forget_allowed()
     assert client.post("/api/muse/key").status_code == 200
     app_module.app.dependency_overrides[ia.get_member_user] = lambda: {"sub": sorted(ia.GUEST_SUBJECTS)[0]}
     assert client.post("/api/muse/key").status_code == 403 and client.get("/api/muse").json() == {"available": False}
@@ -563,3 +575,127 @@ def test_the_module_logs_nothing_and_has_no_network_or_model_call():
     block = (ROOT / "app.py").read_text(encoding="utf-8")
     muse = block[block.index("# ---- Connect your Muse"):block.index('@app.get("/api/shared-moments")')]
     assert "logger." not in muse
+
+
+# ---- the findings from the first review ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", [["describe_post"], {"a": 1}, 5, 1.5, b"describe_post", {"describe_post"}])
+def test_a_kind_that_cannot_be_hashed_is_refused_not_a_crash(db, kind):
+    refused("bad_kind", ml.clean_target, kind, "1")
+    connect(db)
+    refused("bad_kind", ml.create_request, db, "jack", kind, "1", T0)
+
+
+class OneSlot(FakeDB):
+    """A database whose requests collection has the unique index on open_slot, as the real one does: a second open request for the same person is refused at the save."""
+
+    def __init__(self):
+        super().__init__()
+        collection = self[ml.REQUESTS]
+        insert = collection.insert_one
+
+        def guarded(doc):
+            slot = doc.get("open_slot")
+            if slot is not None and any(other.get("open_slot") == slot for other in collection.docs.values()):
+                raise ml.DuplicateKeyError("duplicate open_slot")
+            insert(doc)
+
+        collection.insert_one = guarded
+
+
+def test_two_asks_at_the_same_moment_cannot_both_be_saved(monkeypatch):
+    db = OneSlot()
+    connect(db)
+    first = ask(db)
+    monkeypatch.setattr(db[ml.REQUESTS], "find_one", lambda *a, **k: None)                      # the second ask read before the first was saved: its check sees nothing open
+    message = refused("busy", ml.create_request, db, "jack", "my_latest_posts", "2", T0)
+    assert "already waiting" in message
+    assert [d["_id"] for d in db[ml.REQUESTS].docs.values()] == [first], "only the first was saved"
+
+
+def test_an_open_request_holds_the_slot_and_every_way_of_ending_it_frees_it(db):
+    jack = connect(db)
+    for ending in ("result", "cancel", "expire", "lease", "disconnect-then-reconnect"):
+        request_id = ask(db, now=T0)
+        assert db[ml.REQUESTS].docs[request_id]["open_slot"] == "jack"
+        if ending == "result":
+            ml.claim(db, jack, request_id, T0)
+            ml.submit_result(db, jack, request_id, answer(), at(1))
+        elif ending == "cancel":
+            ml.cancel(db, "jack", request_id, at(1))
+        elif ending == "expire":
+            ml.next_request(db, jack, at(minutes=ml.UNCLAIMED_MINUTES + 1))
+        elif ending == "lease":
+            ml.claim(db, jack, request_id, T0)
+            ml.next_request(db, jack, at(ml.LEASE_SECONDS + 1))                              # back to waiting: still open
+            assert db[ml.REQUESTS].docs[request_id]["open_slot"] == "jack"
+            ml.claim(db, jack, request_id, at(ml.LEASE_SECONDS + 2))
+            ml.next_request(db, jack, at(2 * ml.LEASE_SECONDS + 4))                          # the second lease ran out: failed
+        else:
+            ml.disconnect(db, "jack", at(1))
+            jack = connect(db, now=at(2))
+        assert "open_slot" not in db[ml.REQUESTS].docs[request_id], ending
+        T = {"result": at(2), "cancel": at(2), "expire": at(minutes=ml.UNCLAIMED_MINUTES + 2), "lease": at(2 * ml.LEASE_SECONDS + 5), "disconnect-then-reconnect": at(3)}[ending]
+        db[ml.KEYS].update_one({"username": "jack"}, {"$set": {"last_seen_at": T}})
+        assert ml.create_request(db, "jack", "describe_post", POST, T)["request_id"], ending
+        ml.cancel(db, "jack", next(d["_id"] for d in db[ml.REQUESTS].docs.values() if d.get("open_slot") == "jack"), T)
+
+
+def test_the_unique_index_on_the_slot_is_asked_for(db):
+    asked = []
+    collection = db[ml.REQUESTS]
+    collection.create_index = lambda *args, **kwargs: asked.append((args, kwargs))
+    ml.ensure_indexes(db)
+    assert (("open_slot",), {"unique": True, "sparse": True}) in asked and (("delete_at",), {"expireAfterSeconds": 0}) in asked
+
+
+def test_a_person_has_one_key_document_so_two_made_together_leave_one_live_key(db):
+    first, second = ml.create_key(db, "jack", T0), ml.create_key(db, "jack", T0)
+    assert first["key_id"] == second["key_id"] and len([d for d in db[ml.KEYS].docs.values() if d["username"] == "jack"]) == 1
+    assert ml.authenticate(db, first["key"], at(1)) is None and ml.authenticate(db, second["key"], at(1))
+    assert ml.create_key(db, "sam", T0)["key_id"] != first["key_id"], "each person's own"
+
+
+def test_the_sweep_reads_the_requests_once_whatever_state_they_are_in(db):
+    jack = connect(db)
+    request_id = ask(db)
+    ml.claim(db, jack, request_id, T0)
+    reads = []
+    collection = db[ml.REQUESTS]
+    original = collection.find
+    collection.find = lambda *a, **k: (reads.append(1), original(*a, **k))[1]
+    ml.next_request(db, jack, at(ml.LEASE_SECONDS + 1))
+    assert len(reads) == 1
+
+
+def test_muse_being_switched_off_is_remembered_for_a_minute_and_the_directory_is_not_read_each_call(monkeypatch):
+    monkeypatch.delenv("MUSE_LINK_EVERYONE", raising=False)
+    ml.forget_allowed()
+    asked = []
+
+    def check():
+        asked.append(1)
+        return len(asked) == 1                                       # an admin the first time, not any more after that
+
+    assert ml.allowed_remembered("jack", check, now=100.0) is True
+    assert ml.allowed_remembered("jack", check, now=100.0 + ml.ALLOWED_SECONDS - 1) is True and len(asked) == 1, "remembered"
+    assert ml.allowed_remembered("jack", check, now=100.0 + ml.ALLOWED_SECONDS + 1) is False and len(asked) == 2, "asked again after a minute"
+    assert ml.allowed_remembered("sam", lambda: False, now=100.0) is False, "each person's own"
+    monkeypatch.setenv("MUSE_LINK_EVERYONE", "true")
+    assert ml.allowed_remembered("sam", lambda: 1 / 0, now=100.0) is True, "the open switch does not read the directory at all"
+    ml.forget_allowed()
+
+
+def test_a_key_made_while_muse_was_on_stops_working_when_it_is_switched_off(client, monkeypatch):
+    monkeypatch.delenv("MUSE_LINK_EVERYONE")
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: True)
+    ml.forget_allowed()
+    key = client.post("/api/muse/key").json()["key"]
+    for path, method in (("/api/muse/next?wait=0", "get"), ("/api/muse/requests/x/claim", "post"), ("/api/muse/requests/x/result", "post")):
+        assert getattr(client, method)(path, headers=bearer(key), **({"json": answer()} if path.endswith("result") else {})).status_code != 403, path
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: False)
+    ml.forget_allowed()
+    for path, method in (("/api/muse/next?wait=0", "get"), ("/api/muse/requests/x/claim", "post"), ("/api/muse/requests/x/result", "post")):
+        reply = getattr(client, method)(path, headers=bearer(key), **({"json": answer()} if path.endswith("result") else {}))
+        assert reply.status_code == 403, path
+    ml.forget_allowed()

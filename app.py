@@ -3116,7 +3116,8 @@ def _muse_db_or_503():
 
 
 def _muse_allowed(username: str) -> bool:
-    return muse_link.allowed(is_global_admin(load_directory(), username))
+    """May this person use Muse (an admin, or everyone once the switch is on). The admin answer is remembered for a minute: the hook calls every 30 seconds and the check reads the user directory."""
+    return muse_link.allowed_remembered(username, lambda: is_global_admin(load_directory(), username))
 
 
 def _muse_person(current_user) -> str:
@@ -3138,6 +3139,8 @@ async def get_muse_key(request: Request):
     key = await asyncio.to_thread(muse_link.authenticate, db, presented)
     if key is None:
         raise HTTPException(status_code=401, detail="That Muse key is not valid (it may have been replaced or removed). Make a new one in Settings.")
+    if is_guest_username(key["username"]) or not await asyncio.to_thread(_muse_allowed, key["username"]):
+        raise HTTPException(status_code=403, detail="Connecting a Muse is not available on this account.")      # switched off since the key was made: the key stops with it
     return key
 
 

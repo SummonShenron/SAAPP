@@ -4,15 +4,19 @@ Nothing can call Muse, so Muse calls Sonic, as the local runner does (backend/ut
 waiting request, wakes its agent, which CLAIMS the request, looks it up, and posts ONE result. This file is the queue and the key. The tool Sonic asks with (`ask_muse`) and the Settings card are separate steps.
 
 THE RULES THIS FILE ENFORCES (each is tested in backend/tests/test_muse_link.py)
-- ITS KEYS ARE NOT RUNNER OR EXTENSION KEYS. Their own collections, so a Muse key can only call next, claim and answer, and never act as a runner or an extension. One live key per person: a new key replaces the old.
+- ITS KEYS ARE NOT RUNNER OR EXTENSION KEYS. Their own collection, so a Muse key can only call next, claim and answer, and never act as a runner or an extension. ONE KEY DOCUMENT PER PERSON (its id comes from the
+  person), so a new key replaces the old by one atomic write: two made at the same moment leave one live key, not two.
 - A KEY BELONGS TO ONE PERSON. Stored only as a hash and shown once, when it is made. It reaches only that person's requests: another person's request id looks the same as one that does not exist.
 - `next` DOES NOT CLAIM. It only says that work exists; the agent claims it once awake, so a failed wake loses nothing. A claim holds the request under a lease; a lease that runs out puts it back once, and the second
   time it fails. An unclaimed request expires after UNCLAIMED_MINUTES. A repeated, late or cancelled request's result is ignored (`kept` false), never an error Muse would retry.
 - A REQUEST IS NEVER FREE TEXT. The person's Sonic picks a KIND from the list and a target that is checked here (a number 1 to 5, or one Instagram post or Reel address, kept without its query); the words Muse reads
   are fixed text below. Nothing from a conversation or from memory goes in.
 - WHAT COMES BACK IS OTHER PEOPLE'S WORDS (a caption, a name): reduced to the fixed shape, control characters out, every field capped, unknown fields dropped. Callers must treat the result as untrusted.
-- ONE OPEN REQUEST PER PERSON, and DAILY_REQUESTS a day, so a loop cannot use up someone's Muse allowance. Results are deleted after RESULT_DAYS (and by "Clear all", backend/utils/memory_erase.py).
-- A HELD `next` COSTS ONE DATABASE READ when it arrives and one when it wakes (an in-memory signal set when a request is saved), never one a second; MAX_HELD calls at once, more are told to try again in a minute.
+- ONE OPEN REQUEST PER PERSON, and DAILY_REQUESTS a day, so a loop cannot use up someone's Muse allowance. The one-open rule is held by the database, not only checked: an open request carries `open_slot`
+  (the person) under a unique index, so two asks at the same moment cannot both be saved, and the daily count is read just before that single save. Results are deleted after RESULT_DAYS (and by "Clear all", backend/utils/memory_erase.py).
+- A HELD `next` COSTS ONE READ OF THE PERSON'S OPEN REQUESTS when it arrives and one when it wakes (an in-memory signal set when a request is saved), never one a second; the key is looked up once on arrival.
+  MAX_HELD calls at once, more are told to try again in a minute.
+- A KEY STOPS WHEN MUSE IS SWITCHED OFF FOR THE PERSON: the routes check `allowed` on every call (answers remembered for ALLOWED_SECONDS, so a hook that polls every 30 seconds does not read the user directory each time).
 - NOTHING IS LOGGED: no address, caption, name or result. This module has no logger.
 """
 import asyncio
@@ -21,10 +25,13 @@ import hmac
 import os
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
+
+from pymongo.errors import DuplicateKeyError
 
 KEYS, REQUESTS = "saapp_muse_keys", "saapp_muse_requests"
 
@@ -41,6 +48,7 @@ MAX_HELD = 150                  # `next` calls held open at once, over the whole
 RETRY_SECONDS = 60
 MAX_ITEMS = 5
 POLL_SECONDS = 1.5
+ALLOWED_SECONDS = 60             # how long "may this person use Muse" is remembered between calls
 
 WAITING, CLAIMED, DONE, FAILED, EXPIRED, CANCELLED = "waiting", "claimed", "done", "failed", "expired", "cancelled"
 OPEN_STATES = (WAITING, CLAIMED)
@@ -88,9 +96,35 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def everyone() -> bool:
+    """Whether Muse is open to every signed-in person (MUSE_LINK_EVERYONE=true), not only admins."""
+    return os.getenv("MUSE_LINK_EVERYONE", "").strip().lower() == "true"
+
+
 def allowed(is_admin: bool) -> bool:
     """Whether this person may connect a Muse: a global admin, or anyone signed in once MUSE_LINK_EVERYONE=true."""
-    return bool(is_admin) or os.getenv("MUSE_LINK_EVERYONE", "").strip().lower() == "true"
+    return bool(is_admin) or everyone()
+
+
+_allowed_memory: Dict[str, Tuple[bool, float]] = {}
+
+
+def allowed_remembered(username: str, check: Callable[[], bool], now: Optional[float] = None) -> bool:
+    """`check()` (is this person an admin: it reads the user directory) at most once every ALLOWED_SECONDS for each person; the open switch answers without it. For the hook's calls, which come every
+    30 seconds."""
+    if everyone():
+        return True
+    now = time.monotonic() if now is None else now
+    known = _allowed_memory.get(username)
+    if known is not None and now - known[1] < ALLOWED_SECONDS:
+        return known[0]
+    answer = bool(check())
+    _allowed_memory[username] = (answer, now)
+    return answer
+
+
+def forget_allowed() -> None:
+    _allowed_memory.clear()
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -126,7 +160,7 @@ def _count(value: Any) -> Optional[int]:
 
 def clean_target(kind: Any, target: Any) -> str:
     """The checked target for a kind: "1" to "5" for my_latest_posts, or the canonical address of one Instagram post or Reel for describe_post. Raises Refused. Pure."""
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise Refused("bad_kind", "kind must be one of: " + ", ".join(KINDS))
     text = _line(target, 400)
     if kind == "my_latest_posts":
@@ -168,14 +202,17 @@ def _live_keys(db: Any, username: str) -> List[Dict[str, Any]]:
     return sorted(live, key=lambda doc: _aware(doc.get("created_at")) or _now())
 
 
+def _key_id(username: str) -> str:
+    """The person's one key document: an id made from their name, so making a key is one write on one document."""
+    return "mk" + _hash("muse-key|" + username)[:20]
+
+
 def create_key(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """A new key for the person, replacing any they had (the old one stops at once). Returns {"key", "key_id"}; the key is shown here and never again. Blocking."""
+    """A new key for the person, replacing any they had (the old one stops at once, in the same write: there is one key document per person, so two made together leave one live key). Returns {"key",
+    "key_id"}; the key is shown here and never again. Blocking."""
     now = now or _now()
-    ensure_indexes(db)
-    for old in _live_keys(db, username):
-        db[KEYS].update_one({"_id": old["_id"]}, {"$set": {"revoked": True}})
-    key_id, secret = uuid.uuid4().hex[:12], secrets.token_urlsafe(32)
-    db[KEYS].insert_one({"_id": key_id, "username": username, "secret_hash": _hash(secret), "created_at": now, "revoked": False, "last_seen_at": None})
+    key_id, secret = _key_id(username), secrets.token_urlsafe(32)
+    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None}}, upsert=True)
     return {"key": f"{key_id}.{secret}", "key_id": key_id}
 
 
@@ -233,22 +270,27 @@ def _finish(db: Any, request_id: str, state: str, now: datetime, expect: Tuple[s
     from pymongo import ReturnDocument
 
     keep = timedelta(days=RESULT_DAYS) if state in (DONE, FAILED) else timedelta(days=1)
-    return db[REQUESTS].find_one_and_update({"_id": request_id, "status": {"$in": list(expect)}}, {"$set": {"status": state, "done_at": now, "delete_at": now + keep, **fields}},
+    return db[REQUESTS].find_one_and_update({"_id": request_id, "status": {"$in": list(expect)}}, {"$set": {"status": state, "done_at": now, "delete_at": now + keep, **fields}, "$unset": {"open_slot": ""}},
                                             return_document=ReturnDocument.AFTER)
 
 
-def _sweep(db: Any, username: str, now: datetime) -> None:
-    """Applies time to the person's open requests: an unclaimed one past its hour expires; a claimed one whose lease ran out goes back to waiting once, then fails."""
-    for doc in db[REQUESTS].find({"username": username, "status": WAITING}):
-        if (_aware(doc.get("expires_at")) or now) <= now:
-            _finish(db, doc["_id"], EXPIRED, now, expect=(WAITING,), result=None)
-    for doc in db[REQUESTS].find({"username": username, "status": CLAIMED}):
-        if (_aware(doc.get("lease_until")) or now) > now:
-            continue
-        if int(doc.get("claims") or 0) < MAX_CLAIMS:
-            db[REQUESTS].update_one({"_id": doc["_id"], "status": CLAIMED}, {"$set": {"status": WAITING}, "$unset": {"lease_until": "", "claimed_at": "", "key_id": ""}})
-        else:
-            _finish(db, doc["_id"], FAILED, now, expect=(CLAIMED,), result=None, error="Muse took the request but did not answer in time.")
+def _sweep(db: Any, username: str, now: datetime) -> List[Dict[str, Any]]:
+    """Applies time to the person's open requests, with ONE read: an unclaimed one past its hour expires; a claimed one whose lease ran out goes back to waiting once, then fails. Returns the requests that
+    are waiting now, oldest first."""
+    waiting = []
+    for doc in db[REQUESTS].find({"username": username, "status": {"$in": list(OPEN_STATES)}}):
+        if doc.get("status") == WAITING:
+            if (_aware(doc.get("expires_at")) or now) <= now:
+                _finish(db, doc["_id"], EXPIRED, now, expect=(WAITING,), result=None)
+            else:
+                waiting.append(doc)
+        elif (_aware(doc.get("lease_until")) or now) <= now:
+            if int(doc.get("claims") or 0) < MAX_CLAIMS:
+                db[REQUESTS].update_one({"_id": doc["_id"], "status": CLAIMED}, {"$set": {"status": WAITING}, "$unset": {"lease_until": "", "claimed_at": "", "key_gen": ""}})
+                waiting.append(doc)
+            else:
+                _finish(db, doc["_id"], FAILED, now, expect=(CLAIMED,), result=None, error="Muse took the request but did not answer in time.")
+    return sorted(waiting, key=lambda doc: _aware(doc.get("created_at")) or now)
 
 
 def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -266,18 +308,19 @@ def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional
     ensure_indexes(db)
     request_id = uuid.uuid4().hex[:16]
     expires = now + timedelta(minutes=UNCLAIMED_MINUTES)
-    db[REQUESTS].insert_one({"_id": request_id, "username": username, "kind": kind, "target": checked, "status": WAITING, "created_at": now, "expires_at": expires, "claims": 0, "result": None,
-                             "delete_at": expires + timedelta(days=1)})
+    try:
+        db[REQUESTS].insert_one({"_id": request_id, "username": username, "kind": kind, "target": checked, "status": WAITING, "created_at": now, "expires_at": expires, "claims": 0, "result": None,
+                                 "delete_at": expires + timedelta(days=1), "open_slot": username})
+    except DuplicateKeyError:                         # another ask of theirs was saved between the check above and this save
+        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it, before asking another.") from None
     notify(username)
     return {"request_id": request_id, "kind": kind}
 
 
 def next_request(db: Any, key: Dict[str, Any], now: Optional[datetime] = None) -> Optional[str]:
     """The id of the person's oldest waiting request, or None. It does NOT claim it. Blocking."""
-    now = now or _now()
-    _sweep(db, key["username"], now)
-    found = list(db[REQUESTS].find({"username": key["username"], "status": WAITING}).sort("created_at", 1).limit(1))
-    return found[0]["_id"] if found else None
+    waiting = _sweep(db, key["username"], now or _now())
+    return waiting[0]["_id"] if waiting else None
 
 
 def claim(db: Any, key: Dict[str, Any], request_id: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -289,7 +332,7 @@ def claim(db: Any, key: Dict[str, Any], request_id: Any, now: Optional[datetime]
     _sweep(db, key["username"], now)
     doc = db[REQUESTS].find_one_and_update(
         {"_id": str(request_id or ""), "username": key["username"], "status": WAITING, "expires_at": {"$gt": now}},
-        {"$set": {"status": CLAIMED, "claimed_at": now, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "key_id": key["_id"]}, "$inc": {"claims": 1}}, return_document=ReturnDocument.AFTER)
+        {"$set": {"status": CLAIMED, "claimed_at": now, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "key_gen": key.get("gen")}, "$inc": {"claims": 1}}, return_document=ReturnDocument.AFTER)
     if not doc:
         raise Refused("not_claimable", "That request is not there, or someone already took it.")
     return {"request_id": doc["_id"], "kind": doc["kind"], "target": doc["target"], "instruction": KINDS[doc["kind"]], "rules": RULES, "result_path": f"/api/muse/requests/{doc['_id']}/result",
@@ -304,7 +347,7 @@ def submit_result(db: Any, key: Dict[str, Any], request_id: Any, body: Any, now:
     doc = db[REQUESTS].find_one({"_id": str(request_id or ""), "username": key["username"]})
     if not doc:
         raise Refused("not_found", "There is no such request.")
-    if doc.get("status") != CLAIMED or doc.get("key_id") != key["_id"]:
+    if doc.get("status") != CLAIMED or doc.get("key_gen") != key.get("gen"):
         return {"ok": True, "kept": False}
     cleaned = clean_result(body)
     failed = cleaned["status"] == "failed"
@@ -405,8 +448,8 @@ async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS
 
 def ensure_indexes(db: Any) -> None:
     """Old requests go away on their own. Never raises."""
-    try:
-        db[REQUESTS].create_index("delete_at", expireAfterSeconds=0)
-        db[REQUESTS].create_index([("username", 1), ("status", 1)])
-    except Exception:
-        pass
+    for args, kwargs in ((("delete_at",), {"expireAfterSeconds": 0}), (([("username", 1), ("status", 1)],), {}), (("open_slot",), {"unique": True, "sparse": True})):
+        try:
+            db[REQUESTS].create_index(*args, **kwargs)
+        except Exception:
+            pass
