@@ -105,7 +105,7 @@ def test_every_name_on_the_list_is_a_tool_that_exists_so_a_typo_cannot_leave_a_t
 def test_every_refusal_names_the_sources_from_the_one_shared_wording():
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     refusals = [line for line in source.splitlines() if "read content written by someone else" in line]
-    assert len(refusals) == 7
+    assert len(refusals) == 8                # the open_pull_request refusal is the eighth
     for line in refusals:
         wanted = "READ_FROM_OTHERS_FOR_INVITES" if "people are not invited" in line else "READ_FROM_OTHERS"
         assert f"({{untrusted_tools.{wanted}}})" in line and line.strip().lstrip('return (').startswith('f"'), line.strip()[:120]

@@ -212,6 +212,7 @@ async def review(llm: Any, model_name: str, fetch: Fetch, repo: str, number: int
     plan = pr_review.plan_files(files)
     head = str((pr.get("head") or {}).get("sha"))
     result = _empty_result(number, pr.get("title"), head[:8])
+    result["head_full"] = head          # the whole commit id: a saved review is posted against exactly this commit (utils/pr_review_store.py)
     if files_cut:
         result["not_checked"].append("the pull request has more than 300 changed files, so the list GitHub gave may be incomplete")
     result["skipped"] = list(plan["skipped"])

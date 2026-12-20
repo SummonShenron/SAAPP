@@ -67,6 +67,16 @@ def wants_commit(text: Any) -> bool:
     return False
 
 
+_OPEN_PR = re.compile(
+    r"\b(?:open|create|make|raise|submit|file|start|send|put\s+up)\w*\s+(?:up\s+)?(?:(?:a|an|the|that|this|another|new|my|our|draft|real|proper)\s+)*(?:pr|pull[- ]?request)\b(?!\s*#?\d)", re.IGNORECASE)
+
+
+def wants_open_pr(text: Any) -> bool:
+    """True when a message asks to open a pull request ("now open a PR", "can you raise a pull request for that branch"), as opposed to naming one ("open PR 12"). Asked on its own, after the branch was pushed in an
+    earlier message, it is the tool agent's open_pull_request, not the older drafter, which read the branch the browser last reported. Pure."""
+    return bool(_OPEN_PR.search(str(text or "")))
+
+
 _FIRST_CLAUSE_END = re.compile(r"(?<=[.!?])\s|\n|:")
 
 

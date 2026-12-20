@@ -2721,4 +2721,34 @@ CHANGELOG = [
         "keywords": ["reply on a pull request", "resolve a review thread", "resolve comment"],
         "volunteer": [],
     },
+    {
+        "id": "pr_review_post",
+        "requires": [
+            "backend/services/pr_comment_service.py::def prepare_review",
+            "backend/utils/pr_review_store.py::def load",
+            "backend/services/native_tools.py::post_pr_review",
+        ],
+        "month": "2026-12",
+        "title": "Posting my pull request review to GitHub",
+        "line": (
+            "After I review a pull request, I can post my findings on GitHub as one review, with a comment on each line of code, on a card that shows every comment first. It goes out as you, comments only. I keep a review for 14 days."
+        ),
+        "keywords": ["post the findings", "post the review to github", "comment the findings on the pr", "publish the review", "post my review on the pull request"],
+        "volunteer": [],
+    },
+    {
+        "id": "open_pull_request",
+        "requires": [
+            "backend/services/pr_open_service.py::def prepare",
+            "backend/services/commit_flow.py::def wants_open_pr",
+            "backend/services/native_tools.py::open_pull_request",
+        ],
+        "month": "2026-12",
+        "title": "Opening a pull request for a pushed branch",
+        "line": (
+            "When a branch is already on GitHub, I can now open a pull request for it in its own message, even after an earlier one pushed it. A card shows the branches, title and description first. It opens as you."
+        ),
+        "keywords": ["open a pr", "open a pull request", "raise a pull request", "create the pr", "make a pull request for the branch"],
+        "volunteer": [],
+    },
 ]

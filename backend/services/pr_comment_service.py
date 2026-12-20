@@ -1,5 +1,5 @@
-"""Two writes on a pull request, each a card the person presses Apply on (backend/services/change_cards.py): a REPLY (an inline review comment's thread, or the pull request's conversation) and RESOLVING
-a review thread. Both are made with the person's OWN GitHub token, so GitHub shows them as the person: a reply therefore ends with a line saying Sonic posted it, and the card shows the exact text first.
+"""Three writes on a pull request, each a card the person presses Apply on (backend/services/change_cards.py): a REPLY (an inline review comment's thread, or the pull request's conversation), RESOLVING
+a review thread, and POSTING Sonic's own saved review of the pull request as one GitHub review (its findings as comments on the code). Both are made with the person's OWN GitHub token, so GitHub shows them as the person: a reply therefore ends with a line saying Sonic posted it, and the card shows the exact text first.
 
 `prepare_*` reads the real comment or thread and changes nothing; `apply_*` writes, only after the press. One comment or thread per card.
 
@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Optional
 
 import requests
 
+from backend.utils import pr_review_post
 from backend.utils.change_error import ChangeError
 
 API = "https://api.github.com"
@@ -203,3 +204,109 @@ def apply_resolve(proposal: Dict[str, Any], post: Callable[..., Any] = _post) ->
     if resolved is not True:
         raise ChangeError("GitHub did not resolve it (your token may not be allowed to). Nothing was changed.")
     return f"Resolved the thread on #{request['number']}."
+
+
+# ---- post a saved review ----------------------------------------------------------------------------------------------------------------------------
+
+REVIEW_REFUSED = {
+    "none": "I have no saved review of pull request #{n} for you (a review is kept for 14 days, and only one made by asking me to review that pull request). Ask me to review it first, then I can post it.",
+    "moved": "Pull request #{n} has new commits since I reviewed it (I reviewed {old}, it is now at {new}), so my findings may no longer match the code. Ask me to review it again, then I can post that.",
+    "range": "The review of #{n} has {count} findings, numbered 1 to {count}; {bad} is not one of them.",
+    "none_left": "There is nothing left to post: every finding of that review was dismissed.",
+    "files": "I could not read the changed files of that pull request, so I cannot tell which lines I can comment on.",
+}
+FILE_PAGES = 3                      # of 100 changed files each, as pr_review_service reads them
+
+
+def _chosen(saved: Dict[str, Any], wanted: Any, dismissed: Any, n: int) -> tuple:
+    """(the findings to post, how many were left out for being dismissed). `wanted` is the finding numbers as the person was shown them (1 is the first), or nothing for all of them."""
+    findings = list(saved.get("findings") or [])
+    if wanted in (None, [], ()):
+        picks = list(range(1, len(findings) + 1))
+    else:
+        picks = []
+        for item in wanted if isinstance(wanted, (list, tuple)) else [wanted]:
+            number = _whole(item)
+            if number is None or number > len(findings):
+                raise ChangeError(REVIEW_REFUSED["range"].format(n=n, count=len(findings), bad=_text(str(item), 20) or "that"))
+            if number not in picks:
+                picks.append(number)
+    skip = set(dismissed or ())
+    kept = [findings[i - 1] for i in picks if str(findings[i - 1].get("id")) not in skip]
+    return kept, len(picks) - len(kept)
+
+
+def _changed_lines(fetch: Callable[..., Any], repo: str, n: int) -> Dict[str, Any]:
+    """{file: the lines of it a comment may sit on} for the pull request as it is now."""
+    lines: Dict[str, Any] = {}
+    for page in range(1, FILE_PAGES + 1):
+        response = fetch(f"/repos/{repo}/pulls/{n}/files", {"per_page": 100, "page": page})
+        chunk = response.json() if response.status_code == 200 else None
+        if not isinstance(chunk, list):
+            if page == 1:
+                raise ChangeError(REVIEW_REFUSED["files"])
+            break
+        for item in chunk:
+            if isinstance(item, dict) and item.get("filename"):
+                lines[str(item["filename"])] = pr_review_post.commentable_lines(item.get("patch"))
+        if len(chunk) < 100:
+            break
+    return lines
+
+
+def prepare_review(username: str, args: Dict[str, Any], repo: str, fetch: Callable[..., Any], saved: Optional[Dict[str, Any]], dismissed: Any = None,
+                   has_token: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+    """The proposal for posting the person's saved review of this pull request ({proposal_id, username, title, subject, card, request, apply}); raises ChangeError with the reason when there can be none. Changes nothing. Blocking.
+    `saved` is what pr_review_store.load gave for this person, repository and number (the findings come from there, never from the model); `dismissed` the finding ids the person dismissed since."""
+    n = _checked(repo, args.get("number"), username, has_token)
+    if not saved or not saved.get("findings"):
+        raise ChangeError(REVIEW_REFUSED["none"].format(n=n))
+    pull = _open_pull(fetch, repo, n)
+    head = str((pull.get("head") or {}).get("sha") or "")
+    if not head or head != str(saved.get("head") or ""):
+        raise ChangeError(REVIEW_REFUSED["moved"].format(n=n, old=_text(saved.get("head"), 7), new=_text(head, 7)))
+    chosen, left_out = _chosen(saved, args.get("findings"), dismissed, n)
+    if not chosen:
+        raise ChangeError(REVIEW_REFUSED["none_left"])
+    inline, loose = pr_review_post.split_findings(chosen, _changed_lines(fetch, repo, n))
+    notes = saved.get("notes") or []
+    body = pr_review_post.review_body(n, head, inline, loose, notes) + SIGNATURE
+    fallback = pr_review_post.review_body(n, head, inline, loose, notes, everything_here=True) + SIGNATURE
+    comments = pr_review_post.review_comments(inline)
+    rows = [{"label": "Where", "value": f"A review of pull request #{n}, at the commit I reviewed ({head[:7]}), which is still its latest"},
+            {"label": f"On the code ({len(inline)})", "value": "\n".join(pr_review_post.one_line(item) for item in inline) or "none"}]
+    if loose:
+        rows.append({"label": f"In the review's text ({len(loose)})", "value": "\n".join(pr_review_post.one_line(item) for item in loose)})
+    if left_out:
+        rows.append({"label": "Left out", "value": f"{left_out} finding{'s' if left_out != 1 else ''} you dismissed earlier"})
+    rows.append({"label": "What I will post", "value": body})
+    card = {"action": "post_pr_review", "heading": "Post this review?", "apply_label": "Post it", "decline_label": "Don't post", "title": f"#{n} on {repo}", "rows": rows,
+            "notice": "It is posted with your GitHub account, as a review that only comments (it does not approve or ask for changes), so everyone on the pull request sees it as you, and GitHub may email them. Each comment's text is shown above; the last line says Sonic wrote it.",
+            "destructive": False}
+    return {"proposal_id": uuid.uuid4().hex, "username": username, "title": card["title"], "subject": "pull request review", "card": card,
+            "request": {"repo": repo, "number": n, "commit_id": head, "body": body, "comments": comments, "fallback_body": fallback}, "apply": apply_review}
+
+
+def apply_review(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> str:
+    """Posts the stored review and returns one plain sentence (raises ChangeError with the reason when it could not). Only called after Apply. If GitHub will not take the comments on the code (a line it
+    does not accept), the same findings are posted once more, all in the review's text, so the person's approval is not wasted. Blocking."""
+    request = proposal["request"]
+    token = _own_token(proposal["username"])
+    if not token:
+        raise ChangeError(REFUSED_WORDS["no_token"])
+    path = f"/repos/{request['repo']}/pulls/{request['number']}/reviews"
+    _audit(proposal["username"], request["repo"], "pr_review_post")
+    payload = {"commit_id": request["commit_id"], "body": request["body"], "event": "COMMENT", "comments": request["comments"]}
+    try:
+        response = post(token, path, payload)
+        if response.status_code == 422 and request["comments"]:
+            payload = {"commit_id": request["commit_id"], "body": request["fallback_body"], "event": "COMMENT"}
+            response = post(token, path, payload)
+    except requests.RequestException:
+        raise ChangeError("I could not reach GitHub, so nothing was posted.")
+    if response.status_code == 422:
+        raise ChangeError("GitHub would not take that review (the pull request may have changed since I read it). Nothing was posted.")
+    if response.status_code not in (200, 201):
+        raise _write_failed(response.status_code)
+    on_code = len(payload.get("comments") or [])
+    return f"Posted your review on #{request['number']}" + (f", with {on_code} comment{'s' if on_code != 1 else ''} on the code." if on_code else ", with the findings in its text.")

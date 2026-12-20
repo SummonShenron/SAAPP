@@ -68,6 +68,21 @@ _DEEP_REVIEW = re.compile(
 _STRONG_REVIEW = re.compile(r"\b(?:stronger|strongest|better|bigger|smarter|best|more (?:capable|careful))\s+(?:model|review)|\bsonnet\b|\bextra careful\b|\bmost careful\b", re.IGNORECASE)
 
 
+# A request to put Sonic's review findings on GitHub ("post those findings on PR 231", "comment the review on the pull request", "publish your review to GitHub"): post_pr_review (a card the person approves) is the
+# tool agent's. It needs a pull request or GitHub named in the same message, and a posting verb near findings / review / comments.
+_POST_REVIEW = re.compile(r"\b(?:post|publish|submit|send|leave|put|push|share|add|write|comment)\b[^.\n]{0,60}\b(?:findings?|review|comments?)\b", re.IGNORECASE)
+_GITHUB = re.compile(r"\bgithub\b", re.IGNORECASE)
+
+
+def asks_post_review(text: str) -> bool:
+    """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub. Pure; never raises."""
+    try:
+        sample = str(text or "")
+        return bool(sample.strip() and (_PR.search(sample) or _GITHUB.search(sample)) and _POST_REVIEW.search(sample))
+    except Exception:
+        return False
+
+
 def asks_deep_review(text: str) -> bool:
     """True when the message names a pull request AND asks for a real, file-by-file review of it (not a summary). Pure; never raises."""
     try:

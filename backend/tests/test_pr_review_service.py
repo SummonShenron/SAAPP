@@ -639,7 +639,7 @@ def test_every_review_counter_is_a_known_key_and_the_route_is_counted_like_the_o
 def test_every_counter_the_tool_records_is_in_the_declared_list():
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     body = source[source.index("working_cache: dict = {}"): source.index("choice_asks = {")]
-    used = set(re.findall(r'"(pr_review_[a-z_]+)"', body)) - {"pr_review_card"}          # "pr_review_card" is the event's name, not a counter
+    used = set(re.findall(r'"(pr_review_[a-z_]+)"', body)) - {"pr_review_card", "pr_review_post"}          # "pr_review_card" is the event's name, "pr_review_post" the prefix the posting card's counters are made from (PR_REVIEW_POST_KEYS)
     assert used and used <= set(self_counters.PR_REVIEW_KEYS)
     # the two the card's Dismiss and Undo record are counted by the endpoint, not in a turn
     endpoint = (ROOT / "app.py").read_text(encoding="utf-8")
