@@ -48,6 +48,8 @@ ROUTE_REASONS = (
     "place_lookup",            # a question about places or getting somewhere, with the maps tools set up (backend/utils/place_questions.py, backend/services/maps_tools.py)
     "pr_details",              # a question about a pull request's comments, reviews, approval, checks or one file (backend/utils/pr_questions.py): the agent reads it, not the one-shot overview
     "pr_review",               # a request for the file-by-file review of a pull request (backend/utils/pr_questions.py asks_deep_review): the agent runs review_pull_request, not the one-shot overview
+    "pr_open",                 # asked to open a pull request for a branch (backend/services/commit_flow.py wants_open_pr): open_pull_request, with its card, is the tool agent's
+    "pr_review_post",          # asked to post Sonic's review findings to GitHub (backend/utils/pr_questions.py asks_post_review): post_pr_review, and its approval card, is the tool agent's
     "pr_watch",                # asked to track, watch or follow a pull request (backend/utils/pr_questions.py asks_to_watch): watch_pull_request, and its Yes / No card, is the tool agent's
     "library_review",          # how the person's own work has gone over a stretch of time, with a library to read (backend/utils/library_questions.py): the agent lists and reads the files, not three nearest passages
     "own_notes",               # asked to save something to their notes, or what is in them (backend/utils/note_requests.py): the note tools are the tool agent's

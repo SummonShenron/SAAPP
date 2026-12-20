@@ -512,6 +512,8 @@ def test_the_endpoint_the_request_flag_the_stream_event_and_the_card_are_wired_b
     assert "change_cards: true" in api_source and "/api/chat/change/${encodeURIComponent(proposalId)}/decision" in api_source and "decideChange," in api_source
     chat = (ROOT / "local" / "src" / "pages" / "Chat.tsx").read_text(encoding="utf-8")
     assert "payload.event === 'change_card'" in chat and "parseChangeCard(payload)" in chat and "<ChangeCard" in chat
+    # The offer to watch a pull request comes from a later step than the commit the person approved on the command card, so it is drawn below it.
+    assert chat.index("<CommandStepsCard") < chat.index("<ChangeCard")
     card = (ROOT / "local" / "src" / "components" / "ChangeCard.tsx").read_text(encoding="utf-8")
     assert "api.decideChange(card.proposal_id, decision)" in card
     assert "propose_calendar_change: 'calendar'" in (ROOT / "local" / "src" / "components" / "stepKinds.ts").read_text(encoding="utf-8")

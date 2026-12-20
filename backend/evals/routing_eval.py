@@ -59,6 +59,8 @@ CASES: List[Case] = [
     Case("picture_is_retrieval", "show me a picture of the Des Moines skyline", must_true=("needs_retrieval",), must_false=("needs_conversation",), notes="the prompt's picture disambiguation"),
     Case("repo_question", "how does the tool agent decide which tools to offer a user?", must_true=("needs_github_search",), must_false=("needs_conversation",)),
     Case("repo_open_file", "open docs/guide.md so I can read it", must_true=("needs_github_search",), must_false=("needs_conversation", "needs_retrieval"), notes="a file of the connected folder is shown in the file pane (show_file)"),
+    Case("pr_post_review", "post those findings on PR 231 on GitHub as a review", must_true=("needs_pr_summary",), must_false=("needs_conversation", "needs_create_pr"), notes="posting the saved findings of a pull request review is post_pr_review (a card); routed to the tool agent"),
+    Case("pr_open_after_push", "ok the branch is pushed, now open a PR for it", must_true=("needs_create_pr",), must_false=("needs_conversation",), notes="open_pull_request: a pull request for a branch already on GitHub (a card); routed to the tool agent in code"),
     Case("repo_alias", "how does Sonic Assistant handle memory compaction under the hood?", must_true=("needs_github_search",), must_false=("needs_conversation",), notes="a product alias the prompt names"),
     Case("web_latest", "what's the latest version of FastAPI?", must_true=("needs_web_search",), must_false=("needs_conversation",)),
     Case("web_down", "is github down right now?", must_true=("needs_web_search",), must_false=("needs_conversation",)),

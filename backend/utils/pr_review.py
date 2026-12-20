@@ -327,6 +327,8 @@ def result_text(result: Dict[str, Any]) -> str:
             lines.append(f"   how it fails: {item['why']}")
         if item.get("also"):
             lines.append(f"   also reported at: {', '.join(item['also'][:3])}")
+    if shown and not result.get("working") and result.get("saved"):
+        lines.append(f"These findings are saved. If the person asks you to post, comment or publish them on GitHub, call post_pr_review with number {result.get('number')} (it posts the saved findings, not what you type, and shows them a card first); until they ask, do not offer it more than once.")
     if not shown:
         lines.append("No finding passed the checks. That is not a clean bill of health: say what was and was not read.")
     if result.get("suppressed"):

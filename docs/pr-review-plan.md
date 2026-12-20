@@ -82,7 +82,7 @@ finding = { file, line, severity: blocking | should_fix | note, claim, evidence_
 
 ## Status
 
-- Phase 0: done (above). Phase 1 (review run, the tool, the button in the notices strip): built 2026-12-18, uncommitted on `feat/sonic_pr_review`. Phase 2 (the card): built 2026-12-18, same branch. Incremental re-review and posting to GitHub are not built (Phase 3 and later).
+- Phase 0: done (above). Phase 1 (review run, the tool, the button in the notices strip): built 2026-12-18, uncommitted on `feat/sonic_pr_review`. Phase 2 (the card): built 2026-12-18, same branch. Posting to GitHub is built (2026-12-21, `post_pr_review`: the review is saved when it is made, 14 days, per person and pull request; one card, one comment-only GitHub review; a moved head is refused). Incremental re-review is not built.
 - Left out so far: the incremental review (`last_reviewed_sha`). Phase 2 did not need it, and nothing is stored per pull request yet (the only stored thing is the dismissals, per person and repository).
 
 ### Working changes (built 2026-12-19, same branch, before the first push)

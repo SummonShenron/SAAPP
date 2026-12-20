@@ -499,9 +499,10 @@ const ChatMessageList = React.memo(function ChatMessageList({
               {msg.abPick && <AbPickCard key={msg.abPick.choice_id} card={msg.abPick} />}
               {msg.reviewCards?.map(reviewCard => <PrReviewCard key={reviewCard.review_id} card={reviewCard} onSendMessage={text => sendFromCardRef.current(text)} />)}
               {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
-              {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {memoryCards(false)}
               {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
+              {/* After the command card: a change card (the offer to watch a pull request, a calendar change) comes from a later step of the turn than the commit or command the person approved above it. */}
+              {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
               {msg.editProposals?.map(proposal => (
                 // Keyed by the proposal: a card keeps its own Apply/Undo state, so a second proposal in the same reply must be a new card, not the first one showing different files.
                 <LocalEditCard

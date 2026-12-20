@@ -1,7 +1,7 @@
 // Run with: node --test src/components/prReviewCardLogic.test.mjs   (from local/; Node 22.18+ runs the TypeScript module directly)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { caveats, copyText, costText, dismissBody, heading, parseReviewCard, reviewName, severityLabel, showing, summaryText, withReviewCard } from './prReviewCardLogic.ts';
+import { caveats, copyText, costText, dismissBody, heading, parseReviewCard, postMessage, reviewName, severityLabel, showing, summaryText, withReviewCard } from './prReviewCardLogic.ts';
 
 const finding = (over = {}) => ({
   id: '0123456789abcdef', file: 'backend/utils/document_purge.py', line: 19, severity: 'should_fix', claim: 'base_name strips copy anywhere', why: 'copyright.pdf becomes right.pdf',
@@ -144,4 +144,22 @@ test('the heading and the copied text say what was reviewed', () => {
   assert.equal(reviewName(own), 'SummonShenron/SAAPP, working changes on feat/x');
   assert.ok(copyText(own, own.findings[0]).split('\n')[0].endsWith('(SummonShenron/SAAPP, working changes on feat/x)'));
   assert.ok(copyText(pr, pr.findings[0]).split('\n')[0].endsWith('(SummonShenron/SAAPP #227)'));
+});
+
+test('the post button asks for the findings of one pull request review to be posted, and only while a finding is still open', () => {
+  const card = parseReviewCard(good({ findings: [finding(), finding({ id: 'fedcba9876543210', line: 30 })] }));
+  assert.equal(postMessage(card, new Set()), 'Post the findings of your review of pull request #227 in SummonShenron/SAAPP (commit 5aeadf39) to GitHub as a review.');
+  assert.ok(postMessage(card, new Set(['0123456789abcdef'])));
+  assert.equal(postMessage(card, new Set(['0123456789abcdef', 'fedcba9876543210'])), null);
+});
+
+test('the post message names the commit of the review the card shows, and leaves it out when the card has none', () => {
+  assert.match(postMessage(parseReviewCard(good({ head: 'ABCDEF1' })), new Set()), /\(commit ABCDEF1\)/);
+  assert.equal(postMessage(parseReviewCard(good({ head: '' })), new Set()), 'Post the findings of your review of pull request #227 in SummonShenron/SAAPP to GitHub as a review.');
+  assert.doesNotMatch(postMessage(parseReviewCard(good({ head: 'feat/x' })), new Set()), /commit/);
+});
+
+test('a review of working changes or one with no findings cannot be posted', () => {
+  assert.equal(postMessage(parseReviewCard(good({ kind: 'working', number: null, head: 'feat/x' })), new Set()), null);
+  assert.equal(postMessage(parseReviewCard(good({ findings: [] })), new Set()), null);
 });

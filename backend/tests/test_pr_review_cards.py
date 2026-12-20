@@ -207,7 +207,7 @@ def test_the_event_the_tool_sends_is_forwarded_by_the_app_and_handled_by_the_pag
     workflow = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
     chat = (ROOT / "local" / "src" / "pages" / "Chat.tsx").read_text(encoding="utf-8")
-    assert 'safe_emit_event("pr_review_card", pr_review.card_data(' in workflow
+    assert 'card = pr_review.card_data(repo, number, result, model_name, strong)\n            await safe_emit_event("pr_review_card", card)' in workflow
     assert 'event.get("name") == "pr_review_card"' in app_source and "'event': 'pr_review_card'" in app_source
     assert "payload.event === 'pr_review_card'" in chat and "parseReviewCard(payload)" in chat
 

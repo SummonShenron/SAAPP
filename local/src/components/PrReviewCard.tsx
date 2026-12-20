@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { caveats, copyText, dismissBody, heading, severityLabel, showing, summaryText, type PrReviewCardData, type ReviewFinding } from './prReviewCardLogic';
+import { caveats, copyText, dismissBody, heading, postMessage, severityLabel, showing, summaryText, type PrReviewCardData, type ReviewFinding } from './prReviewCardLogic';
 import './__styles__/PrReviewCard.css';
 
 interface PrReviewCardProps {
@@ -18,6 +18,7 @@ export default function PrReviewCard({ card, onSendMessage }: PrReviewCardProps)
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [copied, setCopied] = useState('');
+  const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const alive = useRef(true);
@@ -62,6 +63,7 @@ export default function PrReviewCard({ card, onSendMessage }: PrReviewCardProps)
   };
 
   const lines = caveats(card);
+  const posting = postMessage(card, dismissed);
   return (
     <div className="prr-card" role="group" aria-label={card.kind === 'working' ? 'Review of your working changes' : `Review of pull request ${card.number}`}>
       <div className="prr-head">
@@ -113,6 +115,12 @@ export default function PrReviewCard({ card, onSendMessage }: PrReviewCardProps)
           <summary>What the reviewer says it did not check</summary>
           {card.notes.map(note => <div key={note} className="prr-why">{note}</div>)}
         </details>
+      )}
+      {posting && onSendMessage && (
+        <div className="prr-actions prr-post">
+          <button type="button" className="prr-button" disabled={asked} onClick={() => { setAsked(true); onSendMessage(posting); }}>{asked ? 'Asked Sonic to post it' : 'Post to GitHub'}</button>
+          <span className="prr-why">Sonic shows you every comment first, and nothing is posted until you press Post it.</span>
+        </div>
       )}
       {error && <div className="prr-error" role="alert">{error}</div>}
     </div>
