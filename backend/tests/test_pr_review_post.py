@@ -5,6 +5,7 @@ The patch below is what GitHub's "list pull request files" returns for a file: h
 {commit_id, body, event, comments:[{path, line, side, body}]}."""
 import ast
 import pathlib
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -99,6 +100,15 @@ def test_the_body_counts_the_findings_lists_the_ones_not_on_the_code_and_says_wh
     assert len(pr_review_post.review_body(1, HEAD, [], [finding(claim="x" * 400)] * 200, [])) <= pr_review_post.MAX_BODY_CHARS
 
 
+def test_a_name_after_an_at_sign_is_put_in_code_so_github_mentions_nobody():
+    item = finding(claim="the @dataclass default is shared", why="@app.get runs it twice; see `@kept` and me@example.com")
+    text = pr_review_post.comment_text(item) + "\n" + pr_review_post.one_line(item) + "\n" + pr_review_post.review_body(5, HEAD, [], [item], ["@pytest.fixture was not run"])
+    assert "`@dataclass`" in text and "`@app.get`" in text and "`@pytest.fixture`" in text
+    assert "`@kept`" in text and "``" not in text.replace("```", ""), "a name already in code is left as it is"
+    assert "me@example.com" in text, "an address is not a mention"
+    assert not re.search(r"(?<![`\w])@\w", text)
+
+
 def test_the_comments_are_on_the_new_side_of_their_file_and_line():
     assert pr_review_post.review_comments([finding(line=12)]) == [{"path": "backend/a.py", "line": 12, "side": "RIGHT", "body": pr_review_post.comment_text(finding(line=12))}]
 
@@ -133,6 +143,21 @@ def test_a_review_is_only_used_for_fourteen_days():
     pr_review_store.save(db, "jack", REPO, 231, HEAD, [card_finding()], now=NOW)
     assert pr_review_store.load(db, "jack", REPO, 231, now=NOW + timedelta(days=13, hours=23)) is not None
     assert pr_review_store.load(db, "jack", REPO, 231, now=NOW + timedelta(days=14, minutes=1)) is None
+
+
+def test_a_review_older_than_fourteen_days_is_deleted_not_just_ignored():
+    db = FakeDB()
+    pr_review_store.save(db, "jack", REPO, 1, HEAD, [card_finding()], now=NOW)
+    pr_review_store.save(db, "sam", REPO, 1, HEAD, [card_finding()], now=NOW)
+    pr_review_store.save(db, "jack", REPO, 2, HEAD, [card_finding()], now=NOW + timedelta(days=14, minutes=1))
+    assert [row["number"] for row in db[pr_review_store.COLLECTION].find({"username": "jack"})] == [2], "the changelog says a review is kept for 14 days"
+    assert db[pr_review_store.COLLECTION].find({"username": "sam"}), "only the saving person's old reviews are cleared then"
+
+
+def test_erasing_a_person_erases_their_saved_reviews():
+    from backend.utils import memory_erase
+
+    assert pr_review_store.COLLECTION in memory_erase.ERASED_COLLECTIONS
 
 
 def test_the_oldest_reviews_go_past_the_limit_for_one_person_and_nobody_elses_are_touched():
@@ -467,6 +492,16 @@ async def test_a_review_is_not_posted_in_a_message_that_read_someone_elses_text(
     assert "in a new message" in seen["observations"][1]
     alone = await _drive(monkeypatch, None, press("apply"), calls=[tool()], question=ASK, before=before)       # the same call with nothing read first is not refused
     assert len(shown(alone)) == 1 and len(sent) == 1
+
+
+@run_async
+async def test_a_review_in_the_same_message_does_not_block_posting_it(monkeypatch):
+    from backend.tests import test_pr_review_service as rs
+
+    db = FakeDB()
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: db)
+    seen = await rs.drive(monkeypatch, review=rs.good_result(head_full=rs.HEAD), calls=[("review_pull_request", {"number": 7}), ("post_pr_review", {"number": 7})])
+    assert not seen["observations"][1].startswith("ERROR: this message already read content written by someone else"), "review PR 7 and post it is one request"
 
 
 @run_async

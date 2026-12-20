@@ -41,7 +41,19 @@ def save(db: Any, username: str, repo: Any, number: Any, head: Any, findings: Li
         {"$set": {"username": username, "repo": repo.lower(), "number": n, "head": str(head).strip(), "findings": kept, "notes": [str(x)[:240] for x in (notes or [])[:3]], "at": stamp}},
         upsert=True,
     )
-    rows = list(db[COLLECTION].find({"username": username}))
+    rows = []
+    for row in db[COLLECTION].find({"username": username}):
+        try:
+            saved_at = datetime.fromisoformat(str(row.get("at")))
+            if saved_at.tzinfo is None:
+                saved_at = saved_at.replace(tzinfo=timezone.utc)
+            expired = (now or datetime.now(timezone.utc)) - saved_at > timedelta(days=TTL_DAYS)
+        except ValueError:
+            expired = True
+        if expired:
+            db[COLLECTION].delete_one({"_id": row["_id"]})          # older than TTL_DAYS: deleted, not just ignored, so a review really is kept only that long
+        else:
+            rows.append(row)
     if len(rows) > MAX_PER_PERSON:
         for row in sorted(rows, key=lambda r: str(r.get("at") or ""))[: len(rows) - MAX_PER_PERSON]:
             db[COLLECTION].delete_one({"_id": row["_id"]})

@@ -16,8 +16,16 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
+_MENTION = re.compile(r"(?<![\w`])@([A-Za-z0-9][A-Za-z0-9._/-]*)")
+
+
 def _flat(text: Any, limit: int) -> str:
     return " ".join(_CTRL.sub(" ", str(text or "")).split())[:limit]
+
+
+def _quiet(text: str) -> str:
+    """The model's words with every @name put in code ("@dataclass" becomes `@dataclass`), so GitHub does not mention, and email, whoever has that name. Pure."""
+    return _MENTION.sub(lambda found: f"`@{found.group(1)}`", text)
 
 
 def commentable_lines(patch: Any) -> Set[int]:
@@ -45,8 +53,8 @@ def commentable_lines(patch: Any) -> Set[int]:
 def comment_text(finding: Dict[str, Any]) -> str:
     """One finding as the text of a comment on its line: its weight and claim, how it fails, and the quoted code."""
     label = LABELS.get(str(finding.get("severity")), "Note")
-    parts = [f"**{label}** - {_flat(finding.get('claim'), 400)}"]
-    why = _flat(finding.get("why"), 500)
+    parts = [f"**{label}** - {_quiet(_flat(finding.get('claim'), 400))}"]
+    why = _quiet(_flat(finding.get("why"), 500))
     if why:
         parts.append(f"How it fails: {why}")
     quote = str(finding.get("quote") or "").strip()[:300].replace("```", "'''")
@@ -58,7 +66,7 @@ def comment_text(finding: Dict[str, Any]) -> str:
 def one_line(finding: Dict[str, Any]) -> str:
     """A finding in one line, for the review's own text and for the card: where it is, its weight, what it says."""
     label = LABELS.get(str(finding.get("severity")), "Note")
-    return f"{_flat(finding.get('file'), 120)}:{finding.get('line')} - {label}: {_flat(finding.get('claim'), 220)}"
+    return f"{_flat(finding.get('file'), 120)}:{finding.get('line')} - {label}: {_quiet(_flat(finding.get('claim'), 220))}"
 
 
 def split_findings(findings: Iterable[Dict[str, Any]], lines_by_file: Dict[str, Set[int]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -86,7 +94,7 @@ def review_body(number: Any, head: str, inline: List[Dict[str, Any]], loose: Lis
     if listed:
         heading = "Findings:" if everything_here else "Not on a changed line, so listed here:"
         parts.append(heading + "\n" + "\n".join(f"- {one_line(item)}" for item in listed))
-    checked = [_flat(note, 240) for note in list(notes)[:3] if _flat(note, 240)]
+    checked = [_quiet(_flat(note, 240)) for note in list(notes)[:3] if _flat(note, 240)]
     if checked:
         parts.append("Not checked: " + "; ".join(checked))
     return "\n\n".join(parts)[:MAX_BODY_CHARS]

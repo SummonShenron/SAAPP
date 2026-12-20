@@ -5048,9 +5048,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if tool_action == "reply_on_pull_request":
                 return await _reply_on_pull_request(args)
             if tool_action == "post_pr_review":
-                if untrusted_used & _THIRD_PARTY_TEXT_TOOLS:
-                    # The findings are Sonic's reading of other people's code and words (a review in this very message reads them), and they would be posted publicly under the person's name: like a pull request, not in the
-                    # same message as text written by someone else. The person asks for the post in a new message (the saved review is still there).
+                # review_pull_request alone does not block it: what is posted is the saved review, never the model's words, and the card shows every comment first ("review PR 5 and post it" is one request).
+                if (untrusted_used - {"review_pull_request"}) & _THIRD_PARTY_TEXT_TOOLS:
+                    # Any other text written by someone else (an email, a page, a pull request read on its own) must not be able to lead to a public post under the person's name in the same message, as with a pull request.
+                    # The person asks for the post in a new message (the saved review is still there).
                     return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), and a review is not posted in the same message as that. "
                             "Tell the person to ask for it to be posted in a new message.")
                 return await _post_pr_review(args)
