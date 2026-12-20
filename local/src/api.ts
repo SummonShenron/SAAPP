@@ -2686,6 +2686,22 @@ export interface LocalWorkspaceSyncResult {
   total_bytes: number;
 }
 
+/** The paths in a folder a runner sent, read back from the server's copy for the file pane (404 when the folder is not a runner's: a browser's folder is read from the person's own disk). */
+export async function listRunnerFolderFiles(): Promise<string[]> {
+  const res = await fetch(`${BASE_URL}/api/local-workspace/files`, { headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) throw Object.assign(new Error('The folder could not be listed.'), { status: res.status });
+  const body = await res.json();
+  return Array.isArray(body?.files) ? body.files.filter((path: unknown): path is string => typeof path === 'string') : [];
+}
+
+/** One text file of that folder. An Error carrying `status` (404: the folder's own index does not hold it). */
+export async function readRunnerFolderFile(path: string): Promise<{ text: string; size: number }> {
+  const res = await fetch(`${BASE_URL}/api/local-workspace/file?path=${encodeURIComponent(path)}`, { headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) throw Object.assign(new Error('That file could not be read.'), { status: res.status });
+  const body = await res.json();
+  return { text: String(body?.text ?? ''), size: Number(body?.size ?? 0) };
+}
+
 export async function getLocalWorkspaceStatus(): Promise<LocalWorkspaceStatus> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/local-workspace`, { headers: { ...authHeaders } });
@@ -3054,7 +3070,8 @@ export async function sendChatMessage(
   runnerId: string | null = null,
   research = false,
   sharedPage: string | null = null,
-  openTab: string | null = null
+  openTab: string | null = null,
+  filePane = false
 ): Promise<void> {
   const authHeaders = await getAuthHeaders();
   // A deliberate Stop surfaces as an AbortError and is the caller's to handle; every other failure is a ChatSendError that says what is
@@ -3102,6 +3119,8 @@ export async function sendChatMessage(
         shared_page: sharedPage,
         // The address of the tab of their own browser they let Sonic look at, or null. Its text is fetched by this page only if the turn asks (tab_look).
         open_tab: openTab,
+        // This page has the file pane (components/FileReader.tsx), so Sonic may open a file of the connected folder in it with show_file (backend/utils/file_view.py).
+        file_pane: filePane,
       }),
       signal,
     });

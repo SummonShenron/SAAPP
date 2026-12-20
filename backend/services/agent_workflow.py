@@ -52,6 +52,7 @@ from backend.utils.safety_utils import (
     remember_support, is_acknowledgement, RISK_NONE, KIND_LADDER_ANSWER, _ORDER as _RISK_ORDER, cap_model_risk,
 )
 from backend.services import choice_cards
+from backend.utils import file_view
 from backend.services import api_request_service, change_cards, calendar_changes_service, doc_changes_service, letters_service, pr_comment_service, pr_review_service, pr_watch_service
 from backend.utils import letters
 from backend.utils import api_requests, calendar_changes, doc_changes, edit_landing
@@ -71,7 +72,7 @@ from backend.utils import cross_file, symbol_refs
 from backend.utils import multi_read
 from backend.utils import advisor as advisor_module
 from backend.utils import demo_project
-from backend.services.local_workspace import apply_sync as apply_workspace_sync, get_workspace_handle, is_guest_username, snapshot_paths, workspace_status
+from backend.services.local_workspace import apply_sync as apply_workspace_sync, get_workspace_handle, is_guest_username, snapshot_paths, snapshot_source, workspace_status
 from backend.services.local_edits import validate_edit_proposal
 from backend.services.memory_search import embed_and_store_memory_chunk, recall_explicit
 from backend.services.tool_agent_memory import MemoryTurnGuard, build_user_memory_block
@@ -3735,6 +3736,17 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "- submit_plan — args: goal, files (a list of {\"path\", \"why\", \"new\": true only for a file the change creates}), steps (a list of {\"text\", \"files\"}), tests, unknowns. "
                 "Hands the person your plan for the change instead of editing; call it once, after reading what you need."
             )
+        # The file pane (backend/utils/file_view.py): offered only when this page has one and the connected folder can be read by it: the one in THIS browser (read from the person's disk), or one a runner sent (read
+        # back from the server's copy, text only). Never the guest demo, and never a project outside the connected repo. The dispatcher checks the same thing, because the model can call a tool that was not offered.
+        folder_source = snapshot_source(workspace_user) if local_workspace_handle is not None and not demo_turn else None
+        file_pane_ok = bool(state.get("file_pane")) and not outside_repo and (
+            folder_source == "runner" or (folder_source == "browser" and state.get("folder_in_browser", True) is not False)      # a runner's folder is read back from the server's copy; a browser's, from the person's own disk
+        )
+        if file_pane_ok:
+            menu_lines.append(
+                "- show_file — args: path (one file of the connected folder, exactly as find_file or list_repo_tree gave it). Opens that file in the file pane beside the chat so the person can read it themselves: markdown is drawn properly, "
+                "other text is highlighted, pictures are shown. Use it when they ask to see or open a file, or when a document is what they should read; do not also paste it into your answer."
+            )
         if state.get("choice_cards") and choice_cards.enabled():
             # The page can show a choice card and report the answer (backend/services/choice_cards.py), so a question with a few concrete answers can be a tap, inside this turn, with everything read so far still in hand.
             menu_lines.append(
@@ -4096,6 +4108,20 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             await asyncio.to_thread(record_turn_counts, counts)
             logger.info("[review_pull_request] reviewed %d files, %d findings kept, %d dropped, %d repeats, partial=%s.", len(result["reviewed"]), len(result["findings"]), result["dropped_unverified"], result["repeats"], result["partial"])
             return pr_review.result_text(result)
+
+        async def _show_file(args: dict) -> str:
+            """Opens one file of the person's connected folder in their file pane (backend/utils/file_view.py). Changes nothing; counts only, never the path."""
+            from backend.utils.self_counters import record_turn_counts
+
+            if not file_pane_ok:
+                return "ERROR: this page cannot show a file beside the chat (it needs a folder connected in this browser). Quote the part that matters in your answer instead."
+            shown, problem = file_view.resolve(args.get("path"), await asyncio.to_thread(snapshot_paths, workspace_user))
+            if shown is None:
+                await asyncio.to_thread(record_turn_counts, {"file_show_refused": 1})
+                return problem
+            await safe_emit_event("show_file", {"path": shown})
+            await asyncio.to_thread(record_turn_counts, {"file_shown": 1})
+            return file_view.result_text(shown)
 
         choice_asks = {"n": 0}
 
@@ -4912,6 +4938,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 return await _close_plan_step(args)
             if tool_action == "ask_choice":
                 return await _ask_choice(args)
+            if tool_action == "show_file":
+                return await _show_file(args)
             if tool_action == "use_skill":
                 # One of the connected project's skills (backend/utils/skills.py), by name. Counts only: a skill's name is the person's own word, so it is never counted or logged.
                 from backend.utils.self_counters import record_turn_counts

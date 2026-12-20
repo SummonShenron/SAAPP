@@ -54,7 +54,7 @@ export async function listPageFiles(root: FsDirectoryHandle): Promise<{ files: s
   return { files, more: false };
 }
 
-function extensionOf(name: string): string {
+export function extensionOf(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
@@ -63,8 +63,8 @@ export function folderOf(path: string): string {
   return path.split('/').slice(0, -1).join('/');
 }
 
-/** The path inside the folder that a page's reference means, or null when it may not be written into the page (from the internet, outside the folder, hidden, secret, or not an allowed type). */
-export function resolveAsset(fromDir: string, ref: string, isSecret: IsSecret): string | null {
+/** The path inside the folder that a reference (a link, a picture, a style sheet) means, or null when it may not be read at all: from the internet, outside the folder, hidden, or secret. Any file type. */
+export function resolveInFolder(fromDir: string, ref: string, isSecret: IsSecret): string | null {
   const text = ref.trim();
   if (!text || text.startsWith('#') || text.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(text)) return null;
   let path = text.split(/[?#]/)[0];
@@ -87,8 +87,14 @@ export function resolveAsset(fromDir: string, ref: string, isSecret: IsSecret): 
     }
   }
   const name = parts[parts.length - 1];
-  if (!name || isSecret(name.toLowerCase()) || !(extensionOf(name) in ASSET_TYPES)) return null;
+  if (!name || isSecret(name.toLowerCase())) return null;
   return parts.join('/');
+}
+
+/** The same, for a file a page may have written into it: only the types in ASSET_TYPES. */
+export function resolveAsset(fromDir: string, ref: string, isSecret: IsSecret): string | null {
+  const path = resolveInFolder(fromDir, ref, isSecret);
+  return path && extensionOf(path.slice(path.lastIndexOf('/') + 1)) in ASSET_TYPES ? path : null;
 }
 
 export async function readFile(root: FsDirectoryHandle, path: string): Promise<File | null> {

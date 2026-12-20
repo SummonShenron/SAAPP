@@ -441,3 +441,27 @@ def get_workspace_handle(username: Optional[str]) -> Optional[CheckoutHandle]:
         return None
     _touch(username)
     return CheckoutHandle(root=str(_files_dir(username)), tempdir=str(_workspace_dir(username)), owned=False)
+
+
+def runner_folder_paths(username: Optional[str]) -> Optional[List[str]]:
+    """Every path in the person's folder when a RUNNER filled it (the file pane reads it back from here, in a browser with no folder access), else None. A folder the browser filled is read from the
+    person's own disk by that browser, never from here."""
+    if snapshot_source(username) != "runner":
+        return None
+    return snapshot_paths(username)
+
+
+def read_runner_text(username: Optional[str], path: Any) -> Optional[Dict[str, Any]]:
+    """{"text", "size"} of one text file of a runner-filled folder, or None when there is no such file, it is not valid UTF-8 text, or the folder was not filled by a runner. Only a path the snapshot's own index
+    holds is read (the path is checked first, and never joined unless it is in the index), and nothing here is logged."""
+    safe = safe_relative_path(path)
+    if safe is None or snapshot_source(username) != "runner":
+        return None
+    manifest = _current_manifest(username) or {}
+    if safe not in (manifest.get("files") or {}):
+        return None
+    try:
+        data = (_files_dir(username) / safe).read_bytes()
+        return {"text": data.decode("utf-8"), "size": len(data)}
+    except (OSError, UnicodeDecodeError):
+        return None

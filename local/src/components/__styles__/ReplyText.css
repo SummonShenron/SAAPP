@@ -142,3 +142,22 @@
   white-space: nowrap;
 }
 .app-shell .message-bubble.ai .message-text tbody tr:last-child td { border-bottom: 0; }
+
+/* ---- a path in a reply that is a file of the connected folder: a button that opens it in the file pane (fileLinks.ts), drawn as the chip inline code is, so it reads as a path; the underline says it opens ---- */
+.message-text button.reply-file {
+  font: inherit;
+  font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', Consolas, monospace;
+  font-size: 0.86em;
+  padding: 0.12em 0.42em;
+  border-radius: 5px;
+  background: var(--chip-bg, rgba(51, 65, 85, 0.6));
+  border: 1px solid var(--line, transparent);
+  color: var(--accent-primary, inherit);
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.message-text button.reply-file:hover, .message-text button.reply-file:focus-visible { text-decoration-style: solid; }
+.message-text button.reply-file-link { font-family: inherit; font-size: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }      /* the colour and weight come from .citation-link, as for any link */

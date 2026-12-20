@@ -162,6 +162,8 @@ CI_KEYS = ("run_repo_tests_native", "run_snippet_native")
 # Final answers the native loop sent back once, by which check (backend/utils/answer_checks.py): a capability denied while the tool was offered, a diff that no real read backed, code with nothing real read. Counts only.
 # Choice cards (backend/services/choice_cards.py): asks, and how each was answered or refused. Counts only: no question, option or answer.
 CHOICE_KEYS = ("choice_asked", "choice_picked", "choice_other", "choice_timeout", "choice_refused")
+# The file pane (backend/utils/file_view.py, the show_file tool): a file Sonic put in the pane, and a call that was refused (a path that is not a safe, shown, existing file). Counts only: no path.
+FILE_PANE_KEYS = ("file_shown", "file_show_refused")
 # How a tool turn ended and what its last step looked like (backend/utils/loop_progress.py): ran out of steps while still finding things, ran out going in circles, answered on its own, repeated itself.
 PROGRESS_KEYS = ("turn_end_answered", "turn_end_ran_out_progress", "turn_end_ran_out_lost", "turn_end_looped", "turn_end_stopped_early", "last_step_progressing", "last_step_stalled")
 # An answer that handed the next step back (offered to carry on, or told the person to run it themselves) with steps left, and was sent back once to do it (backend/utils/handback_check.py); and, per coding turn
@@ -202,7 +204,7 @@ PROACTIVE_KEYS = ("relatable_by_meaning",
                   "lands_ordered", "low_move_read", "reply_top_tier_used", "people_notes_used", "reply_safety_haiku_revised",
                   # A message disputed something said about them (backend/utils/note_fix.py): the card of saved items was shown, or nothing saved looked like the source. Counts only.
                   "dispute_card_shown", "dispute_card_empty")
-_PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MUSIC_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
+_PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MUSIC_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + FILE_PANE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")
 _PLAIN_KEYS = _PLAIN_KEYS + PROVIDER_KEYS

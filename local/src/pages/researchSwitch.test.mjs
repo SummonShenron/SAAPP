@@ -13,7 +13,7 @@ test('the send handler reads the live switch, then turns it off before sending, 
   const reset = chat.indexOf('researchRef.current = false;', read);
   const send = chat.indexOf('await api.sendChatMessage(', read);
   assert.ok(read > 0 && reset > read && send > reset, 'read, reset, then send');
-  assert.match(chat, /runnerPick,\r?\n\s+research,\r?\n\s+sharedPage\?\.id \?\? null,\r?\n\s+extension\.tab\?\.url \?\? null\r?\n\s+\);/);        // the value is passed as sendChatMessage's last argument
+  assert.match(chat, /runnerPick,\r?\n\s+research,\r?\n\s+sharedPage\?\.id \?\? null,\r?\n\s+extension\.tab\?\.url \?\? null,\r?\n\s+!isEmbedded\r?\n\s+\);/);        // the value is passed as sendChatMessage's last argument
 });
 
 test('the switch is shown only to a signed-in person outside the embedded view, and pressing it flips the state', () => {
@@ -22,7 +22,7 @@ test('the switch is shown only to a signed-in person outside the embedded view, 
 });
 
 test('the request body carries it, defaulting to off, and the help tip exists', () => {
-  assert.match(api, /runnerId: string \| null = null,\r?\n\s+research = false,\r?\n\s+sharedPage: string \| null = null,\r?\n\s+openTab: string \| null = null\r?\n\): Promise<void>/);
-  assert.match(api, /runner_id: runnerId,[\s\S]{0,300}\r?\n\s+research,\r?\n[\s\S]{0,300}shared_page: sharedPage,\r?\n[\s\S]{0,300}open_tab: openTab,\r?\n\s+\}\),/);
+  assert.match(api, /runnerId: string \| null = null,\r?\n\s+research = false,\r?\n\s+sharedPage: string \| null = null,\r?\n\s+openTab: string \| null = null,\r?\n\s+filePane = false\r?\n\): Promise<void>/);
+  assert.match(api, /runner_id: runnerId,[\s\S]{0,300}\r?\n\s+research,\r?\n[\s\S]{0,300}shared_page: sharedPage,\r?\n[\s\S]{0,300}open_tab: openTab,\r?\n\s+(?:\/\/[^\n]*\r?\n\s+)?file_pane: filePane,\r?\n\s+\}\),/);
   assert.match(tips, /'composer\.research': \{ title: 'Research'/);
 });

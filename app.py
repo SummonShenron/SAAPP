@@ -114,6 +114,8 @@ from backend.services.local_workspace import (
     StaleUpload as LocalWorkspaceStaleUpload,
     clear_workspace as clear_local_workspace,
     is_guest_username,
+    read_runner_text,
+    runner_folder_paths,
     workspace_status as local_workspace_status,
 )
 from backend.utils.agent_utils import is_stale_capability_denial, scrub_stale_capability_denials
@@ -489,6 +491,7 @@ class ChatRequest(BaseModel):
     edit_decisions: bool = False    # the page reports Apply / Decline back (POST /api/local-edits/{id}/decision), so the tool loop may wait for it and carry on
     support_choice: Optional[str] = None     # the person tapped an option on the support card ("listen", "advice" or "fix"): this message is that pick (backend/utils/support_choice.py)
     ab_picks: bool = False          # the page can show the A/B card (two replies side by side) and answer it through POST /api/chat/choice/{id}, so a turn may wait on it (backend/utils/ab_picks.py)
+    file_pane: bool = False         # the page has the file pane (reads the folder in the person's own browser), so Sonic may open a file in it with show_file and the page opens it on the show_file event (backend/utils/file_view.py)
     choice_cards: bool = False      # the page can show a choice card (one question, a few options) and report the answer (POST /api/chat/choice/{id}), so the tool loop may ask and wait (backend/services/choice_cards.py)
     change_cards: bool = False    # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so the tool loop may propose a change and wait (backend/services/change_cards.py)
     runner_cards: bool = False      # the page can show a local-runner check card (Run / Cancel), so the run_local_check tool may be offered (backend/utils/runner_jobs.py)
@@ -1045,6 +1048,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         "browser_pane_line": "" if is_guest_username(username) else browser_pane.panes.context_line(username),     # one line while their Browser pane is open: that it is, and where (backend/services/browser_pane.py)
         "runner_id": (request.runner_id or "").strip() or None,     # set every turn, so a choice they cleared does not stay in the conversation's state
         "choice_cards": bool(request.choice_cards),
+        "file_pane": bool(request.file_pane),
         "research": bool(request.research),         # set every turn: it is one message's switch, never kept in the conversation's state
         "change_cards": bool(request.change_cards),
         "demo_project": demo_turn,
@@ -1285,6 +1289,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     # A finished pull request review (backend/services/pr_review_service.py): the page draws a card with each finding and its Fix this, Dismiss and Copy buttons.
                     if kind == "on_custom_event" and event.get("name") == "pr_review_card":
                         yield f"data: {json.dumps({'event': 'pr_review_card', **event.get('data', {})})}\n\n"
+                        await asyncio.sleep(0.01)
+
+                    # Sonic put a file of their connected folder in the file pane (backend/utils/file_view.py): the page opens it there. Only the path travels; the page reads the file itself.
+                    if kind == "on_custom_event" and event.get("name") == "show_file":
+                        yield f"data: {json.dumps({'event': 'show_file', 'path': str(event.get('data', {}).get('path', ''))})}\n\n"
                         await asyncio.sleep(0.01)
 
                     # One question with a few options (backend/services/choice_cards.py): the page shows a card, and the answer goes back to the loop that is waiting for it.
@@ -4724,6 +4733,24 @@ async def sync_local_workspace(payload: LocalWorkspaceSync, current_user = Depen
     except Exception:
         logger.exception("[local_workspace] local folder sync failed")
         raise
+
+
+@app.get("/api/local-workspace/files")
+async def list_local_workspace_files(current_user = Depends(get_current_user)):
+    """The paths in a folder a RUNNER sent (the file pane reads it back here when the browser has no folder of its own). 404 when the folder is not a runner's: a browser's folder is read from the person's disk."""
+    paths = await asyncio.to_thread(runner_folder_paths, current_user.get("sub"))
+    if paths is None:
+        raise HTTPException(status_code=404, detail="No folder from a runner is connected.")
+    return {"files": paths}
+
+
+@app.get("/api/local-workspace/file")
+async def read_local_workspace_file(path: str, current_user = Depends(get_current_user)):
+    """One text file of a runner's folder, for the file pane. 404 for anything the folder's own index does not hold."""
+    found = await asyncio.to_thread(read_runner_text, current_user.get("sub"), path)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That file is not in the connected folder.")
+    return found
 
 
 @app.delete("/api/local-workspace")

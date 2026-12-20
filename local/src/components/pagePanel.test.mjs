@@ -223,5 +223,5 @@ test('the chat page offers the panel where it should and opens a finished page o
   assert.match(chat, /if \(!failed && !stoppedByUser\) pacer\.finish\(\(\) => setReplyToOpen\(aiMessageId\)\);/);
   assert.match(chat, /reply\.sender !== 'ai' \|\| window\.matchMedia\('\(max-width: 768px\)'\)\.matches\) return;/);
   assert.match(chat, /pageContent && routeLocation\.pathname\.startsWith\('\/chat'\) && createPortal\(/, 'the chat stays mounted on other pages');
-  assert.match(chat, /actions: \[\{ label: 'Open a page', run: pagePanel\.openFiles \}/);
+  assert.match(chat, /actions: \[\{ label: 'Browse files', run: pagePanel\.openBrowse \}, \{ label: 'Open a page', run: pagePanel\.openFiles \}/);
 });

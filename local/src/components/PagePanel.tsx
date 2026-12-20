@@ -3,6 +3,8 @@ import Icon from './icons';
 import { pagePanel, type PanelContent, type ShownPage } from './pagePanelStore';
 import { SANDBOX, asksForOutside, downloadName, frameDocument, hasScripts, pageTitle, previewPage, runPage, type PageMode } from '../pageSandbox';
 import { listPageFiles, readPage } from '../localPages';
+import { FileView, FolderBrowser, type SaveOutcome } from './FileReader';
+import type { FolderSource } from '../folderSource';
 import { hasReadPermission, isSecretName, type FsDirectoryHandle } from '../localWorkspace';
 import './__styles__/PagePanel.css';
 
@@ -11,6 +13,10 @@ interface Props {
   scheme: 'light' | 'dark';
   /** The connected folder, or null when none is. Read when needed, so a folder connected after the panel opened is found. */
   getFolder: () => FsDirectoryHandle | null;
+  /** What the file reader reads: the folder in this browser, or the copy of one the person's runner sent (null when there is neither). Read when needed. */
+  getSource: () => FolderSource | null;
+  /** Saves an edit made in the reader through the same apply as Sonic's edits (undefined where this browser holds no folder to write to). */
+  onSave?: (path: string, before: string, after: string) => Promise<SaveOutcome>;
 }
 
 const NO_FOLDER = 'Connect a folder first (Connection, in the side column).';
@@ -160,6 +166,7 @@ function Page({ page, scheme, getFolder }: { page: ShownPage; scheme: Props['sch
           <span className="pp-path">{folder.path}</span>
           <button type="button" className="pp-btn" onClick={() => void reload()}>Reload from disk</button>
           <button type="button" className="pp-btn" onClick={pagePanel.openFiles}>Other pages</button>
+          <button type="button" className="pp-btn" onClick={pagePanel.openBrowse}>All files</button>
         </div>
       )}
       {runnable && tab === 'page' && (
@@ -207,18 +214,29 @@ function Page({ page, scheme, getFolder }: { page: ShownPage; scheme: Props['sch
 /**
  * The page panel: a blade at the right of the page showing an HTML page or drawing, from a reply or from the connected folder. How the page is kept away from the app is in pageSandbox.ts.
  */
-export const PagePanel: React.FC<Props> = ({ content, scheme, getFolder }) => {
+export const PagePanel: React.FC<Props> = ({ content, scheme, getFolder, getSource, onSave }) => {
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') pagePanel.close(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') pagePanel.close(); };      // with unsaved edits the store asks first
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
+  // A page chosen in the reader opens here, in the sandbox (the reader never runs one).
+  const openPage = useCallback(async (path: string) => {
+    // A page is drawn from a folder read in this browser; a folder a runner sent holds text files only, so its pages are not here.
+    if (getSource()?.kind === 'server') throw new Error('Pages open from a folder connected in this browser. This folder was sent by your runner, so only its text files can be read here.');
+    const handle = getFolder();
+    if (!handle) throw new Error(NO_FOLDER);
+    if (!(await hasReadPermission(handle, true))) throw new Error('The browser did not allow reading the folder.');
+    await openFromFolder(handle, path);
+  }, [getFolder, getSource]);
+
   return (
-    <aside className="page-panel" role="dialog" aria-label="Page">
-      {content.view === 'files'
-        ? <FolderPages getFolder={getFolder} />
-        : <Page key={content.id} page={content} scheme={scheme} getFolder={getFolder} />}
+    <aside className="page-panel" role="dialog" aria-label={content.view === 'browse' || content.view === 'file' ? 'Files' : 'Page'}>
+      {content.view === 'files' ? <FolderPages getFolder={getFolder} />
+        : content.view === 'browse' ? <FolderBrowser getSource={getSource} onOpenPage={openPage} />
+          : content.view === 'file' ? <FileView key={content.id} path={content.path} getSource={getSource} onOpenPage={openPage} onSave={onSave} />
+            : <Page key={content.id} page={content} scheme={scheme} getFolder={getFolder} />}
     </aside>
   );
 };

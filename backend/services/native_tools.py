@@ -472,6 +472,8 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         },
         "recommended": {"type": "integer", "description": "the number (1 to 4) of the option you recommend"},
     }, ["question", "options"]),
+    # the file pane (backend/utils/file_view.py): one file of the connected folder opened beside the chat, read by the page itself
+    "show_file": _object({"path": {"type": "string", "description": "the file's path in the connected folder, exactly as find_file or list_repo_tree gave it, for example docs/guide.md"}}, ["path"]),
     "propose_local_edits": _object({
         "summary": {"type": "string", "description": "one or two sentences on what the edits do and why"},
         "edits": {
@@ -707,6 +709,11 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
         "everything you have read. Use it when you cannot tell which of several things they mean and reading or searching would not settle it: a design choice, which of two behaviours they want, which of a few files or places is meant. Give two to four "
         "options with a short label and one sentence saying what choosing it means, and set `recommended` to the number of the one you would pick (it is shown first). One question only; never ask something a search or a read could answer, never "
         "ask permission to continue, never ask twice for the same thing, and do not add an 'other' option (the card has a box). It returns what they chose or wrote; carry on with it. If no answer comes, say what you were going to ask and stop."
+    ),
+    "show_file": (
+        "Open ONE file of the person's connected folder in the file pane beside the chat, so they can read it themselves: markdown is drawn properly (headings, tables, task lists, code), other text is highlighted and pictures are shown. "
+        "Use it when they ask to see, open or show a file, or when a document is what they should read (a README, a guide, a plan) rather than something for you to summarise. It changes nothing and returns at once. "
+        "Give the exact path (find_file or list_repo_tree if you are not sure); hidden files and files that look like secrets are never shown. Do not paste the file into your answer as well: say in a line what it is or what to look at."
     ),
     "close_plan_step": (
         "Close a step of the approved plan that needs NO edit: its files already do what the step says, or a file it names turns out not to need changing. Read the step's files first (a step "

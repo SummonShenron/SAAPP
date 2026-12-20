@@ -233,6 +233,6 @@ test('the chat shows a tab only when this browser is connected, and always answe
   assert.deepEqual(handed.map((h) => h[1]), [{ url: 'u', title: 't', text: 'x' }, { problem: 'left' }, { problem: 'failed' }]);
   assert.match(chat, /payload\.event === 'tab_look'\) \{[\s\S]{0,300}void handLook\(String\(payload\.look_id \|\| ''\), reportTabLook\);/);
   assert.match(chat, /\{extension\.tab && <WatchedTabChip tab=\{extension\.tab\} onStop=/);
-  assert.match(chat, /sharedPage\?\.id \?\? null,\s*extension\.tab\?\.url \?\? null\s*\)/);
+  assert.match(chat, /sharedPage\?\.id \?\? null,\s*extension\.tab\?\.url \?\? null,\s*!isEmbedded\s*\)/);
   assert.match(read('local', 'src', 'api.ts'), /open_tab: openTab,/);
 });
