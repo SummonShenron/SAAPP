@@ -24,6 +24,8 @@ from typing import NamedTuple
 
 import requests
 
+from backend.utils import memory_watch
+
 _CHECKOUT_TIMEOUT_SECONDS = 30
 # GitHub's tarball endpoint always 302s cross-host to codeload.github.com. requests strips the
 # Authorization header on any redirect whose hostname differs from the original request's (a
@@ -60,6 +62,12 @@ class CheckoutHandle(NamedTuple):
 
 
 def fetch_and_extract_checkout(repo: str, ref: str, headers: dict, api_base: str) -> CheckoutHandle:
+    """The download below, counted as a step in flight while it runs (backend/utils/memory_watch.py: a download and its extraction are one of the heavy steps a memory line must be able to name)."""
+    with memory_watch.in_flight("repo_download"):
+        return _fetch_and_extract_checkout(repo, ref, headers, api_base)
+
+
+def _fetch_and_extract_checkout(repo: str, ref: str, headers: dict, api_base: str) -> CheckoutHandle:
     """Downloads GET {api_base}/repos/{repo}/tarball/{ref} (same headers/auth every other GitHub
     call in this app already builds) and extracts it into a fresh, isolated temp directory.
     Streamed straight into tarfile via requests' raw response stream — never buffers the whole

@@ -36,7 +36,11 @@
 .sonic-folder-file[aria-pressed="true"] { background: var(--bg-alt); font-weight: 600; }
 .theme-shadow .sonic-folder-file[aria-pressed="true"] { background: rgba(255, 255, 255, 0.1); }          /* --bg-alt is the panel's own colour there */
 .sonic-folder-group { margin-top: 8px; padding: 0 8px; font-size: 0.75rem; color: var(--text-muted); }
+.sonic-folder-group-toggle { display: flex; align-items: center; gap: 4px; width: 100%; border: 0; background: none; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; }
+.sonic-folder-group:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: 4px; }
+.sonic-folder-caret { display: inline-block; width: 0.9em; flex: 0 0 auto; }
 .sonic-folder-nested { padding-left: 18px; }
+.sonic-folder-group[aria-expanded="false"] { opacity: 0.8; }
 
 .sonic-folder-view { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; padding: 12px 16px; }
 .sonic-folder-note { margin: 0; font-size: 0.82rem; color: var(--text-muted); }
@@ -77,6 +81,7 @@
   .sonic-folder-body { flex-direction: column; }
   .sonic-folder-files { flex-direction: row; width: auto; border-right: 0; border-bottom: 1px solid var(--border-color); overflow-x: auto; }
   .sonic-folder-file { white-space: nowrap; }
-  .sonic-folder-group { display: none; }
+  .sonic-folder-group:not(.sonic-folder-group-toggle) { display: none; }
+  .sonic-folder-group-toggle { flex: 0 0 auto; width: auto; margin-top: 0; white-space: nowrap; }          /* kept: it is the only way to open a group again */
   .sonic-folder-nested { padding-left: 8px; }
 }

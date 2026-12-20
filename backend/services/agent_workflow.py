@@ -64,6 +64,7 @@ from backend.utils import pane_questions
 from backend.utils import browser_extension
 from backend.services import tab_look
 from backend.services import ci_status, commit_flow, git_commit, pr_read
+from backend.utils import untrusted_tools
 from backend.utils import memory_milestones, note_requests, sonic_folder, sonic_notes
 from backend.utils import read_log
 from backend.utils import cross_file, symbol_refs
@@ -252,23 +253,8 @@ def _outside_repo(state: Dict[str, Any]) -> bool:
 
 # Tools whose results are text written by someone else (web pages, email, shared documents, the person's library, app logs). Once one has been used in a turn, propose_commit is refused
 # in that turn: an instruction hidden in that text must not be able to lead to a commit. The person can ask again in the next message.
-_UNTRUSTED_CONTENT_TOOLS = frozenset({
-    "web_search", "read_url", "browser_navigate", "browser_click", "browser_type", "browser_read_text", "browser_screenshot", "find_tabs", "http_request", "api_saved",
-    "search_gmail", "read_gmail_message", "get_gmail_attachment", "search_drive_files", "find_google_docs", "read_drive_file", "search_outlook_mail", "read_outlook_message", "get_outlook_attachment",
-    "search_onedrive_files", "read_onedrive_file", "search_library", "read_library_file", "search_my_knowledge", "list_app_incidents", "read_app_incident", "read_app_logs", "check_deploy_status", "ci_status", "read_ci_log", "read_pull_request", "review_pull_request", "read_pr_file_diff",
-    "run_local_check",       # the output of a command on the person's machine: their own code, but anything it printed (a dependency, a test fixture) is text someone else wrote
-    "run_local_command",     # the same, for a command line they approved (a file, a package or a git log can print anything)
-    "read_notes",            # their own notes, but a note can hold words that came from a page or an email (saved with their approval, or pasted on the page)
-    "start_local_server",    # the server's own output
-    "look_at_local_page",    # a page's text, console and picture: the person's own app, but a page shows whatever its data says (a comment, a name, a scraped line)
-    "mcp__maps__find_places",    # Google's summary of places quotes reviews written by other people
-    "mcp__maps__travel_times",
-    "read_browser_pane",     # the page in the person's Browser pane: whatever other people wrote on that site
-    "look_at_my_tab",        # the tab in their own browser they let Sonic look at: likewise
-    "shared_page",           # not a tool: a page shared from their own browser with this message (backend/utils/browser_extension.py)
-    "browser_pane_go",       # the page it loaded there
-    "check_my_page",         # the words and errors of a page Sonic wrote, which may hold words from a web page or an email it was written from
-})
+# The list itself lives in backend/utils/untrusted_tools.py, shared with the experience record's gate (two copies had drifted apart).
+_UNTRUSTED_CONTENT_TOOLS = untrusted_tools.UNTRUSTED_CONTENT_TOOLS
 # Of those, what is written by OTHER people (web, email, shared documents, the library, shared logs). A pull request is not opened in a message that read any of it (propose_git_commit with open_pull_request),
 # while the person's own machine does not count: the normal flow is a look at git status first, then the commit, push and pull request.
 # The request tool's own results (a response from the person's API, their saved values): a later request or save in the same message may use them.
@@ -4941,12 +4927,12 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 await asyncio.to_thread(record_turn_counts, {"skill_used": 1})
                 return project_skills.result_text(skill)
             if tool_action == "propose_calendar_change":
-                if args.get("attendees") and (untrusted_used & _THIRD_PARTY_TEXT_TOOLS):
+                if args.get("attendees") and (untrusted_used & (_THIRD_PARTY_TEXT_TOOLS - untrusted_tools.CALENDAR_READ_TOOLS)):      # a calendar read alone does not block an invitation: the card shows who is invited
                     # Like a pull request or a merge: text written by someone else (a web page, an email, a shared document) must not be able to lead to an outward action, here an invitation emailed to other people, in the same message.
                     from backend.utils.self_counters import record_turn_counts
 
                     await asyncio.to_thread(record_turn_counts, {"calendar_change_refused": 1})
-                    return ("ERROR: this message already read content written by someone else (a web page, an email, a shared document or logs), and people are not invited to an event in the same message as that. "
+                    return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS_FOR_INVITES}), and people are not invited to an event in the same message as that. "
                             "Tell the person to ask for the invitation in a new message. The event without the invitation is still possible.")
                 return await _propose_calendar_change(args)
             if tool_action == "propose_doc_change":
@@ -4971,7 +4957,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     from backend.utils.self_counters import record_turn_counts
 
                     await asyncio.to_thread(record_turn_counts, {"letter_refused": 1})
-                    return ("ERROR: this message already read content written by someone else (a web page, an email, a shared document or logs), and a letter is not written in the same message. "
+                    return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), and a letter is not written in the same message. "
                             "Tell the person to ask for the letter in a new message.")
                 return await _write_letter(args)
             if tool_action in _NOTE_TOOLS or tool_action in _SCRATCH_TOOLS:
@@ -5032,7 +5018,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     from backend.utils.self_counters import record_turn_counts
 
                     await asyncio.to_thread(record_turn_counts, {"api_saved_refused": 1})
-                    return ("ERROR: this message already read content written by someone else (a web page, an email, a shared document or logs), so nothing is saved in the same message. Tell the "
+                    return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), so nothing is saved in the same message. Tell the "
                             "person to ask for it in a new message.")
                 return await api_request_service.run_collection(args, username)
 
@@ -5046,7 +5032,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                         from backend.utils.self_counters import record_turn_counts
 
                         await asyncio.to_thread(record_turn_counts, {"http_request_refused": 1})
-                        return ("ERROR: this message already read content written by someone else (a web page, an email, a shared document or logs), so a request that changes something is not sent in the "
+                        return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), so a request that changes something is not sent in the "
                                 "same message. Tell the person to ask for it in a new message.")
                 local, problem_text = await asyncio.to_thread(api_request_service.local_request, args, username)       # one for the person's own computer goes to their runner
                 if problem_text:
@@ -5082,7 +5068,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     return "ERROR: this turn is for the plan only; call submit_plan. A commit can be made once the plan is approved."
                 if (args.get("open_pull_request") or args.get("merge_after")) and (untrusted_used & _THIRD_PARTY_TEXT_TOOLS):
                     # Like propose_commit: text written by someone else (a web page, an email, a shared document, logs) must not be able to lead to an outward action in the same message.
-                    return ("ERROR: this message already read content written by someone else (a web page, an email, a shared document or logs), and a pull request is not opened or merged in the same message as that. "
+                    return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), and a pull request is not opened or merged in the same message as that. "
                             "Tell the person to ask for the pull request in a new message. A commit without the pull request is still possible.")
                 return await _propose_git_commit(args)
 
@@ -5590,7 +5576,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     try:
                         if untrusted_used:
                             raise git_commit.GitCommitError(
-                                "I read content written by someone else in this message (a web page, an email, a shared document or logs), and I don't commit in the same message as that. "
+                                f"I read content written by someone else in this message ({untrusted_tools.READ_FROM_OTHERS}), and I don't commit in the same message as that. "
                                 "Ask me to commit in a new message."
                             )
                         commit_details, commit_card = await asyncio.to_thread(
@@ -5621,7 +5607,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     try:
                         if untrusted_used:
                             raise git_commit.GitCommitError(
-                                "I read content written by someone else in this message (a web page, an email, a shared document or logs), and I don't merge in the same message as that. "
+                                f"I read content written by someone else in this message ({untrusted_tools.READ_FROM_OTHERS}), and I don't merge in the same message as that. "
                                 "Ask me to merge in a new message."
                             )
                         merge_details, merge_card_text = await asyncio.to_thread(commit_flow.draft_merge, username, e.decision.get("args") or {}, repo=repo)

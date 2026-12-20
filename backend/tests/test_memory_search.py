@@ -111,6 +111,52 @@ def test_retrieve_user_memory_returns_empty_when_query_blank():
     store.similarity_search.assert_not_called()
 
 
+def test_retrieve_user_memory_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="Jack works at Acme."), 0.95)])
+    store.similarity_search = Mock(return_value=[Document(page_content="Jack works at Acme.")])
+    assert retrieve_user_memory(store, "", "where does Jack work?") == []
+    assert retrieve_user_memory(store, None, "where does Jack work?") == []
+    store.similarity_search.assert_not_called()
+
+
+def test_retrieve_relevant_memory_context_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="Jack felt discouraged after his Principal presentation."), 0.91)])
+    assert retrieve_relevant_memory_context(store, "", "do you remember that thing this morning?") == ""
+    assert retrieve_relevant_memory_context(store, None, "do you remember that thing this morning?") == ""
+    store.similarity_search_with_score.assert_not_called()
+    store._similarity_search_with_score.assert_not_called()
+
+
+def test_retrieve_relevant_memory_items_returns_empty_for_falsy_username():
+    store = _fake_store([(Document(page_content="Jack felt discouraged after his Principal presentation."), 0.91)])
+    assert ms.retrieve_relevant_memory_items(store, "", "do you remember that thing this morning?") == []
+    assert ms.retrieve_relevant_memory_items(store, None, "do you remember that thing this morning?") == []
+    store.similarity_search_with_score.assert_not_called()
+    store._similarity_search_with_score.assert_not_called()
+
+
+def test_embed_and_store_memory_chunk_refuses_falsy_username():
+    store = Mock()
+    assert ms.embed_and_store_memory_chunk(store, "", "Jack works at Acme.") is False
+    assert ms.embed_and_store_memory_chunk(store, None, "Jack works at Acme.") is False
+    store.add_texts.assert_not_called()
+
+
+def test_flag_stale_chunks_for_superseded_fact_returns_zero_for_falsy_username():
+    store = Mock()
+    assert ms.flag_stale_chunks_for_superseded_fact(store, "", [0.1, 0.2, 0.3]) == 0
+    assert ms.flag_stale_chunks_for_superseded_fact(store, None, [0.1, 0.2, 0.3]) == 0
+    store._similarity_search_with_score.assert_not_called()
+    store.collection.update_many.assert_not_called()
+
+
+def test_recall_explicit_returns_empty_for_falsy_username():
+    store = Mock()
+    assert ms.recall_explicit(store, "", "do you remember where Jack works?") == []
+    assert ms.recall_explicit(store, None, "do you remember where Jack works?") == []
+    store.similarity_search_with_score.assert_not_called()
+
+
 def test_retrieve_user_memory_excludes_stale_chunks_via_prefilter():
     store = Mock()
     docs = [Document(page_content="Jack works at Acme now.")]

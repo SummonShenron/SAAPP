@@ -67,7 +67,7 @@ def test_its_results_are_treated_as_other_peoples_text_everywhere():
     from backend.utils import experience_capture
 
     assert "http_request" in aw._UNTRUSTED_CONTENT_TOOLS and "http_request" in aw._THIRD_PARTY_TEXT_TOOLS and "http_request" in ops_incidents.BLOCKED_AFTER_INCIDENT_DATA
-    assert '"http_request"' in open(experience_capture.__file__, encoding="utf-8").read()
+    assert "http_request" in experience_capture.UNTRUSTED_TOOLS
 
 
 @run_async

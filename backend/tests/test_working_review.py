@@ -428,8 +428,7 @@ def test_the_new_counter_is_declared_recorded_and_the_read_tool_is_not_treated_a
     assert "pr_review_working" in self_counters.PR_REVIEW_KEYS and "pr_review_working" in self_counters.KEYS
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     assert 'counts["pr_review_working"] = 1' in source
-    untrusted = re.search(r"_UNTRUSTED_CONTENT_TOOLS\s*=\s*frozenset\(\{(.*?)\}\)", source, re.S).group(1)
-    assert "read_working_changes" not in untrusted and "review_working_changes" not in untrusted
+    assert "read_working_changes" not in aw._UNTRUSTED_CONTENT_TOOLS and "review_working_changes" not in aw._UNTRUSTED_CONTENT_TOOLS          # their own folder, like read_repo_file
 
 
 def test_what_the_working_tools_log_is_only_counts_and_exception_names():

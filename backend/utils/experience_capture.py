@@ -27,7 +27,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from backend.utils import identity_checks
+from backend.utils import identity_checks, untrusted_tools
 
 logger = logging.getLogger("SASS Logger")
 
@@ -41,18 +41,7 @@ PENDING_DAYS = 30
 DUPLICATE_SCORE = 0.80
 MIN_WORDS, MAX_WORDS, MAX_CHARS = 6, 40, 220
 EXCERPT_CHARS = 420
-UNTRUSTED_TOOLS = frozenset({
-    "web_search", "read_url", "find_tabs", "http_request", "api_saved", "search_gmail", "read_gmail_message", "get_gmail_attachment", "search_outlook_mail", "read_outlook_message", "get_outlook_attachment",
-    "search_drive_files", "read_drive_file", "search_onedrive_files", "read_onedrive_file", "search_library", "read_library_file", "search_my_knowledge", "list_app_incidents", "read_app_incident", "read_app_logs",
-    "browser_navigate", "browser_click", "browser_read_text", "browser_screenshot",
-    "read_browser_pane", "browser_pane_go",      # the person's Browser pane: whatever other people wrote on the site they have open
-    "shared_page",                               # a page shared from their own browser with the message
-    "look_at_my_tab",                            # the tab in their own browser they let Sonic look at
-    "run_local_check",          # output from a command on someone's machine: anything it printed is text someone else wrote
-    "run_local_command",
-    "mcp__maps__find_places",
-    "mcp__maps__travel_times",
-})
+UNTRUSTED_TOOLS = untrusted_tools.UNTRUSTED_CONTENT_TOOLS      # one list for every gate that must stay shut after a read of text someone else wrote (backend/utils/untrusted_tools.py)
 
 _FEELING_RE = re.compile(
     r"\b(?:feel|feels|felt|feeling|wish|wished|hope|hoped|hoping|worry|worried|excited|fascinat\w*|love|loved|afraid|scared|fear|proud|inspir\w*|moved|grateful|sad|happy|enjoy\w*|curious|amaz\w*|"

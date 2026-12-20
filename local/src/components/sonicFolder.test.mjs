@@ -161,7 +161,7 @@ test('a saved tab downloads under a safe .txt name', () => {
 
 test('the panel lists saved tabs under tabs/ with Copy, Download and Delete, and deleting takes the file out of whichever list it was in', () => {
   const drawer = read('./SonicFolderDrawer.tsx');
-  assert.match(drawer, /\{tabs\.length > 0 && <div className="sonic-folder-group">tabs\/<\/div>\}/);
+  assert.match(drawer, /\{tabs\.length > 0 && <GroupHeader label="tabs\/" id="tabs"/);          // the header is a toggle button now, not a plain div
   assert.match(drawer, /const file = scratch\.find\(f => f\.id === open\) \?\? tabs\.find\(f => f\.id === open\)/);
   assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => \{ void copyTab\(file\.text\); \}\}>Copy</);
   assert.match(drawer, /file\.kind === 'tab' && <button[^>]*onClick=\{\(\) => downloadTab\(file\.title, file\.text\)\}>Download</);
@@ -172,4 +172,25 @@ test('the panel lists saved tabs under tabs/ with Copy, Download and Delete, and
   const api = read('../api.ts');
   assert.match(api, /tabs: SonicFolderItem\[\];/);
   assert.match(api, /kind: 'scratch' \| 'tab' \| 'topic';/);
+});
+
+test('each folder header is a toggle with aria-expanded, and a collapsed group hides its files', () => {
+  const drawer = read('./SonicFolderDrawer.tsx');
+  assert.match(drawer, /aria-expanded=\{expanded\}/);
+  assert.match(drawer, /!collapsed\.has\('notes'\) && notes\.map/);
+  assert.match(drawer, /!collapsed\.has\('tabs'\) && tabs\.map/);
+  assert.match(drawer, /!collapsed\.has\('scratch'\) && scratch\.map/);
+  assert.match(drawer, /!collapsed\.has\('project'\) && projectOtherFiles\.map/);
+  assert.match(drawer, /<GroupHeader label="memory\/" id="project-memory"/);
+  assert.match(drawer, /!collapsed\.has\('project-memory'\) && projectMemoryFiles\.map/);
+});
+
+test('on a narrow screen the buttons that open a group stay, and only a plain heading is hidden', () => {
+  const css = read('./__styles__/SonicFolderDrawer.css');
+  const narrow = css.slice(css.indexOf('@media (max-width: 640px)'));
+  assert.match(narrow, /\.sonic-folder-group:not\(\.sonic-folder-group-toggle\) \{ display: none; \}/);
+  assert.doesNotMatch(narrow, /\.sonic-folder-group(-toggle)? \{[^}]*display: none/);          // a collapsed group could never be opened again
+  const heading = css.match(/^\.sonic-folder-group \{[^}]*\}/m)[0];
+  assert.doesNotMatch(heading, /cursor/);          // the plain headings do nothing when pressed
+  assert.match(css, /^\.sonic-folder-group-toggle \{[^}]*cursor: pointer/m);
 });

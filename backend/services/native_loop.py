@@ -42,6 +42,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from backend.services.tool_agent_memory import FETCH_ACTIONS, FETCH_REFUSAL_START
 from backend.utils import research as research_rules
 from backend.utils import act_not_suggest, advisor as advisor_module, after_edit_check, answer_checks, claim_check, combo as combo_rules, diff_review, draft_checkpoint, handback_check, loop_progress, loop_rhythm, multi_read, reading_waste
+from backend.utils import memory_watch
 from backend.utils.log_hygiene import describe_tool_result
 from backend.utils.practice_sources import RETRY_EDIT, STALE_EDIT
 from backend.utils.prompt_meter import PromptMeter
@@ -508,7 +509,8 @@ async def run(
             raise _UnsafeActionRequested(decision, list(attempts))      # a draft-and-confirm tool: the caller builds the approval card, as after the old loop
         started = time.monotonic()
         try:
-            result = _observation_text(await act(decision))
+            with memory_watch.in_flight(f"tool:{name}"):      # a high-memory line in the log names what was running (backend/utils/memory_watch.py)
+                result = _observation_text(await act(decision))
         except Exception as exc:
             logger.warning("[native_loop] tool %s failed: %s", name, type(exc).__name__)
             result = f"ERROR: {name} failed ({type(exc).__name__})."

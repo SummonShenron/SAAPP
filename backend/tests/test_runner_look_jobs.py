@@ -340,7 +340,8 @@ def test_the_tools_are_declared_offered_only_with_a_capable_runner_and_wired_int
     agent = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     assert "if runner_for_checks is not None and runner_jobs.can_look(runner_for_checks):" in agent and '"- start_local_server — args: server' in agent
     assert '"start_local_server", "look_at_local_page", "stop_local_server"' in agent and "runner_jobs.look_job" in agent and "runner_jobs.start_server_job" in agent
-    assert '"start_local_server",    # the server\'s own output' in agent and '"look_at_local_page",    # a page' in agent, "both are untrusted-content tools: no commit in a turn that used them"
+    from backend.utils import untrusted_tools
+    assert {"start_local_server", "look_at_local_page"} <= untrusted_tools.UNTRUSTED_CONTENT_TOOLS, "both are untrusted-content tools: no commit in a turn that used them"
     assert 'budget_guard.low_power({"level": state.get("budget_level")})' in agent
 
 

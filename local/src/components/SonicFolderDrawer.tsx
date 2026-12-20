@@ -29,6 +29,15 @@ type ProjectState =
   | { status: 'ok'; files: ProjectSonicFile[]; truncated: boolean }
   | { status: 'error' };
 
+/** A folder header in the drawer that expands or collapses its files. */
+function GroupHeader({ label, id, expanded, onToggle }: { label: string; id: string; expanded: boolean; onToggle: (id: string) => void }) {
+  return (
+    <button type="button" className="sonic-folder-group sonic-folder-group-toggle" aria-expanded={expanded} onClick={() => onToggle(id)}>
+      <span className="sonic-folder-caret" aria-hidden="true">{expanded ? '▾' : '▸'}</span>{label}
+    </button>
+  );
+}
+
 export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
   const [folder, setFolder] = useState<SonicFolder | null>(null);
   const [open, setOpen] = useState<string>(MEMORY);          // memory.md, or a scratch file's or tab's id
@@ -38,6 +47,12 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [project, setProject] = useState<ProjectState>({ status: 'checking' });
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());          // group keys whose files are hidden; empty means all expanded
+  const toggleGroup = (key: string) => setCollapsed(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
   const [projectFile, setProjectFile] = useState<{ path: string; text: string; problem: string } | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, NoteDraft>>({});          // by file id; made when a file is first typed in, so an untouched one always shows the newest text
   const noteDraftsRef = useRef(noteDrafts);
@@ -234,6 +249,8 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
   const topic = notes.find(f => f.id === open);
   const file = scratch.find(f => f.id === open) ?? tabs.find(f => f.id === open);
   const projectFiles = project.status === 'ok' ? project.files : [];
+  const projectMemoryFiles = projectFiles.filter(f => f.path.startsWith('memory/'));
+  const projectOtherFiles = projectFiles.filter(f => !f.path.startsWith('memory/'));
   const viewingProject = open.startsWith(PROJECT_PREFIX) && projectFile !== null && open === PROJECT_PREFIX + projectFile.path;
 
   return (
@@ -252,18 +269,18 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
           <div className="sonic-folder-body">
             <nav className="sonic-folder-files" aria-label="Files" data-help="folder.files">
               <button type="button" className="sonic-folder-file" aria-pressed={open === MEMORY} onClick={() => setOpen(MEMORY)}>{MEMORY}</button>
-              {notes.length > 0 && <div className="sonic-folder-group">notes/</div>}
-              {notes.map(f => (
+              {notes.length > 0 && <GroupHeader label="notes/" id="notes" expanded={!collapsed.has('notes')} onToggle={toggleGroup} />}
+              {!collapsed.has('notes') && notes.map(f => (
                 <button type="button" key={f.id} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === f.id} onClick={() => { setOpen(f.id); setStatus(''); setError(''); }}>
                   {f.title}{draftOf(f).draft !== draftOf(f).saved ? ' •' : ''}
                 </button>
               ))}
-              {tabs.length > 0 && <div className="sonic-folder-group">tabs/</div>}
-              {tabs.map(f => (
+              {tabs.length > 0 && <GroupHeader label="tabs/" id="tabs" expanded={!collapsed.has('tabs')} onToggle={toggleGroup} />}
+              {!collapsed.has('tabs') && tabs.map(f => (
                 <button type="button" key={f.id} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === f.id} onClick={() => { setOpen(f.id); setStatus(''); setError(''); }}>{f.title}</button>
               ))}
-              {scratch.length > 0 && <div className="sonic-folder-group">scratch/</div>}
-              {scratch.map(f => (
+              {scratch.length > 0 && <GroupHeader label="scratch/" id="scratch" expanded={!collapsed.has('scratch')} onToggle={toggleGroup} />}
+              {!collapsed.has('scratch') && scratch.map(f => (
                 <button type="button" key={f.id} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === f.id} onClick={() => setOpen(f.id)}>{f.title}</button>
               ))}
               {project.status === 'needs-permission' && (
@@ -280,8 +297,12 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
                   <button type="button" className="sonic-folder-btn" onClick={() => { void loadProject(); }}>Try again</button>
                 </>
               )}
-              {projectFiles.length > 0 && <div className="sonic-folder-group">your project's .sonic/</div>}
-              {projectFiles.map(f => (
+              {projectFiles.length > 0 && <GroupHeader label="your project's .sonic/" id="project" expanded={!collapsed.has('project')} onToggle={toggleGroup} />}
+              {!collapsed.has('project') && projectOtherFiles.map(f => (
+                <button type="button" key={f.path} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === PROJECT_PREFIX + f.path} onClick={() => { void openProjectFile(f.path); }}>{f.path}</button>
+              ))}
+              {projectMemoryFiles.length > 0 && !collapsed.has('project') && <GroupHeader label="memory/" id="project-memory" expanded={!collapsed.has('project-memory')} onToggle={toggleGroup} />}
+              {!collapsed.has('project') && !collapsed.has('project-memory') && projectMemoryFiles.map(f => (
                 <button type="button" key={f.path} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === PROJECT_PREFIX + f.path} onClick={() => { void openProjectFile(f.path); }}>{f.path}</button>
               ))}
               {project.status === 'ok' && project.truncated && <p className="sonic-folder-note">Only the first {projectFiles.length} files are listed.</p>}

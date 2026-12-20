@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 from backend.services.repo_checkout import CheckoutHandle
 from backend.utils.guest_names import GUEST_USERNAMES
-from backend.utils import demo_project, docx_edit, spreadsheet_utils
+from backend.utils import demo_project, docx_edit, memory_watch, spreadsheet_utils
 
 logger = logging.getLogger("SASS Logger")
 
@@ -306,7 +306,7 @@ def apply_sync(
     if not username or is_guest_username(username) or username == demo_project.OWNER:
         raise PermissionError("local workspaces are only available to signed-in users")
     source = source if source in SOURCES else "browser"
-    with _user_lock(username):
+    with _user_lock(username), memory_watch.in_flight("folder_sync"):      # a big upload is one of the heavy steps the memory watch names (backend/utils/memory_watch.py)
         if upload_id:
             return _apply_staged(username, name, files, deleted, reset, upload_id, commit, source)
         return _apply_direct(username, name, files, deleted, reset, source)
