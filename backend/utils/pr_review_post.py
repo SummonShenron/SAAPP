@@ -23,7 +23,7 @@ def _flat(text: Any, limit: int) -> str:
     return " ".join(_CTRL.sub(" ", str(text or "")).split())[:limit]
 
 
-def _quiet(text: str) -> str:
+def quiet_mentions(text: str) -> str:
     """The model's words with every @name put in code ("@dataclass" becomes `@dataclass`), so GitHub does not mention, and email, whoever has that name. Pure."""
     return _MENTION.sub(lambda found: f"`@{found.group(1)}`", text)
 
@@ -53,8 +53,8 @@ def commentable_lines(patch: Any) -> Set[int]:
 def comment_text(finding: Dict[str, Any]) -> str:
     """One finding as the text of a comment on its line: its weight and claim, how it fails, and the quoted code."""
     label = LABELS.get(str(finding.get("severity")), "Note")
-    parts = [f"**{label}** - {_quiet(_flat(finding.get('claim'), 400))}"]
-    why = _quiet(_flat(finding.get("why"), 500))
+    parts = [f"**{label}** - {quiet_mentions(_flat(finding.get('claim'), 400))}"]
+    why = quiet_mentions(_flat(finding.get("why"), 500))
     if why:
         parts.append(f"How it fails: {why}")
     quote = str(finding.get("quote") or "").strip()[:300].replace("```", "'''")
@@ -66,7 +66,7 @@ def comment_text(finding: Dict[str, Any]) -> str:
 def one_line(finding: Dict[str, Any]) -> str:
     """A finding in one line, for the review's own text and for the card: where it is, its weight, what it says."""
     label = LABELS.get(str(finding.get("severity")), "Note")
-    return f"{_flat(finding.get('file'), 120)}:{finding.get('line')} - {label}: {_quiet(_flat(finding.get('claim'), 220))}"
+    return f"{_flat(finding.get('file'), 120)}:{finding.get('line')} - {label}: {quiet_mentions(_flat(finding.get('claim'), 220))}"
 
 
 def split_findings(findings: Iterable[Dict[str, Any]], lines_by_file: Dict[str, Set[int]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -75,7 +75,7 @@ def split_findings(findings: Iterable[Dict[str, Any]], lines_by_file: Dict[str, 
     loose: List[Dict[str, Any]] = []
     for finding in findings:
         line = finding.get("line")
-        if isinstance(line, int) and line in lines_by_file.get(str(finding.get("file")), set()) and len(inline) < MAX_COMMENTS:
+        if isinstance(line, int) and not isinstance(line, bool) and line in lines_by_file.get(str(finding.get("file")), set()) and len(inline) < MAX_COMMENTS:
             inline.append(finding)
         else:
             loose.append(finding)
@@ -94,7 +94,7 @@ def review_body(number: Any, head: str, inline: List[Dict[str, Any]], loose: Lis
     if listed:
         heading = "Findings:" if everything_here else "Not on a changed line, so listed here:"
         parts.append(heading + "\n" + "\n".join(f"- {one_line(item)}" for item in listed))
-    checked = [_quiet(_flat(note, 240)) for note in list(notes)[:3] if _flat(note, 240)]
+    checked = [quiet_mentions(_flat(note, 240)) for note in list(notes)[:3] if _flat(note, 240)]
     if checked:
         parts.append("Not checked: " + "; ".join(checked))
     return "\n\n".join(parts)[:MAX_BODY_CHARS]

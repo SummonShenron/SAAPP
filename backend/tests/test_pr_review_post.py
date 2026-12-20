@@ -220,7 +220,7 @@ def test_the_card_shows_what_goes_on_the_code_what_goes_in_the_text_and_the_exac
     proposal = svc.prepare_review("jack", {"number": 231}, REPO, github, saved_review(notes=["a.py: no tests run"]), set(), has_token)
     rows = card_rows(proposal)
     assert proposal["card"]["action"] == "post_pr_review" and proposal["card"]["apply_label"] == "Post it" and proposal["card"]["destructive"] is False
-    assert rows["On the code (2)"].splitlines() == ["backend/a.py:12 - Should fix: the match is too loose", "backend/a.py:13 - Note: a nit"]
+    assert rows["On the code (2)"] == "backend/a.py:12\n" + proposal["request"]["comments"][0]["body"] + "\n\nbackend/a.py:13\n" + proposal["request"]["comments"][1]["body"], "each comment exactly as it will be posted"
     assert rows["In the review's text (1)"] == "backend/a.py:99 - Should fix: not on a changed line"
     request = proposal["request"]
     assert rows["What I will post"] == request["body"] and request["body"].endswith(svc.SIGNATURE) and "Not checked: a.py: no tests run" in request["body"]

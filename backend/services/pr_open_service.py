@@ -19,6 +19,7 @@ import requests
 
 from backend.services import git_commit as gc
 from backend.utils.change_error import ChangeError
+from backend.utils.pr_review_post import quiet_mentions
 
 API = "https://api.github.com"
 TIMEOUT_SECONDS = 15
@@ -111,7 +112,7 @@ def _subjects(commits: Any) -> List[str]:
 
 def build_body(text: Any, subjects: List[str]) -> str:
     """The pull request's description: what the model wrote (or a list of the commits when it wrote nothing), then the footer. Pure."""
-    written = str(text or "").replace("\r\n", "\n").strip()[:MAX_BODY_CHARS]
+    written = quiet_mentions(str(text or "").replace("\r\n", "\n").strip()[:MAX_BODY_CHARS])
     if not written:
         shown = subjects[-MAX_COMMITS_LISTED:]
         written = "### Changes\n" + "\n".join(f"- {s}" for s in shown) if shown else ""

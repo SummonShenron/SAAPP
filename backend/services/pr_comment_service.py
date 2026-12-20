@@ -278,7 +278,7 @@ def prepare_review(username: str, args: Dict[str, Any], repo: str, fetch: Callab
     fallback = pr_review_post.review_body(n, head, inline, loose, notes, everything_here=True) + SIGNATURE
     comments = pr_review_post.review_comments(inline)
     rows = [{"label": "Where", "value": f"A review of pull request #{n}, at the commit I reviewed ({head[:7]}), which is still its latest"},
-            {"label": f"On the code ({len(inline)})", "value": "\n".join(pr_review_post.one_line(item) for item in inline) or "none"}]
+            {"label": f"On the code ({len(inline)})", "value": "\n\n".join(f"{item.get('file')}:{item.get('line')}\n{pr_review_post.comment_text(item)}" for item in inline) or "none"}]
     if loose:
         rows.append({"label": f"In the review's text ({len(loose)})", "value": "\n".join(pr_review_post.one_line(item) for item in loose)})
     if left_out:
