@@ -31,7 +31,9 @@ Run 2026-12-20 on one Muse account, against the real API (`https://saapp.onrende
 | Will Muse set all this up from one pasted message? | **Mostly.** It needed two answers (which host, and how the token is presented) and the secure card. |
 | Does it still run the next day, and after the VM is replaced? | **Not known yet.** Muse says hooks are saved definitions that are managed for recovery, but has not verified it. Check overnight. |
 
-Still to measure: the ten-request timing run (the plan's starting wait of 90 seconds is only one lookup's margin), the five-post lookup, whether the hook survives overnight and a VM replacement, and a second person with an ordinary personal Instagram account (everything so far was one account, and a connector that needs a Creator or Business account would fail the goal).
+The ten-request run (12 requests in all, 68 `next` calls over 31 minutes, none hung up, longest hold 25.0 s, hook polling steady, one wrong-token call refused): nine finished, all `found`. The lookup itself (claimed to result) was 48 s for one post and 57 to 69 s for five posts in most runs (one 122 s). Saved to result, when Muse was idle, was 53 to 73 s; picked up to claimed was 4 to 13 s. The run piled requests up faster than Muse answered them (one every 90 s against 60 to 130 s each), and then the wait to be claimed grew to 89, 162 and 201 s, with the same request offered 4, 6, 9 and 12 times, and two requests were never answered. That is what the one-open-request rule is for; it also means a request Muse has claimed but not finished can stay stuck, so the lease and the "answer later" path must work. Overnight survival and a VM replacement are still open.
+
+Still to measure: whether the hook survives overnight and a VM replacement, and a second person with an ordinary personal Instagram account (everything so far was one account, and a connector that needs a Creator or Business account would fail the goal).
 
 **Cost.** Muse usage is counted in tokens and Meta's help pages say free use has a limit it does not publish. We found no meter to read. The hook itself costs no tokens; only a woken lookup does. Ask Muse for the tokens a lookup used and treat that as an estimate. The daily cap and one open request at a time (below) are what protect each person's allowance.
 
@@ -104,7 +106,7 @@ Muse posts a fixed shape:
 
 `status` is `found`, `not_found`, `no_access`, `rate_limited` or `failed`. Every field is capped and cleaned on arrival, and unknown fields are dropped.
 
-**Quick answer.** The turn waits at no model cost, showing "Waiting for your Muse", as it does for a runner job (`wait_for_result`). One post took 52.6 seconds from request to result, almost all of it the lookup, so 90 seconds is thin for a five-post lookup. Set the limit from the ten-run and the five-post timings. The result comes back as the tool's result, so Sonic answers in the same reply.
+**Quick answer.** The turn waits at no model cost, showing "Waiting for your Muse", as it does for a runner job (`wait_for_result`). One post took 53 seconds and five posts 57 to 73 seconds from request to result when Muse was idle (one run took 130 s), almost all of it the lookup. So the turn waits up to 90 seconds; past that it says Muse is still working and the answer is kept for the next message. The slower ones in the run were the backed-up ones. The result comes back as the tool's result, so Sonic answers in the same reply.
 
 **Slow answer.** Sonic says Muse has not answered yet, and the request stays open. When the result arrives it is saved and a notice appears, like a GitHub notice. Pressing "Ask Sonic" attaches the saved result to a new message. Sonic does not start a reply by itself.
 
