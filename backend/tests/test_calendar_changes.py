@@ -311,3 +311,37 @@ def test_each_event_is_listed_with_the_id_a_change_needs_and_what_it_must_know()
     assert line.endswith("[id: abc_123]")
     assert cc.event_line({"id": "x", "summary": "Plain", "start": "2026-11-24", "end": "2026-11-25", "all_day": True, "reminders": "default"}) == "- 2026-11-24: Plain (until 2026-11-25; all day; default reminders) [id: x]"
     assert "no reminders" in cc.event_line({"id": "x", "summary": "p", "start": "s", "reminders": []})
+
+
+# ---- notes on the card: whatever other people are emailed is shown in full -----------------------------------------------------------------------------
+
+NOTES = " ".join(f"Point {n} of the agenda." for n in range(1, 41)) + " END-OF-NOTES"        # about 1,000 characters: far past the 200 a card cuts a private note at
+
+
+def test_the_card_for_an_invitation_shows_the_whole_notes_because_the_guests_are_emailed_the_whole_body():
+    c = change(action="create", summary="Review", start="2026-11-24T12:00", attendees=["sam@x.org"], description=NOTES)
+    body = cc.insert_body(c)
+    card = cc.card_data(c, None, body, cc.send_updates(c, None, body), False)
+    assert card["notice"] == "Google will email an invitation to sam@x.org"
+    assert body["description"] == NOTES and rows(card)["Notes"] == NOTES        # the card holds every word the request sends
+
+
+def test_the_card_for_a_change_that_emails_the_others_shows_the_whole_new_notes():
+    existing = ev(attendees=[{"email": "me@x.org", "self": True}, {"email": "sam@x.org"}])
+    c = change(action="update", event_id="e1", description=NOTES)
+    body = cc.patch_body(c, existing)
+    card = cc.card_data(c, existing, body, cc.send_updates(c, existing, body), False)
+    assert card["notice"].startswith("Google will tell the other people on it about the change")
+    assert rows(card)["New notes"] == NOTES
+
+
+def test_notes_on_an_event_nobody_else_is_emailed_about_are_still_cut_short_on_the_card():
+    c = change(action="create", summary="Review", start="2026-11-24T12:00", description=NOTES)
+    body = cc.insert_body(c)
+    card = cc.card_data(c, None, body, cc.send_updates(c, None, body), False)
+    assert card["notice"] == "Nobody else is emailed." and len(rows(card)["Notes"]) == 200 and rows(card)["Notes"].endswith("\u2026")
+    existing = ev()
+    c = change(action="update", event_id="e1", description=NOTES)
+    body = cc.patch_body(c, existing)
+    card = cc.card_data(c, existing, body, cc.send_updates(c, existing, body), False)
+    assert card["notice"] == "Nobody else is emailed." and len(rows(card)["New notes"]) == 200

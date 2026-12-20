@@ -75,3 +75,44 @@ def test_the_only_exemption_is_the_invitation_gate_and_it_names_exactly_the_cale
     assert untrusted_tools.CALENDAR_READ_TOOLS <= untrusted_tools.UNTRUSTED_CONTENT_TOOLS
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     assert source.count("untrusted_tools.CALENDAR_READ_TOOLS") == 1, "no other gate may take the calendar reads out"
+
+
+# ---- the listing tools (a stranger's pull request title or commit message is text its author chose) ---------------------------------------------------
+
+LISTINGS = ["list_pull_requests", "list_commits"]
+
+
+@pytest.mark.parametrize("name", LISTINGS)
+def test_a_pull_request_or_commit_listing_is_untrusted_text_for_every_gate_and_for_the_experience_note_gate(name):
+    assert name in untrusted_tools.UNTRUSTED_CONTENT_TOOLS
+    assert name in aw._UNTRUSTED_CONTENT_TOOLS and name in aw._THIRD_PARTY_TEXT_TOOLS, "the commit, merge, pull request, letter, API-write and memory.md gates all read this set"
+    assert may_write_a_note([name]) is False
+    assert name not in untrusted_tools.CALENDAR_READ_TOOLS, "only the calendar reads are exempt, and only from the invitation gate"
+
+
+# ---- every name is a tool that exists ---------------------------------------------------------------------------------------------------------------
+
+def test_every_name_on_the_list_is_a_tool_that_exists_so_a_typo_cannot_leave_a_tool_unguarded():
+    from backend.services import maps_tools, native_tools
+
+    known = set(native_tools.REGISTRY) | set(maps_tools.tool_names()) | {"shared_page"}          # shared_page is not a tool: it is a page shared with the message (backend/utils/browser_extension.py)
+    unknown = sorted(untrusted_tools.UNTRUSTED_CONTENT_TOOLS - known)
+    assert not unknown, f"not a tool Sonic has (misspelled or renamed?): {unknown}"
+
+
+# ---- the reason a refusal gives -----------------------------------------------------------------------------------------------------------------------
+
+def test_every_refusal_names_the_sources_from_the_one_shared_wording():
+    source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
+    refusals = [line for line in source.splitlines() if "read content written by someone else" in line]
+    assert len(refusals) == 7
+    for line in refusals:
+        wanted = "READ_FROM_OTHERS_FOR_INVITES" if "people are not invited" in line else "READ_FROM_OTHERS"
+        assert f"({{untrusted_tools.{wanted}}})" in line and line.strip().lstrip('return (').startswith('f"'), line.strip()[:120]
+
+
+def test_the_wording_names_a_calendar_event_except_where_a_calendar_read_does_not_close_the_gate():
+    assert "a calendar event" in untrusted_tools.READ_FROM_OTHERS
+    assert "calendar" not in untrusted_tools.READ_FROM_OTHERS_FOR_INVITES
+    for source_kind in ("web page", "email", "pull request", "commit list", "shared document", "logs"):
+        assert source_kind in untrusted_tools.READ_FROM_OTHERS and source_kind in untrusted_tools.READ_FROM_OTHERS_FOR_INVITES

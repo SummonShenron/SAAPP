@@ -434,6 +434,9 @@ def card_data(change: Dict[str, Any], event: Optional[Dict[str, Any]], body: Dic
     tz = change["timezone"]
     action = change["action"]
     rows: List[Dict[str, str]] = []
+    # Notes are cut short on the card only when nobody else is emailed. When Google will email other people (an invitation, or a change to an event they are on) they get the whole body, so the
+    # card shows the whole body too: a long note must not carry words the person never saw before pressing Apply.
+    notes_limit = LIMITS["description"] if notify == "all" else 200
 
     def add(label: str, value: str) -> None:
         if value:
@@ -444,7 +447,7 @@ def card_data(change: Dict[str, Any], event: Optional[Dict[str, Any]], body: Dic
         title = body["summary"]
         add("When", f"{describe_when(start, end, all_day, tz)} ({tz})")
         add("Where", body.get("location", ""))
-        add("Notes", _short(body.get("description", "")))
+        add("Notes", _short(body.get("description", ""), notes_limit))
         add("Repeats", describe_repeat(change.get("repeat")))
         add("Invite", ", ".join(change.get("attendees") or []))
         add("Reminders", describe_reminders(change["reminders"]) if change.get("reminders") is not None else "the calendar's default")
@@ -465,7 +468,7 @@ def card_data(change: Dict[str, Any], event: Optional[Dict[str, Any]], body: Dic
             if "location" in body:
                 add("New location", body["location"] or "(removed)")
             if "description" in body:
-                add("New notes", _short(body["description"]) or "(removed)")
+                add("New notes", _short(body["description"], notes_limit) or "(removed)")
             add("Invite", ", ".join(change.get("attendees") or []))
             if change.get("reminders") is not None:
                 add("Reminders", describe_reminders(change["reminders"]))

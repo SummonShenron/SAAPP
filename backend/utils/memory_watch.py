@@ -8,7 +8,8 @@ missing is a record of which.
 WHAT IT DOES.
 - A background THREAD (not an asyncio task: it must keep running while the event loop is blocked, which is one of the ways a turn goes wrong) reads the container's working set every SAMPLE_SECONDS. Below the
   warning fraction of the limit it writes nothing. At the warning fraction, and again at the critical fraction, it logs one line naming what is IN FLIGHT right then ("chat_turn x2, tool:run_sandbox_tests x1"), how
-  full the container is, and how big this process is. The same line repeats at most every REPEAT_SECONDS while the level holds, and one line says when it drops back. Render keeps the log after a restart, so the last
+  full the container is, and how big this process is. The same line repeats at most every REPEAT_SECONDS while the level holds, and one line says when it drops back
+  (a level is left only once use is RECOVER_MARGIN under its line, and a reading that failed changes nothing). Render keeps the log after a restart, so the last
   such lines before a kill name the likely culprits.
 - Steps register themselves while they run (`in_flight("tool:read_repo_file")`): chat turns, every tool call of the tool agent, a folder sync, a repository download, a sandbox test run. When a step ends and
   the process has grown by STEP_DELTA_MB or more since it began, one line says so: a profile of the heavy steps even on the days nothing is killed. Other work that ran at the same time counts toward that growth too,
@@ -34,6 +35,7 @@ logger = logging.getLogger("SASS Logger")
 
 SAMPLE_SECONDS = 2.0
 REPEAT_SECONDS = 20.0
+RECOVER_MARGIN = 0.03       # how far under a line (as a share of the limit) use must fall before that level is left: without it, use hovering on the line would log on every sample
 MAX_LISTED = 8
 OK, WARN, CRITICAL = "ok", "warn", "critical"
 _RANK = {OK: 0, WARN: 1, CRITICAL: 2}
@@ -111,13 +113,17 @@ class Monitor:
 
     def check(self, now: float, used_mb: Optional[float], limit_mb: Optional[float], process_mb: Optional[float], inflight: Dict[str, int]) -> Optional[Tuple[str, str]]:
         """(level, line) when a line is due, else None. Pure apart from the monitor's own state."""
+        if not used_mb or not limit_mb:
+            return None                 # no reading is not a recovery: the level and the high point stay as they were
         level = level_of(used_mb, limit_mb, self.warn, self.critical)
-        if used_mb:
-            self.peak_mb = max(self.peak_mb, used_mb)
+        if _RANK[level] < _RANK[self.level]:
+            lower = level_of(used_mb, limit_mb, self.warn - RECOVER_MARGIN, self.critical - RECOVER_MARGIN)
+            level = min(lower, self.level, key=_RANK.__getitem__)
+        self.peak_mb = max(self.peak_mb, used_mb)
         if level == OK:
             if self.level != OK:
-                peak, self.level, self.peak_mb = self.peak_mb, OK, used_mb or 0.0
-                return OK, f"[memory] back under {int(self.warn * 100)}% ({(used_mb or 0):.0f} of {(limit_mb or 0):.0f} MB; the high point was {peak:.0f} MB)."
+                peak, self.level, self.peak_mb = self.peak_mb, OK, used_mb
+                return OK, f"[memory] back under {int(self.warn * 100)}% ({used_mb:.0f} of {limit_mb:.0f} MB; the high point was {peak:.0f} MB)."
             return None
         rising = _RANK[level] > _RANK[self.level]
         due = rising or (level == self.level and now - self.last_emit >= self.repeat)
@@ -125,7 +131,7 @@ class Monitor:
         if not due:
             return None
         self.last_emit = now
-        share = (used_mb or 0) / (limit_mb or 1) * 100
+        share = used_mb / limit_mb * 100
         name = "CRITICAL" if level == CRITICAL else "high"
         mine = f", this process {process_mb:.0f} MB" if process_mb is not None else ""
         return level, f"[memory] {name}: {used_mb:.0f} of {limit_mb:.0f} MB in use ({share:.0f}%){mine}; in flight: {describe_inflight(inflight)}."

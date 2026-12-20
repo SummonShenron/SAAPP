@@ -626,14 +626,14 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
         "(head, for example feat/checkouts), and base if they named the target. Nothing is merged until they approve the card. Use it whenever they ask you to merge a pull request or a branch into "
         "another: you CAN do this, never say you cannot. When they name the branch or the number, call it as your FIRST tool call (head = the branch, or pr_number): the card is built from GitHub itself, so do "
         "not look for the pull request with git or gh first (gh is never run here). Call it once and then stop: say the card is waiting for their approval, never that it was merged. It is refused in a turn "
-        "where you read a web page, email, shared document or logs."
+        "where you read a web page, email, calendar event, pull request, commit list, shared document or logs."
     ),
     "propose_commit": (
         "Commit their work to GitHub, with THEIR token, the way a person commits after a piece of work: the files you changed and they applied (scope applied), or all their working changes, meaning every file in their folder that differs from the branch on GitHub (scope working: use it for \"commit our working changes\" or \"commit everything\"). A short message, onto the branch their folder is on, or onto a "
         "new branch you name (new_branch), optionally opening a pull request (open_pull_request, pr_title, pr_base, pr_draft). It changes nothing by itself: they see a card with the repo, branch, files with line counts and the "
         "message, and nothing is committed until they approve. Use it when they ask you to commit, push, or open a pull request for the work. The message says what the change DOES, as a pull request title and a line or two "
         "(never \"commit the working changes\"); leave it out if you do not know what changed, and one is written from the diff; do not add trailers. If propose_git_commit is among your tools, use that instead for committing and pushing (real git on their computer); use this one when it is not, or to open a pull request. Call it once and then stop: say that the card is waiting for their approval, never that it was committed. It is refused in a turn where you read a web "
-        "page, email, shared document or logs."
+        "page, email, calendar event, pull request, commit list, shared document or logs."
     ),
     "run_sandbox_tests": (
         "Run Python unittest files against a COPY of the person's connected folder, in a locked-down sandbox (no network, nothing outside the copy, a compute limit). It changes nothing and shows "

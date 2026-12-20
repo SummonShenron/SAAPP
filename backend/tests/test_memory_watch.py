@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
+from backend.services import local_workspace as lw
 from backend.services import native_loop as nl
+from backend.services import repo_checkout as rc
 from backend.tests.test_native_loop import Acts, ToolLLM, answers, asks, call, go
 from backend.utils import memory_watch as mw
 
@@ -35,7 +37,7 @@ def clean(monkeypatch):
 
 # ---- labels: only fixed names reach a log -----------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("label", ["chat_turn", "sandbox_tests", "tool:read_repo_file", "tool:run_sandbox_tests", "mcp__google_maps_search"])
+@pytest.mark.parametrize("label", ["chat_turn", "sandbox_tests", "folder_sync", "repo_download", "tool:read_repo_file", "tool:run_sandbox_tests", "mcp__google_maps_search"])
 def test_a_fixed_name_or_registered_tool_name_is_kept(label):
     assert mw.clean_label(label) == label
 
@@ -132,12 +134,42 @@ def test_dropping_back_under_the_line_writes_one_line_with_the_high_point_then_n
     assert m.check(132, 250, 512, None, {}) is None
 
 
-def test_recovering_with_no_reading_does_not_raise_and_still_writes_the_line():
+@pytest.mark.parametrize("used,limit", [(None, 512), (0, 512), (400, None), (None, None)])
+def test_a_reading_that_failed_is_never_logged_as_a_recovery(used, limit):
     m = monitor()
     m.check(100, 470, 512, None, {})
-    level, line = m.check(130, None, 512, None, {})
-    assert level == mw.OK and "back under 70%" in line and "high point was 470 MB" in line
-    assert m.level == mw.OK
+    assert m.check(102, used, limit, None, {}) is None
+    assert m.level == mw.CRITICAL
+    assert m.check(104, 465, 512, None, {}) is None, "the next good reading is the same alarm still on, not a new one"
+    level, line = m.check(106, 250, 512, None, {})
+    assert level == mw.OK and "back under 70% (250 of 512 MB; the high point was 470 MB)" in line
+
+
+def test_use_hovering_on_the_warning_line_writes_once_per_interval_not_on_every_sample():
+    m = monitor()                                                                  # the line is at 358.4 of 512 MB
+    lines = [m.check(100 + 2 * i, 360 if i % 2 == 0 else 357, 512, None, {}) for i in range(10)]
+    assert lines[0][0] == mw.WARN and lines[1:] == [None] * 9
+    assert m.check(120, 360, 512, None, {})[0] == mw.WARN, "still said again after the interval"
+
+
+def test_use_hovering_on_the_critical_line_does_not_raise_a_new_alarm_each_time():
+    m = monitor()                                                                  # the line is at 435.2 of 512 MB
+    lines = [m.check(100 + 2 * i, 437 if i % 2 == 0 else 433, 512, None, {}) for i in range(10)]
+    assert lines[0][0] == mw.CRITICAL and lines[1:] == [None] * 9
+
+
+def test_a_real_fall_out_of_critical_is_a_warning_again_and_a_new_rise_is_said_at_once():
+    m = monitor()
+    m.check(100, 450, 512, None, {})
+    assert m.check(102, 380, 512, None, {}) is None and m.level == mw.WARN
+    assert m.check(104, 450, 512, None, {})[0] == mw.CRITICAL
+
+
+def test_recovery_is_said_once_use_is_clearly_under_the_line():
+    m = monitor()
+    m.check(100, 380, 512, None, {})
+    assert m.check(102, 344, 512, None, {}) is None                                # 67.2%: inside the margin
+    assert m.check(104, 342, 512, None, {})[0] == mw.OK                            # 66.8%: under it
 
 
 def test_without_a_process_reading_the_line_still_reads_properly():
@@ -354,6 +386,47 @@ def test_startup_starts_the_watch_and_the_chat_turn_and_both_sandbox_runs_regist
     assert 'with memory_watch.in_flight("chat_turn"):' in app_text
     sandbox = (ROOT / "backend" / "services" / "sandbox_tests.py").read_text(encoding="utf-8")
     assert sandbox.count('memory_watch.in_flight("sandbox_tests")') == 2
+
+
+@pytest.mark.parametrize("kwargs,inner", [({}, "_apply_direct"), ({"upload_id": "u1"}, "_apply_staged")])
+def test_a_folder_sync_is_counted_while_it_runs_and_released_after_it_ends_or_fails(monkeypatch, kwargs, inner):
+    seen = []
+
+    def run(*a, **k):
+        seen.append(mw.snapshot_inflight())
+        return {"accepted": 0}
+
+    monkeypatch.setattr(lw, inner, run)
+    assert lw.apply_sync("jack@example.com", "proj", [], [], False, **kwargs) == {"accepted": 0}
+    assert seen == [{"folder_sync": 1}] and mw.snapshot_inflight() == {}
+
+    def fail(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(lw, inner, fail)
+    with pytest.raises(RuntimeError):
+        lw.apply_sync("jack@example.com", "proj", [], [], False, **kwargs)
+    assert mw.snapshot_inflight() == {}
+
+
+def test_a_repository_download_is_counted_while_it_runs_and_released_after_it_fails(monkeypatch):
+    seen = []
+
+    class Refused:
+        status_code = 404
+        headers = {}
+
+        def close(self):
+            pass
+
+    def get(*a, **k):
+        seen.append(mw.snapshot_inflight())
+        return Refused()
+
+    monkeypatch.setattr(rc.requests, "get", get)
+    with pytest.raises(rc.RepoCheckoutError):
+        rc.fetch_and_extract_checkout("owner/repo", "main", {}, "https://api.github.com")
+    assert seen == [{"repo_download": 1}] and mw.snapshot_inflight() == {}
 
 
 # ---- log hygiene ------------------------------------------------------------------------------------------------------------------------

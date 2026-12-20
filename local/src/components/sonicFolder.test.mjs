@@ -184,3 +184,13 @@ test('each folder header is a toggle with aria-expanded, and a collapsed group h
   assert.match(drawer, /<GroupHeader label="memory\/" id="project-memory"/);
   assert.match(drawer, /!collapsed\.has\('project-memory'\) && projectMemoryFiles\.map/);
 });
+
+test('on a narrow screen the buttons that open a group stay, and only a plain heading is hidden', () => {
+  const css = read('./__styles__/SonicFolderDrawer.css');
+  const narrow = css.slice(css.indexOf('@media (max-width: 640px)'));
+  assert.match(narrow, /\.sonic-folder-group:not\(\.sonic-folder-group-toggle\) \{ display: none; \}/);
+  assert.doesNotMatch(narrow, /\.sonic-folder-group(-toggle)? \{[^}]*display: none/);          // a collapsed group could never be opened again
+  const heading = css.match(/^\.sonic-folder-group \{[^}]*\}/m)[0];
+  assert.doesNotMatch(heading, /cursor/);          // the plain headings do nothing when pressed
+  assert.match(css, /^\.sonic-folder-group-toggle \{[^}]*cursor: pointer/m);
+});

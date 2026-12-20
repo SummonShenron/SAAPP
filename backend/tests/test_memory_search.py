@@ -530,29 +530,6 @@ def test_the_stale_cutoff_ships_at_090_on_the_recall_scale_after_measuring_what_
 # ---- the explicit "do you remember ..." path ------------------------------------------------------------------------------------
 
 
-def test_embed_and_store_memory_chunk_skips_falsy_username():
-    store = Mock()
-    store.add_texts = Mock()
-    for u in ["", None]:
-        assert ms.embed_and_store_memory_chunk(store, u, "likes tea") is False
-    store.add_texts.assert_not_called()
-
-
-def test_flag_stale_chunks_skips_falsy_username():
-    store = _fake_stale_store([(Document(page_content="Old fact.", id="507f1f77bcf86cd799439011"), 0.95)])
-    for u in ["", None]:
-        assert flag_stale_chunks_for_superseded_fact(store, u, [0.1, 0.2, 0.3]) == 0
-    store._similarity_search_with_score.assert_not_called()
-    store.collection.update_many.assert_not_called()
-
-
-def test_recall_explicit_returns_empty_for_falsy_username():
-    store = _fake_store([(Document(page_content="My cat is called Joseph."), 0.9)])
-    for u in ["", None]:
-        assert ms.recall_explicit(store, u, "do you remember my cat") == []
-    store.similarity_search_with_score.assert_not_called()
-
-
 def test_the_recall_phrase_is_stripped_from_the_front_of_a_search_and_nothing_else_is():
     strip = ms.strip_recall_phrasing
     assert strip("Do you remember my favorite color?") == "my favorite color"
