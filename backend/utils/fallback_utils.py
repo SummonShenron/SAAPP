@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from backend.models.attachment import Attachment
 import asyncio
 import logging
-from backend.components.constraints import get_system_prompt, format_docs
+from backend.components.constraints import GROUNDING_BLOCKS, build_voice_prompt, format_docs
 from backend.utils.app_utils import format_history_as_text
 from backend.utils.normalize_utils import chunk_text, ensure_str
 logger = logging.getLogger("SASS Logger")
@@ -16,7 +16,8 @@ async def rewrite_fallback(
     username,
     session_id,
     chat_sessions,
-    save_conversation_turn
+    save_conversation_turn,
+    affiliate_override: str = "",
 ):
     logger.info("Executing rewrite fallback...")
 
@@ -85,12 +86,14 @@ async def rewrite_fallback(
     # Prepare prompt pieces for successful generation
     formatted_docs = ensure_str(format_docs(state.get("documents", [])))
     history_transcript = ensure_str(format_history_as_text(chat_sessions.get(history_key, [])[-10:]))
-    instructions = ensure_str(get_system_prompt(username, ", ".join(state.get("target_scope", []) or [])))
-
-    prompt = instructions.format(
-        context=formatted_docs,
+    # The same voice every other reply is written in (build_voice_prompt: the persona, the profile, the action-honesty rules), with the knowledge-base grounding: this used to be the older
+    # retrieval-only persona, so a question that took this path was answered by what read as a different assistant.
+    prompt = build_voice_prompt(
+        grounding_block=GROUNDING_BLOCKS["kb_strict"],
+        data=formatted_docs,
         history=history_transcript,
         question=rewritten_question,
+        affiliate_override=affiliate_override,
     )
 
     full_response = ""

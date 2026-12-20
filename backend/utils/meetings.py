@@ -19,6 +19,7 @@ import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from backend.utils import memory_grounding
 from backend.utils.time_utils import local_now
 
 logger = logging.getLogger("SASS Logger")
@@ -520,6 +521,50 @@ def parse_note(raw: Any) -> Dict[str, Any]:
     return {"summary": _clean(parsed.get("summary"), MAX_SUMMARY_CHARS), "decisions": _clean_list(parsed.get("decisions")), "action_items": _clean_list(parsed.get("action_items"))}
 
 
+def split_transcript(transcript: str) -> Tuple[str, str]:
+    """(what the person said, what Sonic said), read back from the transcript's own "Person: " and "Sonic: " lines (transcript_text writes one line per message)."""
+    person, sonic = [], []
+    for line in (transcript or "").splitlines():
+        if line.startswith("Person: "):
+            person.append(line[len("Person: "):])
+        elif line.startswith("Sonic: "):
+            sonic.append(line[len("Sonic: "):])
+    return "\n".join(person), "\n".join(sonic)
+
+
+def ground_to_transcript(note: Dict[str, Any], transcript: str, known_text: str = "") -> Tuple[Dict[str, Any], int, List[str]]:
+    """(the note without what the person did not say, how many parts were left out, which kinds of detail they carried). The note prompt says "no names or numbers that are not in the
+    transcript", but a prompt is only prose: this is the check behind it (backend/utils/memory_grounding.py, the same one the memory notes use, with no model call). A time, number, weekday, month,
+    relative day or name has to be in the PERSON's words (or the meeting's own name and agenda, `known_text`): a detail only Sonic said, or the model made up, is not what was decided. A summary
+    sentence with one is dropped; a decision or an action item with one is dropped whole."""
+    person, sonic = split_transcript(transcript)
+
+    def check(text: str) -> "memory_grounding.Grounded":
+        return memory_grounding.ground_note(text, user_text=person, assistant_text=sonic, known_text=known_text, names_anywhere=True, check_days=True)
+
+    dropped, kinds = 0, []
+
+    def count(result: "memory_grounding.Grounded") -> None:
+        nonlocal dropped
+        dropped += result.dropped
+        kinds.extend(k for k in result.kinds if k not in kinds)
+
+    out = dict(note)
+    if note.get("summary"):
+        summary = check(note["summary"])
+        count(summary)
+        out["summary"] = summary.text or ""
+    for key in ("decisions", "action_items"):
+        kept = []
+        for item in note.get(key) or []:
+            result = check(item)
+            count(result)
+            if not result.dropped:
+                kept.append(item)
+        out[key] = kept
+    return out, dropped, kinds
+
+
 def write_note(db, username: str, run: Dict[str, Any], meeting: Dict[str, Any], messages: Iterable[Any], invoke: Callable[[str], Any], now: Optional[datetime] = None, automatic: bool = False) -> Optional[Dict[str, Any]]:
     """The saved note for a meeting that is ending, or None when the person said nothing in it or the model gave nothing usable. Blocking. Never raises."""
     try:
@@ -528,6 +573,9 @@ def write_note(db, username: str, run: Dict[str, Any], meeting: Dict[str, Any], 
             return None
         prompt = NOTE_PROMPT.format(name=meeting.get("name", "the meeting"), agenda="; ".join(meeting.get("agenda") or []) or "(none)", transcript=transcript)
         note = parse_note(invoke(prompt))
+        note, dropped, _kinds = ground_to_transcript(note, transcript, " ".join([str(meeting.get("name") or ""), *[str(a) for a in meeting.get("agenda") or []]]))
+        if dropped:
+            logger.info("[meetings] left details the person did not give out of a note.")          # this module logs no values at all (test_no_meeting_text_is_ever_logged)
         if not note.get("summary") and not note.get("action_items") and not note.get("decisions"):
             return None
         return save_note(db, username, run, note, now, automatic)

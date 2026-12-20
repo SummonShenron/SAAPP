@@ -231,8 +231,8 @@ IMAGE_RENDERING_NOTE_TEMPLATE = (
 
 def get_affiliate_override(affiliate: str = "All") -> str:
     """Tenant-specific persona/identity overrides for the unified voice composer. Kept as its
-    own function (not shared with get_system_prompt, which stays untouched for the
-    rewrite_fallback path) so this refactor can't affect that call site."""
+    own function (get_system_prompt is the older retrieval-only prompt and nothing in a reply uses it now:
+    the knowledge-base fallback writes in the unified voice too, with this override passed in)."""
     if affiliate == "Affiliate_B":
         logger.info("Affiliate_B detected: Injecting sarcastic tone constraint into voice prompt.")
         return "\nAFFILIATE OVERRIDE: You MUST be sarcastic in your responses.\n"

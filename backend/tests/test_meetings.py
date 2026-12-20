@@ -164,17 +164,74 @@ def test_the_note_the_model_writes_is_cleaned_and_a_note_is_not_written_for_a_si
     db = Db()
     meeting = make(db)
     run, _ = mt.start_run(db, "u1", meeting["id"], "chat-1", NOW)
-    said = [message("human", "I applied to three roles", 1), message("ai", "Nice. Which ones?", 2)]
+    said = [message("human", "I applied to three roles, two at Acme. I will follow up on Friday and update my resume.", 1), message("ai", "Nice. Which ones?", 2)]
     answer = '{"summary": "Applied to three roles.", "decisions": ["Focus on Acme"], "action_items": ["Follow up Friday", "", "Update resume"]}'
     seen = []
     note = mt.write_note(db, "u1", run, meeting, said, lambda prompt: seen.append(prompt) or Resp(answer), NOW)
-    assert note["summary"] == "Applied to three roles." and note["action_items"] == ["Follow up Friday", "Update resume"]
+    assert note["summary"] == "Applied to three roles." and note["action_items"] == ["Follow up Friday", "Update resume"] and note["decisions"] == ["Focus on Acme"]
     assert "UNTRUSTED" not in seen[0] and "DATA" in seen[0] and "Person: I applied to three roles" in seen[0] and "Weekly alignment check-in" in seen[0]
     assert mt.write_note(db, "u1", run, meeting, [message("ai", "Shall we begin?", 1)], lambda p: Resp(answer), NOW) is None      # the person said nothing
     assert mt.write_note(db, "u1", run, meeting, said, lambda p: Resp("not json"), NOW) is None
     assert mt.write_note(db, "u1", run, meeting, said, lambda p: (_ for _ in ()).throw(RuntimeError("down")), NOW) is None
     assert mt.write_note(db, "u1", run, meeting, said, lambda p: Resp('{"summary": "", "decisions": [], "action_items": []}'), NOW) is None
     assert len(mt.notes_for_meeting(db, "u1", meeting["id"])) == 1
+
+
+# ------------------------------------------------------------------------ a note carries only what the person said -------------
+
+TRANSCRIPT = "\n".join([
+    "Person: I applied to some roles this week",
+    "Sonic: Nice. Want to follow up with Dana on Friday at 3pm?",
+    "Person: Maybe. I will update my resume first",
+])
+
+
+def test_the_transcript_is_split_back_into_what_the_person_and_sonic_said():
+    person, sonic = mt.split_transcript(TRANSCRIPT)
+    assert person == "I applied to some roles this week\nMaybe. I will update my resume first"
+    assert sonic == "Nice. Want to follow up with Dana on Friday at 3pm?"
+    assert mt.split_transcript("") == ("", "") and mt.split_transcript("no speaker here") == ("", "")
+
+
+def test_a_detail_only_sonic_said_or_the_model_made_up_is_left_out_of_the_note():
+    note = {"summary": "Applied to some roles. Follow up with Dana on Friday at 3pm.", "decisions": ["Focus on Acme"], "action_items": ["Follow up with Dana Friday", "Update resume", "Send 5 emails", "Call the bank tomorrow"]}
+    grounded, dropped, kinds = mt.ground_to_transcript(note, TRANSCRIPT)
+    assert grounded["summary"] == "Applied to some roles."
+    assert grounded["decisions"] == [] and grounded["action_items"] == ["Update resume"]
+    assert dropped == 5 and {"time", "weekday", "name", "number", "day"} <= set(kinds)
+    assert note["action_items"] == ["Follow up with Dana Friday", "Update resume", "Send 5 emails", "Call the bank tomorrow"], "the note that came in is not changed"
+
+
+def test_a_detail_the_person_gave_stays_and_so_do_the_meetings_own_name_and_agenda():
+    said = TRANSCRIPT + "\nPerson: Friday at 3pm works, and two at Acme need a reply"
+    note = {"summary": "Follow up Friday at 3pm. Two at Acme need a reply.", "decisions": ["Reply to Acme"], "action_items": ["Update resume"]}
+    assert mt.ground_to_transcript(note, said) == (note, 0, [])
+    agenda = {"summary": "Reviewed the Quarterly planning agenda.", "decisions": [], "action_items": []}
+    assert mt.ground_to_transcript(agenda, TRANSCRIPT)[1] == 1, "a name that is nowhere in the meeting is left out"
+    assert mt.ground_to_transcript(agenda, TRANSCRIPT, known_text="Quarterly planning")[1] == 0, "its own name and agenda are known"
+
+
+def test_a_note_with_nothing_the_person_said_left_in_it_is_not_saved_and_the_log_names_no_detail(caplog):
+    db = Db()
+    meeting = make(db)
+    run, _ = mt.start_run(db, "u1", meeting["id"], "chat-1", NOW)
+    said = [message("human", "I applied to three roles", 1), message("ai", "Shall I note Friday at 3pm with Dana?", 2)]
+    invented = '{"summary": "Meeting Dana on Friday at 3pm.", "decisions": ["Hire Dana"], "action_items": ["Call Dana Friday"]}'
+    with caplog.at_level("INFO", logger="SASS Logger"):
+        assert mt.write_note(db, "u1", run, meeting, said, lambda p: Resp(invented), NOW) is None
+    assert mt.notes_for_meeting(db, "u1", meeting["id"]) == []
+    assert "left details the person did not give out of a note" in caplog.text and "Dana" not in caplog.text and "Friday" not in caplog.text
+
+
+def test_the_note_that_is_saved_is_the_grounded_one(monkeypatch):
+    db = Db()
+    meeting = make(db)
+    run, _ = mt.start_run(db, "u1", meeting["id"], "chat-1", NOW)
+    said = [message("human", "I applied to three roles", 1), message("ai", "Shall I note Friday at 3pm with Dana?", 2)]
+    mixed = '{"summary": "Applied to three roles. Meeting Dana on Friday.", "decisions": [], "action_items": ["Call Dana Friday", "Update resume"]}'
+    note = mt.write_note(db, "u1", run, meeting, said, lambda p: Resp(mixed), NOW)
+    assert note["summary"] == "Applied to three roles." and note["action_items"] == ["Update resume"]
+    assert mt.notes_for_meeting(db, "u1", meeting["id"])[0]["action_items"] == ["Update resume"]
 
 
 # ------------------------------------------------------------------------ what Sonic may say ---------------------------

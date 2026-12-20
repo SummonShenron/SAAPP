@@ -116,17 +116,17 @@ def warm(db: Any, embed: Callable[[str], Optional[List[float]]], examples: Optio
 
 
 BLOCK_HEAD = (
-    "HOW YOU HAVE ANSWERED THINGS LIKE THIS (your own voice in a similar moment). Match the register, the energy and the length. Never reuse their wording, details or structure: this message is its own, "
+    "EXAMPLES OF THE VOICE FOR A MOMENT LIKE THIS (written to show the register; they are not past conversations, so never say or imply that you have said or answered this before). Match the register, the energy and the length. Never reuse their wording, details or structure: this message is its own, "
     "and a different situation gets its own words. If an example does not fit what they said, ignore it.\n"
 )
 
 
 def build_block(chosen: List[Dict[str, Any]]) -> str:
-    """The prompt block for the chosen examples, or "": each as what was said and how you answered. Pure."""
+    """The prompt block for the chosen examples, or "": each as a made-up message and a reply in the voice. Pure."""
     parts = []
     for example in chosen:
         asks = example.get("asks") or [""]
-        parts.append(f"- They said: {asks[0]}\n  You said: {example.get('reply', '')}\n")
+        parts.append(f"- They said: {asks[0]}\n  A reply in this voice: {example.get('reply', '')}\n")
     return (BLOCK_HEAD + "".join(parts)) if parts else ""
 
 

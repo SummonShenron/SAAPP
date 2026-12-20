@@ -161,9 +161,10 @@ def test_the_block_shows_what_was_said_and_how_it_was_answered_and_tells_the_mod
     assert ve.build_block([]) == ""
     example = by_id(WIN)
     block = ve.build_block([example, by_id(NIGHT)])
-    for part in ("HOW YOU HAVE ANSWERED THINGS LIKE THIS", "Match the register, the energy and the length", "Never reuse their wording, details or structure", "a different situation gets its own words",
-                 "If an example does not fit what they said, ignore it", "They said: " + example["asks"][0], "You said: " + example["reply"], "You said: " + by_id(NIGHT)["reply"]):
+    for part in ("EXAMPLES OF THE VOICE FOR A MOMENT LIKE THIS", "they are not past conversations", "never say or imply that you have said or answered this before", "Match the register, the energy and the length", "Never reuse their wording, details or structure", "a different situation gets its own words",
+                 "If an example does not fit what they said, ignore it", "They said: " + example["asks"][0], "A reply in this voice: " + example["reply"], "A reply in this voice: " + by_id(NIGHT)["reply"]):
         assert part in block, part
+    assert "HOW YOU HAVE ANSWERED" not in block and "You said:" not in block, "the examples are invented, so they are never framed as what was actually said"
 
 
 def test_counters_are_registered_recorded_and_ignore_what_is_not_registered():
@@ -183,7 +184,7 @@ def test_the_reply_prompt_carries_the_block_after_the_people_notes_and_before_th
     with_block = build_voice_prompt(grounding_block="G", data="", history="", question="q", emotional_context="EMOTIONAL-SECTION", people_notes_context="PEOPLE-BLOCK", voice_examples_context="EXAMPLES-BLOCK")
     assert with_block.index("PEOPLE-BLOCK") < with_block.index("EXAMPLES-BLOCK") < with_block.index("EMOTIONAL-SECTION") < with_block.index("CONVERSATION HISTORY")
     without = build_voice_prompt(grounding_block="G", data="", history="", question="q", emotional_context="EMOTIONAL-SECTION")
-    assert "EXAMPLES-BLOCK" not in without and "HOW YOU HAVE ANSWERED" not in without
+    assert "EXAMPLES-BLOCK" not in without and "EXAMPLES OF THE VOICE" not in without
 
 
 def test_the_app_selects_examples_for_every_base_model_with_the_safety_and_emotional_gates_and_builds_the_index_at_startup():

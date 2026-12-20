@@ -102,7 +102,9 @@ def test_an_upcoming_loop_is_a_next_time_we_talk_after_that_day(world):
 
 def test_a_loop_whose_day_has_passed_says_until_when_it_can_still_be_asked(world):
     text = text_for([loop("dinner with Sam", TODAY - timedelta(days=2))])
-    assert '"dinner with Sam": that was on' in text and "so it HAS happened" in text
+    assert '"dinner with Sam": that was on' in text and "so the day has passed" in text
+    assert "HAS happened" not in text, "a day going by is not proof it happened"
+    assert "You do not know whether it happened or how it went" in text and "never say how it went unless they have told you" in text
     assert f"until {fu.day_words(TODAY - timedelta(days=2) + timedelta(days=ol.EXPIRE_DAYS_AFTER_DUE), TODAY)}" in text
 
 

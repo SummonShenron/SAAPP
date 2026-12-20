@@ -101,3 +101,12 @@ def test_get_affiliate_override_bty_fitness_identity_swap():
 def test_get_affiliate_override_empty_for_unknown_affiliate():
     assert get_affiliate_override("All") == ""
     assert get_affiliate_override("Affiliate_Z") == ""
+
+
+def test_the_knowledge_base_fallback_is_written_in_the_unified_voice_and_the_app_hands_it_the_tenant_override():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[2]
+    fallback = (root / "backend" / "utils" / "fallback_utils.py").read_text(encoding="utf-8")
+    assert "build_voice_prompt(" in fallback and 'GROUNDING_BLOCKS["kb_strict"]' in fallback and "get_system_prompt" not in fallback, "the older retrieval-only persona is not used for a reply"
+    app = (root / "app.py").read_text(encoding="utf-8")
+    assert "save_conversation_turn, affiliate_override=get_affiliate_override(requested_affiliate)):" in app

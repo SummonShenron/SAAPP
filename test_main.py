@@ -299,7 +299,6 @@ class TestGraphState(unittest.TestCase):
             "grading_node": AsyncMock(return_value={"relevance_grade": grade}),
             "format_docs": MagicMock(return_value="DOCS"),
             "format_history_as_text": MagicMock(return_value="HISTORY"),
-            "get_system_prompt": MagicMock(return_value="SYSTEM {context} {history} {question}"),
             "get_stream_llm": MagicMock(return_value=stream_llm),
         }
 
@@ -325,10 +324,36 @@ class TestGraphState(unittest.TestCase):
 
         self.assertEqual([e["text"] for e in events if e["event"] == "token"], ["TOKEN1", "TOKEN2"])
         self.assertEqual(events[-1], {"event": "final_generation", "text": "TOKEN1TOKEN2"})
-        self.assertIn("Rewritten: goku super saiyan", stream_llm.astream.call_args.args[0])          # the question the model answers is the rewritten one
+        prompt = stream_llm.astream.call_args.args[0]
+        self.assertIn("Rewritten: goku super saiyan", prompt)          # the question the model answers is the rewritten one
+        self.assertIn("DOCS", prompt)
+        self.assertIn("HISTORY", prompt)
+        self.assertIn("personal AI agent", prompt)                      # the same persona every other reply is written in, not the older retrieval-only one
+        self.assertIn("I cannot find the answer in the provided knowledge base.", prompt)          # the knowledge-base grounding still applies
+        self.assertNotIn("You are the official AI assistant", prompt)
         history = chat_sessions["jack::s1"]
         self.assertEqual([m.content for m in history[-2:]], ["Rewritten: goku super saiyan", "TOKEN1TOKEN2"])
         saved.assert_called_once()
+
+    def test_rewrite_fallback_carries_the_tenant_override_when_one_is_given(self):
+        chat_sessions = {"jack::s1": [HumanMessage(content="who is goku?")]}
+        state = {"messages": [HumanMessage(content="who is goku?")], "username": "jack", "target_scope": ["Affiliate_B"], "documents": [], "relevance_grade": "no", "loop_count": 0}
+        stream_llm = MagicMock()
+
+        async def fake_stream(prompt):
+            yield "OK"
+
+        stream_llm.astream = MagicMock(side_effect=fake_stream)
+
+        async def collect():
+            return [c async for c in rewrite_fallback(MagicMock(), state, "jack", "s1", chat_sessions, MagicMock(), affiliate_override="\nAFFILIATE OVERRIDE: You MUST be sarcastic in your responses.\n")]
+
+        with ExitStack() as stack:
+            for name, mock in {"rewrite_query_node": MagicMock(return_value={"question": "q"}), "retrieve_node": AsyncMock(return_value={"documents": []}),
+                               "grading_node": AsyncMock(return_value={"relevance_grade": "yes"}), "get_stream_llm": MagicMock(return_value=stream_llm)}.items():
+                stack.enter_context(patch(f"backend.utils.fallback_utils.{name}", mock))
+            asyncio.run(collect())
+        self.assertIn("AFFILIATE OVERRIDE: You MUST be sarcastic", stream_llm.astream.call_args.args[0])
 
     def test_rewrite_fallback_asks_before_searching_the_web_when_the_documents_do_not_answer(self):
         chat_sessions = {"jack::s1": [HumanMessage(content="who is goku?")]}

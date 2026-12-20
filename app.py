@@ -2238,7 +2238,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     "documents": final_state.get("documents", []),
                     "original_question": final_state.get("original_question", initial_state["original_question"]),
                 }
-                async for fallback_chunk in rewrite_fallback(services.get("vector_store"), fallback_state, username, session_id, chat_sessions, save_conversation_turn):
+                async for fallback_chunk in rewrite_fallback(services.get("vector_store"), fallback_state, username, session_id, chat_sessions, save_conversation_turn, affiliate_override=get_affiliate_override(requested_affiliate)):
                     yield fallback_chunk
                 log_timings(relevance_grade, "rewrite_fallback")
                 return
