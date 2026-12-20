@@ -4736,7 +4736,7 @@ async def sync_local_workspace(payload: LocalWorkspaceSync, current_user = Depen
 
 
 @app.get("/api/local-workspace/files")
-async def list_local_workspace_files(current_user = Depends(get_current_user)):
+async def list_local_workspace_files(current_user = Depends(get_member_user)):
     """The paths in a folder a RUNNER sent (the file pane reads it back here when the browser has no folder of its own). 404 when the folder is not a runner's: a browser's folder is read from the person's disk."""
     paths = await asyncio.to_thread(runner_folder_paths, current_user.get("sub"))
     if paths is None:
@@ -4745,7 +4745,7 @@ async def list_local_workspace_files(current_user = Depends(get_current_user)):
 
 
 @app.get("/api/local-workspace/file")
-async def read_local_workspace_file(path: str, current_user = Depends(get_current_user)):
+async def read_local_workspace_file(path: str, current_user = Depends(get_member_user)):
     """One text file of a runner's folder, for the file pane. 404 for anything the folder's own index does not hold."""
     found = await asyncio.to_thread(read_runner_text, current_user.get("sub"), path)
     if found is None:

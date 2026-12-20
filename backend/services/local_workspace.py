@@ -447,26 +447,35 @@ def get_workspace_handle(username: Optional[str]) -> Optional[CheckoutHandle]:
 _OUTLINE_SUFFIXES = (".docx", ".xlsx", ".xlsm")
 
 
+def _is_hidden(path: str) -> bool:
+    """A part of the path that starts with a dot (.sonic, .github, .gitignore) or is an Office lock file (~$). The folder holds such files, but the file pane never shows them (the reader, show_file and the client's
+    own source all refuse them), so the server does not hand them back or list them either."""
+    return any(part.startswith(".") or part.startswith("~$") for part in path.split("/"))
+
+
 def runner_folder_paths(username: Optional[str]) -> Optional[List[str]]:
     """Every path in the person's folder when a RUNNER filled it (the file pane reads it back from here, in a browser with no folder access), else None. A folder the browser filled is read from the
     person's own disk by that browser, never from here."""
     if snapshot_source(username) != "runner":
         return None
     _touch(username)          # someone reading their folder is using it: it must not expire under them
-    return [path for path in snapshot_paths(username) if not path.lower().endswith(_OUTLINE_SUFFIXES)]
+    return [path for path in snapshot_paths(username) if not path.lower().endswith(_OUTLINE_SUFFIXES) and not _is_hidden(path)]
 
 
 def read_runner_text(username: Optional[str], path: Any) -> Optional[Dict[str, Any]]:
     """{"text", "size"} of one text file of a runner-filled folder, or None when there is no such file, it is not valid UTF-8 text, or the folder was not filled by a runner. Only a path the snapshot's own index
     holds is read (the path is checked first, and never joined unless it is in the index), and nothing here is logged."""
     safe = safe_relative_path(path)
-    if safe is None or safe.lower().endswith(_OUTLINE_SUFFIXES) or snapshot_source(username) != "runner":
+    if safe is None or safe.lower().endswith(_OUTLINE_SUFFIXES) or _is_hidden(safe) or snapshot_source(username) != "runner":
         return None
     manifest = _current_manifest(username) or {}
     if safe not in (manifest.get("files") or {}):
         return None
     try:
-        data = (_files_dir(username) / safe).read_bytes()
+        target = _files_dir(username) / safe
+        if target.stat().st_size > MAX_FILE_BYTES:          # sync never stores more than this; a bigger file is not one of ours
+            return None
+        data = target.read_bytes()
         found = {"text": data.decode("utf-8"), "size": len(data)}
     except (OSError, UnicodeDecodeError):
         return None

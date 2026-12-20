@@ -68,6 +68,23 @@ def test_reading_a_file_counts_as_using_the_folder_so_it_does_not_expire_under_t
     assert touched == []
 
 
+def test_hidden_files_are_neither_listed_nor_read_back_though_the_folder_holds_them():
+    _connect(files={**FILES, ".sonic/memory.md": "private\n", ".github/workflows/ci.yml": "on: push\n", "docs/.draft.md": "x\n", "~$lock.md": "x\n", ".gitignore": "dist\n"})
+    stored = lw.snapshot_paths(USER)
+    assert ".sonic/memory.md" in stored and ".gitignore" in stored          # the folder really holds them
+    shown = lw.runner_folder_paths(USER)
+    assert shown == sorted(FILES)
+    for name in (".sonic/memory.md", ".github/workflows/ci.yml", "docs/.draft.md", "~$lock.md", ".gitignore"):
+        assert lw.read_runner_text(USER, name) is None, name
+
+
+def test_a_file_bigger_than_sync_ever_stores_is_not_read_back(monkeypatch):
+    _connect()
+    assert lw.read_runner_text(USER, "README.md") is not None
+    monkeypatch.setattr(lw, "MAX_FILE_BYTES", 5)
+    assert lw.read_runner_text(USER, "README.md") is None
+
+
 def test_no_folder_connected_gives_nothing():
     assert lw.runner_folder_paths(USER) is None and lw.read_runner_text(USER, "README.md") is None
 
@@ -121,10 +138,18 @@ def test_a_browser_filled_folder_is_a_404_on_both_endpoints(member):
     assert member.get("/api/local-workspace/file", params={"path": "README.md"}).status_code == 404
 
 
-def test_the_endpoints_ask_for_a_signed_in_caller_and_a_guest_gets_nothing(client):
+def test_the_endpoints_ask_for_a_signed_in_caller_and_the_shared_guest_is_turned_away(client):
     for url, params in (("/api/local-workspace/files", None), ("/api/local-workspace/file", {"path": "README.md"})):
         assert client.get(url, params=params).status_code in (401, 403)
-        assert client.get(url, params=params, headers={"X-Principal": "guest"}).status_code in (404, 401, 403)
+        assert client.get(url, params=params, headers={"X-Principal": "guest"}).status_code == 403      # get_member_user: never the shared guest
+
+
+def test_both_routes_take_the_member_dependency_not_the_one_a_guest_passes():
+    routes = {r.path: r for r in app_module.app.routes if getattr(r, "path", "") in ("/api/local-workspace/files", "/api/local-workspace/file")}
+    assert len(routes) == 2
+    for route in routes.values():
+        deps = {d.call for d in route.dependant.dependencies}
+        assert ia.get_member_user in deps, route.path
 
 
 def test_the_new_endpoints_log_nothing_about_the_path():
