@@ -46,6 +46,13 @@ def test_a_difference_of_case_finds_the_one_file_but_a_made_up_path_finds_nothin
     assert path is None and problem == file_view.NOT_FOUND and "find_file" in problem
 
 
+def test_two_files_that_differ_only_in_case_are_never_guessed_between_but_the_exact_path_still_opens():
+    held = {**FILES, "readme.md": "lower\n"}
+    assert file_view.resolve("README.md", held) == ("README.md", "")
+    assert file_view.resolve("readme.md", held) == ("readme.md", "")
+    assert file_view.resolve("Readme.md", held) == (None, file_view.AMBIGUOUS)
+
+
 @pytest.mark.parametrize("raw", ["", None, 5, "/etc/passwd", "../outside.md", "docs/../../x.md", "C:/x.md", "a\\b.md", "docs//guide.md", "docs/./guide.md", "x" * 600])
 def test_a_path_that_could_leave_the_folder_is_refused_without_a_lookup(raw):
     path, problem = file_view.resolve(raw, FILES)
@@ -150,6 +157,17 @@ async def test_a_folder_a_runner_sent_is_offered_the_tool_even_where_this_browse
     seen = await _drive(monkeypatch, [{"tool_action": "show_file", "args": {"path": "docs/guide.md"}}], folder_in_browser=False)
     assert "show_file" in seen["tools"] and _shown(seen) == [{"path": "docs/guide.md"}]
     assert seen["observations"][0].startswith("Opened docs/guide.md in the person's file pane") and {"file_shown": 1} in seen["counts"]
+
+
+def test_what_the_model_is_told_never_promises_pictures_for_a_runner_folder():
+    """A runner's folder is text files only; the description and the menu line both say so, and so does the result."""
+    assert "only for a folder opened in their browser" in nt.NATIVE_DESCRIPTIONS["show_file"]
+    assert "pictures are shown" not in nt.NATIVE_DESCRIPTIONS["show_file"].replace("pictures are shown only for a folder opened in their browser", "")
+    source = open(aw.__file__, encoding="utf-8").read()
+    line = source[source.index('"- show_file \u2014 args: path'):] if '"- show_file \u2014 args: path' in source else source[source.index("- show_file — args: path"):]
+    line = line[:line.index("\n            )")]
+    assert "only for a folder opened in their browser" in line and "pictures are shown." not in line
+    assert "pictures" in file_view.PANE_NOTE and "in their own browser" in file_view.PANE_NOTE
 
 
 @run_async

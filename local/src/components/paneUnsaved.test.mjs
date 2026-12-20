@@ -117,7 +117,10 @@ test('the page asks the server who filled the folder, and a runner’s folder wi
   const hook = read('../hooks/useServerFolder.ts');
   assert.match(hook, /status\.connected \? \(status\.source === 'runner' \? 'runner' : 'browser'\) : null/);
   assert.match(hook, /window\.addEventListener\('focus', ask\)/);
-  assert.match(hook, /document\.visibilityState === 'hidden' \|\| Date\.now\(\) - last < 10_000/, 'not on every focus, and not while hidden');
+  assert.match(hook, /const wait = 10_000 - \(Date\.now\(\) - last\);/, 'not on every focus');
+  assert.match(hook, /if \(later === undefined\) later = setTimeout\(\(\) => \{ later = undefined; ask\(\); \}, wait\);/, 'a focus inside the wait is asked for later, not dropped');
+  assert.match(hook, /clearTimeout\(later\)/);
+  assert.match(hook, /document\.visibilityState === 'hidden'\) return;/, 'not while hidden');
   const chat = read('../pages/Chat.tsx');
   assert.match(chat, /if \(folderOriginRef\.current === 'runner'\) return runnerFolderSource\(\);/);
   assert.match(chat, /useServerFolder\(!isEmbedded && !isGuestPrincipal\(principal\)/);
@@ -132,4 +135,8 @@ test('the server reads go to the two read-only routes, the path travelling encod
   const api = read('../api.ts');
   assert.match(api, /\/api\/local-workspace\/files`/);
   assert.match(api, /\/api\/local-workspace\/file\?path=\$\{encodeURIComponent\(path\)\}`/);
+});
+
+test('a picture whose address was revoked is not drawn from it: the result goes with the address', () => {
+  assert.match(read('./MarkdownFile.tsx'), /return \(\) => \{ live = false; if \(made\) \{ URL\.revokeObjectURL\(made\); setResult\(null\); \} \};/);
 });

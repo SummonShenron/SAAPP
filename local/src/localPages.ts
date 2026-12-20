@@ -94,7 +94,7 @@ export function resolveInFolder(fromDir: string, ref: string, isSecret: IsSecret
 /** The same, for a file a page may have written into it: only the types in ASSET_TYPES. */
 export function resolveAsset(fromDir: string, ref: string, isSecret: IsSecret): string | null {
   const path = resolveInFolder(fromDir, ref, isSecret);
-  return path && extensionOf(path.slice(path.lastIndexOf('/') + 1)) in ASSET_TYPES ? path : null;
+  return path && Object.hasOwn(ASSET_TYPES, extensionOf(path.slice(path.lastIndexOf('/') + 1))) ? path : null;
 }
 
 export async function readFile(root: FsDirectoryHandle, path: string): Promise<File | null> {

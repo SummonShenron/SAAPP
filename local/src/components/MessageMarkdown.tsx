@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BASE_URL } from '../api';
 import { makeSeenWordsPlugin } from './streamFade';
-import type { FileIndex } from '../fileLinks';
+import { decodeLink, type FileIndex } from '../fileLinks';
 
 // The text of one chat message as Markdown (pages/Chat.tsx). It is its own memoized component for two reasons.
 //
@@ -122,7 +122,7 @@ function MessageMarkdownImpl({ content, streaming, messageId, onOpenMemory, getT
       };
 
       // A link to a file written as a plain relative path ([the guide](docs/guide.md)) is a file of the folder when the folder holds it: it opens in the file pane, not as a web address.
-      const linkedFile = !isMemoryLink && !isDownloadLink && href && !/^([a-z][a-z0-9+.-]*:|[#/])/i.test(href) && fileIndex ? fileIndex.find(decodeURI(href).split('#')[0]) : null;
+      const linkedFile = !isMemoryLink && !isDownloadLink && href && !/^([a-z][a-z0-9+.-]*:|[#/])/i.test(href) && fileIndex ? fileIndex.find(decodeLink(href).split('#')[0]) : null;
       if (linkedFile) {
         return (
           <button type="button" className="citation-link reply-file-link" title="Open in the file pane" onClick={() => onOpenFile?.(linkedFile)}>

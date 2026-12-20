@@ -3745,7 +3745,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         if file_pane_ok:
             menu_lines.append(
                 "- show_file — args: path (one file of the connected folder, exactly as find_file or list_repo_tree gave it). Opens that file in the file pane beside the chat so the person can read it themselves: markdown is drawn properly, "
-                "other text is highlighted, pictures are shown. Use it when they ask to see or open a file, or when a document is what they should read; do not also paste it into your answer."
+                "other text is highlighted, and pictures are shown only for a folder opened in their browser (a folder from their runner is text files only). "
+                "Use it when they ask to see or open a file, or when a document is what they should read; do not also paste it into your answer."
             )
         if state.get("choice_cards") and choice_cards.enabled():
             # The page can show a choice card and report the answer (backend/services/choice_cards.py), so a question with a few concrete answers can be a tap, inside this turn, with everything read so far still in hand.

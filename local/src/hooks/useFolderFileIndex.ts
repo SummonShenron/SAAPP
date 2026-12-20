@@ -13,7 +13,7 @@ export function useFolderFileIndex(getSource: () => FolderSource | null, refresh
     if (!source) return undefined;
     // Never asks for permission (that needs a click): a folder that cannot be read now simply links nothing.
     void source.access(false).then(allowed => (allowed ? source.list() : null)).then(
-      result => { if (live) setLoaded({ key: refreshKey, index: result ? makeFileIndex(result.files, isSecretName) : null }); },
+      result => { if (live) setLoaded({ key: refreshKey, index: result ? makeFileIndex(result.files, isSecretName, result.more) : null }); },
       () => { if (live) setLoaded({ key: refreshKey, index: null }); },
     );
     return () => { live = false; };

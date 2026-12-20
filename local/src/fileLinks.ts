@@ -20,7 +20,14 @@ export function pathText(text: string): string | null {
   return value;
 }
 
-export function makeFileIndex(paths: readonly string[], isSecret: IsSecret): FileIndex {
+/** A link's address as a path, or what it was when it is not valid to decode (a link such as notes/50%off.md): a reply must never fail to draw because of how a link is written. */
+export function decodeLink(href: string): string {
+  try { return decodeURI(href); } catch { return href; }
+}
+
+/** `partial`: the list is only the start of a bigger folder (it was cut at its limit), so another file with the same name may exist unseen. Then only an exact path is a file; a bare name or a difference of case,
+ *  which are decided by there being exactly one such file, are not (a wrong guess would open the wrong document). */
+export function makeFileIndex(paths: readonly string[], isSecret: IsSecret, partial = false): FileIndex {
   const readable = paths.filter(path => isReadablePath(path, isSecret));
   const exact = new Set(readable);
   const lower = new Map<string, string[]>();
@@ -39,6 +46,7 @@ export function makeFileIndex(paths: readonly string[], isSecret: IsSecret): Fil
       const value = pathText(text);
       if (!value) return null;
       if (exact.has(value)) return value;
+      if (partial) return null;
       const same = lower.get(value.toLowerCase());
       if (same) return same.length === 1 ? same[0] : null;
       const ends = byEnding.get(value.toLowerCase());

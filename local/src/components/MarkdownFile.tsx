@@ -46,7 +46,8 @@ function FolderImage({ src, alt, resolve, loadImage }: { src: string; alt: strin
       made = address;
       setResult({ path, url: address });
     }, () => { if (live) setResult({ path, url: null }); });
-    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+    // The address is revoked here, so the result holding it goes too: nothing may draw a picture from an address that no longer works.
+    return () => { live = false; if (made) { URL.revokeObjectURL(made); setResult(null); } };
   }, [path, loadImage]);
   const mine = result && result.path === path ? result : null;
   if (mine?.url) return <img className="fr-img" src={mine.url} alt={alt} />;

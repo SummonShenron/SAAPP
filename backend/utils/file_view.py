@@ -14,6 +14,7 @@ PANE_NOTE = (
 NOT_A_PATH = "ERROR: show_file needs the path of one file in the connected folder, for example docs/guide.md (find_file or list_repo_tree will give you the exact path)."
 HIDDEN = "ERROR: the file pane never shows hidden files or folders (a name that starts with a dot). Read it with read_repo_file and quote what matters instead."
 SECRET = "ERROR: the file pane never shows a file that looks like it holds secrets. Do not try another way to show it."
+AMBIGUOUS = "ERROR: the connected folder holds two files whose names differ only in capital letters. Give the path exactly as find_file or list_repo_tree shows it."
 NOT_FOUND = "ERROR: no file at that path in the connected folder. Use find_file or list_repo_tree to get the exact path, then call show_file again."
 
 
@@ -41,9 +42,12 @@ def resolve(raw: object, paths: Iterable[str]) -> Tuple[Optional[str], str]:
     known = set(paths)
     if safe in known:
         return safe, ""
-    lowered = {path.lower(): path for path in known}              # a person's folder is often case-insensitive: README.md written as readme.md is still that file
-    if safe.lower() in lowered:
-        return lowered[safe.lower()], ""          # no hidden part can be here: `safe` has none, and a case difference cannot make one
+    # A person's folder is often case-insensitive: README.md written as readme.md is still that file. When a folder holds both README.md and readme.md, the capitals alone do not say which: nothing is guessed.
+    same = [path for path in sorted(known) if path.lower() == safe.lower()]
+    if len(same) == 1:
+        return same[0], ""          # no hidden part can be here: `safe` has none, and a case difference cannot make one
+    if len(same) > 1:
+        return None, AMBIGUOUS
     return None, NOT_FOUND
 
 

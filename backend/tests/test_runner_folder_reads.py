@@ -48,6 +48,26 @@ def test_a_folder_the_browser_filled_is_never_handed_back():
     assert lw.runner_folder_paths(USER) is None and lw.read_runner_text(USER, "README.md") is None
 
 
+def test_a_word_document_or_spreadsheet_is_never_read_back_because_only_its_outline_is_stored():
+    _connect(files={**FILES, "report.docx": "1. Heading\n", "budget.xlsx": "A1\n", "macro.XLSM": "A1\n"})
+    paths = lw.runner_folder_paths(USER)
+    assert "README.md" in paths and not [p for p in paths if p.lower().endswith((".docx", ".xlsx", ".xlsm"))]
+    for name in ("report.docx", "budget.xlsx", "macro.XLSM"):
+        assert lw.read_runner_text(USER, name) is None, name
+
+
+def test_reading_a_file_counts_as_using_the_folder_so_it_does_not_expire_under_the_reader(monkeypatch):
+    _connect()
+    touched = []
+    monkeypatch.setattr(lw, "_touch", lambda who: touched.append(who))
+    lw.read_runner_text(USER, "README.md")
+    lw.runner_folder_paths(USER)
+    assert touched == [USER, USER]
+    touched.clear()
+    lw.read_runner_text(USER, "nope.md")          # nothing was read: nothing is used
+    assert touched == []
+
+
 def test_no_folder_connected_gives_nothing():
     assert lw.runner_folder_paths(USER) is None and lw.read_runner_text(USER, "README.md") is None
 

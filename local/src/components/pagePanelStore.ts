@@ -43,6 +43,7 @@ function mayLeave(quiet: boolean): boolean {
 }
 
 export const pagePanel = {
+  // The page itself going away (the chat unmounts): there is nothing left to ask in, so this is the one move that does not confirm. The browser's own "leave this site?" warning covers closing the tab (the reader sets it while edits are unsaved).
   setAvailable: (available: boolean) => { if (available !== state.available) update(available ? { available } : { available, content: null, unsaved: null }); },
   open: (page: Omit<ShownPage, 'view' | 'id'>) => { if (state.available && mayLeave(false)) update({ content: { ...page, view: 'page', id: ++opened }, unsaved: null }); },
   openFiles: () => { if (state.available && mayLeave(false)) update({ content: { view: 'files' }, unsaved: null }); },

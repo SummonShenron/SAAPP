@@ -46,8 +46,8 @@ export function fileKind(path: string): FileKind {
   const ext = extensionOf(name);
   if (MARKDOWN.has(ext)) return 'markdown';
   if (PAGES.has(ext)) return 'page';
-  if (ext in IMAGE_TYPES) return 'image';
-  if (ext in LANGUAGES || name in NAME_LANGUAGES) return 'code';
+  if (Object.hasOwn(IMAGE_TYPES, ext)) return 'image';      // hasOwn, never `in`: a file named x.constructor or x.toString is not a picture
+  if (Object.hasOwn(LANGUAGES, ext) || Object.hasOwn(NAME_LANGUAGES, name)) return 'code';
   if (TEXT_EXTENSIONS.has(ext) || TEXT_NAMES.has(name)) return 'text';
   return 'other';
 }
@@ -55,7 +55,8 @@ export function fileKind(path: string): FileKind {
 /** The highlighter's language for a path ("text" when it has none). */
 export function languageOf(path: string): string {
   const name = nameOf(path).toLowerCase();
-  return LANGUAGES[extensionOf(name)] ?? NAME_LANGUAGES[name] ?? 'text';
+  const ext = extensionOf(name);
+  return (Object.hasOwn(LANGUAGES, ext) ? LANGUAGES[ext] : undefined) ?? (Object.hasOwn(NAME_LANGUAGES, name) ? NAME_LANGUAGES[name] : undefined) ?? 'text';
 }
 
 /** Whether a path may be opened at all: no hidden part, nothing above the folder, no secrets. The list never offers one that fails this, and a link in a document is checked again here. */
@@ -158,7 +159,8 @@ export async function readFolderText(root: FsDirectoryHandle, path: string, isSe
 
 /** A picture from the folder as a temporary address the page can show (the caller revokes it with URL.revokeObjectURL). Null when it may not or cannot be shown. */
 export async function readFolderImage(root: FsDirectoryHandle, path: string, isSecret: IsSecret): Promise<string | null> {
-  const type = IMAGE_TYPES[extensionOf(nameOf(path).toLowerCase())];
+  const ext = extensionOf(nameOf(path).toLowerCase());
+  const type = Object.hasOwn(IMAGE_TYPES, ext) ? IMAGE_TYPES[ext] : undefined;
   if (!type || !isReadablePath(path, isSecret)) return null;
   const file = await readFile(root, path);
   if (!file || file.size > MAX_IMAGE_BYTES) return null;

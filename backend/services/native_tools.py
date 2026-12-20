@@ -711,7 +711,7 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
         "ask permission to continue, never ask twice for the same thing, and do not add an 'other' option (the card has a box). It returns what they chose or wrote; carry on with it. If no answer comes, say what you were going to ask and stop."
     ),
     "show_file": (
-        "Open ONE file of the person's connected folder in the file pane beside the chat, so they can read it themselves: markdown is drawn properly (headings, tables, task lists, code), other text is highlighted and pictures are shown. "
+        "Open ONE file of the person's connected folder in the file pane beside the chat, so they can read it themselves: markdown is drawn properly (headings, tables, task lists, code), other text is highlighted, and pictures are shown only for a folder opened in their browser (a folder from their runner is text files only). "
         "Use it when they ask to see, open or show a file, or when a document is what they should read (a README, a guide, a plan) rather than something for you to summarise. It changes nothing and returns at once. "
         "Give the exact path (find_file or list_repo_tree if you are not sure); hidden files and files that look like secrets are never shown. Do not paste the file into your answer as well: say in a line what it is or what to look at."
     ),
