@@ -72,12 +72,14 @@ _STRONG_REVIEW = re.compile(r"\b(?:stronger|strongest|better|bigger|smarter|best
 # tool agent's. It needs a pull request or GitHub named in the same message, and a posting verb near findings / review / comments.
 _POST_REVIEW = re.compile(r"\b(?:post|publish|submit|send|leave|put|push|share|add|write|comment)\b[^.\n]{0,60}\b(?:findings?|review|comments?)\b", re.IGNORECASE)
 _GITHUB = re.compile(r"\bgithub\b", re.IGNORECASE)
+# "submit PR 5 for review", "send it back for code review", "put it up for review": a pull request SENT to be reviewed, which is not Sonic posting its own findings.
+_FOR_REVIEW = re.compile(r"\b(?:for|up for|to be|awaiting|pending)\s+(?:a\s+|the\s+|my\s+|another\s+|an\s+)?(?:(?:code|peer|final|second|human|proper)\s+)?review\b", re.IGNORECASE)
 
 
 def asks_post_review(text: str) -> bool:
     """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub. Pure; never raises."""
     try:
-        sample = str(text or "")
+        sample = _FOR_REVIEW.sub(" ", str(text or ""))
         return bool(sample.strip() and (_PR.search(sample) or _GITHUB.search(sample)) and _POST_REVIEW.search(sample))
     except Exception:
         return False

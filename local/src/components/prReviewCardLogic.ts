@@ -171,5 +171,7 @@ export function showing(card: PrReviewCardData, dismissed: ReadonlySet<string>):
 export function postMessage(card: PrReviewCardData, dismissed: ReadonlySet<string>): string | null {
   if (card.kind !== 'pr' || card.number === null) return null;
   if (!card.findings.some(finding => !dismissed.has(finding.id))) return null;
-  return `Post the findings of your review of pull request #${card.number} in ${card.repo} to GitHub as a review.`;
+  // The commit names THIS card's review: a newer review of the same pull request replaces the saved one, and Sonic passes the commit so the older card cannot post the newer review's findings.
+  const commit = /^[0-9a-f]{7,40}$/i.test(card.head) ? ` (commit ${card.head})` : '';
+  return `Post the findings of your review of pull request #${card.number} in ${card.repo}${commit} to GitHub as a review.`;
 }

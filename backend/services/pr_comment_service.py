@@ -213,6 +213,7 @@ REVIEW_REFUSED = {
     "moved": "Pull request #{n} has new commits since I reviewed it (I reviewed {old}, it is now at {new}), so my findings may no longer match the code. Ask me to review it again, then I can post that.",
     "range": "The review of #{n} has {count} findings, numbered 1 to {count}; {bad} is not one of them.",
     "none_left": "There is nothing left to post: every finding of that review was dismissed.",
+    "other": "The review you were looking at (commit {asked}) is not the one I have saved: that is a newer review, of commit {saved}. Ask me to post that one, or to review the pull request again.",
     "files": "I could not read the changed files of that pull request, so I cannot tell which lines I can comment on.",
 }
 FILE_PAGES = 3                      # of 100 changed files each, as pr_review_service reads them
@@ -261,6 +262,9 @@ def prepare_review(username: str, args: Dict[str, Any], repo: str, fetch: Callab
     n = _checked(repo, args.get("number"), username, has_token)
     if not saved or not saved.get("findings"):
         raise ChangeError(REVIEW_REFUSED["none"].format(n=n))
+    asked = re.sub(r"[^0-9a-f]", "", str(args.get("commit") or "").lower())[:40]
+    if asked and not str(saved.get("head") or "").lower().startswith(asked):
+        raise ChangeError(REVIEW_REFUSED["other"].format(n=n, asked=asked[:7], saved=_text(saved.get("head"), 7)))
     pull = _open_pull(fetch, repo, n)
     head = str((pull.get("head") or {}).get("sha") or "")
     if not head or head != str(saved.get("head") or ""):
@@ -303,7 +307,8 @@ def apply_review(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> 
             payload = {"commit_id": request["commit_id"], "body": request["fallback_body"], "event": "COMMENT"}
             response = post(token, path, payload)
     except requests.RequestException:
-        raise ChangeError("I could not reach GitHub, so nothing was posted.")
+        # A request that timed out may still have been received, so this does not say "nothing was posted": a second try could post the review twice.
+        raise ChangeError("I lost the connection to GitHub, so I cannot tell whether the review was posted. Look at the pull request before asking me again.")
     if response.status_code == 422:
         raise ChangeError("GitHub would not take that review (the pull request may have changed since I read it). Nothing was posted.")
     if response.status_code not in (200, 201):

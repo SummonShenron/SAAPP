@@ -158,6 +158,7 @@ async def test_each_changed_source_file_gets_its_own_pass_and_the_findings_are_c
     assert [f["file"] for f in result["findings"]] == ["backend/notes.py", "backend/purge.py"] or {f["file"] for f in result["findings"]} == {"backend/notes.py", "backend/purge.py"}
     assert result["submitted"] == 2 and result["dropped_unverified"] == 0 and result["failed_passes"] == 0 and result["partial"] is False
     assert result["tokens"] == 1200 * 5 and result["cost"] > 0 and result["head"] == HEAD[:8] and result["title"] == "Fix the purge"
+    assert result["head_full"] == HEAD, "the whole commit id, which a saved review is posted against"
     assert sorted(seen_progress) == [(1, 2), (2, 2)] and "did not run the tests" in " ".join(result["not_checked"])
     assert checkout.cleaned == 1
 

@@ -300,8 +300,15 @@ def test_a_second_refusal_a_missing_right_a_bad_token_and_a_dead_network_each_sa
     def down(*a):
         raise requests.ConnectionError("x")
 
-    with pytest.raises(ChangeError, match="could not reach GitHub, so nothing was posted"):
+    with pytest.raises(ChangeError, match="cannot tell whether the review was posted") as lost:
         svc.apply_review(proposal, down)
+    assert "nothing was posted" not in str(lost.value)          # a request that timed out may still have gone through: do not say it did not
+
+    # a commit that is not the saved review's refuses; the right one (a few characters are enough, any case) does not
+    with pytest.raises(ChangeError, match=f"newer review, of commit {HEAD[:7]}"):
+        svc.prepare_review("jack", {"number": 231, "commit": "abcdef1"}, REPO, Github(), saved_review(), set(), has_token)
+    assert svc.prepare_review("jack", {"number": 231, "commit": HEAD[:8].upper()}, REPO, Github(), saved_review(), set(), has_token)["request"]["commit_id"] == HEAD
+    assert svc.prepare_review("jack", {"number": 231, "commit": ""}, REPO, Github(), saved_review(), set(), has_token)         # none named: the saved review
 
 
 def test_apply_without_a_saved_token_posts_nothing(monkeypatch):
@@ -442,6 +449,54 @@ async def test_findings_the_person_dismissed_after_the_review_are_not_posted(mon
 
 
 @run_async
+async def test_a_review_is_not_posted_in_a_message_that_read_someone_elses_text(monkeypatch, loop_writer):
+    before, _, _ = serve(monkeypatch)
+    sent = record_service_posts(monkeypatch)
+
+    class NoMail:
+        def get_valid_access_token(self, username):
+            raise aw.GoogleCalendarConnectionError("none")
+
+    def setup():
+        before()
+        monkeypatch.setattr(aw, "GoogleCalendarOAuth", NoMail)
+
+    calls = [{"tool_action": "search_gmail", "args": {"query": "from:anyone"}}, tool()]
+    seen = await _drive(monkeypatch, None, press("apply"), calls=calls, question=ASK, before=setup)
+    assert shown(seen) == [] and sent == [] and seen["observations"][1].startswith("ERROR: this message already read content written by someone else")
+    assert "in a new message" in seen["observations"][1]
+    alone = await _drive(monkeypatch, None, press("apply"), calls=[tool()], question=ASK, before=before)       # the same call with nothing read first is not refused
+    assert len(shown(alone)) == 1 and len(sent) == 1
+
+
+@run_async
+async def test_a_database_that_cannot_be_read_is_a_refusal_in_words_with_no_card(monkeypatch, loop_writer):
+    before, _, _ = serve(monkeypatch)
+    sent = record_service_posts(monkeypatch)
+
+    def setup():
+        before()
+
+        def broken():
+            raise RuntimeError("no database")
+
+        monkeypatch.setattr("backend.utils.db_utils.get_db", broken)
+
+    seen = await _drive(monkeypatch, None, press("apply"), calls=[tool()], question=ASK, before=setup)
+    assert shown(seen) == [] and sent == [] and "could not read the saved review just now" in seen["observations"][0] and {"pr_review_post_refused": 1} in seen["counts"]
+
+
+@run_async
+async def test_a_card_of_an_older_review_cannot_post_the_newer_one_that_replaced_it(monkeypatch, loop_writer):
+    before, _, db = serve(monkeypatch)
+    sent = record_service_posts(monkeypatch)
+    seen = await _drive(monkeypatch, None, press("apply"), calls=[tool(commit="abcdef1")], question=ASK, before=before)
+    assert shown(seen) == [] and sent == [] and "newer review" in seen["observations"][0] and {"pr_review_post_refused": 1} in seen["counts"]
+    same = await _drive(monkeypatch, None, press("apply"), calls=[tool(commit=HEAD[:8])], question=ASK, before=before)
+    assert len(shown(same)) == 1 and len(sent) == 1
+
+
+@run_async
 async def test_the_tool_is_offered_only_to_a_signed_in_person_on_a_page_that_can_show_the_card(monkeypatch, loop_writer):
     from backend.services.local_workspace import _GUEST_USERNAMES
 
@@ -467,7 +522,7 @@ async def test_a_finished_pull_request_review_is_saved_for_the_person_and_counte
     [card] = [c.args[1] for c in seen["emit"].call_args_list if c.args[0] == "pr_review_card"]
     assert saved["head"] == rs.HEAD and [f["id"] for f in saved["findings"]] == [f["id"] for f in card["findings"]]
     assert {k: v for c in seen["counts"] for k, v in c.items()}["pr_review_saved"] == 1
-    assert "call post_pr_review with number 7" in seen["observations"][0]
+    assert "These findings are saved" in seen["observations"][0] and "call post_pr_review with number 7" in seen["observations"][0]
 
 
 @run_async
@@ -488,6 +543,7 @@ async def test_a_review_of_working_changes_or_without_a_commit_or_a_database_is_
     monkeypatch.setattr("backend.utils.db_utils.get_db", broken)
     seen = await rs.drive(monkeypatch, review=rs.good_result(head_full=rs.HEAD))
     assert seen["observations"][0].startswith("REVIEW OF PULL REQUEST #7") and "pr_review_saved" not in {k for c in seen["counts"] for k in c}
+    assert "These findings are saved" not in seen["observations"][0] and "post_pr_review" not in seen["observations"][0], "the review was not kept, so Sonic is not told it can be posted"
 
 
 # ---- the places a tool has to be known --------------------------------------------------------------------------------------------------------------
@@ -514,14 +570,15 @@ def test_the_new_modules_and_service_calls_log_nothing_from_the_pull_request():
 # ---- the request reaches the tool agent -------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", ["post those findings on PR 231 on GitHub as a review", "Can you publish your review to GitHub?", "leave the review comments on pull request 12", "comment the findings on the pr",
-                                  "post your findings to #231"])
+                                  "post your findings to #231", "Post the findings of your review of pull request #227 in SummonShenron/SAAPP (commit 5aeadf39) to GitHub as a review."])
 def test_a_request_to_post_the_review_is_recognised(text):
     from backend.utils import pr_questions
 
     assert pr_questions.asks_post_review(text)
 
 
-@pytest.mark.parametrize("text", ["what did dana comment on PR 4?", "post a photo of my dog", "summarize PR 231", "review PR 231 with Sonic", "", None, "the review was posted yesterday on slack"])
+@pytest.mark.parametrize("text", ["what did dana comment on PR 4?", "post a photo of my dog", "summarize PR 231", "review PR 231 with Sonic", "", None, "the review was posted yesterday on slack",
+                                  "Submit PR #5 for review", "send PR 231 back for review", "put pull request 12 up for code review", "push the pr to github, I am awaiting review"])
 def test_other_messages_are_not_taken_for_a_request_to_post_the_review(text):
     from backend.utils import pr_questions
 

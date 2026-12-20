@@ -35,6 +35,7 @@ REFUSED = {
     "no_repo": "I do not know which repository to open the pull request in.",
     "no_head": "I do not know which branch the pull request is from. Tell me its name (or ask me to commit your changes to a new branch and open the pull request in one go).",
     "same": "A pull request needs a branch of its own: {head!r} is also the branch it would go into. Name the branch with the changes as head.",
+    "unreachable": "I could not reach GitHub just now, so I did not draft a pull request. Nothing was opened. Ask me again in a moment.",
     "read": "I could not read that repository with your GitHub token. It may not exist, or the token cannot see it.",
     "no_push": "Your GitHub token can read {repo} but not write to it, so I could not open the pull request. It needs write access.",
     "no_branch": "The branch {name!r} is not on GitHub, so there is nothing to open a pull request from. Push it first (a commit with push does that), then ask again.",
@@ -86,8 +87,16 @@ def _json(response: Any) -> Any:
         return None
 
 
+def _read(fetch: Callable[..., Any], path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    """One read from GitHub as JSON (None when it did not answer 200). A timeout or a dropped connection is a refusal in plain words, so it is counted and shown like the others."""
+    try:
+        return _json(fetch(path, params) if params else fetch(path))
+    except requests.RequestException:
+        raise ChangeError(REFUSED["unreachable"]) from None
+
+
 def _branch_exists(fetch: Callable[..., Any], repo: str, name: str) -> bool:
-    return isinstance(_json(fetch(f"/repos/{repo}/branches/{quote(name, safe='/')}")), dict)
+    return isinstance(_read(fetch, f"/repos/{repo}/branches/{quote(name, safe='/')}"), dict)
 
 
 def _subjects(commits: Any) -> List[str]:
@@ -126,7 +135,7 @@ def prepare(username: str, args: Dict[str, Any], repo: str, fetch: Callable[...,
     base = _branch(args.get("base") or default_branch or "main")
     if head == base:
         raise ChangeError(REFUSED["same"].format(head=head))
-    info = _json(fetch(f"/repos/{repo}"))
+    info = _read(fetch, f"/repos/{repo}")
     if not isinstance(info, dict):
         raise ChangeError(REFUSED["read"])
     if not (info.get("permissions") or {}).get("push"):
@@ -136,11 +145,11 @@ def prepare(username: str, args: Dict[str, Any], repo: str, fetch: Callable[...,
     if not _branch_exists(fetch, repo, base):
         raise ChangeError(REFUSED["no_base"].format(name=base))
     owner = repo.split("/", 1)[0]
-    open_now = _json(fetch(f"/repos/{repo}/pulls", {"state": "open", "head": f"{owner}:{head}", "per_page": 10}))
+    open_now = _read(fetch, f"/repos/{repo}/pulls", {"state": "open", "head": f"{owner}:{head}", "per_page": 10})
     for pull in open_now if isinstance(open_now, list) else []:
         if isinstance(pull, dict) and (pull.get("base") or {}).get("ref") == base and isinstance(pull.get("number"), int):
             raise ChangeError(REFUSED["exists"].format(head=head, base=base, number=pull["number"]) + f" https://github.com/{repo}/pull/{pull['number']}")
-    compared = _json(fetch(f"/repos/{repo}/compare/{quote(base, safe='/')}...{quote(head, safe='/')}"))
+    compared = _read(fetch, f"/repos/{repo}/compare/{quote(base, safe='/')}...{quote(head, safe='/')}")
     if not isinstance(compared, dict):
         raise ChangeError(REFUSED["compare"].format(base=base, head=head))
     ahead = compared.get("ahead_by")
@@ -177,7 +186,8 @@ def apply(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> str:
     try:
         response = post(token, f"/repos/{request['repo']}/pulls", {"title": request["title"], "head": request["head"], "base": request["base"], "body": request["body"], "draft": request["draft"]})
     except requests.RequestException:
-        raise ChangeError("I could not reach GitHub, so nothing was opened.")
+        # A request that timed out may still have been received, so this does not say "nothing was opened": a second try could open a duplicate.
+        raise ChangeError("I lost the connection to GitHub, so I cannot tell whether the pull request was opened. Look at the repository's pull requests before asking me again.")
     if response.status_code != 201:
         raise ChangeError(WRITE_FAILED.get(response.status_code, "GitHub could not take that just now. Nothing was opened."))
     try:

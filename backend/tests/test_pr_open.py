@@ -155,8 +155,9 @@ def test_a_dead_network_and_a_missing_token_open_nothing(writer, monkeypatch):
     def down(*a):
         raise requests.ConnectionError("x")
 
-    with pytest.raises(ChangeError, match="nothing was opened"):
+    with pytest.raises(ChangeError, match="cannot tell whether the pull request was opened") as lost:
         svc.apply(prep({"head": "feat/x", "title": "Add x"}), down)
+    assert "nothing was opened" not in str(lost.value)          # a request that timed out may still have gone through: do not say it did not
     monkeypatch.setattr(svc, "_own_token", lambda username: None)
     sent = []
     with pytest.raises(ChangeError, match="own GitHub token"):
@@ -167,12 +168,13 @@ def test_a_dead_network_and_a_missing_token_open_nothing(writer, monkeypatch):
 # ---- the request ------------------------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", ["now open a PR", "can you open a pull request for that branch?", "ok raise a pull request", "Create the PR please", "open a new pull request from feat/x into main",
-                                  "please make a draft pr", "submit a pull request", "open a PR"])
+                                  "please make a draft pr", "submit a pull request", "open a PR", "i am opening a pr for this branch", "put up a PR"])
 def test_a_request_to_open_a_pull_request_is_recognised(text):
     assert commit_flow.wants_open_pr(text)
 
 
-@pytest.mark.parametrize("text", ["open PR 12", "open pull request #231", "what is in the pull request?", "summarize the pr", "the PR was opened yesterday", "review pr 4", "", None])
+@pytest.mark.parametrize("text", ["open PR 12", "open pull request #231", "what is in the pull request?", "summarize the pr", "the PR was opened yesterday", "review pr 4", "", None,
+                                  "submit the PR review comments", "send the PR comments to Dana", "I started the PR last week", "I opened the PR yesterday", "start the PR review", "send the pull request description to Dana"])
 def test_naming_or_talking_about_a_pull_request_is_not_a_request_to_open_one(text):
     assert not commit_flow.wants_open_pr(text)
 
@@ -275,6 +277,33 @@ async def test_dont_open_and_no_answer_open_nothing(monkeypatch, loop_writer):
 
     quiet = await _drive(monkeypatch, None, nobody, calls=[tool()], question=ASK, before=before)
     assert quiet["observations"][0].startswith("NO DECISION") and sent == [] and cards.waiting_count() == 0 and {"pr_open_timeout": 1} in quiet["counts"]
+
+
+class Unreachable(Github):
+    """GitHub, except that one read times out."""
+
+    def __init__(self, dies, **kw):
+        super().__init__(**kw)
+        self.dies = dies
+
+    def __call__(self, path, params=None):
+        if self.dies in path:
+            raise requests.ReadTimeout("slow")
+        return super().__call__(path, params)
+
+
+@pytest.mark.parametrize("dies", ["/branches/feat", "/branches/main", "/pulls", "/compare/", f"/repos/{REPO}"])
+def test_a_read_that_times_out_is_a_refusal_in_words_not_an_exception(dies):
+    with pytest.raises(ChangeError, match="could not reach GitHub just now") as problem:
+        prep({"head": "feat/x", "title": "Add x"}, Unreachable(dies))
+    assert "Nothing was opened" in str(problem.value)
+
+
+@run_async
+async def test_a_read_that_times_out_shows_no_card_and_is_counted_as_refused(monkeypatch, loop_writer):
+    before, sent = serve(monkeypatch, Unreachable("/compare/"))
+    seen = await _drive(monkeypatch, None, press("apply"), calls=[tool()], question=ASK, before=before)
+    assert shown(seen) == [] and sent == [] and "could not reach GitHub just now" in seen["observations"][0] and {"pr_open_refused": 1} in seen["counts"]
 
 
 @run_async

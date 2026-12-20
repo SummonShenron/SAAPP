@@ -68,7 +68,8 @@ def wants_commit(text: Any) -> bool:
 
 
 _OPEN_PR = re.compile(
-    r"\b(?:open|create|make|raise|submit|file|start|send|put\s+up)\w*\s+(?:up\s+)?(?:(?:a|an|the|that|this|another|new|my|our|draft|real|proper)\s+)*(?:pr|pull[- ]?request)\b(?!\s*#?\d)", re.IGNORECASE)
+    r"\b(?:open(?:ing)?|creat(?:e|ing)|mak(?:e|ing)|rais(?:e|ing)|submit(?:ting)?|fil(?:e|ing)|start(?:ing)?|send(?:ing)?|put(?:ting)?\s+up)\s+(?:up\s+)?(?:(?:a|an|the|that|this|another|new|my|our|draft|real|proper)\s+)*"
+    r"(?:pr|pull[- ]?request)\b(?!\s*#?\d)(?!\s+(?:review|comments?|findings?|threads?|repl(?:y|ies)|descriptions?|titles?|diffs?|checks?|status|feedback|approvals?|notes?)\b)", re.IGNORECASE)
 
 
 def wants_open_pr(text: Any) -> bool:

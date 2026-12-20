@@ -3805,7 +3805,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 "and WAITS for Open it or Don't open. If they want commit, push and pull request together, use propose_git_commit with open_pull_request instead. Never say it was opened unless the result says APPLIED."
             )
             menu_lines.append(
-                "- post_pr_review — args: number (the pull request number), findings (optional: the numbers of the findings to post, as listed by the review; left out, all). Posts the review you made of that pull request "
+                "- post_pr_review — args: number (the pull request number), findings (optional: the numbers of the findings to post, as listed by the review; left out, all), commit (optional: the commit the person names). Posts the review you made of that pull request "
                 "(review_pull_request) on GitHub, as one review with a comment on each finding's line of code. The findings are read from the saved review, so never type them: just call it when the person asks you to post, "
                 "comment or publish them. Shows the person ONE card with every comment exactly as it will be posted and WAITS for Post it or Don't post. If it says there is no saved review of that number, run review_pull_request on it first."
             )
@@ -4149,6 +4149,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                         return False            # a database that cannot be written must not lose the review the person is reading
                 if await asyncio.to_thread(_keep_review):
                     counts["pr_review_saved"] = 1
+                    result["saved"] = True              # what result_text tells Sonic: the findings can be posted later only when they really were kept
             await asyncio.to_thread(record_turn_counts, counts)
             logger.info("[review_pull_request] reviewed %d files, %d findings kept, %d dropped, %d repeats, partial=%s.", len(result["reviewed"]), len(result["findings"]), result["dropped_unverified"], result["repeats"], result["partial"])
             return pr_review.result_text(result)
@@ -4263,9 +4264,12 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 from backend.utils.db_utils import get_db
 
                 number = pr_questions.pull_request_number(args.get("number"))
-                db = get_db()
-                saved = pr_review_store.load(db, username, repo, number)
-                dismissed = pr_review_dismissals.dismissed_ids(db, username, repo)
+                try:
+                    db = get_db()
+                    saved = pr_review_store.load(db, username, repo, number)
+                    dismissed = pr_review_dismissals.dismissed_ids(db, username, repo)
+                except Exception:
+                    raise ChangeError("I could not read the saved review just now, so I did not draft the post. Ask me again in a moment.") from None
                 return pr_comment_service.prepare_review(username, {**args, "number": number}, repo, _comment_fetch, saved, dismissed)
 
             return await _propose_change(args, _prepare, "pr_review_post")
@@ -5044,6 +5048,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if tool_action == "reply_on_pull_request":
                 return await _reply_on_pull_request(args)
             if tool_action == "post_pr_review":
+                if untrusted_used & _THIRD_PARTY_TEXT_TOOLS:
+                    # The findings are Sonic's reading of other people's code and words (a review in this very message reads them), and they would be posted publicly under the person's name: like a pull request, not in the
+                    # same message as text written by someone else. The person asks for the post in a new message (the saved review is still there).
+                    return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), and a review is not posted in the same message as that. "
+                            "Tell the person to ask for it to be posted in a new message.")
                 return await _post_pr_review(args)
             if tool_action == "open_pull_request":
                 if untrusted_used & _THIRD_PARTY_TEXT_TOOLS:

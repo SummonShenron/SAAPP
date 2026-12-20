@@ -239,6 +239,7 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     "post_pr_review": _object({
         "number": {"type": "integer", "description": "the pull request number of the review to post; it must be open and not have new commits since you reviewed it"},
         "findings": {"type": "array", "items": {"type": "integer"}, "description": "optional: which findings to post, by the numbers they were listed with (1 is the first); left out, all of them (any the person dismissed are left out)"},
+        "commit": {"type": "string", "description": "optional: the commit of the review the person means, when their message names one (a few characters of its id are enough); a saved review of another commit is then refused instead of posted"},
     }, ["number"]),
     "open_pull_request": _object({
         "head": {"type": "string", "description": "the branch that has the changes, already pushed to GitHub (for example the branch you just committed and pushed); left out, the branch their folder was last reported on, which may be out of date, so name it when you know it"},
@@ -586,7 +587,7 @@ NATIVE_DESCRIPTIONS: Dict[str, str] = {
     "post_pr_review": (
         "Post the review you made of a pull request (review_pull_request) on GitHub, as one review whose comments sit on the lines of code the findings are about. Use it when the person asks you to post, comment, "
         "publish or put those findings on the pull request. It reads the findings from the review you saved, NOT from this conversation, so you never type them: pass the pull request number, and optionally which findings (by "
-        "their numbers). It shows the person a CARD with every comment exactly as it will be posted and Post it / Don't post buttons, and WAITS for the press, so call it ONCE. It is posted with THEIR GitHub account as a review "
+        "their numbers) and the commit the person names (commit). It shows the person a CARD with every comment exactly as it will be posted and Post it / Don't post buttons, and WAITS for the press, so call it ONCE. It is posted with THEIR GitHub account as a review "
         "that only comments (it never approves or requests changes). If there is no saved review of that number it says so: then run review_pull_request on that number first, then offer to post. It returns APPLIED (posted), "
         "DECLINED (do not offer it again) or an error naming what to do. Say it was posted only when the result says APPLIED."
     ),
