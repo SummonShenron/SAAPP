@@ -139,6 +139,12 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'account.data': { title: 'Your data', what: 'How long things are kept (conversations until you delete them; attachments 30 days), with ways in to Memory, Integrations and the Privacy page.' },
 
   // ---- The runner (Account) ----
+  // ---- Muse (Account) ----
+  'muse.card': { title: 'Connect your Muse', what: 'Lets Sonic ask your Muse, Meta\'s assistant, to look something up on your Instagram, such as your latest posts, and use what it finds. Read only: Muse does the looking, and nothing is posted, sent or changed.', when: 'You use Muse and want Sonic to see your own Instagram.', wont: 'Ask Muse to post, message, buy or change anything.' },
+  'muse.connect': { title: 'Connect', what: 'Makes a key for your Muse and shows it once. Making a new key stops the old one at once.' },
+  'muse.key': { title: 'Your key', what: 'Paste it only on Muse\'s own secure card when it asks, never into the chat. It is shown this one time.' },
+
+  // ---- The runner (Account) ----
   'runner.card': { title: 'Run checks on your machine', what: 'An optional small program on your own computer that runs your project\'s tests, type checks or builds when Sonic asks and you press Run on a card. This is where you set it up.', when: 'You want Sonic to check its own work with your project\'s real tests.', wont: 'Run anything on your computer without you pressing Run.' },
   'runner.add': { title: 'Add a runner', what: 'Makes a one-time code and a starter script for the computer you want to use. Name the computer first if you like.' },
   'runner.code': { title: 'One-time code', what: 'The code the starter script uses to connect that computer to your account, once.' },

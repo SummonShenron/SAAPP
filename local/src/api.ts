@@ -2938,6 +2938,30 @@ export const createExtensionCode = () => extensionCall<{ code: string }>("/pairi
 export const dismissSharedPage = () => extensionCall<unknown>("/page", "DELETE");
 export const disconnectExtension = () => extensionCall<unknown>("/disconnect", "POST");
 
+/** Settings, "Connect your Muse" (backend/utils/muse_link.py). The key comes back once, when it is made, and is never asked for again. */
+export interface MuseStatus {
+  available: boolean;
+  has_key?: boolean;
+  connected?: boolean;
+  last_seen?: string | null;
+  /** The kind and how it went: never what was asked about, never the answer. */
+  last_request?: { kind: string | null; status: string | null; at: string } | null;
+}
+
+async function museCall<T>(path: string, method = "GET"): Promise<T> {
+  const res = await fetch(`${BASE_URL}/api/muse${path}`, { method, headers: { ...(await getAuthHeaders()) } });
+  if (!res.ok) {
+    let detail = "Muse could not be reached.";
+    try { const data = await res.json(); if (typeof data?.detail === "string") detail = data.detail; } catch { /* keep the plain sentence */ }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const getMuse = () => museCall<MuseStatus>("");
+export const createMuseKey = () => museCall<{ key: string; key_id: string }>("/key", "POST");
+export const disconnectMuse = () => museCall<unknown>("/disconnect", "POST");
+
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
 export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {
   const res = await fetch(`${BASE_URL}/api/extension/look/${encodeURIComponent(lookId)}`, {
