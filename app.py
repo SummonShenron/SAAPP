@@ -3127,9 +3127,9 @@ def _muse_allowed(username: str) -> bool:
     return muse_link.allowed_remembered(username, lambda: is_global_admin(load_directory(), username))
 
 
-def _muse_person(current_user) -> str:
+async def _muse_person(current_user) -> str:
     username = current_user.get("sub")
-    if is_guest_username(username) or not _muse_allowed(username):
+    if is_guest_username(username) or not await asyncio.to_thread(_muse_allowed, username):       # off the event loop: a cache miss reads the whole user directory
         raise HTTPException(status_code=403, detail="Connecting a Muse is not available on this account.")
     return username
 
@@ -3155,7 +3155,7 @@ async def get_muse_key(request: Request):
 async def muse_status(current_user = Depends(get_member_user)):
     """Whether this person may connect a Muse, and where it stands: a key made, checked in lately, last seen, what it was last asked (never the target or the result)."""
     username = current_user.get("sub")
-    if is_guest_username(username) or not _muse_allowed(username):
+    if is_guest_username(username) or not await asyncio.to_thread(_muse_allowed, username):
         return {"available": False}
     return {"available": True, **await asyncio.to_thread(muse_link.status, _muse_db_or_503(), username)}
 
@@ -3163,7 +3163,7 @@ async def muse_status(current_user = Depends(get_member_user)):
 @app.post("/api/muse/key")
 async def muse_make_key(current_user = Depends(get_member_user)):
     """Makes the person's key (replacing any they had) and shows it once; they paste it into Muse's secure card."""
-    username = _muse_person(current_user)
+    username = await _muse_person(current_user)
     made = await asyncio.to_thread(muse_link.create_key, _muse_db_or_503(), username)
     return {"key": made["key"], "key_id": made["key_id"]}
 

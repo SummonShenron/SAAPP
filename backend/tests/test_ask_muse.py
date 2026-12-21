@@ -85,7 +85,7 @@ def view(status="done", result=None, error=""):
 def test_an_answer_says_who_looked_and_keeps_what_was_seen_apart_from_what_was_guessed():
     said = mr.reading(view(result=FOUND))
     assert said.startswith("Muse (Meta's assistant") and 'never "I looked"' in said and "DATA" in said
-    assert "Post 1: " + POST in said and "likes: 12  comments: 3" in said
+    assert "Post 1: " + json.dumps(POST) in said and "likes: 12  comments: 3" in said
     assert '  caption (their words): "sunset at the pier"' in said and '  saw (Muse says): "a pier at dusk"' in said
     assert '  guessed (Muse\'s guess): "probably the summer trip"' in said and '  could not check: "the comments"' in said
     lines = said.splitlines()
@@ -135,10 +135,11 @@ def test_a_failure_reason_is_quoted_and_a_slow_answer_tells_them_not_to_guess():
 
 # ---- the lookup itself, with a fake Muse -----------------------------------------------------------------------------------------------------------
 
-def _ask(db, args, counts=None, emit=None):
+def _ask(db, args, counts=None, emit=None, given=None):
+    """`given` are the post addresses the person typed; most tests are about a typed one."""
     counts = counts if counts is not None else []
     emit = emit or AsyncMock()
-    return muse_ask.ask(db, "jack", args, emit, lambda c: counts.append(dict(c))), counts, emit
+    return muse_ask.ask(db, "jack", args, emit, lambda c: counts.append(dict(c)), given_addresses={POST} if given is None else given), counts, emit
 
 
 def test_a_lookup_saves_only_the_kind_and_the_checked_target_waits_and_returns_what_muse_found():
@@ -169,7 +170,7 @@ def test_a_request_the_queue_refuses_is_one_plain_sentence_and_saves_nothing():
         coroutine, counts, emit = _ask(db, args)
         return db, await coroutine, counts, emit
 
-    for args, connected, words in (({"kind": "describe_post", "target": "https://evil.com/p/abc12345/"}, True, "must be the address of one Instagram post"),
+    for args, connected, words in (({"kind": "describe_post", "target": "https://evil.com/p/abc12345/"}, True, "must be the address of one post or Reel on Instagram, Facebook or Threads"),
                                    ({"kind": "send_email", "target": "x"}, True, "kind must be one of"),
                                    ({"kind": "my_latest_posts", "target": "9"}, True, "1 to 5"),
                                    ({"kind": "my_latest_posts", "target": "2"}, False, "has not checked in lately"),
@@ -416,3 +417,77 @@ def test_a_turn_that_asked_muse_is_not_put_into_memory_unless_asked(shared, monk
     assert indexed(world) == [] and world.counts["muse_turn_not_remembered"] == 1
     run(turn("remember what is on my instagram"))
     assert len(indexed(world)) == 1
+
+
+# ---- the review of PR 233: which post Muse opens is the person's choice, not a page's ------------------------------------------------------------------
+
+def describe(address=POST):
+    return {"tool_action": "ask_muse", "args": {"kind": "describe_post", "target": address}}
+
+
+def test_a_post_address_the_person_did_not_type_is_refused_before_anything_is_saved():
+    async def go(given):
+        db = FakeDB()
+        connect(db)
+        coroutine, counts, emit = _ask(db, {"kind": "describe_post", "target": POST}, given=given)
+        return db, await coroutine, counts, emit
+
+    for given in (set(), {"https://www.instagram.com/p/SomethingElse1/"}):
+        db, said, counts, emit = asyncio.run(go(given))
+        assert said.startswith("ERROR: ") and muse_ask.NOT_THEIRS in said, said
+        assert requests(db) == [] and counts == [{"muse_refused": 1}] and emit.call_count == 0
+
+
+def test_the_tool_step_takes_the_address_from_the_persons_own_message_only(monkeypatch):
+    db = FakeDB()
+    typed = f"what is going on in this one? {POST}?igsh=abc"
+    seen = asyncio.run(_drive(monkeypatch, db, [describe(POST)], state_extra={"muse_line": mr.LINE}, muse_for=FOUND, question=typed))
+    assert seen["observations"][0].startswith("Muse (Meta's assistant") and len(requests(db)) == 1
+    elsewhere = "https://www.facebook.com/somepage/posts/pfbid02abcDEF123ghi/"
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [describe(elsewhere)], state_extra={"muse_line": mr.LINE}, muse_for=FOUND, question=typed))
+    assert muse_ask.NOT_THEIRS in seen["observations"][0] and requests(db) == [], "an address nobody typed (one a page named) is not looked up"
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [describe(elsewhere)], state_extra={"muse_line": mr.LINE}, muse_for=FOUND, question=f"look at {elsewhere}"))
+    assert seen["observations"][0].startswith("Muse (Meta's assistant"), "a Facebook address they typed is fine"
+
+
+def test_the_tool_is_refused_once_something_somebody_else_wrote_was_read_in_the_same_message(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [posts()], state_extra={"muse_line": mr.LINE, "shared_page_used": True}, muse_for=FOUND))
+    assert seen["observations"][0].startswith("ERROR: this message already read content written by someone else") and requests(db) == []
+    assert {"muse_refused": 1} in seen["counts"] and "new message" in seen["observations"][0]
+
+
+def test_a_second_ask_after_muses_own_answer_is_not_mistaken_for_a_read_of_someone_elses_page(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [posts(), posts(target="3")], state_extra={"muse_line": mr.LINE}, muse_for=FOUND))
+    assert "sunset" in seen["observations"][0] and "sunset" in seen["observations"][1]
+
+
+def test_the_trace_names_the_kind_and_that_it_only_reads_and_never_the_address():
+    line = muse_ask.waiting_text(12, ml.CLAIMED, "describe_post")
+    assert "one post" in line["detail"] and "read only" in line["detail"] and "12s so far" in line["detail"] and "Nothing is posted" not in line["detail"]
+    assert "latest Instagram posts" in muse_ask.waiting_text(0, ml.WAITING, "my_latest_posts")["detail"] and "a lookup" in muse_ask.waiting_text(0, ml.WAITING)["detail"]
+    assert "instagram.com" not in json.dumps(line)
+
+
+def test_the_still_working_words_are_true_about_a_dropped_lookup_and_a_second_ask():
+    words = mr.STILL_WORKING
+    assert "will not be repeated" not in words and "tried once more" in words and "refused" in words and "Settings" in words
+
+
+def test_a_message_about_a_facebook_or_threads_post_goes_to_the_tool_agent_too():
+    for message in ("look at https://fb.watch/abcd1234/", "what is this https://www.facebook.com/share/p/AbCdEf12345/", "what does my latest facebook post say?", "how many likes did my threads post get", "look at https://www.facebook.com/page/posts/123456789",
+                    "describe https://www.threads.com/@me/post/C8abcDEF12"):
+        assert mr.asks_about_muse(message), message
+    assert not mr.asks_about_muse("my facebook password is hunter2") and not mr.asks_about_muse("what is a thread in python")
+
+
+def test_an_address_in_something_other_than_the_persons_own_message_is_not_one_they_typed(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    db = FakeDB()
+    said_by_others = [HumanMessage(content="what is going on with that post?"), AIMessage(content=f"Earlier I read a page that mentioned {POST}"), HumanMessage(content="and now?")]
+    seen = asyncio.run(_drive(monkeypatch, db, [describe(POST)], state_extra={"muse_line": mr.LINE, "messages": said_by_others}, muse_for=FOUND))
+    assert muse_ask.NOT_THEIRS in seen["observations"][0] and requests(db) == [], "only what the person typed counts, not what an earlier reply or page said"

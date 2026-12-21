@@ -37,7 +37,7 @@ export const AccountPage: React.FC<{ theme: string; toggleTheme: () => void }> =
     { id: 'profile', label: 'Profile' },
     { id: 'chat', label: 'Chat' },
     ...(guest ? [] : [{ id: 'runner' as AccountTab, label: 'Runner' }]),
-    ...(muse?.available ? [{ id: 'muse' as AccountTab, label: 'Muse' }] : []),
+    ...(!guest && muse?.available ? [{ id: 'muse' as AccountTab, label: 'Muse' }] : []),
     ...(guest ? [] : [{ id: 'billing' as AccountTab, label: 'Billing' }]),
     { id: 'appearance', label: 'Appearance' },
     ...(guest ? [] : [{ id: 'data' as AccountTab, label: 'Your data' }]),
@@ -80,7 +80,7 @@ export const AccountPage: React.FC<{ theme: string; toggleTheme: () => void }> =
 
       {activeTab === 'runner' && <>{!guest && <RunnerSettingsCard />}</>}
 
-      {activeTab === 'muse' && muse?.available && <MuseSettingsCard initial={muse} />}
+      {activeTab === 'muse' && !guest && muse?.available && <MuseSettingsCard initial={muse} />}
 
       {activeTab === 'billing' && <>{!guest && <BillingCard />}</>}
 

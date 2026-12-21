@@ -101,6 +101,37 @@ def test_a_post_address_is_checked_and_kept_without_its_query(target, canonical)
     assert ml.clean_target("describe_post", target) == canonical
 
 
+@pytest.mark.parametrize("target,canonical", [
+    ("https://www.facebook.com/somepage/posts/pfbid02abcDEF123ghi?__cft__=SECRET", "https://www.facebook.com/somepage/posts/pfbid02abcDEF123ghi/"),
+    ("https://m.facebook.com/somepage/videos/123456789", "https://www.facebook.com/somepage/videos/123456789/"),
+    ("https://www.facebook.com/groups/mygroup/posts/123456789/", "https://www.facebook.com/groups/mygroup/posts/123456789/"),
+    ("https://www.facebook.com/reel/123456789012345?s=x", "https://www.facebook.com/reel/123456789012345/"),
+    ("https://www.facebook.com/share/p/AbCdEf12345/", "https://www.facebook.com/share/p/AbCdEf12345/"),
+    ("https://www.facebook.com/watch/?v=123456789&t=5&fbclid=SECRET", "https://www.facebook.com/watch/?v=123456789"),
+    ("https://www.facebook.com/permalink.php?story_fbid=12345678&id=99999999&ref=x", "https://www.facebook.com/permalink.php?story_fbid=12345678&id=99999999"),
+    ("https://fb.watch/abcd1234/", "https://fb.watch/abcd1234/"),
+    ("https://www.threads.net/@zuck/post/C8abcDEF12?xmt=SECRET", "https://www.threads.com/@zuck/post/C8abcDEF12/"),
+    ("threads.com/@zuck/post/C8abcDEF12", "https://www.threads.com/@zuck/post/C8abcDEF12/")])
+def test_a_facebook_or_threads_post_address_is_checked_and_kept_without_its_tracking(target, canonical):
+    assert ml.clean_target("describe_post", target) == canonical
+
+
+@pytest.mark.parametrize("target", ["https://www.facebook.com/", "https://www.facebook.com/somepage", "https://www.facebook.com/somepage/photos/", "https://www.facebook.com/search/top/?q=jack",
+                                    "https://www.facebook.com/watch/", "https://www.facebook.com/watch/?v=abc def", "https://www.facebook.com/permalink.php?story_fbid=12345678",
+                                    "https://facebook.com.evil.com/reel/123456789012345/", "https://evilfacebook.com/somepage/posts/123456789/", "https://www.threads.com/@zuck",
+                                    "https://www.threads.com/@zuck/post/ab/", "https://www.threads.net/search?q=x", "https://fb.watch/", "https://fb.watch/a/b/c/",
+                                    "https://www.facebook.com:444/reel/123456789012345/", "https://user:pw@www.facebook.com/reel/123456789012345/"])
+def test_a_meta_address_that_is_not_one_post_is_refused(target):
+    refused("bad_target", ml.clean_target, "describe_post", target)
+
+
+def test_the_post_addresses_a_person_typed_are_found_in_their_words_and_in_nothing_else():
+    typed = "can you look at https://www.instagram.com/p/Dgqxj20JAaE/?igsh=1, and facebook.com/page/posts/pfbid0abcde123. also evilinstagram.com/p/abcde12345 and https://example.com/p/abcde12345"
+    assert ml.post_addresses(typed) == {POST, "https://www.facebook.com/page/posts/pfbid0abcde123/"}
+    assert ml.post_addresses("") == set() and ml.post_addresses(None) == set() and ml.post_addresses("instagram.com/someone") == set()
+    assert ml.post_addresses("(https://fb.watch/abcd1234/)") == {"https://fb.watch/abcd1234/"}
+
+
 @pytest.mark.parametrize("target", ["", None, "hello", "https://www.instagram.com/", "https://www.instagram.com/jack/", "https://evil.com/p/Dgqxj20JAaE/", "https://instagram.com.evil.com/p/Dgqxj20JAaE/",
                                     "https://www.instagram.com@evil.com/p/Dgqxj20JAaE/", "https://user:pw@www.instagram.com/p/Dgqxj20JAaE/", "https://www.instagram.com:8443/p/Dgqxj20JAaE/",
                                     "javascript:alert(1)", "ftp://www.instagram.com/p/Dgqxj20JAaE/", "https://www.instagram.com/p/ab/", "https://www.instagram.com/p/Dgqxj20JAaE/extra/",
@@ -243,8 +274,8 @@ def test_a_key_can_answer_only_what_it_claimed_and_never_another_persons_request
     jack, sam = connect(db), connect(db, "sam")
     request_id = ask(db)
     ml.claim(db, jack, request_id, T0)
-    refused("not_found", ml.submit_result, db, sam, request_id, answer(), at(1))
-    refused("not_found", ml.submit_result, db, jack, "doesnotexist", answer(), at(1))
+    assert ml.submit_result(db, sam, request_id, answer(), at(1)) == {"ok": True, "kept": False}, "another person's key: ignored, and the same words as a request that is not there"
+    assert ml.submit_result(db, jack, "doesnotexist", answer(), at(1)) == {"ok": True, "kept": False}, "not an error Muse would retry"
     replaced = ml.authenticate(db, ml.create_key(db, "jack", at(2))["key"], at(2))
     assert ml.submit_result(db, replaced, request_id, answer(), at(3)) == {"ok": True, "kept": False}, "a new key did not claim it"
     assert ml.get_request(db, "jack", request_id, at(4))["status"] == ml.CLAIMED
@@ -275,6 +306,14 @@ def test_a_result_is_reduced_to_the_known_fields_cleaned_and_capped():
 @pytest.mark.parametrize("body", [None, "found", [], {}, {"status": "great"}, {"status": None}, {"items": "x"}])
 def test_a_result_that_is_not_in_the_shape_counts_as_failed(body):
     assert ml.clean_result(body)["status"] == "failed" and ml.clean_result(body)["items"] == []
+
+
+@pytest.mark.parametrize("url,kept", [("https://www.instagram.com/p/x/?igsh=SECRET", "https://www.instagram.com/p/x/"), ("https://scontent.cdninstagram.com/v/pic.jpg", ""),
+                                      ("https://www.facebook.com/a/posts/12345", "https://www.facebook.com/a/posts/12345"), ("https://fb.watch/abcd1234/", "https://fb.watch/abcd1234/"),
+                                      ("https://www.threads.com/@a/post/xyz12", "https://www.threads.com/@a/post/xyz12"), ("https://WWW.Instagram.com/p/x/", "https://www.instagram.com/p/x/"),
+                                      ("https://evil.com/p/x/", ""), ("https://instagram.com.evil.com/p/x/", ""), ("https://notinstagram.com/p/x/", ""), ("https://evil.com/?u=https://www.instagram.com/p/x/", "")])
+def test_an_item_address_is_kept_only_on_a_meta_site(url, kept):
+    assert ml.clean_result({"status": "found", "items": [{"url": url}]})["items"][0]["url"] == kept
 
 
 @pytest.mark.parametrize("url", ["http://www.instagram.com/p/x/", "javascript:alert(1)", "https://user:pw@www.instagram.com/p/x/", "https://www.instagram.com:444/p/x/", "", None, 5])
@@ -753,3 +792,112 @@ def test_one_person_cannot_hold_every_slot(monkeypatch):
         return others
 
     assert asyncio.run(scenario()) is None
+
+
+# ---- the review of PR 233: only what was asked for, one decision on one look, the turn's Stop, the indexes -----------------------------------------------
+
+def _items(count):
+    return [{"url": f"https://www.instagram.com/p/post{n}12/", "caption": f"c{n}"} for n in range(count)]
+
+
+@pytest.mark.parametrize("kind,target,asked", [("my_latest_posts", "2", 2), ("my_latest_posts", "5", 5), ("describe_post", POST, 1)])
+def test_a_result_keeps_no_more_items_than_were_asked_for(db, kind, target, asked):
+    jack = connect(db)
+    request_id = ml.create_request(db, "jack", kind, target, T0)["request_id"]
+    ml.claim(db, jack, request_id, at(1))
+    assert ml.submit_result(db, jack, request_id, {"status": "found", "items": _items(5)}, at(2)) == {"ok": True, "kept": True}
+    assert len(ml.get_request(db, "jack", request_id, at(3))["result"]["items"]) == asked
+
+
+@pytest.mark.parametrize("status", ["not_found", "no_access"])
+def test_a_result_that_found_nothing_keeps_no_items(db, status):
+    jack = connect(db)
+    request_id = ask(db)
+    ml.claim(db, jack, request_id, at(1))
+    ml.submit_result(db, jack, request_id, {"status": status, "items": _items(3)}, at(2))
+    assert ml.get_request(db, "jack", request_id, at(3))["result"] == {"status": status, "items": []}
+
+
+def test_a_sweep_does_not_undo_a_claim_that_was_taken_again_after_it_looked(db):
+    """Two sweeps at once (a held `next` and a waiting turn): the one that saw the old lease must neither put back nor fail the claim made since."""
+    import copy
+
+    jack = connect(db)
+    request_id = ask(db)
+    ml.claim(db, jack, request_id, at(1))
+    collection = db[ml.REQUESTS]
+    live = collection.docs[request_id]
+    late = at(1 + ml.LEASE_SECONDS + 5)
+    for claims, what in ((1, "put back"), (ml.MAX_CLAIMS, "failed")):
+        live["claims"] = claims
+        snapshot = copy.deepcopy(live)                                  # the look the sweep made: the lease had run out
+        collection.find = lambda *args, _snapshot=snapshot, **kwargs: [copy.deepcopy(_snapshot)]
+        live["lease_until"] = late + timedelta(seconds=ml.LEASE_SECONDS)       # and then it was claimed again, with a new lease
+        assert ml._sweep(db, "jack", late) == [], f"not reported as waiting ({what})"
+        assert live["status"] == ml.CLAIMED, f"the newer claim stands: not {what}"
+        live["lease_until"] = at(1)
+
+
+def test_a_stopped_turn_cancels_a_request_whether_or_not_muse_had_taken_it(db):
+    async def scenario():
+        jack = connect(db, now=_now())
+        request_id = ml.create_request(db, "jack", "describe_post", POST, _now())["request_id"]
+        ml.claim(db, jack, request_id, _now())
+        waiter = asyncio.create_task(ml.wait_for_result(db, "jack", request_id, 30, poll=0.1))
+        await asyncio.sleep(0.3)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        return request_id, jack
+
+    request_id, jack = asyncio.run(scenario())
+    assert db[ml.REQUESTS].docs[request_id]["status"] == ml.CANCELLED
+    assert ml.submit_result(db, jack, request_id, answer(), _now()) == {"ok": True, "kept": False}, "what Muse posts afterwards is thrown away"
+
+
+def test_the_indexes_are_made_once_for_a_database_and_retried_when_one_failed():
+    first, second = FakeDB(), FakeDB()
+    made = []
+    for each in (first, second):
+        each[ml.REQUESTS].create_index = lambda *args, _db=each, **kwargs: made.append(id(_db))
+    assert ml.ensure_indexes(first) is True and ml.ensure_indexes(first) is True and ml.ensure_indexes(second) is True
+    assert made.count(id(first)) == 3 and made.count(id(second)) == 3, "three indexes, once for each database"
+    broken, tries = FakeDB(), []
+
+    def flaky(*args, **kwargs):
+        tries.append(args)
+        if "open_slot" in args:
+            raise RuntimeError("the database is busy")
+
+    broken[ml.REQUESTS].create_index = flaky
+    assert ml.ensure_indexes(broken) is False and len(tries) == 3, "the others were still tried"
+    assert ml.ensure_indexes(broken) is False and len(tries) == 6, "a failure is not remembered: the next ask tries again"
+
+
+def test_the_remembered_admin_answers_do_not_grow_without_end(monkeypatch):
+    ml.forget_allowed()
+    monkeypatch.delenv("MUSE_LINK_EVERYONE", raising=False)
+    for n in range(ml.MAX_REMEMBERED):
+        ml.allowed_remembered(f"person{n}", lambda: True, now=100.0)
+    assert len(ml._allowed_memory) == ml.MAX_REMEMBERED
+    ml.allowed_remembered("latecomer", lambda: True, now=100.0 + ml.ALLOWED_SECONDS + 1)
+    assert set(ml._allowed_memory) == {"latecomer"}, "the stale ones were forgotten"
+    ml.forget_allowed()
+
+
+def test_a_result_is_ignored_when_the_claim_changed_hands_between_the_check_and_the_save(db):
+    """The old key passed the check, then another key claimed the request: the save is tied to the key that claimed it, so the old key's answer is not kept."""
+    jack = connect(db)
+    request_id = ask(db)
+    ml.claim(db, jack, request_id, at(1))
+    collection = db[ml.REQUESTS]
+    real = collection.find_one
+
+    def find_one_then_changed_hands(*args, **kwargs):
+        found = real(*args, **kwargs)
+        collection.docs[request_id]["key_gen"] = "another-keys-claim"
+        return found
+
+    collection.find_one = find_one_then_changed_hands
+    assert ml.submit_result(db, jack, request_id, answer(), at(2)) == {"ok": True, "kept": False}
+    assert collection.docs[request_id]["status"] == ml.CLAIMED

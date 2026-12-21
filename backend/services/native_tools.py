@@ -417,8 +417,8 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     "look_at_my_tab": _object({}),
     # one lookup by the person's own Muse (backend/services/muse_ask.py): a kind off a fixed list and a target the code checks. Never free text, never anything from the conversation.
     "ask_muse": _object({
-        "kind": {"type": "string", "enum": ["my_latest_posts", "describe_post"], "description": "my_latest_posts: their own most recent Instagram posts. describe_post: one Instagram post or Reel at an address they gave"},
-        "target": {"type": "string", "description": "for my_latest_posts: how many, 1 to 5 (for example 3). For describe_post: the instagram.com address of one post or Reel, exactly as they gave it"},
+        "kind": {"type": "string", "enum": ["my_latest_posts", "describe_post"], "description": "my_latest_posts: their own most recent Instagram posts. describe_post: one Instagram, Facebook or Threads post or Reel at an address they typed"},
+        "target": {"type": "string", "description": "for my_latest_posts: how many, 1 to 5 (for example 3). For describe_post: the address of one post or Reel on Instagram, Facebook or Threads, exactly as they typed it"},
     }, ["kind", "target"]),
     "browser_pane_go": _object({"url": {"type": "string", "description": "a public web address, such as reddit.com/r/python"}}, ["url"]),
     # Sonic looking at the page it wrote, sealed off from the internet (backend/services/page_look.py). No arguments: the server takes the page from the conversation.

@@ -1,13 +1,15 @@
 """Sonic asking the person's Muse for one lookup (ask_muse; docs/connect-your-muse-plan.md, build step 3): save the request, wait for Muse's answer at no model cost, and hand back text.
 
-The request is built ONLY from a kind off the fixed list and a target the code checked (backend/utils/muse_link.py clean_target): nothing from the conversation or from memory goes into it, so nothing a person
-or a page said can become an instruction to a Muse that can send email and buy things. Counts only; nothing a request or an answer holds is logged (this module has no logger).
+The request is built ONLY from a kind off the fixed list and a target the code checked (backend/utils/muse_link.py clean_target): no sentence from the conversation or from memory goes into it, so no
+text can become an INSTRUCTION to a Muse that can send email and buy things. What the model still chooses is WHICH post: so the tool step refuses after anything untrusted was read in the turn, and a
+describe_post address must be one the person typed themselves (`given_addresses`, from their own messages): a page or an email cannot pick what Muse opens. Counts only; nothing a request or an answer holds is
+logged (this module has no logger).
 
 The wait is WAIT_SECONDS: one post took about a minute and five a little more when Muse was idle. Past that the request stays open and the reply says Muse is still working (slow answers and the notice
 are build step 4). An error from the queue is turned into one plain sentence; the queue's own words are ours, never Muse's.
 """
 import asyncio
-from typing import Any, Awaitable, Callable, Dict
+from typing import Any, Awaitable, Callable, Dict, Optional, Set
 
 from backend.utils import muse_link, muse_reading
 
@@ -19,24 +21,33 @@ Emit = Callable[[str, Dict[str, Any]], Awaitable[None]]
 Count = Callable[[Dict[str, int]], Any]
 
 
-def waiting_text(seconds: int, state: str) -> Dict[str, str]:
-    """The trace line while the turn waits: who is being waited for and how long, said without any lookup text."""
+KIND_WORDS = {"my_latest_posts": "their latest Instagram posts", "describe_post": "one post"}
+NOT_THEIRS = "that address is not one the person typed in their own messages, so it cannot be looked up. Ask them to paste the address of the post."
+
+
+def waiting_text(seconds: int, state: str, kind: Any = None) -> Dict[str, str]:
+    """The trace line while the turn waits: what was asked (the kind only, never the address), who is being waited for and how long."""
     taken = "Muse has picked it up and is looking." if state == muse_link.CLAIMED else "Waiting for your Muse to pick it up."
-    return {"title": "Waiting for your Muse...", "detail": f"{seconds}s so far. {taken} Nothing is posted or changed on your accounts."}
+    return {"title": "Waiting for your Muse...", "detail": f"Asked for {KIND_WORDS.get(str(kind), 'a lookup')}, read only. {seconds}s so far. {taken}"}
 
 
-async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: Count) -> str:
-    """One lookup, start to finish. `emit(name, data)` streams the trace line; `count({key: 1})` records a counter (both are awaited / called off the event loop by the caller's own rules)."""
+async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: Count, given_addresses: Optional[Set[str]] = None) -> str:
+    """One lookup, start to finish. `emit(name, data)` streams the trace line; `count({key: 1})` records a counter (both are awaited / called off the event loop by the caller's own rules).
+    `given_addresses` are the post addresses the person typed (muse_link.post_addresses): a describe_post for any other address is refused, so nothing the model read can choose what Muse opens."""
+    kind = args.get("kind")
     try:
-        made = await asyncio.to_thread(muse_link.create_request, db, username, args.get("kind"), args.get("target"))
+        checked = muse_link.clean_target(kind, args.get("target"))
+        if kind == "describe_post" and checked not in (given_addresses or set()):
+            raise muse_link.Refused("bad_target", NOT_THEIRS)
+        made = await asyncio.to_thread(muse_link.create_request, db, username, kind, args.get("target"))
     except muse_link.Refused as refused:
         await asyncio.to_thread(count, {"muse_refused": 1})
         return f"ERROR: {refused.message}"
     await asyncio.to_thread(count, {"muse_asked": 1})
-    await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(0, muse_link.WAITING)})
+    await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(0, muse_link.WAITING, kind)})
 
     async def tick(seconds: int, state: str) -> None:
-        await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(seconds, state)})
+        await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(seconds, state, kind)})
 
     view = await muse_link.wait_for_result(db, username, made["request_id"], WAIT_SECONDS, on_tick=tick, poll=POLL_SECONDS)
     text = muse_reading.reading(view)

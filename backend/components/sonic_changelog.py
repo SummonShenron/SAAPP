@@ -2574,7 +2574,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Asking your Muse to look something up",
         "line": (
-            "For admins who have connected their Muse, I can now ask it for their latest Instagram posts, or to describe one post or Reel, and wait for the answer. It is read only, Muse does the looking, and I say what it saw and what it only guessed."
+            "For admins who have connected their Muse, I can now ask it for their latest Instagram posts, or to describe one Instagram, Facebook or Threads post they pasted, and wait. It is read only, Muse does the looking, and I say what it saw and what it guessed."
         ),
         "keywords": ["muse", "ask muse", "my instagram posts", "meta muse", "instagram posts"],
         "volunteer": [],

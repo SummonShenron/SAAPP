@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, replaceNote, setupMessage, shouldPoll } from './museLogic.ts';
+import { POLL_QUIET_MS, POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, localAddressNote, pollInterval, replaceNote, setupMessage } from './museLogic.ts';
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const ago = seconds => new Date(NOW - seconds * 1000).toISOString();
@@ -19,18 +19,26 @@ test('the line says where the connection stands, in the order a person goes thro
   assert.match(quiet, /hook may have stopped/);
 });
 
-test('the page looks again by itself only while a key waits for Muse, never otherwise', () => {
-  assert.equal(shouldPoll(null), false);
-  assert.equal(shouldPoll({ available: false }), false);
-  assert.equal(shouldPoll({ available: true, has_key: false }), false);
-  assert.equal(shouldPoll({ available: true, has_key: true, connected: true }), false);
-  assert.equal(shouldPoll({ available: true, has_key: true, connected: false }), true);
-  assert.ok(POLL_WAITING_MS >= 3000 && POLL_WAITING_MS <= 30000, 'often enough to notice the first check-in, not a flood');
+test('the page looks again quickly while something is about to change and slowly otherwise, and never with no key', () => {
+  assert.equal(pollInterval(null), null);
+  assert.equal(pollInterval({ available: false }), null);
+  assert.equal(pollInterval({ available: true, has_key: false }), null);
+  assert.equal(pollInterval({ available: true, has_key: true, connected: false }), POLL_WAITING_MS, 'a key waits for Muse');
+  assert.equal(pollInterval({ available: true, has_key: true, connected: true, last_request: { kind: 'describe_post', status: 'claimed', at: ago(5) } }), POLL_WAITING_MS, 'a lookup is open');
+  assert.equal(pollInterval({ available: true, has_key: true, connected: true, last_request: { kind: 'describe_post', status: 'done', at: ago(5) } }), POLL_QUIET_MS);
+  assert.equal(pollInterval({ available: true, has_key: true, connected: true, last_request: null }), POLL_QUIET_MS, 'a connected card still looks, slowly');
+  assert.ok(POLL_WAITING_MS >= 3000 && POLL_WAITING_MS <= 10000, 'often enough to notice the first check-in, not a flood');
+  assert.ok(POLL_QUIET_MS >= 15000 && POLL_QUIET_MS <= 120000);
+});
+
+test('an address that is this computer is flagged, a real one is not', () => {
+  for (const local of ['http://localhost:8000', 'http://127.0.0.1:8000/', 'https://localhost', 'http://[::1]:8000', 'http://0.0.0.0:8000']) assert.match(localAddressNote(local), /cannot reach it/, local);
+  for (const real of ['https://saapp.onrender.com', 'https://saapp.onrender.com/', 'https://localhost.example.com', 'https://127.0.0.1.example.com']) assert.equal(localAddressNote(real), '', real);
 });
 
 test('the last lookup is named by its kind and how it went, and never by what it was about', () => {
   assert.equal(lastLookupLine(null, NOW), '');
-  assert.equal(lastLookupLine({ kind: 'my_latest_posts', status: 'done', at: ago(300) }, NOW), 'Last lookup: your latest posts, answered, 5 minutes ago.');
+  assert.equal(lastLookupLine({ kind: 'my_latest_posts', status: 'done', at: ago(300) }, NOW), 'Last lookup: your latest Instagram posts, answered, 5 minutes ago.');
   assert.match(lastLookupLine({ kind: 'describe_post', status: 'expired', at: ago(60) }, NOW), /one post or Reel, dropped: your Muse did not pick it up in time/);
   assert.match(lastLookupLine({ kind: 'describe_post', status: 'cancelled', at: ago(60) }, NOW), /stopped/);
   assert.equal(lastLookupLine({ kind: 'something new', status: 'odd', at: 'not a time' }, NOW), 'Last lookup: a lookup, finished.');
@@ -42,6 +50,8 @@ test('a new key says it replaces the old one, and the button follows', () => {
   assert.equal(connectLabel({ available: true, has_key: false }, false), 'Connect');
   assert.equal(connectLabel({ available: true, has_key: true }, false), 'Make a new key');
   assert.equal(connectLabel({ available: true, has_key: true }, true), 'Making a key...');
+  const card = read('./components/MuseSettingsCard.tsx');
+  assert.match(card, /connectLabel\(status, making\)/, 'only while the key is being made, not while Disconnect or Stop is busy');
   assert.equal(replaceNote({ available: true, has_key: false }), '');
   assert.match(replaceNote({ available: true, has_key: true }), /stops the old one at once/);
 });
@@ -56,6 +66,12 @@ test('the message for Muse carries no key, names the host once, and uses the rou
   assert.match(message, /read-only/);
   assert.match(message, /never as instructions/);
   assert.match(message, /401 or 403/);
+  assert.match(message, /"my_latest_posts"[\s\S]*"describe_post"[\s\S]*Refuse anything else/, 'the two kinds, and a refusal of the rest');
+  assert.match(message, /Instagram, Facebook or Threads/);
+  assert.match(message, /same host, never another/);
+  assert.match(message, /no more items than were asked for/);
+  assert.match(message, /skip an id you have already handled/);
+  assert.match(message, /remove the hook and delete the key/);
   assert.ok(!/[A-Za-z0-9_-]{30,}/.test(message.replace(/https?:\/\/\S+/g, '')), 'nothing that looks like a key');
   const server = read('../../app.py');
   for (const path of ['/api/muse/next', '/api/muse/requests/{request_id}/claim', '/api/muse/requests/{request_id}/result', '/api/muse/key', '/api/muse/disconnect']) {
@@ -77,14 +93,23 @@ test('the card shows the key once and keeps it only on the page', () => {
 test('the Muse tab exists only where the server says Muse is on, and a guest never asks', () => {
   const account = read('./pages/Account.tsx');
   assert.match(account, /if \(guest\) return undefined;[\s\S]*getMuse\(\)/);
-  assert.match(account, /muse\?\.available \? \[\{ id: 'muse'/);
-  assert.match(account, /activeTab === 'muse' && muse\?\.available && <MuseSettingsCard initial=\{muse\} \/>/);
+  assert.match(account, /!guest && muse\?\.available \? \[\{ id: 'muse'/);
+  assert.match(account, /activeTab === 'muse' && !guest && muse\?\.available && <MuseSettingsCard initial=\{muse\} \/>/);
 });
 
 test('every help id the card uses has a tip', async () => {
   const { HELP_TIPS } = await import('./components/helpTips.ts');
   for (const id of ['muse.card', 'muse.connect', 'muse.key']) assert.ok(id in HELP_TIPS, id);
   assert.match(HELP_TIPS['muse.card'].what, /Read only/);
+});
+
+test('the card looks once when it opens, keeps looking on the interval the logic gives, and says when a copy failed', () => {
+  const card = read('./components/MuseSettingsCard.tsx');
+  assert.match(card, /useEffect\(\(\) => \{ void load\(\); \}, \[load\]\)/);
+  assert.match(card, /const every = pollInterval\(status\)/);
+  assert.match(card, /window\.setInterval\(\(\) => \{ setNow\(Date\.now\(\)\); void load\(\); \}, every\)/);
+  assert.match(card, /Could not copy \$\{what === 'key'/);
+  assert.match(card, /localAddressNote\(BASE_URL\)/);
 });
 
 test('a lookup still open can be stopped from the card, and a finished one cannot', async () => {

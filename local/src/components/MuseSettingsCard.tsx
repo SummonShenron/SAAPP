@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BASE_URL, createMuseKey, disconnectMuse, getMuse, stopMuseLookup, type MuseStatus } from '../api';
-import { POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, lookupOpen, replaceNote, setupMessage, shouldPoll } from '../museLogic';
+import { connectLabel, connectionLine, lastLookupLine, localAddressNote, lookupOpen, pollInterval, replaceNote, setupMessage } from '../museLogic';
 import './__styles__/MuseSettingsCard.css';
 
 /**
@@ -12,6 +12,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
   const [status, setStatus] = useState<MuseStatus>(initial);
   const [key, setKey] = useState('');                    // the new key, kept only on this page and only until Done
   const [busy, setBusy] = useState(false);
+  const [making, setMaking] = useState(false);          // only while the key is being made: the button's label must not change for Disconnect or Stop
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [now, setNow] = useState(() => Date.now());
@@ -25,13 +26,16 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
     }
   }, []);
 
-  // While a key waits for Muse's first check-in (or Muse has gone quiet), look again every few seconds so the line changes by itself.
-  const polling = shouldPoll(status);
+  // The status handed down may be older than the page (it was read when the tab list was drawn): look once when the card opens.
+  useEffect(() => { void load(); }, [load]);
+
+  // Then keep looking: every few seconds while a key waits for Muse or a lookup is open, slowly otherwise, so the lines change by themselves (a lookup made in the chat, a hook that stopped).
+  const every = pollInterval(status);
   useEffect(() => {
-    if (!polling) return undefined;
-    const timer = window.setInterval(() => { setNow(Date.now()); void load(); }, POLL_WAITING_MS);
+    if (every === null) return undefined;
+    const timer = window.setInterval(() => { setNow(Date.now()); void load(); }, every);
     return () => window.clearInterval(timer);
-  }, [polling, load]);
+  }, [every, load]);
 
   // "Checked in 3 minutes ago" stays true as time passes.
   useEffect(() => {
@@ -41,6 +45,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
 
   const connect = async () => {
     setBusy(true);
+    setMaking(true);
     setError('');
     try {
       const made = await createMuseKey();
@@ -50,6 +55,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
       setError(problem instanceof Error ? problem.message : 'Could not make a key.');
     } finally {
       setBusy(false);
+      setMaking(false);
     }
   };
 
@@ -88,18 +94,20 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
       window.setTimeout(() => setCopied(''), 2000);
     } catch {
       setCopied('');
+      setError(`Could not copy ${what === 'key' ? 'the key' : 'the message'} automatically. Select it and copy it by hand.`);
     }
   };
 
   const line = connectionLine(status, now);
   const lookup = lastLookupLine(status.last_request, now);
   const message = setupMessage(BASE_URL);
+  const localNote = localAddressNote(BASE_URL);
 
   return (
     <section className="account-card muse-card" aria-labelledby="muse-heading" data-help="muse.card">
       <h3 id="muse-heading">Connect your Muse</h3>
       <p className="account-note muse-intro">
-        Optional, and only for accounts it is switched on for. If you use Muse, Meta's assistant, Sonic can ask it to look something up on your Instagram, for example your latest posts, and use what it finds in a reply.
+        Optional, and only for accounts it is switched on for. If you use Muse, Meta's assistant, Sonic can ask it to look something up on your Meta accounts: your latest Instagram posts, or one Instagram, Facebook or Threads post whose address you paste into the chat. Sonic uses what it finds in a reply.
         It is read only: Sonic never asks Muse to post, message, buy or change anything, and Muse does the looking, not Sonic. Muse cannot be called, so a small hook inside it asks Sonic every half minute whether there is
         anything to look up.
       </p>
@@ -113,7 +121,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
       {replaceNote(status) && <div className="account-hint">{replaceNote(status)}</div>}
 
       <div className="muse-actions">
-        <button type="button" className="account-btn" data-help="muse.connect" disabled={busy} onClick={() => void connect()}>{connectLabel(status, busy)}</button>
+        <button type="button" className="account-btn" data-help="muse.connect" disabled={busy} onClick={() => void connect()}>{connectLabel(status, making)}</button>
         {status.has_key && <button type="button" className="account-btn" disabled={busy} onClick={() => void disconnect()}>Disconnect</button>}
       </div>
       {status.has_key && <p className="account-hint">Disconnecting stops the key at once and cancels any lookup that is still open.</p>}
@@ -135,6 +143,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
         <div className="muse-message">
           <div className="account-label">Paste this into Muse</div>
           <div className="account-hint">It has no key in it. Muse asks you for the key on a secure card.</div>
+          {localNote && <div className="account-error" role="alert">{localNote}</div>}
           <pre className="muse-message-text">{message}</pre>
           <button type="button" className="account-btn" onClick={() => void copy('message', message)}>{copied === 'message' ? 'Copied' : 'Copy the message'}</button>
         </div>
