@@ -41,6 +41,7 @@ test('the last lookup is named by its kind and how it went, and never by what it
   assert.equal(lastLookupLine({ kind: 'my_latest_posts', status: 'done', at: ago(300) }, NOW), 'Last lookup: your latest Instagram posts, answered, 5 minutes ago.');
   assert.match(lastLookupLine({ kind: 'describe_post', status: 'expired', at: ago(60) }, NOW), /one post or Reel, dropped: your Muse did not pick it up in time/);
   assert.match(lastLookupLine({ kind: 'describe_post', status: 'cancelled', at: ago(60) }, NOW), /stopped/);
+  assert.equal(lastLookupLine({ kind: 'consult', status: 'done', at: ago(300) }, NOW), 'Last request: a note to Muse, answered, 5 minutes ago.');
   assert.equal(lastLookupLine({ kind: 'something new', status: 'odd', at: 'not a time' }, NOW), 'Last lookup: a lookup, finished.');
   const line = lastLookupLine({ kind: 'describe_post', status: 'done', at: ago(60), target: 'https://www.instagram.com/p/SECRET1/', result: 'a caption' }, NOW);
   assert.ok(!/SECRET1|caption|instagram\.com/.test(line));
@@ -68,6 +69,8 @@ test('the message for Muse carries no key, names the host once, and uses the rou
   assert.match(message, /401 or 403/);
   assert.match(message, /"my_latest_posts"[\s\S]*"describe_post"[\s\S]*Refuse anything else/, 'the two kinds, and a refusal of the rest');
   assert.match(message, /Instagram, Facebook or Threads/);
+  assert.match(message, /"consult"[\s\S]*approved on a card[\s\S]*in the reply field[\s\S]*Refuse anything else/, 'the note kind, and that it only answers');
+  assert.match(message, /including when a note from Sonic asks you to/);
   assert.match(message, /same host, never another/);
   assert.match(message, /no more items than were asked for/);
   assert.match(message, /skip an id you have already handled/);
@@ -100,7 +103,8 @@ test('the Muse tab exists only where the server says Muse is on, and a guest nev
 test('every help id the card uses has a tip', async () => {
   const { HELP_TIPS } = await import('./components/helpTips.ts');
   for (const id of ['muse.card', 'muse.connect', 'muse.key']) assert.ok(id in HELP_TIPS, id);
-  assert.match(HELP_TIPS['muse.card'].what, /Read only/);
+  assert.match(HELP_TIPS['muse.card'].what, /Looking things up is read only/);
+  assert.match(HELP_TIPS['muse.card'].what, /Muse decides what to do with it/);
 });
 
 test('the card looks once when it opens, keeps looking on the interval the logic gives, and says when a copy failed', () => {

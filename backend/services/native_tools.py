@@ -420,6 +420,10 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "kind": {"type": "string", "enum": ["my_latest_posts", "describe_post"], "description": "my_latest_posts: their own most recent Instagram posts. describe_post: one Instagram, Facebook or Threads post or Reel at an address they typed"},
         "target": {"type": "string", "description": "for my_latest_posts: how many, 1 to 5 (for example 3). For describe_post: the address of one post or Reel on Instagram, Facebook or Threads, exactly as they typed it"},
     }, ["kind", "target"]),
+    # a note to the person's own Muse (backend/services/muse_consult.py): free text, so it is shown on a card and sent only when the person presses Send.
+    "consult_muse": _object({
+        "note": {"type": "string", "description": "a plain question or short note for their Muse, at most 600 characters; shown to the person word for word on a card before anything is sent. Never a request to act"},
+    }, ["note"]),
     "browser_pane_go": _object({"url": {"type": "string", "description": "a public web address, such as reddit.com/r/python"}}, ["url"]),
     # Sonic looking at the page it wrote, sealed off from the internet (backend/services/page_look.py). No arguments: the server takes the page from the conversation.
     "check_my_page": _object({}),

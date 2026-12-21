@@ -129,6 +129,8 @@ def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> 
     """What the tool returns to the loop. Pure."""
     if proposal.get("subject") == "request":
         return _request_result_text(proposal, outcome)
+    if proposal.get("subject") == "muse":
+        return _muse_result_text(outcome)
     if outcome is None:
         minutes = max(int(WAIT_SECONDS // 60), 1)
         return (f"NO DECISION: nothing was pressed within {minutes} minutes, so nothing in their {proposal.get('subject', 'calendar')} was changed, and the card no longer works. Say that plainly in your final answer and stop; "
@@ -141,6 +143,20 @@ def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> 
     if outcome["kind"] == "declined":
         return "DECLINED: the person pressed Decline, so nothing was changed. Do not propose the same change again. Ask what they would like instead, or stop."
     return f"FAILED: nothing was changed. {outcome['message']} Tell the person exactly that, and what they can do about it; do not claim it was done."
+
+
+def _muse_result_text(outcome: Optional[Dict[str, Any]]) -> str:
+    """The same, for a note to the person's Muse (backend/services/muse_consult.py). Only the cases where the note was NOT sent come back here: a sent one carries on to wait for Muse's answer."""
+    if outcome is None:
+        minutes = max(int(WAIT_SECONDS // 60), 1)
+        return f"NO DECISION: nothing was pressed within {minutes} minutes, so the note was NOT sent to Muse, and the card no longer works. Say that plainly; they can ask again."
+    if outcome["kind"] == "typed":
+        return "NOT DECIDED: they sent a message instead of pressing, so the note was NOT sent to Muse, and the card no longer works. Their message follows: act on it. If it asks for a different note, propose that one."
+    if outcome["kind"] == "applied":
+        return "SENT to Muse. Now wait for its answer."
+    if outcome["kind"] == "declined":
+        return "DECLINED: the person pressed Decline, so nothing was sent to Muse. Do not propose the same note again. Ask what they would like instead, or stop."
+    return f"FAILED: the note was NOT sent to Muse. {outcome['message']} Tell the person exactly that; do not claim it was sent."
 
 
 def _request_result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> str:

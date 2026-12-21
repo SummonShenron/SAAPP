@@ -25,6 +25,7 @@ UNTRUSTED_CONTENT_TOOLS = frozenset({
     "mcp__maps__travel_times",
     "read_browser_pane",     # the page in the person's Browser pane: whatever other people wrote on that site
     "look_at_my_tab",        # the tab in their own browser they let Sonic look at: likewise
+    "consult_muse",          # Muse's answer to a note: its words, and anything it read on the way
     "ask_muse",              # what their Muse read on Instagram: captions, names and comments are other people's words, and Muse's own account of them
     "shared_page",           # not a tool: a page shared from their own browser with this message (backend/utils/browser_extension.py)
     "browser_pane_go",       # the page it loaded there

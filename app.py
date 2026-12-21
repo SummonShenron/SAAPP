@@ -2746,7 +2746,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             page_unremembered = bool(shared_page or "look_at_my_tab" in set(llm_turn.tools)) and not pane_questions.asks_to_remember(question)       # the same rule for their own browser: a page they shared, or their tab
             if page_unremembered:
                 tally(turn_counts, "extension_turn_not_remembered")
-            muse_unremembered = "ask_muse" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)       # what their Muse read on Instagram is other people's words too
+            muse_unremembered = bool({"ask_muse", "consult_muse"} & set(llm_turn.tools)) and not pane_questions.asks_to_remember(question)       # what their Muse read on Instagram is other people's words too
             if muse_unremembered:
                 tally(turn_counts, "muse_turn_not_remembered")
             if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered and not muse_unremembered:
