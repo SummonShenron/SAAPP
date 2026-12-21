@@ -25,6 +25,7 @@ UNTRUSTED_CONTENT_TOOLS = frozenset({
     "mcp__maps__travel_times",
     "read_browser_pane",     # the page in the person's Browser pane: whatever other people wrote on that site
     "look_at_my_tab",        # the tab in their own browser they let Sonic look at: likewise
+    "ask_muse",              # what their Muse read on Instagram: captions, names and comments are other people's words, and Muse's own account of them
     "shared_page",           # not a tool: a page shared from their own browser with this message (backend/utils/browser_extension.py)
     "browser_pane_go",       # the page it loaded there
     "check_my_page",         # the words and errors of a page Sonic wrote, which may hold words from a web page or an email it was written from
@@ -38,5 +39,5 @@ UNTRUSTED_CONTENT_TOOLS = frozenset({
 CALENDAR_READ_TOOLS = frozenset({"list_google_calendar_events", "list_outlook_calendar_events"})
 
 # What a refusal tells the person was read. It names every kind of source on the list above, so the reason always fits what they did; the invitation gate has its own wording because a calendar read does not close it.
-READ_FROM_OTHERS = "a web page, an email, a calendar event, a pull request or commit list, a shared document or logs"
-READ_FROM_OTHERS_FOR_INVITES = "a web page, an email, a pull request or commit list, a shared document or logs"
+READ_FROM_OTHERS = "a web page, an email, a calendar event, a pull request or commit list, a shared document, a social media post or logs"
+READ_FROM_OTHERS_FOR_INVITES = "a web page, an email, a pull request or commit list, a shared document, a social media post or logs"

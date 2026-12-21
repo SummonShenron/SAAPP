@@ -127,7 +127,7 @@ Muse posts a fixed shape:
 
 1. Step 0, finished: the ten-run, the five-post lookup, overnight and a VM replacement, and a second person's personal account. Decide from the results; none of it blocks the next step.
 2. The key, the queue and the endpoints, tested with a fake Muse.
-3. The `ask_muse` tool with the quick answer, behind an admin switch.
+3. The `ask_muse` tool with the quick answer, behind an admin switch. **Built (2026-12-20), not tried against a real Muse.** `ask_muse(kind, target)` is offered only on a turn where `app.py` found the person signed in, allowed, and with a Muse that checked in within 150 s (`muse_line` in the graph state). A message about Muse or their Instagram goes to the tool agent by code (`asks_about_muse`, route reason `muse`). The turn waits up to 90 s at no model cost, shows "Waiting for your Muse", and past that says Muse is still working; the request stays open, but nothing shows the late answer until step 4. Every word Muse or anyone else wrote is shown to the model in quotes and marked as data. The turn is kept out of memory unless asked.
 4. Slow answers and the notice.
 5. The Settings card and the setup message. Try it with a second person who has never seen it.
 6. The load check, then open it to everyone.

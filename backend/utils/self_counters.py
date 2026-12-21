@@ -212,6 +212,10 @@ _PLAIN_KEYS = _PLAIN_KEYS + PROVIDER_KEYS
 EXTENSION_KEYS = ("extension_paired", "extension_page_shared", "extension_page_refused", "extension_page_used", "extension_turn_not_remembered",
                   "extension_tab_looked", "extension_tab_missed")          # Sonic reading the tab they let it look at: it saw it, or it did not (backend/services/tab_look.py)
 _PLAIN_KEYS = _PLAIN_KEYS + EXTENSION_KEYS
+# Lookups Sonic asked their Muse for (backend/services/muse_ask.py): asked, answered with something, answered with nothing to show, failed or dropped, still open when the wait ran out, refused before
+# it was saved, and a turn that read Muse's answer kept out of memory. Counts only.
+MUSE_KEYS = ("muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered")
+_PLAIN_KEYS = _PLAIN_KEYS + MUSE_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)
 # Commit, push and pull request on ONE runner card (backend/utils/pr_followup.py): cards shown with a pull request on them, pull requests opened after the push, and ones that could not be (the push worked). Counts only.

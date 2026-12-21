@@ -80,7 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import muse_link
+from backend.utils import muse_link, muse_reading
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -1097,6 +1097,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["open_tab_line"] = ""
     if request.open_tab and not is_guest_username(username) and _extension_allowed(username):
         initial_state["open_tab_line"] = browser_extension.tab_line(request.open_tab)
+    # Their Muse can be asked only for a signed-in person it is switched on for whose Muse checked in lately (backend/utils/muse_link.py): the tool and the routing both read this one line.
+    initial_state["muse_line"] = ""
+    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username) and await asyncio.to_thread(muse_link.is_connected, get_db(), username):
+        initial_state["muse_line"] = muse_reading.LINE
 
     initial_state["attachment_summaries"] = attachment_summaries
     initial_state["image_refs"] = attachment_refs      # the photos attached to THIS message, for putting words on one (backend/services/photo_cards.py)
@@ -2742,7 +2746,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             page_unremembered = bool(shared_page or "look_at_my_tab" in set(llm_turn.tools)) and not pane_questions.asks_to_remember(question)       # the same rule for their own browser: a page they shared, or their tab
             if page_unremembered:
                 tally(turn_counts, "extension_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered:
+            muse_unremembered = "ask_muse" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)       # what their Muse read on Instagram is other people's words too
+            if muse_unremembered:
+                tally(turn_counts, "muse_turn_not_remembered")
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered and not muse_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.
