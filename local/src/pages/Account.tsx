@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getEffectivePrincipal, isGuestPrincipal } from '../api';
+import { getEffectivePrincipal, getMuse, isGuestPrincipal, type MuseStatus } from '../api';
 import ChatSettingsCard from '../components/ChatSettingsCard';
 import ProfileCard from '../components/ProfileCard';
 import RunnerSettingsCard from '../components/RunnerSettingsCard';
+import MuseSettingsCard from '../components/MuseSettingsCard';
 import BillingCard from '../components/BillingCard';
 import './__styles__/Account.css';
 import './__styles__/Integrations.css';
 
 // Sidebar sections, one shown at a time (same pattern as Integrations.tsx).
-type AccountTab = 'profile' | 'chat' | 'runner' | 'billing' | 'appearance' | 'data';
+type AccountTab = 'profile' | 'chat' | 'runner' | 'muse' | 'billing' | 'appearance' | 'data';
 
 /**
  * Account settings: where the user chip in the rail leads. For now it shows who you are signed in as, lets you pick the theme, and points to the
@@ -23,11 +24,21 @@ export const AccountPage: React.FC<{ theme: string; toggleTheme: () => void }> =
   const guest = isGuestPrincipal(principal);
   const dark = theme === 'shadow';
   const [activeTab, setActiveTab] = useState<AccountTab>('profile');
+  // Muse is switched on per account (backend/utils/muse_link.py): the section exists only where the server says so, and a guest never asks.
+  const [muse, setMuse] = useState<MuseStatus | null>(null);
+  useEffect(() => {
+    if (guest) return undefined;
+    let cancelled = false;
+    getMuse().then(status => { if (!cancelled) setMuse(status); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [guest]);
 
   const tabs: { id: AccountTab; label: string }[] = [
     { id: 'profile', label: 'Profile' },
     { id: 'chat', label: 'Chat' },
-    ...(guest ? [] : [{ id: 'runner' as AccountTab, label: 'Runner' }, { id: 'billing' as AccountTab, label: 'Billing' }]),
+    ...(guest ? [] : [{ id: 'runner' as AccountTab, label: 'Runner' }]),
+    ...(!guest && muse?.available ? [{ id: 'muse' as AccountTab, label: 'Muse' }] : []),
+    ...(guest ? [] : [{ id: 'billing' as AccountTab, label: 'Billing' }]),
     { id: 'appearance', label: 'Appearance' },
     ...(guest ? [] : [{ id: 'data' as AccountTab, label: 'Your data' }]),
   ];
@@ -68,6 +79,8 @@ export const AccountPage: React.FC<{ theme: string; toggleTheme: () => void }> =
       {activeTab === 'chat' && <ChatSettingsCard mascotAllowed={principal !== 'guest_bty'} />}
 
       {activeTab === 'runner' && <>{!guest && <RunnerSettingsCard />}</>}
+
+      {activeTab === 'muse' && !guest && muse?.available && <MuseSettingsCard initial={muse} />}
 
       {activeTab === 'billing' && <>{!guest && <BillingCard />}</>}
 

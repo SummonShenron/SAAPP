@@ -1,0 +1,50 @@
+/* Settings, "Connect your Muse" (MuseSettingsCard.tsx). Builds on the Account page's own card, button and hint classes. */
+.muse-intro { margin-top: 0; }
+
+.muse-state { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.8rem; }
+
+.muse-dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.muse-dot-on { background: var(--accent-success); }
+
+.muse-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.8rem; }
+
+.muse-key, .muse-message {
+  margin-top: 1rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-muted) 6%, transparent);
+}
+
+.muse-key-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; }
+
+.muse-key-code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  font: 0.82rem ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+.muse-done { margin-top: 0.7rem; }
+
+.muse-message-text {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.7rem;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+  font: 0.78rem/1.5 ui-monospace, "Cascadia Code", Consolas, monospace;
+}

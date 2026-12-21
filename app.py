@@ -80,6 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
+from backend.utils import muse_link, muse_reading
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -1096,6 +1097,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["open_tab_line"] = ""
     if request.open_tab and not is_guest_username(username) and _extension_allowed(username):
         initial_state["open_tab_line"] = browser_extension.tab_line(request.open_tab)
+    # Their Muse can be asked only for a signed-in person it is switched on for whose Muse checked in lately (backend/utils/muse_link.py): the tool and the routing both read this one line.
+    initial_state["muse_line"] = ""
+    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username) and await asyncio.to_thread(muse_link.is_connected, get_db(), username):
+        initial_state["muse_line"] = muse_reading.LINE
 
     initial_state["attachment_summaries"] = attachment_summaries
     initial_state["image_refs"] = attachment_refs      # the photos attached to THIS message, for putting words on one (backend/services/photo_cards.py)
@@ -2741,7 +2746,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             page_unremembered = bool(shared_page or "look_at_my_tab" in set(llm_turn.tools)) and not pane_questions.asks_to_remember(question)       # the same rule for their own browser: a page they shared, or their tab
             if page_unremembered:
                 tally(turn_counts, "extension_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered:
+            muse_unremembered = "ask_muse" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)       # what their Muse read on Instagram is other people's words too
+            if muse_unremembered:
+                tally(turn_counts, "muse_turn_not_remembered")
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered and not muse_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.
@@ -3102,6 +3110,103 @@ async def extension_disconnect(current_user = Depends(get_member_user)):
     """Revokes every browser they connected. Open to them even when the extension has since been switched off for their account."""
     await asyncio.to_thread(browser_extension.disconnect, _extension_db_or_503(), current_user.get("sub"))
     return {"browsers": [], "page": None}
+
+
+# ---- Connect your Muse (docs/connect-your-muse-plan.md, backend/utils/muse_link.py) -----------------------------------------------------------------------------------------
+# Muse's own hook calls next / claim / result with the key Settings made; the person's own calls (status, key, disconnect) are signed in. Nothing here is logged.
+
+def _muse_db_or_503():
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="Connecting a Muse is not available right now.")
+    return db
+
+
+def _muse_allowed(username: str) -> bool:
+    """May this person use Muse (an admin, or everyone once the switch is on). The admin answer is remembered for a minute: the hook calls every 30 seconds and the check reads the user directory."""
+    return muse_link.allowed_remembered(username, lambda: is_global_admin(load_directory(), username))
+
+
+async def _muse_person(current_user) -> str:
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(_muse_allowed, username):       # off the event loop: a cache miss reads the whole user directory
+        raise HTTPException(status_code=403, detail="Connecting a Muse is not available on this account.")
+    return username
+
+
+def _muse_http_error(refused: "muse_link.Refused") -> HTTPException:
+    headers = {"Retry-After": str(muse_link.RETRY_SECONDS)} if refused.code == "too_many_held" else None
+    return HTTPException(status_code=muse_link.STATUS_FOR.get(refused.code, 400), detail=refused.message, headers=headers)
+
+
+async def get_muse_key(request: Request):
+    """Dependency for Muse's own calls: the key Settings made, sent as a Bearer token. A runner or extension key is not one. Returns the key's record."""
+    db = _muse_db_or_503()
+    presented = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    key = await asyncio.to_thread(muse_link.authenticate, db, presented)
+    if key is None:
+        raise HTTPException(status_code=401, detail="That Muse key is not valid (it may have been replaced or removed). Make a new one in Settings.")
+    if is_guest_username(key["username"]) or not await asyncio.to_thread(_muse_allowed, key["username"]):
+        raise HTTPException(status_code=403, detail="Connecting a Muse is not available on this account.")      # switched off since the key was made: the key stops with it
+    return key
+
+
+@app.get("/api/muse")
+async def muse_status(current_user = Depends(get_member_user)):
+    """Whether this person may connect a Muse, and where it stands: a key made, checked in lately, last seen, what it was last asked (never the target or the result)."""
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(_muse_allowed, username):
+        return {"available": False}
+    return {"available": True, **await asyncio.to_thread(muse_link.status, _muse_db_or_503(), username)}
+
+
+@app.post("/api/muse/key")
+async def muse_make_key(current_user = Depends(get_member_user)):
+    """Makes the person's key (replacing any they had) and shows it once; they paste it into Muse's secure card."""
+    username = await _muse_person(current_user)
+    made = await asyncio.to_thread(muse_link.create_key, _muse_db_or_503(), username)
+    return {"key": made["key"], "key_id": made["key_id"]}
+
+
+@app.post("/api/muse/disconnect")
+async def muse_disconnect(current_user = Depends(get_member_user)):
+    """Revokes their key and cancels what is open. Open to them even if Muse has since been switched off for their account."""
+    await asyncio.to_thread(muse_link.disconnect, _muse_db_or_503(), current_user.get("sub"))
+    return {"has_key": False, "connected": False}
+
+
+@app.post("/api/muse/stop")
+async def muse_stop(current_user = Depends(get_member_user)):
+    """Stops the lookup still open on their Muse, so they can ask again. Open to them even if Muse has since been switched off for their account."""
+    stopped = await asyncio.to_thread(muse_link.cancel_open, _muse_db_or_503(), current_user.get("sub"))
+    return {"stopped": stopped}
+
+
+@app.get("/api/muse/next")
+async def muse_next(wait: int = Query(muse_link.HOLD_SECONDS, ge=0, le=muse_link.MAX_WAIT_SECONDS), key = Depends(get_muse_key)):
+    """Muse asks "anything for me?": the id of a waiting request (not claimed), or null after up to `wait` seconds."""
+    try:
+        return {"request_id": await muse_link.wait_for_work(_muse_db_or_503(), key, wait)}
+    except muse_link.Refused as refused:
+        raise _muse_http_error(refused)
+
+
+@app.post("/api/muse/requests/{request_id}/claim")
+async def muse_claim(request_id: str, key = Depends(get_muse_key)):
+    """Muse takes the request under a lease and is told what to look up."""
+    try:
+        return await asyncio.to_thread(muse_link.claim, _muse_db_or_503(), key, request_id)
+    except muse_link.Refused as refused:
+        raise _muse_http_error(refused)
+
+
+@app.post("/api/muse/requests/{request_id}/result")
+async def muse_result(request_id: str, body: Dict[str, Any] = Body(...), key = Depends(get_muse_key)):
+    """Muse's one answer. `kept` is false when it came too late, twice, or after the person stopped the request."""
+    try:
+        return await asyncio.to_thread(muse_link.submit_result, _muse_db_or_503(), key, request_id, body)
+    except muse_link.Refused as refused:
+        raise _muse_http_error(refused)
 
 
 @app.get("/api/shared-moments")
