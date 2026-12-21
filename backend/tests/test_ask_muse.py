@@ -323,7 +323,7 @@ def test_the_menu_line_and_the_schema_agree_on_what_a_request_may_hold():
 
     schema = native_tools.REGISTRY["ask_muse"]
     assert set(schema["properties"]) == {"kind", "target"} and schema["required"] == ["kind", "target"]
-    assert schema["properties"]["kind"]["enum"] == list(ml.KINDS) and set(schema["properties"]["kind"]["enum"]) == {"my_latest_posts", "describe_post"}
+    assert schema["properties"]["kind"]["enum"] == list(ml.LOOKUP_KINDS) and set(schema["properties"]["kind"]["enum"]) == {"my_latest_posts", "describe_post"}
 
 
 # ---- routing, state and counters ------------------------------------------------------------------------------------------------------------------------
@@ -347,7 +347,8 @@ def _root():
 
 def test_every_counter_the_tool_records_exists_and_is_recorded_somewhere():
     keys = {"muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered"}
-    assert keys <= self_counters.KEYS and set(self_counters.MUSE_KEYS) == keys
+    consult = {f"muse_consult_{word}" for word in ("shown", "applied", "declined", "refused", "failed", "timeout", "typed")}      # the card's own counts (test_consult_muse.py)
+    assert keys <= self_counters.KEYS and set(self_counters.MUSE_KEYS) == keys | consult
     source = (_root() / "backend/services/muse_ask.py").read_text(encoding="utf-8") + (_root() / "app.py").read_text(encoding="utf-8")
     for key in keys - {"muse_answered", "muse_empty", "muse_failed", "muse_slow"}:
         assert f'"{key}"' in source, key

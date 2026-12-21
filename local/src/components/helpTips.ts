@@ -140,7 +140,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
 
   // ---- The runner (Account) ----
   // ---- Muse (Account) ----
-  'muse.card': { title: 'Connect your Muse', what: 'Lets Sonic ask your Muse, Meta\'s assistant, to look something up on your Meta accounts: your latest Instagram posts, or one Instagram, Facebook or Threads post whose address you paste into the chat. Read only: Muse does the looking, and nothing is posted, sent or changed.', when: 'You use Muse and want Sonic to see your own posts, or a post you point it at.', wont: 'Ask Muse to post, message, buy or change anything.' },
+  'muse.card': { title: 'Connect your Muse', what: 'Lets Sonic ask your Muse, Meta\'s assistant, to look something up on your Meta accounts: your latest Instagram posts, or one Instagram, Facebook or Threads post whose address you paste into the chat. Sonic can also put a question to Muse in words, but only after you press Send on a card showing the exact note. Read only: Muse does the looking, and nothing is posted, sent or changed.', when: 'You use Muse and want Sonic to see your own posts, a post you point it at, or to ask Muse for its view.', wont: 'Ask Muse to post, message, buy or change anything.' },
   'muse.connect': { title: 'Connect', what: 'Makes a key for your Muse and shows it once. Making a new key stops the old one at once.' },
   'muse.key': { title: 'Your key', what: 'Paste it only on Muse\'s own secure card when it asks, never into the chat. It is shown this one time.' },
 

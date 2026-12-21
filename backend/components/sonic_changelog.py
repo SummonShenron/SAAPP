@@ -2580,6 +2580,19 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "consult_muse",
+        "requires": [
+            "backend/services/muse_consult.py::def prepare",
+        ],
+        "month": "2026-12",
+        "title": "Consulting your Muse",
+        "line": (
+            "For admins who have connected their Muse, I can now put a question to it in words. You see my exact note on a card and press Send first, nothing goes to Muse before that, and then I tell you what it says."
+        ),
+        "keywords": ["consult muse", "talk to muse", "message muse", "tell muse", "ask muse a question"],
+        "volunteer": [],
+    },
+    {
         "id": "reply_cut_note",
         "requires": [
             "backend/utils/reply_cut.py::def with_note",

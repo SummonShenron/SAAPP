@@ -21,14 +21,14 @@ Emit = Callable[[str, Dict[str, Any]], Awaitable[None]]
 Count = Callable[[Dict[str, int]], Any]
 
 
-KIND_WORDS = {"my_latest_posts": "their latest Instagram posts", "describe_post": "one post"}
+KIND_WORDS = {"my_latest_posts": "their latest Instagram posts", "describe_post": "one post", "consult": "the note you approved"}
 NOT_THEIRS = "that address is not one the person typed in their own messages, so it cannot be looked up. Ask them to paste the address of the post."
 
 
 def waiting_text(seconds: int, state: str, kind: Any = None) -> Dict[str, str]:
     """The trace line while the turn waits: what was asked (the kind only, never the address), who is being waited for and how long."""
     taken = "Muse has picked it up and is looking." if state == muse_link.CLAIMED else "Waiting for your Muse to pick it up."
-    return {"title": "Waiting for your Muse...", "detail": f"Asked for {KIND_WORDS.get(str(kind), 'a lookup')}, read only. {seconds}s so far. {taken}"}
+    return {"title": "Waiting for your Muse...", "detail": f"Asked for {KIND_WORDS.get(str(kind), 'a lookup')}{'' if kind == 'consult' else ', read only'}. {seconds}s so far. {taken}"}
 
 
 async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: Count, given_addresses: Optional[Set[str]] = None) -> str:
@@ -36,6 +36,8 @@ async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: C
     `given_addresses` are the post addresses the person typed (muse_link.post_addresses): a describe_post for any other address is refused, so nothing the model read can choose what Muse opens."""
     kind = args.get("kind")
     try:
+        if kind not in muse_link.LOOKUP_KINDS:                       # a consult has words in it and is saved only from a card (backend/services/muse_consult.py)
+            raise muse_link.Refused("bad_kind", "kind must be one of: " + ", ".join(muse_link.LOOKUP_KINDS))
         checked = muse_link.clean_target(kind, args.get("target"))
         if kind == "describe_post" and checked not in (given_addresses or set()):
             raise muse_link.Refused("bad_target", NOT_THEIRS)
@@ -44,17 +46,23 @@ async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: C
         await asyncio.to_thread(count, {"muse_refused": 1})
         return f"ERROR: {refused.message}"
     await asyncio.to_thread(count, {"muse_asked": 1})
+    return await await_answer(db, username, made["request_id"], kind, emit, count)
+
+
+async def await_answer(db: Any, username: str, request_id: str, kind: str, emit: Emit, count: Count) -> str:
+    """Waits (WAIT_SECONDS, at no model cost) for Muse's answer to a saved request, shows the trace line, counts how it went and returns the tool's text. Shared by a lookup and a consult."""
     await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(0, muse_link.WAITING, kind)})
 
     async def tick(seconds: int, state: str) -> None:
         await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(seconds, state, kind)})
 
-    view = await muse_link.wait_for_result(db, username, made["request_id"], WAIT_SECONDS, on_tick=tick, poll=POLL_SECONDS)
+    view = await muse_link.wait_for_result(db, username, request_id, WAIT_SECONDS, on_tick=tick, poll=POLL_SECONDS)
     text = muse_reading.reading(view)
     state = (view or {}).get("status")
+    result = (view or {}).get("result") or {}
     if state in (muse_link.WAITING, muse_link.CLAIMED):
         key = "muse_slow"
-    elif state == muse_link.DONE and (view.get("result") or {}).get("status") == "found" and (view.get("result") or {}).get("items"):
+    elif state == muse_link.DONE and result.get("status") == "found" and (result.get("reply") if kind == muse_link.CONSULT else result.get("items")):
         key = "muse_answered"
     elif state == muse_link.DONE:
         key = "muse_empty"
