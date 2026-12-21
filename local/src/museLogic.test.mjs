@@ -86,3 +86,14 @@ test('every help id the card uses has a tip', async () => {
   for (const id of ['muse.card', 'muse.connect', 'muse.key']) assert.ok(id in HELP_TIPS, id);
   assert.match(HELP_TIPS['muse.card'].what, /Read only/);
 });
+
+test('a lookup still open can be stopped from the card, and a finished one cannot', async () => {
+  const { lookupOpen } = await import('./museLogic.ts');
+  assert.equal(lookupOpen(null), false);
+  assert.equal(lookupOpen({ available: true, last_request: null }), false);
+  for (const status of ['waiting', 'claimed']) assert.equal(lookupOpen({ available: true, last_request: { kind: 'describe_post', status, at: ago(5) } }), true);
+  for (const status of ['done', 'failed', 'expired', 'cancelled']) assert.equal(lookupOpen({ available: true, last_request: { kind: 'describe_post', status, at: ago(5) } }), false);
+  const card = read('./components/MuseSettingsCard.tsx');
+  assert.match(card, /lookupOpen\(status\) && <button[^>]*onClick=\{\(\) => void stopLookup\(\)\}/);
+  assert.ok(read('../../app.py').includes('"/api/muse/stop"') && read('./api.ts').includes('"/stop", "POST"'), 'the button calls a route the server has');
+});

@@ -699,3 +699,57 @@ def test_a_key_made_while_muse_was_on_stops_working_when_it_is_switched_off(clie
         reply = getattr(client, method)(path, headers=bearer(key), **({"json": answer()} if path.endswith("result") else {}))
         assert reply.status_code == 403, path
     ml.forget_allowed()
+
+
+# ---- review fixes: stopping an open lookup, a second try late in the hour, one person's held calls -----------------------------------------------------
+
+def test_the_person_can_stop_an_open_lookup_from_settings_and_then_ask_again(client, db):
+    key = client.post("/api/muse/key").json()["key"]
+    client.get("/api/muse/next?wait=0", headers=bearer(key))
+    first = ml.create_request(db, "jack", "describe_post", POST, _now())["request_id"]
+    refused("busy", ml.create_request, db, "jack", "describe_post", POST, _now())
+    assert "Settings" in refused("busy", ml.create_request, db, "jack", "describe_post", POST, _now()), "the refusal says where to stop it"
+    assert client.post("/api/muse/stop").json() == {"stopped": 1}
+    assert ml.get_request(db, "jack", first)["status"] == ml.CANCELLED
+    assert client.post("/api/muse/stop").json() == {"stopped": 0}, "nothing left open"
+    assert ml.create_request(db, "jack", "describe_post", POST, _now())["request_id"] != first
+
+
+def test_stopping_reaches_a_claimed_lookup_and_only_the_persons_own(db):
+    jack, sam = connect(db), connect(db, "sam")
+    mine = ask(db)
+    theirs = ask(db, "sam")
+    ml.claim(db, jack, mine, at(1))
+    assert ml.cancel_open(db, "jack", at(2)) == 1
+    assert ml.submit_result(db, jack, mine, answer(), at(3)) == {"ok": True, "kept": False}
+    assert db[ml.REQUESTS].docs[theirs]["status"] == ml.WAITING
+
+
+def test_a_lease_that_lapses_near_the_end_of_the_hour_still_gets_its_second_try(db):
+    jack = connect(db)
+    request_id = ask(db)
+    claimed_at = at(minutes=ml.UNCLAIMED_MINUTES - 2)
+    jack = ml.authenticate(db, ml.create_key(db, "jack", claimed_at)["key"], claimed_at)
+    ml.claim(db, jack, request_id, claimed_at)
+    lapsed = claimed_at + timedelta(seconds=ml.LEASE_SECONDS + 1)
+    assert ml.next_request(db, jack, lapsed) == request_id, "put back, past the original hour"
+    assert ml.claim(db, jack, request_id, lapsed + timedelta(seconds=1))["request_id"] == request_id
+    assert db[ml.REQUESTS].docs[request_id]["claims"] == 2
+
+
+def test_one_person_cannot_hold_every_slot(monkeypatch):
+    async def scenario():
+        db = FakeDB()
+        jack, sam = connect(db, now=_now()), connect(db, "sam", now=_now())
+        held = [asyncio.create_task(ml.wait_for_work(db, jack, 5)) for _ in range(ml.MAX_HELD_PER_PERSON)]
+        await asyncio.sleep(0.3)
+        with pytest.raises(ml.Refused) as problem:
+            await ml.wait_for_work(db, jack, 5)
+        assert problem.value.code == "too_many_held"
+        others = await ml.wait_for_work(db, sam, 0)
+        for task in held:
+            task.cancel()
+        await asyncio.gather(*held, return_exceptions=True)
+        return others
+
+    assert asyncio.run(scenario()) is None

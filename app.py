@@ -3175,6 +3175,13 @@ async def muse_disconnect(current_user = Depends(get_member_user)):
     return {"has_key": False, "connected": False}
 
 
+@app.post("/api/muse/stop")
+async def muse_stop(current_user = Depends(get_member_user)):
+    """Stops the lookup still open on their Muse, so they can ask again. Open to them even if Muse has since been switched off for their account."""
+    stopped = await asyncio.to_thread(muse_link.cancel_open, _muse_db_or_503(), current_user.get("sub"))
+    return {"stopped": stopped}
+
+
 @app.get("/api/muse/next")
 async def muse_next(wait: int = Query(muse_link.HOLD_SECONDS, ge=0, le=muse_link.MAX_WAIT_SECONDS), key = Depends(get_muse_key)):
     """Muse asks "anything for me?": the id of a waiting request (not claimed), or null after up to `wait` seconds."""

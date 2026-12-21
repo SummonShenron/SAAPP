@@ -42,6 +42,12 @@ export function lastLookupLine(last: MuseStatus['last_request'], now: number): s
   return `Last lookup: ${what}, ${how}${ago ? `, ${ago}` : ''}.`;
 }
 
+/** Whether the last lookup is still open (waiting or being looked at): it blocks the next ask until it ends or is stopped. */
+export function lookupOpen(status: MuseStatus | null): boolean {
+  const state = status?.last_request?.status;
+  return state === 'waiting' || state === 'claimed';
+}
+
 /** The label of the main button. A new key replaces the old one at once, so the button says so. */
 export function connectLabel(status: MuseStatus | null, busy: boolean): string {
   if (busy) return 'Making a key...';

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BASE_URL, createMuseKey, disconnectMuse, getMuse, type MuseStatus } from '../api';
-import { POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, replaceNote, setupMessage, shouldPoll } from '../museLogic';
+import { BASE_URL, createMuseKey, disconnectMuse, getMuse, stopMuseLookup, type MuseStatus } from '../api';
+import { POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, lookupOpen, replaceNote, setupMessage, shouldPoll } from '../museLogic';
 import './__styles__/MuseSettingsCard.css';
 
 /**
@@ -67,6 +67,20 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
     }
   };
 
+  // A lookup still open blocks the next ask, so the person can stop it here.
+  const stopLookup = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await stopMuseLookup();
+      await load();
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not stop the lookup.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const copy = async (what: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -95,6 +109,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
         {line}
       </div>
       {lookup && <div className="account-hint">{lookup}</div>}
+      {lookupOpen(status) && <button type="button" className="account-btn" disabled={busy} onClick={() => void stopLookup()}>Stop this lookup</button>}
       {replaceNote(status) && <div className="account-hint">{replaceNote(status)}</div>}
 
       <div className="muse-actions">

@@ -2961,6 +2961,7 @@ async function museCall<T>(path: string, method = "GET"): Promise<T> {
 export const getMuse = () => museCall<MuseStatus>("");
 export const createMuseKey = () => museCall<{ key: string; key_id: string }>("/key", "POST");
 export const disconnectMuse = () => museCall<unknown>("/disconnect", "POST");
+export const stopMuseLookup = () => museCall<{ stopped: number }>("/stop", "POST");
 
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
 export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {

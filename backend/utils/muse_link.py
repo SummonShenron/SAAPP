@@ -45,6 +45,8 @@ LAST_SEEN_EVERY_SECONDS = 20    # the key's "last seen" is written at most this 
 MAX_WAIT_SECONDS = 30
 HOLD_SECONDS = 25
 MAX_HELD = 150                  # `next` calls held open at once, over the whole server
+MAX_HELD_PER_PERSON = 2         # and for any one person, so one key (a looping hook, a leaked key) cannot take every slot
+REQUEUE_MINUTES = 10            # a request put back after a lapsed lease stays claimable at least this long
 RETRY_SECONDS = 60
 MAX_ITEMS = 5
 POLL_SECONDS = 1.5
@@ -286,7 +288,11 @@ def _sweep(db: Any, username: str, now: datetime) -> List[Dict[str, Any]]:
                 waiting.append(doc)
         elif (_aware(doc.get("lease_until")) or now) <= now:
             if int(doc.get("claims") or 0) < MAX_CLAIMS:
-                db[REQUESTS].update_one({"_id": doc["_id"], "status": CLAIMED}, {"$set": {"status": WAITING}, "$unset": {"lease_until": "", "claimed_at": "", "key_gen": ""}})
+                # a fresh window to be claimed in: the first claim may have come near the end of the hour, and the second try must still be possible
+                expires = max(_aware(doc.get("expires_at")) or now, now + timedelta(minutes=REQUEUE_MINUTES))
+                db[REQUESTS].update_one({"_id": doc["_id"], "status": CLAIMED}, {"$set": {"status": WAITING, "expires_at": expires, "delete_at": expires + timedelta(days=1)},
+                                                                                 "$unset": {"lease_until": "", "claimed_at": "", "key_gen": ""}})
+                doc["expires_at"] = expires
                 waiting.append(doc)
             else:
                 _finish(db, doc["_id"], FAILED, now, expect=(CLAIMED,), result=None, error="Muse took the request but did not answer in time.")
@@ -302,7 +308,7 @@ def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional
         raise Refused("not_connected", "Your Muse has not checked in lately, so there is nothing to ask. Connect it in Settings, or check that its hook is still running.")
     _sweep(db, username, now)
     if db[REQUESTS].find_one({"username": username, "status": {"$in": list(OPEN_STATES)}}):
-        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it, before asking another.")
+        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it in Settings (Muse), before asking another.")
     if db[REQUESTS].count_documents({"username": username, "created_at": {"$gte": now - timedelta(hours=24)}}) >= DAILY_REQUESTS:
         raise Refused("daily_cap", f"That is {DAILY_REQUESTS} lookups in a day, which is the limit, so your Muse's allowance is not used up. Try again later.")
     ensure_indexes(db)
@@ -312,7 +318,7 @@ def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional
         db[REQUESTS].insert_one({"_id": request_id, "username": username, "kind": kind, "target": checked, "status": WAITING, "created_at": now, "expires_at": expires, "claims": 0, "result": None,
                                  "delete_at": expires + timedelta(days=1), "open_slot": username})
     except DuplicateKeyError:                         # another ask of theirs was saved between the check above and this save
-        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it, before asking another.") from None
+        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it in Settings (Muse), before asking another.") from None
     notify(username)
     return {"request_id": request_id, "kind": kind}
 
@@ -361,6 +367,15 @@ def cancel(db: Any, username: str, request_id: Any, now: Optional[datetime] = No
     if db[REQUESTS].find_one({"_id": str(request_id or ""), "username": username}) is None:
         return False
     return _finish(db, str(request_id or ""), CANCELLED, now or _now(), expect=OPEN_STATES, result=None) is not None
+
+
+def cancel_open(db: Any, username: str, now: Optional[datetime] = None) -> int:
+    """The person stops whatever lookup is still open (from Settings), so they can ask again; what Muse posts for it later is thrown away. Returns how many were stopped. Blocking."""
+    now = now or _now()
+    stopped = 0
+    for doc in db[REQUESTS].find({"username": username, "status": {"$in": list(OPEN_STATES)}}):
+        stopped += _finish(db, doc["_id"], CANCELLED, now, expect=OPEN_STATES, result=None) is not None
+    return stopped
 
 
 def get_request(db: Any, username: str, request_id: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
@@ -421,10 +436,10 @@ async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS
     """What the endpoint behind `next` does: the id of a waiting request now, or held for up to `wait` seconds until one is saved. One database read when it arrives and one when it wakes. Raises
     Refused("too_many_held") when MAX_HELD are already held."""
     global _held
-    if _held >= MAX_HELD:
+    username = key["username"]
+    if len(_waiters.get(username, [])) >= MAX_HELD_PER_PERSON or _held >= MAX_HELD:
         raise Refused("too_many_held", f"Too many are waiting just now. Try again in {RETRY_SECONDS} seconds.")
     wait = max(0.0, min(float(wait), MAX_WAIT_SECONDS))
-    username = key["username"]
     entry = (asyncio.get_running_loop(), asyncio.Event())
     _held += 1
     _waiters.setdefault(username, []).append(entry)         # before the first read, so a request saved between the read and the wait is not missed
