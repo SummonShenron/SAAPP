@@ -103,7 +103,8 @@ test('the Muse tab exists only where the server says Muse is on, and a guest nev
 test('every help id the card uses has a tip', async () => {
   const { HELP_TIPS } = await import('./components/helpTips.ts');
   for (const id of ['muse.card', 'muse.connect', 'muse.key']) assert.ok(id in HELP_TIPS, id);
-  assert.match(HELP_TIPS['muse.card'].what, /Read only/);
+  assert.match(HELP_TIPS['muse.card'].what, /Looking things up is read only/);
+  assert.match(HELP_TIPS['muse.card'].what, /Muse decides what to do with it/);
 });
 
 test('the card looks once when it opens, keeps looking on the interval the logic gives, and says when a copy failed', () => {

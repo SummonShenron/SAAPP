@@ -4828,11 +4828,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             db = await asyncio.to_thread(get_db)
             if db is None:
                 return "ERROR: sending a note to their Muse is not available right now (no database). Say so plainly."
-            muse_consults["n"] += 1
             made: Dict[str, Any] = {}
 
             def _prepare() -> Dict[str, Any]:
                 made["proposal"] = muse_consult.prepare(db, username, args)
+                muse_consults["n"] += 1                         # spent only by a note that got as far as a card: one refused for its length or a busy queue can be written again
                 return made["proposal"]
 
             text = await _propose_change(args, _prepare, "muse_consult")

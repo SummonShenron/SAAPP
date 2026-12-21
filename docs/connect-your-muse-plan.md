@@ -6,7 +6,7 @@ Written 2026-12-20, revised the same evening after the first Step 0 results (see
 
 Any signed-in Sonic user who also has Muse can connect the two. Sonic can then ask that person's Muse to look something up on their Meta accounts and use the answer in its reply. It must work with ordinary personal Instagram accounts. It is optional: without Muse, nothing changes.
 
-Version 1 is read only. Sonic never asks Muse to post, message, buy or change anything.
+Lookups are read only: Sonic never asks Muse to post, message, buy or change anything in one. (A note, below, is free text; Muse is told to answer in words, but it is Muse that decides what to do with it.)
 
 ## The idea
 
@@ -97,6 +97,8 @@ Jack's ask: Sonic should be able to put a question to Muse in words, not only ma
 - Muse is told, in fixed words, to answer in `reply` in words and do nothing, whatever the note says. The answer is cleaned, capped at 2,500 characters, quoted as data and counted as untrusted; a turn that read it stays out of memory.
 - Muse's own instructions (the setup message) name the third kind, so a person who set Muse up before this must paste the new message once.
 - Counters: `muse_consult_shown/applied/declined/refused/failed/timeout/typed`, plus the shared `muse_answered/empty/failed/slow`.
+- The card says no BEFORE it is shown when a lookup is already open or the day's limit is used (`muse_link.ensure_room`, shared with `create_request`, which checks again on Send because things change). The one note a message is spent only by a note that got as far as a card, so one refused for its length or a busy queue can be written again.
+- Copy that promised "read only" was corrected after Sonic's review of PR #234: only lookups are read only; a note goes to Muse as written and Muse decides what to do with it.
 - It is still one request at a time: a note is refused while a lookup is open. A conversation is a note and an answer about a minute apart, not a live chat.
 
 ## How Sonic gets the answer

@@ -387,11 +387,10 @@ def _sweep(db: Any, username: str, now: datetime) -> List[Dict[str, Any]]:
     return sorted(waiting, key=lambda doc: _aware(doc.get("created_at")) or now)
 
 
-def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """Saves one lookup for the person's Muse and wakes a held `next`. Returns {"request_id", "kind"}. Raises Refused: a kind or target off the list, no Muse that checked in lately, one already open, or the
-    day's limit reached. Blocking."""
+def ensure_room(db: Any, username: str, now: Optional[datetime] = None) -> None:
+    """Raises Refused when a request could not be saved for this person right now: no Muse that checked in lately, one already open, or the day's limit reached. Saves nothing (it only sweeps requests that already ran
+    out), so the card for a note can say no BEFORE the person is asked to press Send. `create_request` runs the same check again, because the answer can change between the card and the press. Blocking."""
     now = now or _now()
-    checked = clean_target(kind, target)
     if not is_connected(db, username, now):
         raise Refused("not_connected", "Your Muse has not checked in lately, so there is nothing to ask. Connect it in Settings, or check that its hook is still running.")
     _sweep(db, username, now)
@@ -399,6 +398,14 @@ def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional
         raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it in Settings (Muse), before asking another.")
     if db[REQUESTS].count_documents({"username": username, "created_at": {"$gte": now - timedelta(hours=24)}}) >= DAILY_REQUESTS:
         raise Refused("daily_cap", f"That is {DAILY_REQUESTS} lookups in a day, which is the limit, so your Muse's allowance is not used up. Try again later.")
+
+
+def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Saves one lookup for the person's Muse and wakes a held `next`. Returns {"request_id", "kind"}. Raises Refused: a kind or target off the list, no Muse that checked in lately, one already open, or the
+    day's limit reached. Blocking."""
+    now = now or _now()
+    checked = clean_target(kind, target)
+    ensure_room(db, username, now)
     ensure_indexes(db)
     request_id = uuid.uuid4().hex[:16]
     expires = now + timedelta(minutes=UNCLAIMED_MINUTES)

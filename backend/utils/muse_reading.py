@@ -9,8 +9,8 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-LINE = ("Their Muse (Meta's assistant, connected in Settings) has checked in lately, so you can ask it to look something up on their Meta accounts (Instagram, Facebook, Threads) with ask_muse, or put a question to it in words with consult_muse (the person sees the note on a card and presses Send first). Both are read only, one at a time, and "
-        "take a minute or more.")
+LINE = ("Their Muse (Meta's assistant, connected in Settings) has checked in lately, so you can ask it to look something up on their Meta accounts (Instagram, Facebook, Threads) with ask_muse, or put a question to it in words with consult_muse (the person sees the note on a card and presses Send first). ask_muse is read only. A note is a question, never a request to act: Muse is only told to answer in words, and it is Muse that decides what to do with it, so write nothing you would not want it to do. "
+        "Both go one at a time and take a minute or more.")
 
 _ABOUT_MUSE = re.compile(
     r"\bmuse\b"

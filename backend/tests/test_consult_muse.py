@@ -3,6 +3,7 @@ backend/utils/muse_link.py). The card is the gate: nothing reaches the queue bef
 import ast
 import asyncio
 import json
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -132,6 +133,36 @@ def test_a_note_that_cannot_be_sent_shows_no_card(args, connected, words):
         muse_consult.prepare(None, "jack", {"note": NOTE})
 
 
+def test_a_lookup_already_open_or_the_days_limit_is_said_before_a_card_not_after_the_press():
+    db = FakeDB()
+    connect(db)
+    ml.create_request(db, "jack", "my_latest_posts", "2")
+    with pytest.raises(ChangeError) as busy:
+        muse_consult.prepare(db, "jack", {"note": NOTE})
+    assert "already waiting" in str(busy.value) and len(requests(db)) == 1
+
+    full = FakeDB()
+    connect(full)
+    for number in range(ml.DAILY_REQUESTS):
+        full[ml.REQUESTS].insert_one({"_id": f"old{number}", "username": "jack", "status": ml.DONE, "created_at": datetime.now(timezone.utc), "kind": "describe_post"})
+    with pytest.raises(ChangeError) as capped:
+        muse_consult.prepare(full, "jack", {"note": NOTE})
+    assert "limit" in str(capped.value) and len(requests(full)) == ml.DAILY_REQUESTS
+
+
+def test_ensure_room_says_why_and_saves_nothing():
+    db = FakeDB()
+    with pytest.raises(ml.Refused) as nobody:
+        ml.ensure_room(db, "jack")
+    assert nobody.value.code == "not_connected"
+    connect(db)
+    assert ml.ensure_room(db, "jack") is None and requests(db) == []
+    ml.create_request(db, "jack", "my_latest_posts", "2")
+    with pytest.raises(ml.Refused) as busy:
+        ml.ensure_room(db, "jack")
+    assert busy.value.code == "busy" and len(requests(db)) == 1
+
+
 def test_send_saves_the_text_the_card_showed_and_never_a_different_one():
     db = FakeDB()
     connect(db)
@@ -146,9 +177,8 @@ def test_send_saves_the_text_the_card_showed_and_never_a_different_one():
 def test_send_with_a_lookup_already_open_fails_in_words_and_saves_nothing_more():
     db = FakeDB()
     connect(db)
-    ml.create_request(db, "jack", "my_latest_posts", "2")
-
     proposal = muse_consult.prepare(db, "jack", {"note": NOTE})
+    ml.create_request(db, "jack", "my_latest_posts", "2")              # opened after the card was drawn and before Send
     with pytest.raises(ChangeError) as problem:
         proposal["apply"](proposal)
     assert "already waiting" in str(problem.value) and len(requests(db)) == 1 and "request_id" not in proposal
@@ -299,13 +329,62 @@ def test_a_note_that_is_too_long_shows_no_card_and_is_counted(monkeypatch):
     assert {"muse_consult_refused": 1} in seen["counts"]
 
 
-def test_a_note_with_a_lookup_already_open_is_pressed_but_not_sent(monkeypatch):
+def test_a_note_with_a_lookup_already_open_shows_no_card(monkeypatch):
     db = FakeDB()
     connect(db)
     ml.create_request(db, "jack", "my_latest_posts", "2")
     seen = asyncio.run(_drive(monkeypatch, db, [consult()], state_extra=on()))
+    assert seen["observations"][0].startswith("ERROR: nothing was shown, because A lookup is already waiting") and len(requests(db)) == 1
+    assert [c for c in seen["emit"].call_args_list if c.args[0] == "change_card"] == []
+    assert {"muse_consult_refused": 1} in seen["counts"] and {"muse_consult_shown": 1} not in seen["counts"]
+
+
+def test_a_note_that_could_not_be_shown_does_not_use_up_the_one_note_so_it_can_be_written_again(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [consult("x" * 900), consult()], state_extra=on(), muse_for=ANSWER))
+    assert seen["observations"][0].startswith("ERROR: nothing was shown, because the note to Muse must be between 1 and")
+    assert seen["observations"][1].startswith("Muse (Meta's assistant) answered the note"), "the corrected note got its card and was sent"
+    assert len(requests(db)) == 1 and requests(db)[0]["target"] == NOTE
+
+
+def test_a_note_that_was_shown_and_declined_does_use_it_up(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [consult(), consult("a different note")], state_extra=on(), press="decline", muse_for=ANSWER))
+    assert seen["observations"][0].startswith("DECLINED")
+    assert seen["observations"][1].startswith("ERROR: you have already put a note to their Muse in this message") and requests(db) == []
+
+
+def test_the_note_that_sends_fails_in_words_when_a_lookup_opens_between_the_card_and_the_press(monkeypatch):
+    db = FakeDB()
+    connect(db)
+    real_prepare = muse_consult.prepare
+
+    def opened_after_the_card(db_, username, args):
+        proposal = real_prepare(db_, username, args)
+        ml.create_request(db_, "jack", "my_latest_posts", "2")      # somebody else's tab asked while the card was on screen
+        return proposal
+
+    monkeypatch.setattr(muse_consult, "prepare", opened_after_the_card)
+    seen = asyncio.run(_drive(monkeypatch, db, [consult()], state_extra=on()))
     assert seen["observations"][0].startswith("FAILED: the note was NOT sent to Muse") and "already waiting" in seen["observations"][0] and len(requests(db)) == 1
     assert {"muse_consult_failed": 1} in seen["counts"]
+
+
+# ---- what the loop is told for each way the card ended -----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("outcome,starts,says", [
+    (None, "NO DECISION: nothing was pressed within", "the note was NOT sent to Muse"),
+    ({"kind": "typed", "message": ""}, "NOT DECIDED: they sent a message instead of pressing", "the note was NOT sent to Muse"),
+    ({"kind": "declined", "message": ""}, "DECLINED: the person pressed Decline", "nothing was sent to Muse"),
+    ({"kind": "applied", "message": "Sent to your Muse."}, "SENT to Muse.", "wait for its answer"),
+    ({"kind": "failed", "message": "A lookup is already waiting on your Muse."}, "FAILED: the note was NOT sent to Muse.", "already waiting"),
+])
+def test_each_way_the_card_ends_has_its_own_words_for_the_loop(outcome, starts, says):
+    text = cards.result_text({"subject": "muse"}, outcome)
+    assert text.startswith(starts) and says in text
+    assert "calendar" not in text and "document" not in text, "never the calendar and document wording"
+    if outcome is not None and outcome["kind"] != "applied":
+        assert "SENT to Muse" not in text, "only an applied card says the note went"
 
 
 # ---- wiring ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -334,6 +413,17 @@ def test_a_consult_is_saved_nowhere_but_the_card_apply():
             if isinstance(node, ast.Attribute) and node.attr == "create_request":
                 hits.append(path.name)
     assert sorted(hits) == ["muse_ask.py", "muse_consult.py"], hits
+
+
+def test_no_page_or_prompt_promises_that_a_note_is_read_only():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    card = (root / "local/src/components/MuseSettingsCard.tsx").read_text(encoding="utf-8")
+    tips = (root / "local/src/components/helpTips.ts").read_text(encoding="utf-8")
+    assert "Sonic never asks Muse to post, message, buy or change anything" not in card and "it is Muse that decides what to do with it" in card and "Looking things up is read only" in card
+    assert "Read only: Muse does the looking" not in tips and "Muse decides what to do with it" in tips and "Looking things up is read only" in tips
+    assert "Both are read only" not in mr.LINE and "ask_muse is read only" in mr.LINE and "it is Muse that decides what to do with it" in mr.LINE
 
 
 def test_the_consult_module_logs_nothing():

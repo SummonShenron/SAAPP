@@ -27,6 +27,10 @@ def prepare(db: Any, username: str, args: Dict[str, Any]) -> Dict[str, Any]:
         raise ChangeError(refused.message) from None
     if not muse_link.is_connected(db, username):
         raise ChangeError("Your Muse has not checked in lately, so there is nothing to send to. They can connect it in Settings, or check that its hook is still running.")
+    try:
+        muse_link.ensure_room(db, username)                      # a lookup already open or the day's limit: say so now, not after they press Send on a card that cannot work
+    except muse_link.Refused as refused:
+        raise ChangeError(refused.message) from None
     card = {"action": "consult_muse", "heading": "Send this to your Muse?", "apply_label": "Send", "title": "A note for your Muse",
             "rows": [{"label": "To", "value": "Your Muse (Meta's assistant)"}, {"label": "The note", "value": note}], "notice": NOTICE, "destructive": False}
     return {"proposal_id": uuid.uuid4().hex, "username": username, "title": card["title"], "subject": "muse", "card": card, "request": {"note": note}, "apply": _apply(db)}
