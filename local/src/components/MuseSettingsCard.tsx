@@ -109,7 +109,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
       <p className="account-note muse-intro">
         Optional, and only for accounts it is switched on for. If you use Muse, Meta's assistant, Sonic can ask it to look something up on your Meta accounts: your latest Instagram posts, or one Instagram, Facebook or Threads post whose address you paste into the chat. Sonic uses what it finds in a reply.
         Sonic can also put a question to Muse in words, but only after you see the exact note on a card and press Send. Muse gets that note as written, with an instruction to answer in words and do nothing else, but it is Muse that decides what to do with it, so press Send only on a note you would be happy for Muse to act on. Looking things up is read only: Muse does the looking, not Sonic. Muse cannot be called, so a small hook inside it asks Sonic every half minute whether there is
-        anything to look up.
+        anything to look up or ask.
       </p>
 
       <div className="account-hint muse-state" role="status">

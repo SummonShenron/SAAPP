@@ -457,7 +457,7 @@ def submit_result(db: Any, key: Dict[str, Any], request_id: Any, body: Any, now:
         stored = {"status": cleaned["status"], "items": cleaned["items"][:asked]}
     failed = cleaned["status"] == "failed"
     kept = _finish(db, doc["_id"], FAILED if failed else DONE, now, expect=(CLAIMED,), where={"key_gen": key.get("gen")},
-                   result=None if failed else stored, error=cleaned["error"] or ("Muse could not do that lookup." if failed else ""))
+                   result=None if failed else stored, error=cleaned["error"] or (("Muse could not answer that note." if doc.get("kind") == CONSULT else "Muse could not do that lookup.") if failed else ""))
     return {"ok": True, "kept": kept is not None}
 
 

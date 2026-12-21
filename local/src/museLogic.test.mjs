@@ -41,7 +41,7 @@ test('the last lookup is named by its kind and how it went, and never by what it
   assert.equal(lastLookupLine({ kind: 'my_latest_posts', status: 'done', at: ago(300) }, NOW), 'Last lookup: your latest Instagram posts, answered, 5 minutes ago.');
   assert.match(lastLookupLine({ kind: 'describe_post', status: 'expired', at: ago(60) }, NOW), /one post or Reel, dropped: your Muse did not pick it up in time/);
   assert.match(lastLookupLine({ kind: 'describe_post', status: 'cancelled', at: ago(60) }, NOW), /stopped/);
-  assert.equal(lastLookupLine({ kind: 'consult', status: 'done', at: ago(300) }, NOW), 'Last lookup: a note to Muse, answered, 5 minutes ago.');
+  assert.equal(lastLookupLine({ kind: 'consult', status: 'done', at: ago(300) }, NOW), 'Last request: a note to Muse, answered, 5 minutes ago.');
   assert.equal(lastLookupLine({ kind: 'something new', status: 'odd', at: 'not a time' }, NOW), 'Last lookup: a lookup, finished.');
   const line = lastLookupLine({ kind: 'describe_post', status: 'done', at: ago(60), target: 'https://www.instagram.com/p/SECRET1/', result: 'a caption' }, NOW);
   assert.ok(!/SECRET1|caption|instagram\.com/.test(line));

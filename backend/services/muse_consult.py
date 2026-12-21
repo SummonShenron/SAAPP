@@ -13,8 +13,9 @@ from typing import Any, Dict
 from backend.utils import muse_link
 from backend.utils.change_error import ChangeError
 
-NOTICE = ("Muse gets exactly this text, with the instruction to answer in words and do nothing else. It can take a minute or more to answer, and I will tell you what it says. "
-          "Pressing Decline sends nothing.")
+NOTICE = ("Muse gets exactly this text, with the instruction to answer in words and do nothing else. It is Muse that decides what to do with it, and it may use its own memory and your Meta accounts to answer. "
+          "Its answer comes back to me, and the note and answer are kept for 7 days. It can take a minute or more: if it answers while I wait (about a minute and a half) I will tell you what it says, "
+          "and if not you can ask me again later. Pressing Decline sends nothing.")
 
 
 def prepare(db: Any, username: str, args: Dict[str, Any]) -> Dict[str, Any]:

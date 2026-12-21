@@ -4265,6 +4265,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 change_cards.forget(proposal["proposal_id"])
             key = {"applied": f"{prefix}_applied", "declined": f"{prefix}_declined", "failed": f"{prefix}_failed", "typed": f"{prefix}_typed"}.get(outcome["kind"] if outcome else "", f"{prefix}_timeout")
             await asyncio.to_thread(record_turn_counts, {key: 1})
+            proposal["outcome_kind"] = outcome["kind"] if outcome else "timeout"      # for a caller that must know how the card ended (a note to Muse gives its slot back after a typed message)
             return change_cards.result_text(proposal, outcome)
 
         async def _propose_calendar_change(args: dict) -> str:
@@ -4817,25 +4818,31 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             from backend.utils.self_counters import record_turn_counts
 
             if not _muse_open(state):
+                await asyncio.to_thread(record_turn_counts, {"muse_consult_refused": 1})
                 return "ERROR: their Muse is not connected right now, so there is nothing to send to. They can connect it in Settings. Say so plainly."
             if muse_consults["n"] >= 1:
+                await asyncio.to_thread(record_turn_counts, {"muse_consult_refused": 1})
                 return "ERROR: you have already put a note to their Muse in this message. Answer from what it said; they can ask again in a new message."
             if untrusted_used - {"consult_muse"}:
                 # A note is free text and Muse can send email and buy things: after reading a page, an email, a post or anything else somebody else wrote, the note may not be written in the same message.
                 await asyncio.to_thread(record_turn_counts, {"muse_consult_refused": 1})
                 return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), so no note is sent to their Muse in the same message. "
                         "Tell the person to ask for it in a new message.")
+            muse_consults["n"] += 1                             # the one note is taken HERE, with no await since the check above: calls of one step run side by side, and two that both passed the check would both show a card
             db = await asyncio.to_thread(get_db)
             if db is None:
+                muse_consults["n"] -= 1
+                await asyncio.to_thread(record_turn_counts, {"muse_consult_refused": 1})
                 return "ERROR: sending a note to their Muse is not available right now (no database). Say so plainly."
             made: Dict[str, Any] = {}
 
             def _prepare() -> Dict[str, Any]:
                 made["proposal"] = muse_consult.prepare(db, username, args)
-                muse_consults["n"] += 1                         # spent only by a note that got as far as a card: one refused for its length or a busy queue can be written again
                 return made["proposal"]
 
             text = await _propose_change(args, _prepare, "muse_consult")
+            if "proposal" not in made or made["proposal"].get("outcome_kind") == "typed":
+                muse_consults["n"] -= 1                         # no card was shown (a note too long, a busy queue), or they typed a message instead of pressing: a note can be written again
             request_id = (made.get("proposal") or {}).get("request_id")
             if not request_id:
                 return text                                   # not sent (declined, not decided, refused or failed): the words for that case

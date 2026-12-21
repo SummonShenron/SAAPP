@@ -105,8 +105,31 @@ def test_no_answer_is_said_plainly(result):
     assert "gave no answer" in mr.reading(view(**result))
 
 
-def test_a_note_still_waiting_reads_as_still_working():
-    assert mr.reading({"request_id": "r1", "kind": "consult", "status": "claimed"}) == mr.STILL_WORKING
+def test_a_note_still_waiting_reads_as_still_working_in_the_words_of_a_note():
+    said = mr.reading({"request_id": "r1", "kind": "consult", "status": "claimed"})
+    assert said == mr.STILL_WORKING_NOTE and "the note" in said and "do not send another note" in said and "lookup" not in said
+    assert mr.reading({"request_id": "r1", "kind": "my_latest_posts", "status": "claimed"}) == mr.STILL_WORKING
+
+
+@pytest.mark.parametrize("status,error,words", [("cancelled", "", "The note was stopped"), ("expired", "", "Muse did not pick the note up"), ("failed", "could not open it", "Muse could not answer that note"), ("failed", "", "Muse could not answer that note")])
+def test_a_note_that_did_not_finish_is_worded_as_a_note(status, error, words):
+    said = mr.reading({"request_id": "r1", "kind": "consult", "status": status, "error": error})
+    assert words in said and "lookup" not in said
+    if error:
+        assert '"could not open it"' in said or "could not open it" in said, "Muse's own error text is still quoted"
+
+
+def test_a_failed_note_is_stored_with_words_about_a_note_and_a_failed_lookup_keeps_its_own():
+    db = FakeDB()
+    key = connect(db)
+    note = ml.create_request(db, "jack", ml.CONSULT, NOTE)["request_id"]
+    ml.claim(db, key, note)
+    ml.submit_result(db, key, note, {"status": "failed"})
+    assert ml.get_request(db, "jack", note)["error"] == "Muse could not answer that note."
+    look = ml.create_request(db, "jack", "my_latest_posts", "2")["request_id"]
+    ml.claim(db, key, look)
+    ml.submit_result(db, key, look, {"status": "failed"})
+    assert ml.get_request(db, "jack", look)["error"] == "Muse could not do that lookup."
 
 
 # ---- the card, then the queue -------------------------------------------------------------------------------------------------------------------------------
@@ -119,6 +142,15 @@ def test_a_card_is_built_from_the_note_and_nothing_is_saved_by_building_it():
     card = proposal["card"]
     assert card["apply_label"] == "Send" and {"label": "The note", "value": NOTE} in card["rows"] and "exactly this text" in card["notice"] and card["destructive"] is False
     assert requests(db) == [], "nothing is saved before Send"
+
+
+def test_the_card_says_what_the_person_is_agreeing_to():
+    db = FakeDB()
+    connect(db)
+    notice = muse_consult.prepare(db, "jack", {"note": NOTE})["card"]["notice"]
+    for words in ("exactly this text", "answer in words and do nothing else", "It is Muse that decides what to do with it", "its own memory and your Meta accounts", "comes back to me", "kept for 7 days", "Decline sends nothing"):
+        assert words in notice, words
+    assert "I will tell you what it says." not in notice and "if it answers while I wait" in notice and "ask me again later" in notice, "no promise that an answer comes: it may not within the wait"
 
 
 @pytest.mark.parametrize("args,connected,words", [({"note": ""}, True, "between 1 and"), ({"note": "x" * 700}, True, "between 1 and"), ({}, True, "between 1 and"), ({"note": NOTE}, False, "has not checked in lately")])
@@ -186,9 +218,9 @@ def test_send_with_a_lookup_already_open_fails_in_words_and_saves_nothing_more()
 
 # ---- through Sonic's real tool step ---------------------------------------------------------------------------------------------------------------------------
 
-async def _drive(monkeypatch, db, calls, *, press="apply", state_extra=None, question="ask muse whether my last post is too promotional", muse_for=None, change_cards=True, username="jack"):
+async def _drive(monkeypatch, db, calls, *, press="apply", state_extra=None, question="ask muse whether my last post is too promotional", muse_for=None, change_cards=True, username="jack", parallel=False):
     """Runs tool_agent_node on the native engine with a fake loop that makes each call in `calls` through the real dispatcher. The browser presses `press` on each card shown; a fake Muse answers with `muse_for`."""
-    from backend.services import repo_checkout as rc
+    from backend.services import repo_checkout as rc, steering
     from backend.tests.test_tool_agent_node import _setup_github_repo, _state
 
     monkeypatch.setenv("TOOL_AGENT_ENGINE", "native")
@@ -206,19 +238,31 @@ async def _drive(monkeypatch, db, calls, *, press="apply", state_extra=None, que
             shown = [c.args[1] for c in emit.call_args_list if c.args[0] == "change_card"]
             if len(shown) > shown_before:
                 seen["queue_at_press"].append(len(requests(db)))
-                await cards.decide("jack", shown[shown_before]["proposal_id"], press)
+                how = press[shown_before] if isinstance(press, list) else press
+                if how == "typed":
+                    steering.submit("jack::typed", "make it shorter")         # a message typed into the waiting turn, instead of a press
+                else:
+                    await cards.decide("jack", shown[shown_before]["proposal_id"], how)
                 return
             await asyncio.sleep(0.005)
 
     async def fake_native_run(**kwargs):
         seen["tools"] = {t["name"]: t.get("description", "") for t in kwargs["tools"]}
         key = ml.authenticate(db, ml.create_key(db, "jack")["key"]) if muse_for is not None and db is not None else None
+        if parallel:                                           # the calls of one step run side by side, as the native loop runs them
+            helpers = [asyncio.create_task(press_when_shown(index)) for index in range(len(calls))]
+            if muse_for is not None:
+                helpers.append(asyncio.create_task(fake_muse(db, key, muse_for)))
+            seen["observations"].extend(await asyncio.gather(*(kwargs["act"](call) for call in calls)))
+            for helper in helpers:
+                helper.cancel()
+            return {"final_answer": "done", "attempts": [], "show_work": False}
         for call in calls:
             shown_before = len([c for c in emit.call_args_list if c.args[0] == "change_card"])
             helpers = []
             if call.get("tool_action") == "consult_muse" and press != "never":
                 helpers.append(asyncio.create_task(press_when_shown(shown_before)))
-                if muse_for is not None and press == "apply":
+                if muse_for is not None and press != "never":
                     helpers.append(asyncio.create_task(fake_muse(db, key, muse_for)))
             if call.get("tool_action") == "ask_muse" and muse_for is not None:
                 helpers.append(asyncio.create_task(fake_muse(db, key, muse_for)))
@@ -228,7 +272,11 @@ async def _drive(monkeypatch, db, calls, *, press="apply", state_extra=None, que
         return {"final_answer": "done", "attempts": [], "show_work": False}
 
     monkeypatch.setattr(aw.native_loop, "run", fake_native_run)
-    await aw.tool_agent_node({**_state(question, username=username), "change_cards": change_cards, **(state_extra or {})})
+    run = steering.open_run("jack::typed", [])
+    try:
+        await aw.tool_agent_node({**_state(question, username=username), "change_cards": change_cards, **(state_extra or {})})
+    finally:
+        steering.close_run("jack::typed", run)
     return seen
 
 
@@ -311,6 +359,35 @@ def test_only_one_note_is_sent_in_a_message(monkeypatch):
     db = FakeDB()
     seen = asyncio.run(_drive(monkeypatch, db, [consult(), consult("and another thing")], state_extra=on(), muse_for=ANSWER))
     assert seen["observations"][1].startswith("ERROR: you have already put a note to their Muse in this message") and len(requests(db)) == 1
+
+
+def test_two_notes_asked_for_side_by_side_in_one_step_show_one_card(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [consult(), consult("and another thing")], state_extra=on(), muse_for=ANSWER, parallel=True))
+    shown = [c.args[1] for c in seen["emit"].call_args_list if c.args[0] == "change_card"]
+    assert len(shown) == 1, "the second call found the one note already taken"
+    assert sum(1 for o in seen["observations"] if o.startswith("ERROR: you have already put a note to their Muse in this message")) == 1
+    assert sum(1 for o in seen["observations"] if o.startswith("Muse (Meta's assistant) answered the note")) == 1 and len(requests(db)) == 1
+    assert {"muse_consult_refused": 1} in seen["counts"]
+
+
+def test_a_message_typed_instead_of_pressing_gives_the_note_back_so_a_new_one_can_be_written(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [consult(), consult("Is it too promotional? Keep it to two lines.")], state_extra=on(), press=["typed", "apply"], muse_for=ANSWER))
+    assert seen["observations"][0].startswith("NOT DECIDED: they sent a message instead of pressing") and "NOT sent to Muse" in seen["observations"][0]
+    assert seen["observations"][1].startswith("Muse (Meta's assistant) answered the note"), "the new note got its card"
+    assert [r["target"] for r in requests(db)] == ["Is it too promotional? Keep it to two lines."] and {"muse_consult_typed": 1} in seen["counts"]
+
+
+def test_the_refusals_before_any_card_are_all_counted(monkeypatch):
+    seen = asyncio.run(_drive(monkeypatch, FakeDB(), [consult()]))                                   # no Muse
+    assert {"muse_consult_refused": 1} in seen["counts"]
+    seen = asyncio.run(_drive(monkeypatch, None, [consult()], state_extra=on()))                    # no database
+    assert {"muse_consult_refused": 1} in seen["counts"]
+    db = FakeDB()
+    connect(db)
+    seen = asyncio.run(_drive(monkeypatch, db, [consult(), consult("again")], state_extra=on(), press="decline"))     # a second note, after the first was shown and declined
+    assert seen["counts"].count({"muse_consult_refused": 1}) == 1 and seen["observations"][1].startswith("ERROR: you have already put a note")
 
 
 def test_called_without_a_connected_muse_or_a_database_it_says_so(monkeypatch):
@@ -424,6 +501,30 @@ def test_no_page_or_prompt_promises_that_a_note_is_read_only():
     assert "Sonic never asks Muse to post, message, buy or change anything" not in card and "it is Muse that decides what to do with it" in card and "Looking things up is read only" in card
     assert "Read only: Muse does the looking" not in tips and "Muse decides what to do with it" in tips and "Looking things up is read only" in tips
     assert "Both are read only" not in mr.LINE and "ask_muse is read only" in mr.LINE and "it is Muse that decides what to do with it" in mr.LINE
+
+
+def test_the_changelog_line_is_true_for_everyone_with_muse_and_promises_no_answer():
+    from backend.components import sonic_changelog as changelog
+
+    (entry,) = [e for e in changelog.CHANGELOG if e["id"] == "consult_muse"]
+    assert "admin" not in entry["line"].lower() and "If it answers while I wait" in entry["line"] and len(entry["line"]) <= 260
+
+
+def test_the_plan_doc_keeps_its_absolutes_to_lookups_and_the_setup_message_has_a_consult_carve_out():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    doc = (root / "docs/connect-your-muse-plan.md").read_text(encoding="utf-8")
+    assert "so a lookup is never a free-text instruction" in doc and "goes into a lookup" in doc and "so a request is never a free-text instruction" not in doc
+    logic = (root / "local/src/museLogic.ts").read_text(encoding="utf-8")
+    assert 'For a "consult", follow the instruction in the claim' in logic
+
+
+def test_the_email_exception_is_written_down():
+    from pathlib import Path
+
+    doc = (Path(__file__).resolve().parents[2] / "docs/connect-your-muse-plan.md").read_text(encoding="utf-8")
+    assert "Email is the deliberate exception to the same-message rule" in doc and "propose_send_email" in doc
 
 
 def test_the_consult_module_logs_nothing():

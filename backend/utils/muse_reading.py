@@ -47,6 +47,11 @@ STILL_WORKING = ("Muse has not answered yet. The lookup is still open: if Muse d
                  "it has finished, or after stopping it in Settings, under Muse.")
 
 
+STILL_WORKING_NOTE = ("Muse has not answered the note yet. It is still open: if Muse drops it, it is tried once more, and nothing new can be sent while it is open. Tell them plainly that Muse is still "
+                      "working on it; do not guess what it will say, and do not send another note in this reply. I cannot show them its answer if it comes later. They can ask again once it has "
+                      "finished, or after stopping it in Settings, under Muse.")
+
+
 def _count(value: Any) -> str:
     return str(value) if isinstance(value, int) and not isinstance(value, bool) else "not shown"
 
@@ -68,15 +73,18 @@ def reading(view: Optional[Dict[str, Any]]) -> str:
     if not isinstance(view, dict):
         return "ERROR: that lookup is no longer there. Say so plainly; nothing was found."
     state = view.get("status")
+    note = view.get("kind") == "consult"
+    what = "note" if note else "lookup"
     if state in ("waiting", "claimed"):
-        return STILL_WORKING
+        return STILL_WORKING_NOTE if note else STILL_WORKING
     if state == "cancelled":
-        return "The lookup was stopped before Muse answered, so nothing was found."
+        return f"The {what} was stopped before Muse answered, so nothing was found."
     if state == "expired":
-        return "Muse did not pick the lookup up in time, so it was dropped and nothing was found. Their Muse may have stopped checking in: they can check it is still running."
+        return f"Muse did not pick the {what} up in time, so it was dropped and nothing was found. Their Muse may have stopped checking in: they can check it is still running."
     if state != "done":
         reason = str(view.get("error") or "").strip()
-        return "Muse could not do that lookup" + (f" ({_quoted(reason)})" if reason else "") + ". Nothing was found; say so plainly and do not guess what it would have found."
+        return (("Muse could not answer that note" if note else "Muse could not do that lookup") + (f" ({_quoted(reason)})" if reason else "")
+                + (". No answer came back; say so plainly and do not guess what it would have said." if note else ". Nothing was found; say so plainly and do not guess what it would have found."))
     result = view.get("result") if isinstance(view.get("result"), dict) else {}
     if view.get("kind") == "consult":
         reply = str(result.get("reply") or "").strip()
