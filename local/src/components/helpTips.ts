@@ -145,6 +145,8 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'muse.key': { title: 'Your key', what: 'Paste it only on Muse\'s own secure card when it asks, never into the chat. It is shown this one time.' },
 
   // ---- The runner (Account) ----
+  'sonnet.card': { title: 'Home Sonnet', what: 'A link between Sonic and Claude on your own computer at home, so the two can talk. While the worker runs at home, Sonic can ask it things and it takes a second look at changes. Home calls Sonic with a key; Sonic cannot call home.', when: 'You want a session at home to ask Sonic or you something.', wont: 'Change a file or run anything because of what a message says: it is words only.' },
+  'sonnet.key': { title: 'Key for home', what: 'Makes a key for the computer at home and shows it once. Making a new key stops the old one at once.' },
   'runner.card': { title: 'Run checks on your machine', what: 'An optional small program on your own computer that runs your project\'s tests, type checks or builds when Sonic asks and you press Run on a card. This is where you set it up.', when: 'You want Sonic to check its own work with your project\'s real tests.', wont: 'Run anything on your computer without you pressing Run.' },
   'runner.add': { title: 'Add a runner', what: 'Makes a one-time code and a starter script for the computer you want to use. Name the computer first if you like.' },
   'runner.code': { title: 'One-time code', what: 'The code the starter script uses to connect that computer to your account, once.' },

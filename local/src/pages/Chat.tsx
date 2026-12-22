@@ -2198,6 +2198,7 @@ useEffect(() => {
                   edits: payload.edits,
                   awaiting: payload.awaiting_decision === true,
                   demo: payload.demo === true,
+                  lookId: typeof payload.look_id === 'string' ? payload.look_id : undefined,
                 };
                 if (proposal.awaiting) awaitedProposalRef.current = proposal.proposal_id;
                 // The person's approval level may apply this one without a click (never a Word document, a large proposal, or a burst of them). The demo project has nothing to apply to.

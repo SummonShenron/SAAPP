@@ -80,7 +80,8 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import muse_link, muse_reading
+from backend.utils import muse_link, muse_reading, sonnet_link
+from backend.services import sonnet_consult
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -1101,6 +1102,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["muse_line"] = ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username) and await asyncio.to_thread(muse_link.is_connected, get_db(), username):
         initial_state["muse_line"] = muse_reading.LINE
+    # The home Sonnet link: an admin with a key only (backend/utils/sonnet_link.py). sonnet_line while the worker on their computer is checking in (tool, routing, second look); sonnet_away while it is not.
+    initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
+    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_sonnet_allowed, username):
+        initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
 
     initial_state["attachment_summaries"] = attachment_summaries
     initial_state["image_refs"] = attachment_refs      # the photos attached to THIS message, for putting words on one (backend/services/photo_cards.py)
@@ -2749,7 +2754,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             muse_unremembered = bool({"ask_muse", "consult_muse"} & set(llm_turn.tools)) and not pane_questions.asks_to_remember(question)       # what their Muse read on Instagram is other people's words too
             if muse_unremembered:
                 tally(turn_counts, "muse_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered and not muse_unremembered:
+            sonnet_unremembered = "consult_sonnet" in llm_turn.tools and not pane_questions.asks_to_remember(question)       # another model's words are not theirs
+            if sonnet_unremembered:
+                tally(turn_counts, "sonnet_turn_not_remembered")
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.
@@ -3207,6 +3215,162 @@ async def muse_result(request_id: str, body: Dict[str, Any] = Body(...), key = D
         return await asyncio.to_thread(muse_link.submit_result, _muse_db_or_503(), key, request_id, body)
     except muse_link.Refused as refused:
         raise _muse_http_error(refused)
+
+
+# ---- The link to the person's home Sonnet (docs/sonic-sonnet-link-plan.md, backend/utils/sonnet_link.py) ---------------------------------------------------------------------
+# The home poller calls next / claim / open / messages / finish with the key Settings made; the person's own calls (status, key, inbox, notes) are signed in. Admins only. Nothing here is logged.
+
+def _sonnet_db_or_503():
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="The home Sonnet link is not available right now.")
+    return db
+
+
+def _sonnet_allowed(username: str) -> bool:
+    """May this person use the home Sonnet link: an admin. The answer is remembered for a minute: the poller calls every 30 seconds and the check reads the user directory."""
+    return sonnet_link.allowed_remembered(username, lambda: is_global_admin(load_directory(), username))
+
+
+async def _sonnet_person(current_user) -> str:
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(_sonnet_allowed, username):
+        raise HTTPException(status_code=403, detail="The home Sonnet link is not available on this account.")
+    return username
+
+
+def _sonnet_http_error(refused: "sonnet_link.Refused") -> HTTPException:
+    headers = {"Retry-After": str(sonnet_link.RETRY_SECONDS)} if refused.code == "too_many_held" else None
+    return HTTPException(status_code=sonnet_link.STATUS_FOR.get(refused.code, 400), detail=refused.message, headers=headers)
+
+
+async def get_sonnet_key(request: Request):
+    """Dependency for the home poller's own calls: the key Settings made, sent as a Bearer token. A runner, extension or Muse key is not one. Returns the key's record."""
+    db = _sonnet_db_or_503()
+    presented = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    key = await asyncio.to_thread(sonnet_link.authenticate, db, presented)
+    if key is None:
+        raise HTTPException(status_code=401, detail="That key is not valid (it may have been replaced or removed). Make a new one in Settings.")
+    if is_guest_username(key["username"]) or not await asyncio.to_thread(_sonnet_allowed, key["username"]):
+        raise HTTPException(status_code=403, detail="The home Sonnet link is not available on this account.")      # no longer an admin: the key stops with it
+    return key
+
+
+@app.get("/api/sonnet")
+async def sonnet_status(current_user = Depends(get_member_user)):
+    """Whether this person may use the link, and where it stands: a key made, the poller checked in lately, threads open, how many wait for them, and the last thread's state (never a message)."""
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(_sonnet_allowed, username):
+        return {"available": False}
+    return {"available": True, **await asyncio.to_thread(sonnet_link.status, _sonnet_db_or_503(), username)}
+
+
+@app.post("/api/sonnet/key")
+async def sonnet_make_key(current_user = Depends(get_member_user)):
+    """Makes the person's key (replacing any they had) and shows it once; it goes into the home poller's environment."""
+    username = await _sonnet_person(current_user)
+    made = await asyncio.to_thread(sonnet_link.create_key, _sonnet_db_or_503(), username)
+    return {"key": made["key"], "key_id": made["key_id"]}
+
+
+@app.post("/api/sonnet/disconnect")
+async def sonnet_disconnect(current_user = Depends(get_member_user)):
+    """Revokes their key and stops every open thread. Open to them even if the link has since been switched off for their account."""
+    await asyncio.to_thread(sonnet_link.disconnect, _sonnet_db_or_503(), current_user.get("sub"))
+    return {"has_key": False, "connected": False}
+
+
+@app.post("/api/sonnet/stop")
+async def sonnet_stop(current_user = Depends(get_member_user)):
+    """Stops every thread still open. Open to them even if the link has since been switched off for their account."""
+    stopped = await asyncio.to_thread(sonnet_link.cancel_open, _sonnet_db_or_503(), current_user.get("sub"))
+    return {"stopped": stopped}
+
+
+@app.get("/api/sonnet/threads")
+async def sonnet_threads(current_user = Depends(get_member_user)):
+    """The person's newest threads as short rows."""
+    username = await _sonnet_person(current_user)
+    return {"threads": await asyncio.to_thread(sonnet_link.list_threads, _sonnet_db_or_503(), username)}
+
+
+@app.get("/api/sonnet/inbox")
+async def sonnet_inbox(current_user = Depends(get_member_user)):
+    """The threads waiting for the person: what home-Sonnet asked them, in full (marked untrusted)."""
+    username = await _sonnet_person(current_user)
+    return {"threads": await asyncio.to_thread(sonnet_link.inbox, _sonnet_db_or_503(), username)}
+
+
+@app.get("/api/sonnet/threads/{thread_id}")
+async def sonnet_thread(thread_id: str, current_user = Depends(get_member_user)):
+    """One of the person's threads, every message from home-Sonnet marked untrusted."""
+    username = await _sonnet_person(current_user)
+    thread = await asyncio.to_thread(sonnet_link.get_thread, _sonnet_db_or_503(), username, thread_id)
+    if thread is None:
+        raise HTTPException(status_code=404, detail="That thread is not there.")
+    return thread
+
+
+@app.post("/api/sonnet/threads/{thread_id}/note")
+async def sonnet_note(thread_id: str, body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
+    """The person's own note on a thread: the answer when the thread waits for them, a step-in note otherwise."""
+    username = await _sonnet_person(current_user)
+    try:
+        return await asyncio.to_thread(sonnet_link.post_note, _sonnet_db_or_503(), username, thread_id, body.get("text"))
+    except sonnet_link.Refused as refused:
+        raise _sonnet_http_error(refused)
+
+
+@app.post("/api/sonnet/threads/{thread_id}/cancel")
+async def sonnet_cancel(thread_id: str, current_user = Depends(get_member_user)):
+    """The person stops one of their threads. Open to them even if the link has since been switched off for their account."""
+    stopped = await asyncio.to_thread(sonnet_link.cancel, _sonnet_db_or_503(), current_user.get("sub"), thread_id)
+    return {"stopped": stopped}
+
+
+@app.get("/api/sonnet/next")
+async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), key = Depends(get_sonnet_key)):
+    """The home poller asks "anything for me?": the id of a thread waiting for it (not claimed), or null after up to `wait` seconds."""
+    try:
+        return {"thread_id": await sonnet_link.wait_for_work(_sonnet_db_or_503(), key, wait)}
+    except sonnet_link.Refused as refused:
+        raise _sonnet_http_error(refused)
+
+
+@app.post("/api/sonnet/threads/{thread_id}/claim")
+async def sonnet_claim(thread_id: str, key = Depends(get_sonnet_key)):
+    """The home side takes the thread under a lease (claiming again renews it) and is told what to read and how to answer."""
+    try:
+        return await asyncio.to_thread(sonnet_link.claim, _sonnet_db_or_503(), key, thread_id)
+    except sonnet_link.Refused as refused:
+        raise _sonnet_http_error(refused)
+
+
+@app.post("/api/sonnet/threads")
+async def sonnet_open(body: Dict[str, Any] = Body(...), key = Depends(get_sonnet_key)):
+    """The home side opens a conversation with a question. It goes to the person's inbox first."""
+    try:
+        return await asyncio.to_thread(sonnet_link.open_from_home, _sonnet_db_or_503(), key, body.get("text"))
+    except sonnet_link.Refused as refused:
+        raise _sonnet_http_error(refused)
+
+
+@app.post("/api/sonnet/threads/{thread_id}/messages")
+async def sonnet_message(thread_id: str, body: Dict[str, Any] = Body(...), key = Depends(get_sonnet_key)):
+    """The home side's ONE message on a thread it claimed. `kept` is false when it came too late, twice, or after the person stopped the thread."""
+    try:
+        return await asyncio.to_thread(sonnet_link.post_from_home, _sonnet_db_or_503(), key, thread_id, body)
+    except sonnet_link.Refused as refused:
+        raise _sonnet_http_error(refused)
+
+
+@app.post("/api/sonnet/threads/{thread_id}/finish")
+async def sonnet_finish(thread_id: str, key = Depends(get_sonnet_key)):
+    """The home side has nothing more to add: the thread it holds is closed as done."""
+    try:
+        return await asyncio.to_thread(sonnet_link.finish, _sonnet_db_or_503(), key, thread_id)
+    except sonnet_link.Refused as refused:
+        raise _sonnet_http_error(refused)
 
 
 @app.get("/api/shared-moments")

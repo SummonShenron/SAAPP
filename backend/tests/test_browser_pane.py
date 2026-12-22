@@ -320,7 +320,7 @@ def test_the_server_keeps_a_turn_that_read_the_pane_out_of_memory_and_counts_it(
     assert 'pane_unremembered = "read_browser_pane" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)' in source
     assert 'tally(turn_counts, "pane_turn_not_remembered")' in source
     gate = source[source.index("pane_unremembered = "):]
-    assert "and not pane_unremembered and not muse_unremembered:\n                spawn_background_task(index_conversation_turn(" in gate[:1500]
+    assert "and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:\n                spawn_background_task(index_conversation_turn(" in gate[:1500]
     assert '"browser_pane_line": "" if is_guest_username(username) else browser_pane.panes.context_line(username)' in source
 
 

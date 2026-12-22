@@ -2593,6 +2593,34 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "consult_sonnet",
+        "requires": [
+            "backend/services/sonnet_consult.py::def consult",
+            "home_link/sonnet_worker.py",
+        ],
+        "month": "2026-12",
+        "title": "Talking with your home Sonnet",
+        "line": (
+            "For admins running the home Sonnet worker, I can now talk with it: ask it about your project, answer what it asks me and go back and forth. It reads a copy of the project and only answers in words."
+        ),
+        "keywords": ["home sonnet", "consult sonnet", "sonnet at home", "talk to sonnet"],
+        "volunteer": [],
+    },
+    {
+        "id": "sonnet_second_look",
+        "requires": [
+            "backend/services/sonnet_consult.py::def open_look",
+            "local/src/components/SonnetSecondLook.tsx",
+        ],
+        "month": "2026-12",
+        "title": "A second look at a change",
+        "line": (
+            "For admins running the home Sonnet worker, a change I propose to your folder now gets its second look inside the card, shortly after it appears. It is advice only: Apply is still yours."
+        ),
+        "keywords": ["second look", "home sonnet review", "review the change before apply"],
+        "volunteer": [],
+    },
+    {
         "id": "reply_cut_note",
         "requires": [
             "backend/utils/reply_cut.py::def with_note",

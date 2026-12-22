@@ -14,6 +14,7 @@ import Rail from "./Rail";
 import TopBar from "./TopBar";
 import ProviderAlert from "./ProviderAlert";
 import GithubNotices from "./GithubNotices";
+import SonnetInbox from "./SonnetInbox";
 import { HelpModeProvider } from "./HelpMode";
 import { useShell } from "./shellStore";
 import { ChatPage } from "../pages/Chat";
@@ -248,6 +249,7 @@ export function Layout({ theme, toggleTheme }: LayoutProps) {
         <TopBar title={title} isMobile={isMobile} onOpenMenu={() => setDrawerOpen(true)} actions={onChat ? topBarActions : null} onOpenFolder={authReady && !guest ? () => setFolderOpen(true) : undefined} />
         <ProviderAlert enabled={isAdmin && authReady} />
         <GithubNotices enabled={authReady && !guest} onAsk={(draft) => navigate("/chat", { state: { draft } })} onInvestigate={(autoSend) => navigate("/chat", { state: { autoSend } })} />
+        <SonnetInbox enabled={isAdmin && authReady && !guest} />
         <div className="app-content">
           {/* Main page content: only once the person is fully signed in */}
           {authReady ? (

@@ -362,4 +362,5 @@ BLOCKED_AFTER_INCIDENT_DATA = frozenset({
     "web_search", "read_url", "browser_navigate", "browser_read_text", "browser_click", "browser_type", "browser_screenshot", "find_tabs", "http_request", "api_saved",
     "run_snippet", "run_repo_tests", "run_mongo_query",
     "save_note", "scratch_file", "run_scratch",      # Sonic's own folder: nothing from an incident is kept there or run from there
+    "consult_sonnet",                                # a message to their home Sonnet leaves this server
 })

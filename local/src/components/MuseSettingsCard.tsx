@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BASE_URL, createMuseKey, disconnectMuse, getMuse, stopMuseLookup, type MuseStatus } from '../api';
-import { connectLabel, connectionLine, lastLookupLine, localAddressNote, lookupOpen, pollInterval, replaceNote, setupMessage } from '../museLogic';
+import { connectLabel, connectionLine, lastLookupLine, localAddressNote, lookupOpen, pollInterval, repasteNote, replaceNote, setupMessage } from '../museLogic';
 import './__styles__/MuseSettingsCard.css';
 
 /**
@@ -143,6 +143,7 @@ export default function MuseSettingsCard({ initial }: { initial: MuseStatus }) {
         <div className="muse-message">
           <div className="account-label">Paste this into Muse</div>
           <div className="account-hint">It has no key in it. Muse asks you for the key on a secure card.</div>
+          {repasteNote(status, Boolean(key)) && <div className="account-hint">{repasteNote(status, Boolean(key))}</div>}
           {localNote && <div className="account-error" role="alert">{localNote}</div>}
           <pre className="muse-message-text">{message}</pre>
           <button type="button" className="account-btn" onClick={() => void copy('message', message)}>{copied === 'message' ? 'Copied' : 'Copy the message'}</button>

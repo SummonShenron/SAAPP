@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { POLL_QUIET_MS, POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, localAddressNote, pollInterval, replaceNote, setupMessage } from './museLogic.ts';
+import { POLL_QUIET_MS, POLL_WAITING_MS, connectLabel, connectionLine, lastLookupLine, localAddressNote, pollInterval, repasteNote, replaceNote, setupMessage } from './museLogic.ts';
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const ago = seconds => new Date(NOW - seconds * 1000).toISOString();
@@ -125,4 +125,13 @@ test('a lookup still open can be stopped from the card, and a finished one canno
   const card = read('./components/MuseSettingsCard.tsx');
   assert.match(card, /lookupOpen\(status\) && <button[^>]*onClick=\{\(\) => void stopLookup\(\)\}/);
   assert.ok(read('../../app.py').includes('"/api/muse/stop"') && read('./api.ts').includes('"/stop", "POST"'), 'the button calls a route the server has');
+});
+
+test('someone already set up is told to paste the new message once, and the message lets Muse keep the key it has', () => {
+  assert.equal(repasteNote(null, false), '');
+  assert.equal(repasteNote({ available: true, has_key: false }, false), '');
+  assert.equal(repasteNote({ available: true, has_key: true }, true), '', 'a key made just now: this is their first paste of it');
+  assert.match(repasteNote({ available: true, has_key: true }, false), /before Sonic could send it notes\? Paste this message into it again, once/);
+  assert.match(setupMessage('https://saapp.onrender.com'), /If you already keep a key for this host and it still works, use it and do not ask/);
+  assert.match(read('./components/MuseSettingsCard.tsx'), /\{repasteNote\(status, Boolean\(key\)\) && /);
 });

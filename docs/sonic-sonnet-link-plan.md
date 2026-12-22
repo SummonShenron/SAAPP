@@ -1,0 +1,176 @@
+# Sonic and home-Sonnet: a two-way link (spec)
+
+Status (2026-12-22): Phases 1, 3 and 3b and the home worker are built and tested offline (nothing run against a real server or a real model); Phase 2 (the advisor) waits, and the API advisor stays; a task started from the phone is planned below, not built. Phase 0 has been measured once (below). Written after PR #233 (the Muse link) and PR #234 (a note to Muse, on a card) merged. Jack's design sketch and the feasibility check that answered it live outside the repo; what they decided is carried here.
+
+## Goal
+
+Sonic and a Claude Code session at Jack's home ("home-Sonnet") can talk to each other, back and forth, when that helps. Jack's end goal: two collaborators who can ask each other things directly, with Jack watching and able to step in, instead of Jack carrying every message. With or without MCP sampling: the conversation is the point, the wire format is not.
+
+Three uses (the order changed on 2026-12-22, see Build order: conversations and the second look first, the advisor later):
+
+1. **Sonic stuck while coding.** The advisor (`backend/utils/advisor.py`) already notices six kinds of stall and asks a stronger model for one short piece of advice. home-Sonnet becomes the first thing it asks, with today's API advisor as the fallback.
+2. **Sonic puts a question to home-Sonnet in words**, over several rounds, the way `consult_muse` puts a note to Muse, but live.
+3. **home-Sonnet asks Sonic something**, mid-task, and gets an answer from Sonic if Sonic really knows it, or from Jack if only he does.
+
+## What was decided, and what is open
+
+Decided by Jack (2026-12-21): the link is for Jack's own account only; open-ended questions are allowed (not only reviews); the answer is advice in words and never an action; anything that changes the repo still goes through a card Jack presses; the exchange has a turn cap.
+
+Recommended here, for Jack to confirm: **the home side calls Sonic (outbound polling, like Muse and the runner), not Sonic calling a server at home.** The sketch assumed a server at home behind a tunnel, because MCP is request and reply. Reasons to prefer polling:
+
+- Nothing at home is exposed to the internet: no tunnel, no inbound auth, no port.
+- Sonic's backend (on Render) never holds a connection open for minutes. Sonic's MCP client has a global 20 second timeout, one call at a time per server, and does not declare the sampling capability, so an MCP link needs three pieces of client work before any conversation works (a per-server timeout, interleaved server requests in the stream, and a sampling answer).
+- Back-and-forth works without sampling: a question from either side is a message on a thread, picked up on the next held poll (`next?wait=25` is woken as soon as a message is saved, when the other side is listening; how fast that is in practice is for Phase 0 to measure).
+- It reuses a protocol that is built and tested (below), and Muse can later use the same messages.
+
+MCP sampling stays a possible later transport (see the last phase). Nothing here rules it out.
+
+### What each transport costs (an estimate, from reading the code, not a measurement)
+
+Model spend is the same either way: the work at home and Sonic's own answers cost what they cost whatever carries them. The difference is what has to be built and kept running.
+
+- **Polling:** about the Muse link again without the card. A queue module and endpoints copied from `muse_link.py` (whose patterns are already tested), and a poller at home. Running cost is one held request every 25 seconds from one machine. Ongoing care: the key.
+- **MCP:** three pieces of client work in `mcp_client.py` (a per-server timeout, server requests interleaved in the stream, and a sampling answer), plus a home MCP server, a tunnel, a second auth scheme, and Sonic holding a request open for minutes. Ongoing care: the tunnel, its address, the token, and your machine being reachable. It would still need the same "answer or ask Jack" logic on top.
+- Where MCP is cheaper: nothing here today. It pays off only if something other than Sonic should call the home server.
+
+## What is built (2026-12-22)
+
+- **The queue** (`backend/utils/sonnet_link.py`, `/api/sonnet`): threads for `advisor`, `talk` and `look`, one open per purpose.
+- **The worker** (`home_link/sonnet_worker.py`): a plain program on Jack's computer. It holds `next` and starts a model session only when a thread is there, so waiting costs no usage. The session can only Read, Glob and Grep a fresh copy of the project (uncommitted changes included, secrets and data files left out). It uses Jack's Claude plan (a `claude setup-token` token, asked for with hidden input), so it shares usage limits with Jack's own sessions. Limits per thread and per day are in the SDK's estimated dollars (2 a day), a measure of use, not a bill. Any network failure is retried.
+- **`consult_sonnet`** (`backend/services/sonnet_consult.py`): several rounds in a turn, at most 3 messages; the reply is quoted, untrusted, and the turn stays out of memory.
+- **The second look**: a proposed folder change is sent as a `look` thread and the card fills in the answer when it arrives (`SonnetSecondLook.tsx`). The card never waits for it, and it never reaches Sonic's model.
+- **When the worker is not running** (a key exists but no check-in for 150 seconds), Sonic is told so and when it last checked in, sends nothing, and can still read the last conversation. A change gets no second look then, and the card does not say so.
+
+**The computer has to be awake.** A sleeping or switched-off laptop runs nothing. The worker should carry on after sleep (not tried through a real sleep) and has to be started again after a reboot. No scheduled wake-up job is needed or wanted.
+
+Known limit: any call made with the link key counts as a check-in, so `sonnet_say.py` makes Sonic think the worker is running for 150 seconds.
+
+## A task started from the phone (planned 2026-12-22, not built)
+
+Jack's goal: from their phone, ask Sonic to have Claude start a task while they are away. The worker cannot do that with the laptop asleep, and an MCP server on the laptop could not either: the work has to run somewhere that stays on.
+
+Claude Code **routines** (the docs also call them scheduled tasks) do. Read from https://code.claude.com/docs/en/routines on 2026-12-22; it is a research preview, so check again before building:
+
+- Started by `POST https://api.anthropic.com/v1/claude_code/routines/<id>/fire` with `Authorization: Bearer <token made for that routine>`, `anthropic-beta: experimental-cc-routine-2026-04-01`, `anthropic-version: 2023-06-01` and `{"text": "..."}`. The answer holds the session's id and link, not its result.
+- The routine's saved prompt has to refer to the `<routine-fire-payload>` block, where the text arrives marked untrusted, or the text is only context.
+- Draws on the Claude subscription (not an API key), with hourly limits. (The billing and limit figures were read from a summary of the page: confirm them.)
+- Runs on Anthropic's machines from a clone of the GitHub repository, so uncommitted work is not there. It pushes to `claude/` branches. It can reach Sonic only if Sonic's address is allowed in that environment's network settings.
+
+Proposed shape:
+
+- A Sonic tool that drafts the task and shows it on an Apply/Decline card (`change_cards.py`); nothing is sent before the press. Refused in a turn that read anything untrusted.
+- For one named account only, since the routine spends that person's usage. The routine id, token and account name are server settings Jack enters on the host, never typed into a chat.
+- The reply to the card is the session link. The finished work arrives as a branch or pull request, which the existing pull request watch and GitHub notices can report (the webhook set-up for those is still owed).
+- Messages from the cloud session back to Sonic could use this link's `POST threads`, with the key stored as a network secret. It needs its own key, or check-ins counted only on `next`, so a cloud session does not look like the home worker.
+
+First step, with nothing built: start a cloud session on the repository from the Claude app on the phone and see whether it handles this project.
+
+## What exists to reuse
+
+- `backend/utils/muse_link.py`: the queue (waiting, claimed, done, failed, expired, cancelled), one key per person (hashed, `gen` checked on claim), a lease with a retry limit, a wake-up for a held `next`, `clean_result`, daily and one-open limits held by a unique index, results deleted after 7 days.
+- `backend/services/muse_ask.py`: waiting for an answer with a trace line, and the counters for slow, empty and failed.
+- `consult_muse` and `backend/services/muse_consult.py`: a free-text note, the card, the untrusted-text rules, one note per message.
+- `backend/utils/advisor.py`: `Advisor(ask)` takes any async function, so the second opinion can come from anywhere. Signals are used once each a turn, at most 3 consults, brief at most 3,500 characters, advice at most 900.
+- `backend/utils/untrusted_tools.py`: the same-message gates for anything somebody else wrote.
+- `runner/`: a local program that already talks to Sonic from home.
+
+## The shape
+
+### Threads, not single requests
+
+A **thread** is a short conversation between Sonic and home-Sonnet about one thing. It holds messages in order, each with who sent it (`sonic`, `sonnet`, `jack`), a kind, and text (capped). One thread is open per purpose at a time: one `advisor` thread (automatic and short) and one `talk` thread (a conversation), so a conversation left open never starves the advisor. One worker answers them one at a time at first, and a thread that waits too long falls back to the API advisor.
+
+Statuses: `waiting` (a message is waiting for the side named in `waiting_on`: `sonic`, `sonnet` or `jack`; either side can open a thread), `working` (claimed, with a lease the worker keeps alive), `done`, `capped` (the round limit), `expired`, `cancelled`. Each round is one message each way.
+
+Message kinds, a fixed list enforced in code:
+
+- `advice` (from the advisor): the existing small brief, a short answer.
+- `question` (free text, advisory): from Sonic or from home-Sonnet.
+- `answer`: the reply to a question.
+- `jack`: a note Jack types into the thread (the step-in slot).
+
+Never a kind that tells the other side to do something in the world. Questions are free text; instructions to act are not a kind.
+
+### Endpoints
+
+Under a new `backend/utils/sonnet_link.py` and its own routes in `app.py` (classes and routes only there): a key the way Muse's works, `GET next?wait=25`, `POST claim`, `POST threads` (home-Sonnet opens a thread), `POST threads/<id>/messages`, `POST threads/<id>/finish`, plus the person-facing status, stop and reset. At home, a small command (`say`) posts a message or opens a thread. It reads the key from the environment, so whoever runs it, a person or a model, never sees the key. The key belongs to one admin account, is shown once, is hashed, and a new one cancels the old. Every route checks the account is still allowed.
+
+### The three home sides, tried in order
+
+Planned as three, tried in order. Built: the headless worker (2), for conversations and second looks; the API advisor (3) is unchanged.
+
+1. **An attached live session.** A listener started by Jack inside a Claude Code session he is watching (a Monitor on a small poller). It has the most situational awareness and the most reach, so it is optional and only while Jack is at the keyboard. **Parked (2026-12-22):** it needs a session kept watching, which is the going-idle problem the Muse link showed. Sonic's text arrives as untrusted input to something with full tools; staying advisory depends on that session treating it as data, so this tier is never the default.
+2. **A warm headless worker.** The Agent SDK, one resumable session per thread, run in a throwaway checkout with no secrets. Read-only is configuration, not a promise: `disallowed_tools` for everything except reads and an `ask_sonic` tool, `dontAsk` permission mode, `max_turns` and a spend cap. This is the default.
+3. **The API advisor.** Today's behaviour (`advisor_llm_for`). Always there, so a reply never waits on Jack's computer.
+
+### Sonnet asking Sonic (use 3)
+
+When home-Sonnet's question arrives, Sonic answers only from sources it can read and cite: repository files, its changelog, its own counters and settings. If the answer is not in one of those, the thread goes to `waiting_on` Jack (shown in his inbox), a card appears in Jack's Sonic, and his typed answer goes back as a `jack` message. Sonic never fills the gap from guesswork, in line with the rest of SAAPP.
+
+**The inbox, built with the queue.** A thread home-Sonnet opens shows up in Sonic as a notice for Jack ("Sonnet has a question", with the text). Jack answers on the thread page, or asks Sonic to answer it in a turn he opens: `consult_sonnet` can continue an existing thread, and while Sonic reads Sonnet's text it counts as untrusted, so nothing in it can lead to a commit, merge or send in the same message. No model runs for it unless Jack opens a turn. Limits: one thread opened by home-Sonnet at a time, a daily cap, and nothing in it starts an action. The GitHub notices feature may already do most of the notice; check before building a second one.
+
+**The background responder, later.** When no turn is running, a small responder could answer from the same citable sources and no more. It spends Sonic's model budget against the daily caps (admins included) and needs triggers and loop protection, so it is the last thing built. When Sonic is mid-turn it answers inside its own tool loop (it can use `ask_choice` to ask Jack) with no responder at all.
+
+## Where it joins the existing code
+
+1. **Advisor.** `advisor.for_turn` currently returns nothing for a top-tier loop and always asks the next tier of the same provider. Add a second path: when the person is the allowed account and a worker is checked in, `ask` goes to the thread and falls back to `strong.ainvoke`. Top-tier loops (Sonnet, the deeper Gemini) get an advisor only through this path. The wiring is at `agent_workflow.py` where `advisor_module.for_turn(...)` is called.
+2. **`consult_sonnet(question)`**, a tool like `consult_muse`, offered only where the link is open: several rounds in one turn within the cap, the answer returned as quoted untrusted data, a trace lane per round. Needs the `add-a-sonic-tool` steps (menu line, schema, dispatcher, untrusted set, counters, changelog).
+3. **A second look before an edit card** (later): home-Sonnet's short take beside the diff. Jack still presses Apply.
+
+## Safety rules
+
+- **Allowed account only.** The advisor brief and every question contain the person's code. They go to Jack's machine only for Jack's own turns. Every other person's turns keep the API advisor.
+- **Advisory only.** Fixed message kinds, answers in words, nothing executed because of what a message says. Anything that changes a file or a repository still ends at a card Jack presses.
+- **Untrusted at every round.** Each message from home-Sonnet is somebody else's text: the tool is in `UNTRUSTED_CONTENT_TOOLS`, so a commit, merge, PR, letter, API call or calendar change in the same message is refused, and a turn that read it stays out of memory.
+- **Every round is checked.** The key, the allowed account, the thread owner and the round count are checked on each message, never only on the first.
+- **Caps.** A round limit per thread, a thread limit per day, the advisor's 3 consults a turn, and nothing Sonnet says can start another consult on its own.
+- **No content in logs.** Counters and ids only, as with Muse.
+- **Sandbox for the headless worker.** A filtered copy of the project's files, no `.env` or data files, no shell, no network tool, Read, Glob and Grep only, a turn and spend cap.
+- **Never other people's data.** Sonic's answers to home-Sonnet use the repository and Sonic's own settings, never another person's memory or conversations.
+
+## UI
+
+- Each consult appears in the trace panel as its own lane ("Sonnet", with a short line per round), the same way the Muse wait does.
+- A Sonic and Sonnet page: the thread as a transcript, passive by default, with one slot to type a note into it and a Stop button. The card for a thread waiting on Jack opens there.
+- A notice in Sonic when home-Sonnet opens a thread or asks something, linking to the thread page.
+- A settings card for the key and a "connected" line, like Muse's, shown only to the allowed account.
+
+## Build order
+
+Each phase ends with passing tests; the ones that call a real model are marked and need Jack's yes first.
+
+- **Phase 0, spike (no Sonic changes, live model calls).** A home worker only: the Agent SDK in a throwaway checkout with an `ask_sonic` stub tool. Measure cold start, a warm round trip, cost, and review quality against PR #234 (its findings from Sonic, Muse and Opus are known). Decides the timeouts and whether tier 2 is fast enough for a live reply. The script is `home_link/phase0_spike.py` (`--dry-run` spends nothing).
+  **Measured 2026-12-21** (one run, `claude-sonnet-5-6`, SDK 0.2.201, total about $0.37 by the SDK's own estimate): session connect 0.4 to 0.5 s; first short reply 2.2 s; an advisor-sized question (the real `advisor.py` prompt, and it read four files first) 9.9 s and about $0.034; a short follow-up 1.1 s; the PR #234 review 58 s, 19 reads and searches, about $0.32. Its one attempt to read outside its folder (asked for on purpose) was refused.
+  **Review quality:** 6 findings, all of which hold up in the code (none was reproduced by running). Two were already known (note limit spent on unsent notes; two parallel notes). Three were in neither Sonic's, Muse's nor the Opus review (the untrusted mark set by a note that was never sent; the waiting line naming Apply where the button says Send; `consult_muse` named to the model when the tool is not offered), and one only in passing (no prompt to paste the new setup message). It missed the finding Sonic marked blocking (copy still promising "read only") and others (card shown that cannot be sent, the typed-message wording, missing tests, the email gate).
+- **Phase 1, the queue (1a, the backend, is built and tested, 2026-12-21: `backend/utils/sonnet_link.py`, the `/api/sonnet` routes, `home_link/sonnet_say.py`, `backend/tests/test_sonnet_link.py`; 1b, Jack's inbox strip (`local/src/components/SonnetInbox.tsx`, admins only, under the top bar), is built and was looked at with faked server replies; the key's settings card (Settings, Home Sonnet: `SonnetSettingsCard.tsx`) is built, and was tried with the real routes and `sonnet_say.py` over an in-memory database; the counters arrive with the tools in Phases 2 and 3).** Threads either side can open, `waiting_on`, messages, key, endpoints, the `say` command, the inbox notice, caps, counters, tests with a fake worker in both directions. No model.
+- **Order as built (Jack, 2026-12-22):** the worker, then Phase 3, then Phase 3b. Phase 2 comes after, if it still looks worth it.
+- **Phase 2, the advisor (not built).** The ladder (tier 1 if attached, tier 2, then the API advisor), short timeouts, trace line, counters. Tests prove the fallback and that other accounts never use it.
+- **Phase 3, `consult_sonnet` (built).** Multi-round within a turn, the untrusted rules, the cap.
+- **Phase 3b, a second look before an edit card (built).** home-Sonnet's short take beside the diff; the person still presses Apply. In the first release (Jack, 2026-12-21: "probably"), after the core above works.
+- **Phase 4, the transcript page and the step-in slot.**
+- **Phase 5, Sonic answering without a turn.** Citable sources only, waiting on Jack, the background responder. (Home-Sonnet starting a thread, and Jack or a turn Jack opens answering it, work from Phase 1.)
+- **Phase 6, the attached live session** (the listener, and what it must refuse). Not in the first release: it starts headless.
+- **Phase 7, optional: MCP.** If a standard server is wanted later, the client work is a per-server timeout, handling server requests interleaved in the stream, declaring and answering sampling, and a result cap chosen on purpose. The thread rules above would apply unchanged.
+- **After:** the same thread messages for Muse's mid-task questions, so that logic is written once.
+
+## Decisions and what is still open
+
+Decided (Jack, 2026-12-21):
+
+- It starts headless; the attached live session comes later (Phase 6).
+- A second look before an edit card is in the first release (Phase 3b).
+- Open threads: one per purpose, `advisor` and `talk` (Jack deferred to the recommendation).
+- home-Sonnet can open a thread from the start, answered by Jack or a turn he opens; the background responder waits (Jack, 2026-12-21).
+- Outbound polling, not an inbound MCP server (Jack, 2026-12-21, for cost).
+- A task started from the phone goes to a cloud routine, not to the laptop (Jack, 2026-12-22: "that could be the solution"); recorded above, not built.
+
+Still open:
+
+- Whether a cloud session started from the phone handles this project well enough (not tried).
+
+## Not checked
+
+- Written from reading `mcp_client.py`, `advisor.py` and `muse_link.py` on 2026-12-21; no code was run and no model was called.
+- Sign-in and billing, checked again 2026-12-22 (this corrects the 12-21 note, which said an API key was required). The worker as built uses an API key. The restriction in the docs is on developers offering claude.ai login in their products or routing other people's requests through a subscription (https://code.claude.com/docs/en/legal-and-compliance); a person's own script signed in with their own plan is neither allowed nor forbidden in so many words. Anthropic's support page says the Agent SDK and `claude -p` signed in with a Claude plan draw from the subscription limits, and that Max, Ultra and Team plans include monthly API credits that cover an API key from the linked Console organization (https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). `claude setup-token` makes a token documented for scripts. A subscription sign-in would only ever be the owner's own account, never for another Sonic user. **Jack is on Pro (no included API credits), so the worker signs in with the plan** (built 2026-12-22); `--api-key` bills a key instead. Not tried with a real token.
+- Cold-start and warm-reply times for a headless session. Phase 0 measures them.
+- Whether Render tolerates the held `next` poll. Muse's hook depends on it too, and that has not been tried live either.

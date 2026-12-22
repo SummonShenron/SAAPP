@@ -2963,6 +2963,25 @@ export const createMuseKey = () => museCall<{ key: string; key_id: string }>("/k
 export const disconnectMuse = () => museCall<unknown>("/disconnect", "POST");
 export const stopMuseLookup = () => museCall<{ stopped: number }>("/stop", "POST");
 
+/** The home Sonnet inbox (backend/utils/sonnet_link.py): the threads waiting for the person's answer, the answer, and Stop. Admins only; the server checks. */
+/** Settings, "Home Sonnet": the key the computer at home uses. It comes back once, when it is made. A thread's words are never in the status. */
+export interface SonnetStatus {
+  available: boolean;
+  has_key?: boolean;
+  connected?: boolean;
+  last_seen?: string | null;
+  open?: number;
+  inbox?: number;
+}
+export const getSonnetLink = (): Promise<SonnetStatus> => taskRequest('/api/sonnet', {}, 'Could not load where home Sonnet stands.');
+export const createSonnetKey = (): Promise<{ key: string; key_id: string }> => taskRequest('/api/sonnet/key', { method: 'POST' }, 'Could not make a key.');
+export const disconnectSonnet = (): Promise<unknown> => taskRequest('/api/sonnet/disconnect', { method: 'POST' }, 'Could not disconnect.');
+export const stopSonnetThreads = (): Promise<{ stopped: number }> => taskRequest('/api/sonnet/stop', { method: 'POST' }, 'Could not stop the threads.');
+export const listSonnetInbox = (): Promise<{ threads: unknown[] }> => taskRequest('/api/sonnet/inbox', {}, 'Failed to load the home Sonnet inbox.');
+export const sendSonnetNote = (id: string, text: string): Promise<unknown> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}/note`, { method: 'POST', body: JSON.stringify({ text }) }, 'Could not send that.');
+export const getSonnetThread = (id: string): Promise<unknown> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}`, {}, 'Could not load what home Sonnet said.');
+export const stopSonnetThread = (id: string): Promise<{ stopped: boolean }> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}/cancel`, { method: 'POST' }, 'Could not stop that thread.');
+
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
 export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {
   const res = await fetch(`${BASE_URL}/api/extension/look/${encodeURIComponent(lookId)}`, {

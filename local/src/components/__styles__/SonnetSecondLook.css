@@ -1,0 +1,11 @@
+/* Home Sonnet's second look, between a change card's diff and its buttons (SonnetSecondLook.tsx). */
+.sonnet-look {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 12%, transparent);
+  border-left: 3px solid #7c3aed;
+}
+
+.sonnet-look-head span { margin-left: 0.4rem; color: var(--text-muted); }
+
+/* plain text with its own line breaks */
+.sonnet-look-text { margin-top: 0.2rem; white-space: pre-wrap; overflow-wrap: anywhere; }

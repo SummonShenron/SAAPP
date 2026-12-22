@@ -45,6 +45,8 @@ export interface EditProposal {
   folder: string;
   /** The folder is the shared guest's demo project: nothing can be applied, and the card offers sign-up where Apply would be. */
   demo?: boolean;
+  /** The thread holding home Sonnet's second look at this change (an admin with the home worker running); the card fetches what it said. */
+  lookId?: string;
   files: EditProposalFile[];
   edits: EditOp[];
 }
