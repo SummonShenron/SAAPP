@@ -195,7 +195,8 @@ def from_home(db, key):
     return sl.open_from_home(db, key, "Which branch is live?")["thread_id"]
 
 
-@pytest.mark.parametrize("flag,message", [(False, "tell home sonnet the main one"), (True, "what is the weather"), (False, "how do I fix this")])
+@pytest.mark.parametrize("flag,message", [(False, "tell home sonnet the main one"), (True, "what is the weather"), (False, "how do I fix this"), (True, "write me a sonnet about rain"),
+                                          (True, "switch my code model to Claude Sonnet")])
 def test_its_question_to_them_is_not_answered_for_them(monkeypatch, flag, message):
     db = FakeDB()
     made = from_home(db, connect(db))
@@ -337,7 +338,7 @@ def test_talk_about_a_stopped_home_sonnet_still_reaches_the_tool_agent():
 
 # ---- routing, what it is, what is kept ----------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("message", ["ask home sonnet about this", "what did Sonnet at home say?", "run it by home-sonnet", "check with sonnet before you do", "answer sonnet's question for me", "tell Sonnet it is main"])
+@pytest.mark.parametrize("message", ["ask home sonnet about this", "what did Sonnet at home say?", "run it by home-sonnet", "check with sonnet before you do", "answer sonnet's question for me", "tell Sonnet it is main", "answer sonnet: main", "reply to Sonnet with yes"])
 def test_talk_about_home_sonnet_is_noticed(message):
     assert sonnet_consult.asks_about_sonnet(message)
 
@@ -361,7 +362,7 @@ def test_it_is_untrusted_closed_after_incident_data_and_has_a_schema_an_icon_and
     from backend.services import native_tools
 
     assert "consult_sonnet" in untrusted_tools.UNTRUSTED_CONTENT_TOOLS and "consult_sonnet" in ops_incidents.BLOCKED_AFTER_INCIDENT_DATA
-    assert native_tools.REGISTRY["consult_sonnet"]["properties"].keys() == {"message", "answers_their_question"}
+    assert native_tools.REGISTRY["consult_sonnet"]["properties"].keys() == {"message", "answers_their_question", "new_conversation"}
     assert "consult_sonnet: 'chat'" in (_root() / "local/src/components/stepKinds.ts").read_text(encoding="utf-8")
     source = "".join((_root() / name).read_text(encoding="utf-8") for name in ("backend/services/sonnet_consult.py", "backend/services/agent_workflow.py", "app.py"))
     for name in self_counters.SONNET_KEYS:
@@ -412,3 +413,25 @@ def test_a_turn_that_talked_with_it_is_not_put_into_memory_unless_asked(shared, 
     assert indexed(world) == [] and world.counts["sonnet_turn_not_remembered"] == 1
     run(turn("remember what home sonnet said"))
     assert len(indexed(world)) == 1
+
+
+def test_a_database_that_cannot_be_reached_never_gets_in_the_way_of_the_change():
+    def unreachable():
+        raise RuntimeError("no database")
+
+    assert sonnet_consult.open_look(unreachable, "jack", "asked", "summary", []) is None
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_different_subject_starts_a_fresh_conversation_only_when_said(monkeypatch, flag):
+    db = FakeDB()
+    key = connect(db)
+    first = sl.open_thread(db, "jack", "talk", sl.QUESTION, "about the poller")["thread_id"]
+    sl.claim(db, key, first)
+    sl.post_from_home(db, key, first, {"kind": "answer", "to": "sonic", "text": "Use polling."})
+    drive(monkeypatch, db, [say("about the colours", new_conversation=flag)], state_extra=on())
+    sent = {doc["_id"]: [message["text"] for message in doc["messages"]] for doc in threads(db)}
+    if flag:
+        assert sent[first] == ["about the poller", "Use polling."] and [words for thread_id, words in sent.items() if thread_id != first] == [["about the colours"]]
+    else:
+        assert sent == {first: ["about the poller", "Use polling.", "about the colours"]}

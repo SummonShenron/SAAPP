@@ -147,13 +147,12 @@ def _tidy(line: str) -> str:
     return lead[:40] + re.sub(r"[ \t\xa0]+", " ", body)
 
 
-def clean_text(text: Any, limit: int, refuse: bool = True) -> str:
+def clean_text(text: Any, limit: int, refuse: bool = True, exact: bool = False) -> str:
     """A message's words with their line breaks: control characters out, spaces collapsed, at most one blank line in a row. Refused when empty, and when over `limit` (Sonic's and Jack's words are never cut
-    behind their back); `refuse=False` cuts instead and says so (home-Sonnet's words, which are capped, not refused)."""
+    behind their back); `refuse=False` cuts instead and says so (home-Sonnet's words, which are capped, not refused). `exact` leaves every space where it is (a diff: its indentation is part of the code)."""
     stripped = _CONTROL_RE.sub("", str(text or "").replace("\r\n", "\n").replace("\r", "\n"))
-    lines = [_tidy(line) for line in stripped.split("\n")]
-    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    if not cleaned:
+    cleaned = stripped.strip("\n").rstrip() if exact else re.sub(r"\n{3,}", "\n\n", "\n".join(_tidy(line) for line in stripped.split("\n"))).strip()
+    if not cleaned.strip():
         raise Refused("bad_text", "a message needs some words")
     if len(cleaned) > limit:
         if refuse:
@@ -243,7 +242,7 @@ def _finish(db: Any, thread_id: str, state: str, now: datetime, expect: Tuple[st
 
 def _sweep(db: Any, username: str, now: datetime) -> None:
     """Applies time to the person's open threads, with ONE read: one nobody acted on in time expires; a claimed one whose lease ran out goes back to waiting once, then fails."""
-    for doc in db[THREADS].find({"username": username, "status": {"$in": list(OPEN_STATES)}}):
+    for doc in db[THREADS].find({"username": username, "status": {"$in": list(OPEN_STATES)}}, {"messages": 0}):
         if doc.get("status") == WAITING:
             if (_aware(doc.get("expires_at")) or now) <= now:
                 _finish(db, doc["_id"], EXPIRED, now, expect=(WAITING,), where={"expires_at": doc.get("expires_at")})
@@ -255,6 +254,20 @@ def _sweep(db: Any, username: str, now: datetime) -> None:
                                        {"$set": {"status": WAITING, "waiting_on": SONNET, "expires_at": expires, "delete_at": expires + timedelta(days=1)}, "$unset": {"lease_until": "", "claimed_at": "", "key_gen": ""}})
             else:
                 _finish(db, doc["_id"], FAILED, now, expect=(WORKING,), where={"lease_until": doc.get("lease_until")}, error="Home-Sonnet took the thread but did not answer in time.")
+
+
+def is_answered(doc: Dict[str, Any]) -> bool:
+    """A conversation in which home-Sonnet has had the last word and is owed nothing: it answered, and stays open only in case Sonic has more to say. A thread or its view."""
+    said = [message for message in doc.get("messages") or [] if message.get("from") != JACK]
+    return (doc.get("purpose") == "talk" and doc.get("status") == WAITING and doc.get("waiting_on") == SONIC
+            and bool(said) and said[-1].get("from") == SONNET and said[-1].get("kind") == ANSWER)
+
+
+def _close_answered_talk(db: Any, username: str, now: datetime) -> None:
+    """Ends an answered conversation before another is opened, so it does not hold the one place for up to SONIC_WAIT_MINUTES."""
+    for doc in db[THREADS].find({"username": username, "purpose": "talk", "status": WAITING, "waiting_on": SONIC}):
+        if is_answered(doc):
+            _finish(db, doc["_id"], DONE, now, expect=(WAITING,), where={"rev": doc.get("rev", 0)})
 
 
 def _message(number: int, sender: str, kind: str, text: str, now: datetime) -> Dict[str, Any]:
@@ -308,9 +321,11 @@ def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now:
         raise Refused("bad_purpose", "a thread is for the advisor, a conversation or a second look")
     if kind != (ADVICE if purpose == "advisor" else QUESTION):
         raise Refused("bad_kind", "an advisor thread opens with advice to be given, the others with a question")
-    words = clean_text(text, LOOK_CHARS if purpose == "look" else TEXT_CHARS)
+    words = clean_text(text, LOOK_CHARS if purpose == "look" else TEXT_CHARS, exact=purpose == "look")
     if not is_connected(db, username, now):
         raise Refused("not_connected", "Your home Sonnet has not checked in lately, so there is nothing to send to.")
+    if purpose == "talk":
+        _close_answered_talk(db, username, now)
     ensure_room(db, username, purpose, now)
     return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now)}
 
@@ -321,6 +336,7 @@ def open_from_home(db: Any, key: Dict[str, Any], text: Any, now: Optional[dateti
     now = now or _now()
     username = key["username"]
     words = clean_text(text, TEXT_CHARS, refuse=False)
+    _close_answered_talk(db, username, now)
     ensure_room(db, username, "talk", now)
     if db[THREADS].count_documents({"username": username, "opened_by": SONNET, "created_at": {"$gte": now - timedelta(hours=24)}}) >= SONNET_OPENED_PER_DAY:
         raise Refused("daily_cap", f"That is {SONNET_OPENED_PER_DAY} conversations opened from home in a day, which is the limit.")
@@ -332,7 +348,7 @@ def _push(db: Any, doc: Dict[str, Any], message: Dict[str, Any], now: datetime, 
     from pymongo import ReturnDocument
 
     closing = status not in OPEN_STATES
-    sets: Dict[str, Any] = {"status": status, "waiting_on": waiting_on, "updated_at": now, **fields}
+    sets: Dict[str, Any] = {"status": status, "waiting_on": waiting_on, "updated_at": now, "claims": 0, **fields}      # claims: each message gets its own tries
     unset: Dict[str, Any] = {"lease_until": "", "claimed_at": "", "key_gen": ""}
     if closing:
         sets["delete_at"] = now + timedelta(days=RESULT_DAYS)
@@ -375,7 +391,7 @@ def post_sonic(db: Any, username: str, thread_id: Any, kind: Any, text: Any, now
     if doc.get("waiting_on") not in (SONIC, JACK) or doc.get("status") != WAITING:
         raise Refused("not_your_turn", "That thread is waiting for someone else.")
     status, waiting_on, asker = _after(doc, SONIC, kind, SONNET)
-    landed = _push(db, doc, _message(len(doc.get("messages") or []) + 1, SONIC, kind, words, now), now, status, waiting_on, asker=asker)
+    landed = _push(db, doc, _message(len(doc.get("messages") or []) + 1, SONIC, kind, words, now), now, status, waiting_on, asker=asker, jack_answered=False)
     if landed is None:
         raise Refused("conflict", "That thread changed while you were answering. Look again.")
     if waiting_on == SONNET:
@@ -395,7 +411,7 @@ def post_note(db: Any, username: str, thread_id: Any, text: Any, now: Optional[d
         raise Refused("bad_text", f"A thread may hold at most {MAX_NOTES} notes from you.")
     message = _message(len(doc.get("messages") or []) + 1, JACK, NOTE, words, now)
     if doc.get("waiting_on") == JACK and doc.get("status") == WAITING:
-        landed = _push(db, doc, message, now, WAITING, SONNET, asker=doc.get("asker"))        # only home-Sonnet ever waits on Jack's answer: Sonic's questions go to home, never to him
+        landed = _push(db, doc, message, now, WAITING, SONNET, asker=doc.get("asker"), jack_answered=True)        # only home-Sonnet ever waits on Jack's answer: Sonic's questions go to home, never to him
         if landed is not None:
             notify(username)
     else:                                                              # a step-in note: added, and the thread keeps its place (and its claim, if home-Sonnet is working on it)
@@ -407,9 +423,13 @@ def post_note(db: Any, username: str, thread_id: Any, text: Any, now: Optional[d
 
 
 def cancel(db: Any, username: str, thread_id: Any, now: Optional[datetime] = None) -> bool:
-    """The person stops one of their own threads, claimed or not; what the home side posts for it later is thrown away. Blocking."""
-    if db[THREADS].find_one({"_id": str(thread_id or ""), "username": username}) is None:
+    """The person stops one of their own threads, claimed or not; what the home side posts for it later is thrown away. A reply shown to them is put away instead. Blocking."""
+    doc = db[THREADS].find_one({"_id": str(thread_id or ""), "username": username})
+    if doc is None:
         return False
+    if doc.get("unread"):
+        db[THREADS].update_one({"_id": doc["_id"]}, {"$set": {"unread": False}})
+        return True
     return _finish(db, str(thread_id or ""), CANCELLED, now or _now(), expect=OPEN_STATES) is not None
 
 
@@ -446,10 +466,18 @@ def list_threads(db: Any, username: str, limit: int = 20, now: Optional[datetime
 
 
 def inbox(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
-    """The threads waiting for Jack, oldest first, in full (so a card can show the question). Blocking."""
+    """What Jack has to see, oldest first, in full (so a card can show it): the threads waiting for his answer, and the replies to his answers that he has not put away. Blocking."""
     _sweep(db, username, now or _now())
-    waiting = [doc for doc in db[THREADS].find({"username": username, "status": WAITING, "waiting_on": JACK})]
+    waiting = [*db[THREADS].find({"username": username, "status": WAITING, "waiting_on": JACK}), *db[THREADS].find({"username": username, "unread": True})]
     return [_view(doc) for doc in sorted(waiting, key=lambda doc: _aware(doc.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc))]
+
+
+def link_state(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Whether there is a key, whether the home poller checked in lately and when it last did. One read of the key records and none of any thread, so it can be asked on every chat message. Blocking."""
+    now = now or _now()
+    live = _live_keys(db, username)
+    seen = max((_aware(doc.get("last_seen_at")) for doc in live if doc.get("last_seen_at")), default=None)
+    return {"has_key": bool(live), "connected": seen is not None and seen >= now - timedelta(seconds=CONNECTED_SECONDS), "last_seen": seen.isoformat() if seen else None}
 
 
 def status(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -457,12 +485,10 @@ def status(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, 
     (never a message). Blocking."""
     now = now or _now()
     _sweep(db, username, now)
-    live = _live_keys(db, username)
-    seen = max((_aware(doc.get("last_seen_at")) for doc in live if doc.get("last_seen_at")), default=None)
-    threads = sorted(db[THREADS].find({"username": username}), key=lambda doc: _aware(doc.get("created_at")) or now)
+    threads = sorted(db[THREADS].find({"username": username}, {"messages": 0}), key=lambda doc: _aware(doc.get("created_at")) or now)
     last = {"purpose": threads[-1].get("purpose"), "opened_by": threads[-1].get("opened_by"), "status": threads[-1].get("status"), "at": (_aware(threads[-1].get("created_at")) or now).isoformat()} if threads else None
-    return {"has_key": bool(live), "connected": is_connected(db, username, now), "last_seen": seen.isoformat() if seen else None,
-            "open": sum(1 for doc in threads if doc.get("status") in OPEN_STATES), "inbox": sum(1 for doc in threads if doc.get("status") == WAITING and doc.get("waiting_on") == JACK), "last_thread": last}
+    return {**link_state(db, username, now),
+            "open": sum(1 for doc in threads if doc.get("status") in OPEN_STATES), "inbox": sum(1 for doc in threads if doc.get("unread") or (doc.get("status") == WAITING and doc.get("waiting_on") == JACK)), "last_thread": last}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -515,7 +541,10 @@ def post_from_home(db: Any, key: Dict[str, Any], thread_id: Any, body: Any, now:
     if to == JACK and doc.get("purpose") != "talk":
         raise Refused("bad_kind", "only a conversation can ask the person something")
     status, waiting_on, asker = _after(doc, SONNET, kind, to)
-    landed = _push(db, doc, _message(len(doc.get("messages") or []) + 1, SONNET, kind, words, now), now, status, waiting_on, where={"key_gen": key.get("gen")}, asker=asker)
+    fields: Dict[str, Any] = {}
+    if doc.get("jack_answered") and kind == ANSWER and to == SONIC:      # home is replying to what Jack answered in his inbox: it is shown to him, and nothing more is owed
+        status, waiting_on, fields = DONE, None, {"unread": True}
+    landed = _push(db, doc, _message(len(doc.get("messages") or []) + 1, SONNET, kind, words, now), now, status, waiting_on, where={"key_gen": key.get("gen")}, asker=asker, **fields)
     return {"ok": True, "kept": landed is not None}
 
 

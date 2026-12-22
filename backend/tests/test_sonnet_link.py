@@ -770,3 +770,118 @@ def test_a_second_look_cannot_ask_the_person_anything(db):
     sl.claim(db, key, thread_id, T0)
     refused("bad_kind", post, db, key, thread_id, kind="question", text="Is this what you meant?", to="jack")
     assert len(thread(db, thread_id)["messages"]) == 1
+
+
+def test_with_no_database_every_door_says_the_link_is_unavailable(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+    from backend.utils import sonnet_access
+
+    gate = sonnet_access.Gate(lambda: None, lambda username: True, lambda username: False)
+    for call in (gate.db_or_503, lambda: asyncio.run(gate.key(None))):
+        with pytest.raises(HTTPException) as problem:
+            call()
+        assert problem.value.status_code == 503 and "not available" in problem.value.detail
+
+
+def test_a_second_look_keeps_every_space_of_the_diff_and_other_messages_are_still_tidied(db):
+    connect(db)
+    diff = "WHAT THEY ASKED:\n  fix it\n\nDIFF:\n     if x:\n+        return  2\n+\n\n\n+    return 3\n"
+    made = sl.open_thread(db, "jack", "look", sl.QUESTION, diff, T0)["thread_id"]
+    assert thread(db, made)["messages"][0]["text"] == diff.rstrip("\n")
+    assert talk(db, text="a   b") and sl.latest(db, "jack", "talk", T0)["messages"][0]["text"] == "a b"
+    refused("bad_text", sl.clean_text, "  \n  ", 100, exact=True)
+
+
+def test_each_new_message_gets_its_own_second_try(db):
+    key = connect(db)
+    made = talk(db)
+    sl.claim(db, key, made, T0)
+    post(db, key, made)
+    sl.post_sonic(db, "jack", made, sl.QUESTION, "and then?", T0)
+    sl.claim(db, key, made, T0)
+    lapsed = at(seconds=sl.LEASE_SECONDS + 1)
+    assert thread(db, made, now=lapsed)["status"] == sl.WAITING, "round two is put back once, like round one"
+
+
+def test_a_turn_reads_no_thread_and_the_status_reads_none_of_their_words(db):
+    from backend.services import sonnet_consult
+
+    connect(db)
+    talk(db)
+    asked = []
+    real = db[sl.THREADS].find
+
+    def noting(flt=None, projection=None):
+        asked.append(projection)
+        return real(flt, projection)
+
+    db[sl.THREADS].find = noting
+    assert sl.link_state(db, "jack", T0) == {"has_key": True, "connected": True, "last_seen": T0.isoformat()} and asked == []
+    assert sonnet_consult.turn_lines(db, "jack", T0) == (sonnet_consult.LINE, "") and asked == [], "the line each chat message gets reads no thread"
+    assert sl.status(db, "jack", T0)["open"] == 1
+    assert asked and all(projection == {"messages": 0} for projection in asked)
+
+
+def answered_from_the_inbox(db):
+    """A question from home, the person's answer in the inbox, and home holding it."""
+    key = connect(db)
+    made = sl.open_from_home(db, key, "May I use the tunnel?", T0)["thread_id"]
+    sl.post_note(db, "jack", made, "yes", T0)
+    sl.claim(db, key, made, T0)
+    return key, made
+
+
+def test_what_home_says_back_to_an_answer_from_the_inbox_is_shown_there_until_put_away(db):
+    key, made = answered_from_the_inbox(db)
+    post(db, key, made, "answer", "Good, I will.")
+    shown = sl.inbox(db, "jack", T0)
+    assert [(row["thread_id"], row["status"], row["messages"][-1]["text"]) for row in shown] == [(made, sl.DONE, "Good, I will.")]
+    assert sl.status(db, "jack", T0)["inbox"] == 1
+    assert sl.cancel(db, "jack", made, T0) is True
+    assert sl.inbox(db, "jack", T0) == [] and thread(db, made)["status"] == sl.DONE and sl.status(db, "jack", T0)["inbox"] == 0
+    assert sl.cancel(db, "jack", made, T0) is False
+
+
+def test_an_unread_reply_does_not_stop_a_new_conversation(db):
+    key, made = answered_from_the_inbox(db)
+    post(db, key, made, "answer", "Good, I will.")
+    assert sl.open_from_home(db, key, "another thing", at(seconds=1))["thread_id"] != made
+    assert [row["messages"][-1]["text"] for row in sl.inbox(db, "jack", T0)] == ["Good, I will.", "another thing"]
+
+
+def test_when_sonic_answers_for_the_person_the_reply_goes_to_sonic(db):
+    key = connect(db)
+    made = sl.open_from_home(db, key, "May I use the tunnel?", T0)["thread_id"]
+    sl.post_note(db, "jack", made, "hmm", T0)
+    sl.claim(db, key, made, T0)
+    post(db, key, made, "question", "Is that a yes?", to="jack")
+    sl.post_sonic(db, "jack", made, sl.ANSWER, "They say yes.", T0)
+    sl.claim(db, key, made, T0)
+    post(db, key, made, "answer", "Good.")
+    assert thread(db, made)["waiting_on"] == sl.SONIC and sl.inbox(db, "jack", T0) == []
+
+
+def test_an_answered_conversation_does_not_hold_the_next_one_up(db):
+    key = connect(db)
+    made = talk(db)
+    sl.claim(db, key, made, T0)
+    post(db, key, made, "answer", "Here.")
+    fresh_one = sl.open_from_home(db, key, "a question of my own", T0)["thread_id"]
+    assert fresh_one != made and thread(db, made)["status"] == sl.DONE
+
+
+@pytest.mark.parametrize("home_says", [("question", "sonic"), ("question", "jack")])
+def test_a_conversation_that_owes_an_answer_is_not_closed_for_a_new_one(db, home_says):
+    key = connect(db)
+    made = talk(db)
+    sl.claim(db, key, made, T0)
+    post(db, key, made, home_says[0], "What do you mean?", to=home_says[1])
+    refused("busy", sl.open_from_home, db, key, "another", T0)
+    refused("busy", sl.open_thread, db, "jack", "talk", sl.QUESTION, "another", T0)
+
+
+def test_a_question_home_puts_to_sonic_after_an_inbox_answer_still_goes_to_sonic(db):
+    key, made = answered_from_the_inbox(db)
+    post(db, key, made, "question", "Sonic, what did the test say?")
+    assert (thread(db, made)["status"], thread(db, made)["waiting_on"]) == (sl.WAITING, sl.SONIC) and sl.inbox(db, "jack", T0) == []

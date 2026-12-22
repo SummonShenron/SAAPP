@@ -2979,7 +2979,13 @@ export const disconnectSonnet = (): Promise<unknown> => taskRequest('/api/sonnet
 export const stopSonnetThreads = (): Promise<{ stopped: number }> => taskRequest('/api/sonnet/stop', { method: 'POST' }, 'Could not stop the threads.');
 export const listSonnetInbox = (): Promise<{ threads: unknown[] }> => taskRequest('/api/sonnet/inbox', {}, 'Failed to load the home Sonnet inbox.');
 export const sendSonnetNote = (id: string, text: string): Promise<unknown> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}/note`, { method: 'POST', body: JSON.stringify({ text }) }, 'Could not send that.');
-export const getSonnetThread = (id: string): Promise<unknown> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}`, {}, 'Could not load what home Sonnet said.');
+/** One thread's messages, or null when the server says there is no such thread (any other failure throws). */
+export const getSonnetThread = async (id: string): Promise<unknown> => {
+  const res = await fetch(`${BASE_URL}/api/sonnet/threads/${encodeURIComponent(id)}`, { headers: await getAuthHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await readErrorDetail(res, 'Could not load what home Sonnet said.'));
+  return res.json();
+};
 export const stopSonnetThread = (id: string): Promise<{ stopped: boolean }> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}/cancel`, { method: 'POST' }, 'Could not stop that thread.');
 
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */

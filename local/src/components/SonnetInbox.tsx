@@ -5,7 +5,8 @@ import './__styles__/SonnetInbox.css';
 
 /**
  * A strip across the top of every page while home Sonnet is waiting for an answer from the person (backend/utils/sonnet_link.py, docs/sonic-sonnet-link-plan.md). It shows nothing when there is nothing.
- * Each thread is one row; "Answer" opens what was said, a box for the reply and Send. "Stop" ends the thread. What home Sonnet wrote is shown as plain text, never as markup: it is untrusted.
+ * Each thread is one row; "Answer" opens what was said, a box for the reply and Send. "Stop" ends the thread. Home Sonnet's reply to such an answer shows the same way, with "Read" and "Done" and no box.
+ * What home Sonnet wrote is shown as plain text, never as markup: it is untrusted.
  * Only admins ask the server (the server checks again). A failed look keeps what was last shown.
  */
 const SonnetInbox: React.FC<{ enabled: boolean }> = ({ enabled }) => {
@@ -58,12 +59,12 @@ const SonnetInbox: React.FC<{ enabled: boolean }> = ({ enabled }) => {
             <div className="sonnet-thread-row">
               <span className="sonnet-thread-dot" aria-hidden="true" />
               <span className="sonnet-thread-title">
-                <strong>Home Sonnet is waiting for you</strong>
+                <strong>{thread.replied ? 'Home Sonnet replied' : 'Home Sonnet is waiting for you'}</strong>
                 {!expanded && <span className="sonnet-thread-preview">{previewOf(thread)}</span>}
               </span>
               <span className="sonnet-thread-actions">
-                <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? '' : thread.id)}>{expanded ? 'Close' : 'Answer'}</button>
-                <button type="button" disabled={busy !== ''} onClick={() => void act(thread, () => stopSonnetThread(thread.id), 'Could not stop that thread.')}>Stop</button>
+                <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? '' : thread.id)}>{expanded ? 'Close' : thread.replied ? 'Read' : 'Answer'}</button>
+                <button type="button" disabled={busy !== ''} onClick={() => void act(thread, () => stopSonnetThread(thread.id), 'Could not stop that thread.')}>{thread.replied ? 'Done' : 'Stop'}</button>
               </span>
             </div>
             {expanded && (
@@ -76,10 +77,12 @@ const SonnetInbox: React.FC<{ enabled: boolean }> = ({ enabled }) => {
                     </li>
                   ))}
                 </ol>
+                {!thread.replied && (<>
                 <textarea aria-label="Your answer to home Sonnet" rows={3} maxLength={NOTE_CHARS} value={draft}
                   onChange={event => setDrafts(current => ({ ...current, [thread.id]: event.target.value }))} />
                 <button type="button" className="sonnet-thread-send" disabled={!canSend(draft, busy !== '')}
                   onClick={() => void act(thread, () => sendSonnetNote(thread.id, draft), 'Could not send that.')}>{busy === thread.id ? 'Sending...' : 'Send'}</button>
+                </>)}
               </div>
             )}
           </div>

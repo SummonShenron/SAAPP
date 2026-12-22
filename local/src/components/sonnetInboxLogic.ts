@@ -2,7 +2,8 @@
 
 export type SonnetSender = 'sonic' | 'sonnet' | 'jack';
 export interface SonnetMessage { n: number; from: SonnetSender; text: string }
-export interface SonnetThread { id: string; openedBy: SonnetSender; messages: SonnetMessage[] }
+/** `replied`: home Sonnet's reply to the person's own answer, shown until they put it away; nothing is owed back. */
+export interface SonnetThread { id: string; openedBy: SonnetSender; replied: boolean; messages: SonnetMessage[] }
 
 export const INBOX_POLL_MS = 60_000;
 /** The longest reply the server keeps (sonnet_link.NOTE_CHARS): it refuses a longer one. */
@@ -27,7 +28,7 @@ export function inboxOf(response: unknown): SonnetThread[] {
       return [{ n: m.n, from: m.from, text: m.text }];
     });
     if (!messages.length) return [];
-    return [{ id: t.thread_id, openedBy: isSender(t.opened_by) ? t.opened_by : 'sonnet', messages }];
+    return [{ id: t.thread_id, openedBy: isSender(t.opened_by) ? t.opened_by : 'sonnet', replied: t.status === 'done', messages }];
   });
 }
 
@@ -39,7 +40,8 @@ export function questionOf(thread: SonnetThread): SonnetMessage {
 /** One line of the question for the closed row. */
 export function previewOf(thread: SonnetThread): string {
   const line = questionOf(thread).text.replace(/\s+/g, ' ').trim();
-  return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS).trimEnd()}...` : line;
+  const letters = Array.from(line);      // whole characters: cutting by UTF-16 units can leave half an emoji
+  return letters.length > PREVIEW_CHARS ? `${letters.slice(0, PREVIEW_CHARS).join('').trimEnd()}...` : line;
 }
 
 /** Names this round of this thread: once answered or stopped it is hidden, and a later question in the same thread shows again. */

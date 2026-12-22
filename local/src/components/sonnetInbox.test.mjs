@@ -16,7 +16,7 @@ const sent = (id, messages, over = {}) => ({ thread_id: id, purpose: 'talk', ope
 
 test('a reply from the server becomes threads, and anything else becomes none', () => {
   const rows = inboxOf({ threads: [sent('a', [message(1, 'sonnet', 'Is the tunnel allowed?')])] });
-  assert.deepEqual(rows, [{ id: 'a', openedBy: 'sonnet', messages: [{ n: 1, from: 'sonnet', text: 'Is the tunnel allowed?' }] }]);
+  assert.deepEqual(rows, [{ id: 'a', openedBy: 'sonnet', replied: false, messages: [{ n: 1, from: 'sonnet', text: 'Is the tunnel allowed?' }] }]);
   for (const junk of [null, undefined, {}, { threads: 'x' }, { threads: [null, {}, { thread_id: 'b' }, sent('', [message(1, 'sonnet', 'x')]), sent('c', []), sent('d', [{ n: 1, from: 'someone', text: 'x' }])] }]) assert.deepEqual(inboxOf(junk), []);
 });
 
@@ -28,10 +28,24 @@ test('the question shown is the last thing home Sonnet said, even after a note o
   assert.deepEqual([nameOf('sonnet'), nameOf('sonic'), nameOf('jack')], ['Home Sonnet', 'Sonic', 'You']);
 });
 
+test('a reply to my own answer is shown to be read, not answered', () => {
+  const [reply] = inboxOf({ threads: [sent('a', [message(1, 'sonnet', 'q'), message(2, 'jack', 'yes'), message(3, 'sonnet', 'Done then.')], { status: 'done', waiting_on: null })] });
+  assert.equal(reply.replied, true);
+  assert.equal(questionOf(reply).text, 'Done then.');
+  const strip = read('SonnetInbox.tsx');
+  assert.ok(strip.includes("thread.replied ? 'Home Sonnet replied' : 'Home Sonnet is waiting for you'") && strip.includes("thread.replied ? 'Done' : 'Stop'"));
+  assert.ok(/\{!thread\.replied && \(<>\s*<textarea/.test(strip), 'no box to answer a reply');
+});
+
 test('the closed row shows one line, cut when long', () => {
   const [thread] = inboxOf({ threads: [sent('a', [message(1, 'sonnet', `one\n\n  two ${'x'.repeat(300)}`)])] });
   const line = previewOf(thread);
   assert.ok(line.startsWith('one two x') && line.endsWith('...') && line.length === PREVIEW_CHARS + 3);
+});
+
+test('the cut never leaves half a character', () => {
+  const [thread] = inboxOf({ threads: [sent('a', [message(1, 'sonnet', `${'x'.repeat(PREVIEW_CHARS - 1)}\u{1F600}${'y'.repeat(20)}`)])] });
+  assert.equal(previewOf(thread), `${'x'.repeat(PREVIEW_CHARS - 1)}\u{1F600}...`);
 });
 
 test('an answered round is named by the thread and its last message, so a later question shows again', () => {

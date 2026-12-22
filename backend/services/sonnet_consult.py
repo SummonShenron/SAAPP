@@ -49,13 +49,13 @@ def away_line(last_seen: Optional[str], now: datetime) -> str:
 def turn_lines(db: Any, username: str, now: Optional[datetime] = None) -> Tuple[str, str]:
     """(the line while home Sonnet can be talked to, the line while it is set up but not running): at most one is filled, neither when there is no key. Blocking."""
     now = now or datetime.now(timezone.utc)
-    state = sonnet_link.status(db, username, now)
+    state = sonnet_link.link_state(db, username, now)
     if not state["has_key"]:
         return "", ""
     return (LINE, "") if state["connected"] else ("", away_line(state["last_seen"], now))
 
 
-_ABOUT_SONNET = re.compile(r"\bhome[- ]?sonnet\b|\bsonnet at home\b|\b(?:ask|tell|consult|check with|talk to|run (?:it|this|that) (?:by|past)) (?:the |my )?(?:home )?sonnet\b|\bsonnet(?:'s)? (?:question|reply|answer|said|says|think)",
+_ABOUT_SONNET = re.compile(r"\bhome[- ]?sonnet\b|\bsonnet at home\b|\b(?:ask|tell|consult|check with|talk to|answer|reply to|run (?:it|this|that) (?:by|past)) (?:the |my )?(?:home )?sonnet\b|\bsonnet(?:'s)? (?:question|reply|answer|said|says|think)",
                            re.IGNORECASE)
 
 
@@ -63,10 +63,6 @@ def asks_about_sonnet(text: Any) -> bool:
     """Whether this message is about their home Sonnet, so the tool agent (which has consult_sonnet) should take it. "Sonnet" alone is not enough: it is also the name of a model they can pick."""
     message = str(text or "").strip()
     return bool(message) and len(message.split()) <= 200 and bool(_ABOUT_SONNET.search(message))
-
-
-def _speaks_of_sonnet(text: Any) -> bool:
-    return bool(re.search(r"\bsonnet", str(text or ""), re.IGNORECASE))
 
 
 def _lines(messages: List[Dict[str, Any]]) -> str:
@@ -99,16 +95,18 @@ async def consult(db: Any, username: str, args: Dict[str, Any], emit: Emit, coun
         await asyncio.to_thread(count, {"sonnet_read": 1})
         return f"The conversation with their home Sonnet. {state} {HOW_TO_USE}\n{_lines(shown)}", _theirs(shown)
 
+    if open_now and args.get("new_conversation") and sonnet_link.is_answered(open_now):
+        open_now = None                               # a different subject: opening the new one ends the answered one
     try:
         if open_now and open_now.get("waiting_on") == sonnet_link.SONNET:
             sent_up_to = len(open_now["messages"])
             note = "Your message was NOT sent: home Sonnet has not answered the one before it. "
             thread_id = open_now["thread_id"]
         elif open_now:
-            if open_now.get("waiting_on") == sonnet_link.JACK and not (args.get("answers_their_question") and _speaks_of_sonnet(latest_message)):
+            if open_now.get("waiting_on") == sonnet_link.JACK and not (args.get("answers_their_question") and asks_about_sonnet(latest_message)):
                 await asyncio.to_thread(count, {"sonnet_refused": 1})
                 asked = open_now["messages"][-SHOWN_MESSAGES:]
-                return ("Your message was NOT sent: home Sonnet asked THEM a question and is waiting for their answer. Show them the question. Send their answer only when they ask you to, with answers_their_question true.\n"
+                return ("Your message was NOT sent: home Sonnet asked THEM a question and is waiting for their answer. Show them the question. Send their answer only when they ask you to, naming home Sonnet (for example \"tell Sonnet...\"), with answers_their_question true.\n"
                         f"{HOW_TO_USE}\n{_lines(asked)}"), _theirs(asked)
             last = open_now["messages"][-1]
             kind = sonnet_link.ANSWER if last.get("from") == sonnet_link.SONNET and last.get("kind") == sonnet_link.QUESTION else sonnet_link.QUESTION
@@ -170,10 +168,10 @@ def look_brief(request: str, summary: str, files: List[Dict[str, Any]]) -> str:
     return f"{head}\n\nDIFF (not applied yet):\n{diff}"
 
 
-def open_look(db: Any, username: str, request: str, summary: str, files: List[Dict[str, Any]]) -> Optional[str]:
+def open_look(connect: Callable[[], Any], username: str, request: str, summary: str, files: List[Dict[str, Any]]) -> Optional[str]:
     """Sends the diff for a second look and returns the thread's id, or None when it could not (no home poller, one already open, the day's limit). Never raises: a second look must never get in the way of
     the change itself. Blocking."""
     try:
-        return sonnet_link.open_thread(db, username, "look", sonnet_link.QUESTION, look_brief(request, summary, files))["thread_id"]
+        return sonnet_link.open_thread(connect(), username, "look", sonnet_link.QUESTION, look_brief(request, summary, files))["thread_id"]
     except Exception:
         return None

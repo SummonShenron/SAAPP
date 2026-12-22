@@ -22,5 +22,5 @@ test('the card shows it only for a change that has one, as plain text, and the c
   const strip = read('./SonnetSecondLook.tsx');
   assert.ok(!/dangerouslySetInnerHTML|MessageMarkdown|ReactMarkdown/.test(strip), 'untrusted words are never markup');
   assert.match(strip, /getSonnetThread\(threadId\)\.then\(lookOf\)/);
-  assert.match(read('../api.ts'), /getSonnetThread = \(id: string\)[^\n]+\/api\/sonnet\/threads\/\$\{encodeURIComponent\(id\)\}/);
+  assert.match(read('../api.ts'), /getSonnetThread = async \(id: string\)[\s\S]{0,200}\/api\/sonnet\/threads\/\$\{encodeURIComponent\(id\)\}[\s\S]{0,120}res\.status === 404\) return null;/, 'a thread the server does not have ends the waiting');
 });

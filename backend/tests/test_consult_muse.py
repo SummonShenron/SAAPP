@@ -299,6 +299,7 @@ def test_the_tool_is_offered_only_with_muse_connected_and_a_page_that_can_show_t
     said = offered["consult_muse"]
     assert "THEIR Muse" in said and "presses Send first" in said and "Say \"Muse says...\"" in said and "never a request to post, message, email" in said
     assert "ask_muse" in offered, "the lookup is still there"
+    assert mr.CONSULT_LINE in said, "a note is a question, never a request to act: the model is told so where the tool is offered"
 
 
 def test_send_saves_the_note_then_waits_for_muses_answer_and_hands_it_back_as_data(monkeypatch):

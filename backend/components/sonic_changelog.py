@@ -2601,7 +2601,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Talking with your home Sonnet",
         "line": (
-            "For admins running the home Sonnet worker, I can now talk with it: ask it about your project, answer what it asks me and go back and forth. It reads a copy of the project and only answers in words."
+            "For admins running the home Sonnet worker, I can now talk with it: ask it about your project, answer what it asks me and go back and forth. It reads a copy of the project and only answers in words. Its reply to your inbox answer shows there."
         ),
         "keywords": ["home sonnet", "consult sonnet", "sonnet at home", "talk to sonnet"],
         "volunteer": [],

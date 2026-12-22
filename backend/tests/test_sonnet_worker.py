@@ -213,6 +213,18 @@ def test_a_folder_that_is_not_a_git_project_is_refused(tmp_path, monkeypatch):
         w.snapshot(tmp_path, tmp_path / "copy")
 
 
+SNEAKY = ["C:../sibling/*", "c:secret", "{..}/canary.txt", "{a,..}/*", "a/{b,..}/c", "{.}{.}/x", "{.{.,x}}/y", "{/Users}/*", "{x,~}/.ssh/*", "{x,C:/Users}/*", "[.][.]/x", "\\.\\./x", "a/.\\./x", "!/etc/*",
+          "sub\\..\\x", "{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"]
+SNEAKY += [" ../*", "../x ", " /etc/*", " C:/Users/*", " ~/x", "{ /etc,x}/*", "{a, ../x}"]
+ORDINARY = ["**/*.py", "src/**/*.{ts,tsx}", "{*.py,*.md}", "a..b/*", ".claude/**", "[abc]*.txt", "!**/*.lock"]
+
+
+@pytest.mark.parametrize("pattern", ORDINARY)
+def test_an_ordinary_file_pattern_is_let_through(tmp_path, pattern):
+    assert w.guard.refusal("Glob", {"pattern": pattern}, str(tmp_path)) == ""
+    assert w.guard.refusal("Grep", {"pattern": "def .*\\.\\./", "glob": pattern}, str(tmp_path)) == "", "Grep's own pattern is a search, not a path"
+
+
 def test_the_session_may_only_read_inside_its_copy(tmp_path):
     folder = tmp_path / "checkout"
     folder.mkdir()
@@ -225,7 +237,8 @@ def test_the_session_may_only_read_inside_its_copy(tmp_path):
     hook = options.hooks["PreToolUse"][0].hooks[0]
     ask = lambda tool, args: asyncio.run(hook({"tool_name": tool, "tool_input": args}, None, None))
     assert ask("Read", {"file_path": "app.py"}) == {}
-    for tool, args in (("Read", {"file_path": str(tmp_path / "secret.txt")}), ("Grep", {"pattern": "k", "path": str(tmp_path)}), ("Glob", {"pattern": "../*"}), ("Bash", {"command": "dir"})):
+    for tool, args in (("Read", {"file_path": str(tmp_path / "secret.txt")}), ("Grep", {"pattern": "k", "path": str(tmp_path)}), ("Glob", {"pattern": "../*"}), ("Bash", {"command": "dir"}),
+                       *(("Glob", {"pattern": p}) for p in SNEAKY), *(("Grep", {"pattern": "k", "glob": p}) for p in SNEAKY)):
         assert ask(tool, args)["hookSpecificOutput"]["permissionDecision"] == "deny", tool
 
 
@@ -459,3 +472,103 @@ def test_only_the_flag_turns_on_billing_an_api_key(monkeypatch, flags, expected)
 
     monkeypatch.setattr(w, "read_keys", stop)
     assert w.main(["--url", URL, *flags]) == 1 and seen == [expected]
+
+
+@pytest.mark.parametrize("bad", ["abc.def\nnote", "abc def", "abc.d\u00e9f", "abc.def\tx"])
+def test_a_badly_formed_key_is_refused_without_being_repeated(bad, tmp_path):
+    held = tmp_path / "key.txt"
+    held.write_text(bad, encoding="utf-8")
+    for attempt in (lambda: w.say.load_key({"SONNET_LINK_KEY": bad}), lambda: w.say.load_key({"SONNET_LINK_KEY_FILE": str(held)}),
+                    lambda: w.read_keys({"SONNET_LINK_KEY": bad}, False, ask=pytest.fail), lambda: w.read_keys({}, False, ask=lambda prompt: bad)):
+        with pytest.raises(w.say.SayError) as problem:
+            attempt()
+        assert "abc" not in str(problem.value) and "not the key" in str(problem.value)
+
+
+def test_a_header_that_cannot_be_sent_never_shows_the_key():
+    with pytest.raises(w.say.SayError) as problem:
+        w.say._send("GET", "http://127.0.0.1:9/x", {"Authorization": "Bearer FAKEKEY\nsecond"}, None)
+    assert "FAKEKEY" not in str(problem.value)
+
+
+def test_a_spending_record_that_cannot_be_read_still_tells_sonic_then_stops(db, home, tmp_path):
+    (tmp_path / "spend.json").write_text('{"day": "20', encoding="utf-8")
+    sdk = FakeSDK()
+    made = ask_talk(db)
+    with pytest.raises(w.WorkerError):
+        once(home(sdk))
+    assert thread(db, made)["messages"][-1]["text"] == w.BROKEN and sdk.clients == []
+
+
+def test_a_record_that_cannot_be_written_does_not_lose_the_reply(db, home, monkeypatch):
+    def refuse(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(w.os, "replace", refuse)
+    sdk = FakeSDK(said("here it is"))
+    made = ask_talk(db)
+    with pytest.raises(w.WorkerError) as problem:
+        once(home(sdk))
+    assert "cannot be written" in str(problem.value) and thread(db, made)["messages"][-1]["text"] == "here it is" and not sdk.clients[0].connected
+
+
+def test_the_record_is_replaced_in_one_step(tmp_path, monkeypatch):
+    ledger = w.Ledger(tmp_path / "spend.json")
+    ledger.add(0.5)
+    before = (tmp_path / "spend.json").read_text(encoding="utf-8")
+
+    def stop_halfway(*_args):
+        raise OSError("stopped")
+
+    monkeypatch.setattr(w.os, "replace", stop_halfway)
+    with pytest.raises(w.WorkerError):
+        ledger.add(0.25)
+    assert (tmp_path / "spend.json").read_text(encoding="utf-8") == before and ledger.spent() == 0.5
+
+
+@pytest.mark.parametrize("tool,args", [("Read", {"file_path": " C:/Users/x/secret.txt"}), ("Read", {"file_path": " ~/x"}), ("Grep", {"pattern": "k", "path": " C:/Users/x"}), ("Glob", {"pattern": "*", "path": "docs "})])
+def test_a_path_with_a_space_around_it_is_refused(tmp_path, tool, args):
+    assert w.guard.refusal(tool, args, str(tmp_path)) != ""
+
+
+def test_a_threads_copy_of_the_project_goes_when_its_session_closes(db, home):
+    sdk = FakeSDK(said("done"), said("again"))
+    worker = home(sdk)
+    ask_talk(db)
+    once(worker)
+    kept = pathlib.Path(sdk.clients[0].options.cwd)
+    assert kept.is_dir(), "a conversation keeps its copy while its session is open"
+    asyncio.run(worker.close())
+    assert not kept.parent.exists()
+
+
+def test_a_session_that_cannot_start_leaves_no_copy(db, home):
+    sdk = FakeSDK()
+
+    async def refuse(self):
+        raise RuntimeError("no sign-in")
+
+    sdk.ClaudeSDKClient.connect = refuse
+    worker = home(sdk)
+    ask_talk(db)
+    once(worker)
+    assert list(worker.scratch.glob("thread-*")) == []
+
+
+def test_folders_a_dead_worker_left_are_cleared_and_nothing_else(tmp_path):
+    now = 1_000_000_000.0
+    made = {"sonnet-worker-old": w.STALE_SECONDS + 60, "sonnet-worker-new": 60, "someone-elses-old": w.STALE_SECONDS + 60}
+    for name, age in made.items():
+        (tmp_path / name / "thread-1").mkdir(parents=True)
+        os.utime(tmp_path / name, (now - age, now - age))
+    w.remove_left_behind(tmp_path, now)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["someone-elses-old", "sonnet-worker-new"]
+
+
+def test_a_running_worker_marks_its_folder_as_in_use(db, home, monkeypatch):
+    marked = []
+    monkeypatch.setattr(w.os, "utime", lambda path, *args: marked.append(path))       # the folder's own time also moves when a thread's copy is made in it, so the call is what is checked
+    worker = home(FakeSDK(said("done")))
+    ask_talk(db)
+    once(worker)
+    assert worker.scratch in marked
