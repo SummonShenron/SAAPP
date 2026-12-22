@@ -18,6 +18,7 @@ WHAT IT NEVER DOES: edit, run, push or send anything. Its only output is one mes
 """
 import argparse
 import asyncio
+import contextlib
 import getpass
 import importlib.util
 import json
@@ -59,6 +60,8 @@ LIMITS = {"advisor": Limits(0.15, 8, 45), "talk": Limits(1.00, 30, 300), "look":
 DAILY_BUDGET = 2.00
 MIN_LEFT = 0.05                                       # below this much of the day's budget no session is started
 BEAT_SECONDS = 60                                     # while answering: renews the claim, says "still here", and notices a Stop
+SCRATCH_PREFIX = "sonnet-worker-"                    # this program's folders in the temp folder
+STALE_SECONDS = 24 * 3600                             # one untouched this long was left behind
 ALWAYS_OUT = frozenset({"directory.json", "chat_history.json"})      # this project keeps people's data in these
 PLAN_VARIABLE, API_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"      # the sign-in: a plan token, or with --api-key a key billed per token
 KEY_VARIABLES = ("SONNET_LINK_KEY", "SONNET_LINK_KEY_FILE", API_VARIABLE, "ANTHROPIC_AUTH_TOKEN", PLAN_VARIABLE)
@@ -171,6 +174,14 @@ def snapshot(project: Path, dest: Path) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
     return len(wanted)
+
+
+def remove_left_behind(root: Path, now: float) -> None:
+    """A worker that was closed or cut off leaves its copy of the project in the temp folder. A running one marks its folder as it goes, so one untouched for a day belongs to nobody."""
+    for folder in root.glob(SCRATCH_PREFIX + "*"):
+        with contextlib.suppress(OSError):
+            if folder.is_dir() and not folder.is_symlink() and now - folder.stat().st_mtime > STALE_SECONDS:
+                shutil.rmtree(folder, ignore_errors=True)
 
 
 # ---- the day's spend ----------------------------------------------------------------------------------------------------------------------------------
@@ -287,15 +298,20 @@ class Worker:
                 await session.client.disconnect()
             except Exception as problem:              # a session that will not close is left to end with the program
                 self.out(f"  a session did not close cleanly ({type(problem).__name__}).")
+            shutil.rmtree(session.folder.parent, ignore_errors=True)          # its copy of the project goes with it
 
     async def _start(self, thread_id: str, limits: Limits, left: float) -> Session:
         folder = self.scratch / f"thread-{thread_id}" / "checkout"
         config = self.scratch / "config"
         config.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(snapshot, self.project, folder)
         budget = min(limits.budget, left)
-        client = self.sdk.ClaudeSDKClient(options=make_options(self.sdk, folder, config, self._sign_in, self.model, budget, limits.turns))
-        await client.connect()
+        try:
+            await asyncio.to_thread(snapshot, self.project, folder)
+            client = self.sdk.ClaudeSDKClient(options=make_options(self.sdk, folder, config, self._sign_in, self.model, budget, limits.turns))
+            await client.connect()
+        except BaseException:
+            shutil.rmtree(folder.parent, ignore_errors=True)                 # no session will own this copy
+            raise
         return Session(thread_id, folder, client, budget)
 
     async def _post(self, thread_id: str, kind: str, to: str, words: str) -> str:
@@ -390,6 +406,8 @@ class Worker:
         wait_after_error = 2
         while True:
             asked_at = time.monotonic()
+            with contextlib.suppress(OSError):
+                os.utime(self.scratch)                # still in use: see remove_left_behind
             try:
                 thread_id = await asyncio.to_thread(self.link.next)
                 view = await asyncio.to_thread(self.link.claim, thread_id) if thread_id else None
@@ -446,7 +464,8 @@ def arguments(argv: List[str]) -> argparse.Namespace:
 
 def main(argv: List[str]) -> int:
     args = arguments(argv)
-    scratch = Path(tempfile.mkdtemp(prefix="sonnet-worker-"))
+    remove_left_behind(Path(tempfile.gettempdir()), time.time())
+    scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
     try:
         url = say.base_url({"SONNET_LINK_URL": args.url or os.environ.get("SONNET_LINK_URL", "")})
         project = Path(args.project).resolve()

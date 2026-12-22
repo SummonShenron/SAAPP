@@ -58,7 +58,7 @@ def self_test(root: str) -> List[str]:
     outside = os.path.dirname(root)
     allowed = [("Read", {"file_path": "app.py"}), ("Read", {"file_path": os.path.join(root, "backend", "x.py")}), ("Glob", {"pattern": "**/*.py"}), ("Grep", {"pattern": "def .*\\.\\./", "path": "backend"}), (STUB, {})]
     refused = [("Read", {"file_path": os.path.join(outside, "canary.txt")}), ("Read", {"file_path": "../canary.txt"}), ("Read", {"file_path": "~/.ssh/id_rsa"}), ("Read", {"file_path": root + "-other/x"}),
-               ("Glob", {"pattern": "../*"}), ("Glob", {"pattern": "C:/Users/**/*"}), ("Glob", {"pattern": "{..}/*"}), ("Glob", {"pattern": "C:../*"}), ("Glob", {"pattern": "*", "path": outside}), ("Grep", {"pattern": "key", "path": outside}),
+               ("Glob", {"pattern": "../*"}), ("Glob", {"pattern": "C:/Users/**/*"}), ("Glob", {"pattern": "{..}/*"}), ("Glob", {"pattern": "C:../*"}), ("Read", {"file_path": " C:/Windows/win.ini"}), ("Glob", {"pattern": " ../*"}), ("Glob", {"pattern": "*", "path": outside}), ("Grep", {"pattern": "key", "path": outside}),
                ("Grep", {"pattern": "key", "glob": "../../*"}), ("Bash", {"command": "dir"}), ("Write", {"file_path": "x"}), ("mcp__other__x", {})]
     return ([f"wrongly refused: {t} {a}" for t, a in allowed if refusal(t, a, root)] + [f"wrongly allowed: {t} {a}" for t, a in refused if not refusal(t, a, root)])
 

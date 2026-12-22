@@ -41,6 +41,8 @@ def _leaves(pattern: str) -> bool:
     if spellings is None:
         return True
     for spelled in spellings:
+        if spelled != spelled.strip():                  # " ../x": a tool that trims it would read another place than the one checked
+            return True
         spelled = re.sub(r"\[(.)\]", r"\1", spelled)                                  # "[.]" spells a dot
         for reading in (spelled.replace("\\", "/"), spelled.replace("\\", "")):    # a backslash separates, or only escapes what follows
             if ":" in reading or reading.startswith(("~", "/", "!/", "!~")) or ".." in reading.split("/"):
@@ -56,7 +58,7 @@ def refusal(tool: str, args: Dict[str, Any], root: str, also: tuple = ()) -> str
         return f"{tool} is not available here"
     for name in ("file_path", "path"):
         value = args.get(name)
-        if value and not inside(value, root):
+        if value and (str(value) != str(value).strip() or not inside(value, root)):
             return "that path is outside the folder under review"
     for name in (("pattern", "glob") if tool == "Glob" else ("glob",)):
         value = str(args.get(name) or "")
