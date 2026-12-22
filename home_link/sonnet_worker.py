@@ -191,7 +191,13 @@ class Ledger:
             raise WorkerError(f"The spending record {self.path} cannot be read, so nothing more is spent. Delete it to start the day over.") from None
 
     def add(self, usd: float) -> None:
-        self.path.write_text(json.dumps({"day": self.today(), "usd": round(self.spent() + max(0.0, usd), 6)}), encoding="utf-8")
+        kept = json.dumps({"day": self.today(), "usd": round(self.spent() + max(0.0, usd), 6)})
+        part = self.path.with_name(self.path.name + ".part")
+        try:
+            part.write_text(kept, encoding="utf-8")
+            os.replace(part, self.path)               # in one step: stopping halfway leaves the old record, never half a one
+        except OSError:
+            raise WorkerError(f"The spending record {self.path} cannot be written, so nothing more is spent.") from None
 
 
 # ---- what is said to the session ----------------------------------------------------------------------------------------------------------------------
@@ -317,7 +323,11 @@ class Worker:
         thread_id, purpose = str(view.get("thread_id")), str(view.get("purpose"))
         limits = LIMITS.get(purpose, LIMITS["look"])
         started, cost = time.monotonic(), 0.0
-        left = self.daily - self.ledger.spent()
+        try:
+            left = self.daily - self.ledger.spent()
+        except WorkerError:
+            await self._post(thread_id, "answer", "sonic", BROKEN)        # Sonic is waiting: it is told, and then the worker stops
+            raise
         if left < MIN_LEFT:
             outcome = "over today's budget, " + await self._post(thread_id, "answer", "sonic", OUT_OF_BUDGET)
         else:
@@ -329,6 +339,7 @@ class Worker:
         stopped = asyncio.Event()
         beat = asyncio.create_task(self._beat(thread_id, stopped))
         asked, ok, reply, total, failure, cost = False, False, "", None, "", 0.0
+        unrecorded: Optional[WorkerError] = None
         try:
             session = self.open
             if session is not None and session.thread_id == thread_id:
@@ -355,17 +366,24 @@ class Worker:
             # what this message cost; with no figure (a timeout, a crash) it is counted as the whole limit of the session
             cost = max(0.0, total - self.open.cost) if total is not None else self.open.budget
             self.open.cost = total if total is not None else self.open.budget
-            self.ledger.add(cost)
+            try:
+                self.ledger.add(cost)
+            except WorkerError as problem:
+                unrecorded = problem                      # the reply still goes; then the worker stops
         if stopped.is_set():
             await self.close()
+            if unrecorded:
+                raise unrecorded
             return "stopped in Sonic", cost
         if not failure and not ok:
             self.out("  the session did not finish: a limit was reached, or the sign-in was refused.")
             failure = UNFINISHED
         kind, to, words = parse_reply(reply, purpose) if not failure else ("answer", "sonic", failure)
         outcome = await self._post(thread_id, kind, to, words)
-        if failure or purpose != "talk":
+        if failure or purpose != "talk" or unrecorded:
             await self.close()
+        if unrecorded:
+            raise unrecorded
         return (outcome if not failure else f"failed, {outcome}"), cost
 
     async def run(self, once: bool = False) -> int:
@@ -399,10 +417,10 @@ class Worker:
 def read_keys(env: Dict[str, str], need_sign_in: bool, ask: Callable[[str], str] = getpass.getpass, api_key: bool = False) -> Tuple[str, Optional[SignIn]]:
     """(link key, sign-in), from the environment or a hidden prompt. The sign-in is the plan token, or with `api_key` the API key, never one for the other. Both, and any other login for Anthropic, are then
     removed from this program's environment."""
-    try:
-        link_key = say.load_key(env)
-    except say.SayError:
-        link_key = ask("Home Sonnet key from Settings (hidden): ").strip()
+    if (env.get("SONNET_LINK_KEY") or "").strip() or (env.get("SONNET_LINK_KEY_FILE") or "").strip():
+        link_key = say.load_key(env)                  # a key that was given but is unusable is said, not asked for again
+    else:
+        link_key = say.check_key(ask("Home Sonnet key from Settings (hidden): ").strip())
     variable = API_VARIABLE if api_key else PLAN_VARIABLE
     value = (env.get(variable) or "").strip()
     if need_sign_in and not value:

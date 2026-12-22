@@ -23,6 +23,13 @@ class SayError(Exception):
     """Something to tell the person who ran the command, in words. Never contains the key."""
 
 
+def check_key(key: str) -> str:
+    """The key, when it is made only of what a key is made of. Anything else (a space, a second line) would make the request fail with an error that repeats the header, key and all."""
+    if not all(33 <= ord(letter) <= 126 for letter in key):
+        raise SayError("That is not the key as Settings gave it: it holds a space, a line break or an odd character. Copy it again.")
+    return key
+
+
 def load_key(env: Mapping[str, str]) -> str:
     key = (env.get("SONNET_LINK_KEY") or "").strip()
     path = (env.get("SONNET_LINK_KEY_FILE") or "").strip()
@@ -34,7 +41,7 @@ def load_key(env: Mapping[str, str]) -> str:
             raise SayError("The key file could not be read.") from None
     if not key:
         raise SayError("There is no key. Set SONNET_LINK_KEY, or SONNET_LINK_KEY_FILE to a file that holds it.")
-    return key
+    return check_key(key)
 
 
 def base_url(env: Mapping[str, str]) -> str:
@@ -63,7 +70,7 @@ def _send(method: str, url: str, headers: Dict[str, str], body: Optional[bytes])
             return response.status, response.read(100_000)
     except urllib.error.HTTPError as problem:
         return problem.code, problem.read(100_000)
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError):      # ValueError: a header that cannot be sent; its words hold the key
         raise SayError("Sonic's server could not be reached.") from None
 
 
