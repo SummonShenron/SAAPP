@@ -38,7 +38,9 @@ def db():
 def connect(db, username="jack", now=T0):
     """A person with a key whose home poller has just checked in. Returns the key's record."""
     made = sl.create_key(db, username, now)
-    return sl.authenticate(db, made["key"], now)
+    key = sl.authenticate(db, made["key"], now)
+    sl.check_in(db, key, now)
+    return key
 
 
 def refused(code, fn, *args, **kw):
@@ -60,7 +62,13 @@ def post(db, key, thread_id, kind="answer", text="Do it.", to=None, now=T0):
     body = {"kind": kind, "text": text}
     if to:
         body["to"] = to
+    body["claim_token"] = token_of(db, thread_id)
     return sl.post_from_home(db, key, thread_id, body, now)
+
+
+def token_of(db, thread_id):
+    """The token the thread's current claim was given ("" when it is not claimed)."""
+    return (db[sl.THREADS].docs.get(thread_id) or {}).get("claim_token") or ""
 
 
 def thread(db, thread_id, username="jack", now=T0):
@@ -84,6 +92,7 @@ def test_a_new_key_replaces_the_old_and_disconnecting_stops_the_key_and_every_op
     second = sl.create_key(db, "jack", T0)
     assert sl.authenticate(db, first["key"], T0) is None and sl.authenticate(db, second["key"], T0)
     assert len(db[sl.KEYS].docs) == 1, "one key document for the person"
+    sl.check_in(db, sl.authenticate(db, second["key"], T0), T0)
     advice(db)
     assert sl.disconnect(db, "jack", T0) == 1
     assert sl.authenticate(db, second["key"], T0) is None
@@ -222,7 +231,7 @@ def test_claiming_again_renews_the_lease_and_a_lapsed_lease_puts_it_back_once_th
     key = connect(db, now=T0)
     thread_id = talk(db)
     sl.claim(db, key, thread_id, T0)
-    sl.claim(db, key, thread_id, at(seconds=sl.LEASE_SECONDS - 5))                           # renewed
+    sl.claim(db, key, thread_id, at(seconds=sl.LEASE_SECONDS - 5), token=token_of(db, thread_id))      # renewed
     assert thread(db, thread_id, now=at(seconds=sl.LEASE_SECONDS + 100))["status"] == sl.WORKING
     lapsed = at(seconds=2 * sl.LEASE_SECONDS + 100)
     back = thread(db, thread_id, now=lapsed)
@@ -376,7 +385,7 @@ def test_finishing_closes_the_thread_home_holds_and_nothing_else(db):
     thread_id = talk(db)
     assert sl.finish(db, key, thread_id, T0) == {"ok": True, "kept": False}, "not claimed yet"
     sl.claim(db, key, thread_id, T0)
-    assert sl.finish(db, key, thread_id, T0) == {"ok": True, "kept": True} and thread(db, thread_id)["status"] == sl.DONE
+    assert sl.finish(db, key, thread_id, T0, token=token_of(db, thread_id)) == {"ok": True, "kept": True} and thread(db, thread_id)["status"] == sl.DONE
     assert sl.finish(db, key, thread_id, T0) == {"ok": True, "kept": False}
 
 
@@ -402,6 +411,7 @@ def test_next_shows_only_the_owners_threads(db):
 def test_a_post_from_a_key_that_did_not_claim_it_is_ignored_even_if_the_first_check_were_missed(db, monkeypatch):
     key = connect(db)
     other = sl.authenticate(db, sl.create_key(db, "jack", T0)["key"], T0)
+    sl.check_in(db, other, T0)
     thread_id = advice(db)
     sl.claim(db, key, thread_id, T0)
     real = db[sl.THREADS].find_one
@@ -516,15 +526,21 @@ def test_a_fake_home_poller_goes_through_the_whole_cycle_over_the_real_routes(cl
     assert client.get("/api/sonnet").json() == {"available": True, "has_key": False, "connected": False, "last_seen": None, "open": 0, "inbox": 0, "last_thread": None}
     key = client.post("/api/sonnet/key").json()["key"]
     assert client.get("/api/sonnet/next?wait=0", headers=bearer(key)).json() == {"thread_id": None}
-    assert client.get("/api/sonnet").json()["connected"] is True, "its first call showed it is there"
+    assert client.get("/api/sonnet").json()["connected"] is False, "a look (--check, a dry run) is not the worker being there"
+    assert client.get("/api/sonnet/next?wait=1", headers=bearer(key)).json() == {"thread_id": None}
+    assert client.get("/api/sonnet").json()["connected"] is True, "waiting for work is"
     thread_id = advice(db, now=sl._now())
     assert client.get("/api/sonnet/next?wait=0", headers=bearer(key)).json() == {"thread_id": thread_id}
     claimed = client.post(f"/api/sonnet/threads/{thread_id}/claim", headers=bearer(key))
     assert claimed.status_code == 200 and claimed.json()["messages"][0]["text"] == BRIEF and claimed.json()["instruction"] == sl.INSTRUCTIONS["advisor"]
-    assert client.post(f"/api/sonnet/threads/{thread_id}/claim", headers=bearer(key)).status_code == 200, "claiming again renews"
-    sent = client.post(f"/api/sonnet/threads/{thread_id}/messages", json={"kind": "answer", "text": "Edit parser.py."}, headers=bearer(key))
+    token = claimed.json()["claim_token"]
+    assert client.post(f"/api/sonnet/threads/{thread_id}/claim", headers=bearer(key)).status_code == 409, "a second worker on the same key cannot take it"
+    assert client.post(f"/api/sonnet/threads/{thread_id}/claim", json={"claim_token": token}, headers=bearer(key)).status_code == 200, "claiming again with the token renews"
+    assert client.post(f"/api/sonnet/threads/{thread_id}/messages", json={"kind": "answer", "text": "not mine"}, headers=bearer(key)).json() == {"ok": True, "kept": False}
+    assert client.post(f"/api/sonnet/threads/{thread_id}/finish", headers=bearer(key)).json() == {"ok": True, "kept": False}
+    sent = client.post(f"/api/sonnet/threads/{thread_id}/messages", json={"kind": "answer", "text": "Edit parser.py.", "claim_token": token}, headers=bearer(key))
     assert sent.json() == {"ok": True, "kept": True}
-    assert client.post(f"/api/sonnet/threads/{thread_id}/messages", json={"kind": "answer", "text": "again"}, headers=bearer(key)).json() == {"ok": True, "kept": False}
+    assert client.post(f"/api/sonnet/threads/{thread_id}/messages", json={"kind": "answer", "text": "again", "claim_token": token}, headers=bearer(key)).json() == {"ok": True, "kept": False}
     seen = client.get(f"/api/sonnet/threads/{thread_id}").json()
     assert seen["status"] == "done" and seen["messages"][1]["untrusted"] is True and seen["messages"][1]["text"] == "Edit parser.py."
     assert client.get("/api/sonnet/threads").json()["threads"][0]["thread_id"] == thread_id
@@ -650,7 +666,7 @@ def test_an_open_thread_holds_its_slot_and_every_way_of_ending_it_frees_it(db):
             sl.next_thread(db, key, at(seconds=sl.WAIT_SECONDS_FOR["advisor"] + 1))
         elif ending == "finish":
             sl.claim(db, key, thread_id, T0)
-            sl.finish(db, key, thread_id, T0)
+            sl.finish(db, key, thread_id, T0, token=token_of(db, thread_id))
         else:
             db[sl.THREADS].docs[thread_id]["messages"] += [{"from": "sonic" if n % 2 else "sonnet", "kind": "answer", "text": "x", "n": n + 2, "at": T0} for n in range(sl.MAX_MESSAGES["talk"] - 2)]
             sl.claim(db, key, thread_id, T0)
@@ -885,3 +901,61 @@ def test_a_question_home_puts_to_sonic_after_an_inbox_answer_still_goes_to_sonic
     key, made = answered_from_the_inbox(db)
     post(db, key, made, "question", "Sonic, what did the test say?")
     assert (thread(db, made)["status"], thread(db, made)["waiting_on"]) == (sl.WAITING, sl.SONIC) and sl.inbox(db, "jack", T0) == []
+
+
+def test_a_second_worker_on_the_same_key_cannot_take_answer_or_finish_the_job(db):
+    made = sl.create_key(db, "jack", T0)
+    one, two = sl.authenticate(db, made["key"], T0), sl.authenticate(db, made["key"], T0)
+    sl.check_in(db, one, T0)
+    thread_id = talk(db)
+    token = sl.claim(db, one, thread_id, T0)["claim_token"]
+    assert token and token not in str(sl.get_thread(db, "jack", thread_id, T0)), "only the claimer is told it"
+    refused("not_claimable", sl.claim, db, two, thread_id, T0)
+    refused("not_claimable", sl.claim, db, two, thread_id, T0, token="guess")
+    body = {"kind": "answer", "text": "mine now", "claim_token": "guess"}
+    assert sl.post_from_home(db, two, thread_id, body, T0) == {"ok": True, "kept": False}
+    assert sl.finish(db, two, thread_id, T0) == {"ok": True, "kept": False}
+    assert post(db, one, thread_id) == {"ok": True, "kept": True}
+    assert "claim_token" not in db[sl.THREADS].docs[thread_id], "it goes with the claim"
+
+
+def test_a_new_claim_gets_a_new_token_and_the_old_one_stops_working(db):
+    key = connect(db)
+    thread_id = talk(db)
+    first = sl.claim(db, key, thread_id, T0)["claim_token"]
+    lapsed = at(seconds=sl.LEASE_SECONDS + 1)
+    second = sl.claim(db, key, thread_id, lapsed)["claim_token"]
+    assert second != first
+    refused("not_claimable", sl.claim, db, key, thread_id, lapsed, token=first)
+    assert sl.post_from_home(db, key, thread_id, {"kind": "answer", "text": "late", "claim_token": first}, lapsed) == {"ok": True, "kept": False}
+
+
+def test_only_the_workers_own_calls_say_it_is_there(db):
+    made = sl.create_key(db, "jack", T0)
+    key = sl.authenticate(db, made["key"], T0)
+    assert sl.is_connected(db, "jack", T0) is False, "holding the key is not being there"
+    sl.open_from_home(db, key, "sent with the say command", T0)
+    assert sl.is_connected(db, "jack", T0) is False
+    refused("not_claimable", sl.claim, db, key, "nothing", T0)
+    assert sl.is_connected(db, "jack", T0) is True, "taking work, even work already gone, is the worker"
+
+
+@pytest.mark.parametrize("wait,there", [(0, False), (0.01, True)])
+def test_waiting_for_work_is_a_check_in_and_a_look_is_not(db, wait, there):
+    made = sl.create_key(db, "jack")
+    key = sl.authenticate(db, made["key"])
+    assert asyncio.run(sl.wait_for_work(db, key, wait)) is None
+    assert sl.is_connected(db, "jack") is there
+
+
+def test_each_of_the_two_claim_checks_holds_on_its_own(db, monkeypatch):
+    key = connect(db)
+    thread_id = talk(db)
+    sl.claim(db, key, thread_id, T0)
+    held = db[sl.THREADS].docs[thread_id]
+    assert not sl._holds(held, key, "guess") and not sl._holds(held, key, "") and sl._holds(held, key, held["claim_token"]), "the look before the save"
+    real = db[sl.THREADS].find_one
+    monkeypatch.setattr(db[sl.THREADS], "find_one", lambda flt, *a, **k: {**real(flt, *a, **k), "claim_token": "stale"})      # a read from before the thread was claimed again
+    assert sl.post_from_home(db, key, thread_id, {"kind": "answer", "text": "late", "claim_token": "stale"}, T0) == {"ok": True, "kept": False}, "the save itself"
+    assert sl.finish(db, key, thread_id, T0, token="stale") == {"ok": True, "kept": False}
+    assert db[sl.THREADS].docs[thread_id]["status"] == sl.WORKING and len(db[sl.THREADS].docs[thread_id]["messages"]) == 1

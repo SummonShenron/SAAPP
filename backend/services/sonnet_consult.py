@@ -24,6 +24,11 @@ Count = Callable[[Dict[str, int]], Any]
 LINE = ("Their home Sonnet (a Claude Code session on their own computer that can read a copy of their project and answer, nothing else) has checked in lately, so you can talk with it through consult_sonnet. "
         "Write it everything it needs: it does not see this conversation. It takes from a few seconds to a few minutes.")
 
+# What Sonic may have read in a message and still send to home Sonnet in it. Home Sonnet's own reply, so the conversation can go on; and what a command printed on the person's OWN computer, because
+# "the tests just failed, ask home Sonnet" is what this is for. Anything else on untrusted_tools.UNTRUSTED_CONTENT_TOOLS was written by others, and sending is then left to their next message.
+MAY_SEND_AFTER = frozenset({"consult_sonnet", "run_local_check", "run_local_command", "start_local_server"})
+
+
 def ago(last_seen: Optional[str], now: datetime) -> str:
     """"about 3 hours ago" for the ISO time the server kept; "" when there is none or it cannot be read."""
     try:

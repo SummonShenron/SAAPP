@@ -41,7 +41,9 @@ def quick(monkeypatch):
 
 def connect(db, username="jack"):
     made = sl.create_key(db, username)
-    return sl.authenticate(db, made["key"])
+    key = sl.authenticate(db, made["key"])
+    sl.check_in(db, key)
+    return key
 
 
 async def fake_home(db, key, replies):
@@ -50,10 +52,10 @@ async def fake_home(db, key, replies):
     while replies:
         waiting = sl.next_thread(db, key)
         if waiting:
-            sl.claim(db, key, waiting)
+            token = sl.claim(db, key, waiting)["claim_token"]
             reply = replies.pop(0)
             kind, to, text = reply if isinstance(reply, tuple) else ("answer", "sonic", reply)
-            sl.post_from_home(db, key, waiting, {"kind": kind, "to": to, "text": text})
+            sl.post_from_home(db, key, waiting, {"kind": kind, "to": to, "text": text, "claim_token": token})
         await asyncio.sleep(0.01)
 
 
@@ -427,11 +429,25 @@ def test_a_different_subject_starts_a_fresh_conversation_only_when_said(monkeypa
     db = FakeDB()
     key = connect(db)
     first = sl.open_thread(db, "jack", "talk", sl.QUESTION, "about the poller")["thread_id"]
-    sl.claim(db, key, first)
-    sl.post_from_home(db, key, first, {"kind": "answer", "to": "sonic", "text": "Use polling."})
+    token = sl.claim(db, key, first)["claim_token"]
+    sl.post_from_home(db, key, first, {"kind": "answer", "to": "sonic", "text": "Use polling.", "claim_token": token})
     drive(monkeypatch, db, [say("about the colours", new_conversation=flag)], state_extra=on())
     sent = {doc["_id"]: [message["text"] for message in doc["messages"]] for doc in threads(db)}
     if flag:
         assert sent[first] == ["about the poller", "Use polling."] and [words for thread_id, words in sent.items() if thread_id != first] == [["about the colours"]]
     else:
         assert sent == {first: ["about the poller", "Use polling.", "about the colours"]}
+
+
+def test_nothing_is_sent_after_reading_what_others_wrote_but_the_conversation_can_be_read(monkeypatch):
+    db = FakeDB()
+    connect(db)
+    seen = drive(monkeypatch, db, [say("about the race"), say()], state_extra=on(shared_page_used=True))
+    assert seen["observations"][0].startswith("ERROR: this message already read content written by someone else") and "nothing is sent to home Sonnet" in seen["observations"][0]
+    assert threads(db) == [] and seen["observations"][1] == "There is no conversation with their home Sonnet yet."
+    assert {"sonnet_refused": 1} in seen["counts"]
+
+
+def test_what_may_have_been_read_and_still_sent_is_their_own_commands_and_home_sonnet_itself():
+    assert sonnet_consult.MAY_SEND_AFTER == {"consult_sonnet", "run_local_check", "run_local_command", "start_local_server"}
+    assert sonnet_consult.MAY_SEND_AFTER <= untrusted_tools.UNTRUSTED_CONTENT_TOOLS

@@ -4874,6 +4874,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 await asyncio.to_thread(record_turn_counts, {"sonnet_refused": 1})
                 return "ERROR: their home Sonnet is not connected right now, so there is nobody to ask. Its worker has to be running on their computer (Settings, Home Sonnet). Say so plainly."
             if str(args.get("message") or "").strip():
+                if untrusted_used - sonnet_consult.MAY_SEND_AFTER:
+                    await asyncio.to_thread(record_turn_counts, {"sonnet_refused": 1})
+                    return (f"ERROR: this message already read content written by someone else ({untrusted_tools.READ_FROM_OTHERS}), so nothing is sent to home Sonnet in the same message. "
+                            "Say so plainly; they can ask again in their next message.")
                 if sonnet_asks["n"] >= sonnet_consult.MAX_ASKS_PER_TURN:
                     await asyncio.to_thread(record_turn_counts, {"sonnet_refused": 1})
                     return f"ERROR: you have already sent home Sonnet {sonnet_consult.MAX_ASKS_PER_TURN} messages for this one of theirs. Answer from what it said; they can ask again."

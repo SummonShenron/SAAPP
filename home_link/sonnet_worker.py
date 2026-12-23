@@ -119,11 +119,12 @@ class Link:
         found = self._call("GET", f"/api/sonnet/next?wait={int(wait)}").get("thread_id")
         return str(found) if found else None
 
-    def claim(self, thread_id: str) -> Dict[str, Any]:
-        return self._call("POST", f"/api/sonnet/threads/{thread_id}/claim")
+    def claim(self, thread_id: str, token: str = "") -> Dict[str, Any]:
+        """Takes the thread; with the token its claim was given, renews it."""
+        return self._call("POST", f"/api/sonnet/threads/{thread_id}/claim", {"claim_token": token} if token else None)
 
-    def post(self, thread_id: str, kind: str, to: str, text: str) -> bool:
-        return bool(self._call("POST", f"/api/sonnet/threads/{thread_id}/messages", {"kind": kind, "to": to, "text": text}).get("kept"))
+    def post(self, thread_id: str, kind: str, to: str, text: str, token: str) -> bool:
+        return bool(self._call("POST", f"/api/sonnet/threads/{thread_id}/messages", {"kind": kind, "to": to, "text": text, "claim_token": token}).get("kept"))
 
 
 # ---- the copy of the project --------------------------------------------------------------------------------------------------------------------------
@@ -314,21 +315,21 @@ class Worker:
             raise
         return Session(thread_id, folder, client, budget)
 
-    async def _post(self, thread_id: str, kind: str, to: str, words: str) -> str:
+    async def _post(self, thread_id: str, token: str, kind: str, to: str, words: str) -> str:
         for attempt in range(3):
             try:
-                return "answered" if await asyncio.to_thread(self.link.post, thread_id, kind, to, words) else "not kept (stopped or too late)"
+                return "answered" if await asyncio.to_thread(self.link.post, thread_id, kind, to, words, token) else "not kept (stopped or too late)"
             except LinkError as problem:
                 if problem.status and problem.status < 500:
                     return f"not accepted: {problem.words}"
                 await asyncio.sleep(2 * (attempt + 1))
         return "the reply could not be sent"
 
-    async def _beat(self, thread_id: str, stopped: asyncio.Event) -> None:
+    async def _beat(self, thread_id: str, token: str, stopped: asyncio.Event) -> None:
         while True:
             await asyncio.sleep(BEAT_SECONDS)
             try:
-                await asyncio.to_thread(self.link.claim, thread_id)
+                await asyncio.to_thread(self.link.claim, thread_id, token)
             except LinkError as problem:
                 if problem.status == 409:             # stopped in Sonic, or no longer ours
                     stopped.set()
@@ -337,15 +338,16 @@ class Worker:
     async def handle(self, view: Dict[str, Any]) -> str:
         """Answers one claimed thread with one message. Returns what happened, in words without any of the thread's content."""
         thread_id, purpose = str(view.get("thread_id")), str(view.get("purpose"))
+        token = str(view.get("claim_token") or "")
         limits = LIMITS.get(purpose, LIMITS["look"])
         started, cost = time.monotonic(), 0.0
         try:
             left = self.daily - self.ledger.spent()
         except WorkerError:
-            await self._post(thread_id, "answer", "sonic", BROKEN)        # Sonic is waiting: it is told, and then the worker stops
+            await self._post(thread_id, token, "answer", "sonic", BROKEN)        # Sonic is waiting: it is told, and then the worker stops
             raise
         if left < MIN_LEFT:
-            outcome = "over today's budget, " + await self._post(thread_id, "answer", "sonic", OUT_OF_BUDGET)
+            outcome = "over today's budget, " + await self._post(thread_id, token, "answer", "sonic", OUT_OF_BUDGET)
         else:
             outcome, cost = await self._answer(view, thread_id, purpose, limits, left)
         self.out(f"thread {thread_id} ({purpose}): {outcome} in {time.monotonic() - started:.0f} s, about ${cost:.3f}; today ${self.ledger.spent():.2f} of ${self.daily:.2f}")
@@ -353,7 +355,8 @@ class Worker:
 
     async def _answer(self, view: Dict[str, Any], thread_id: str, purpose: str, limits: Limits, left: float) -> Tuple[str, float]:
         stopped = asyncio.Event()
-        beat = asyncio.create_task(self._beat(thread_id, stopped))
+        token = str(view.get("claim_token") or "")
+        beat = asyncio.create_task(self._beat(thread_id, token, stopped))
         asked, ok, reply, total, failure, cost = False, False, "", None, "", 0.0
         unrecorded: Optional[WorkerError] = None
         try:
@@ -395,7 +398,7 @@ class Worker:
             self.out("  the session did not finish: a limit was reached, or the sign-in was refused.")
             failure = UNFINISHED
         kind, to, words = parse_reply(reply, purpose) if not failure else ("answer", "sonic", failure)
-        outcome = await self._post(thread_id, kind, to, words)
+        outcome = await self._post(thread_id, token, kind, to, words)
         if failure or purpose != "talk" or unrecorded:
             await self.close()
         if unrecorded:

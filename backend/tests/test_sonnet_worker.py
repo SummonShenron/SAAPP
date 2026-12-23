@@ -146,6 +146,7 @@ def home(db, server, project, tmp_path):
     """A connected worker maker: home(sdk) gives (worker, key record)."""
     made = sl.create_key(db, "jack")
     key = sl.authenticate(db, made["key"])
+    sl.check_in(db, key)
     lines = []
 
     def build(sdk, daily=2.0):

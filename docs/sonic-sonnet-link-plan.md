@@ -43,7 +43,7 @@ Model spend is the same either way: the work at home and Sonic's own answers cos
 
 **The computer has to be awake.** A sleeping or switched-off laptop runs nothing. The worker should carry on after sleep (not tried through a real sleep) and has to be started again after a reboot. No scheduled wake-up job is needed or wanted.
 
-Known limit: any call made with the link key counts as a check-in, so `sonnet_say.py` makes Sonic think the worker is running for 150 seconds.
+Only the worker counts as checked in: when it waits for work or takes a thread. `sonnet_say.py` uses the same key and does not. Each claim is given its own token, needed to renew, answer or finish it, so two workers on one key cannot do the same job.
 
 ## A task started from the phone (planned 2026-12-22, not built)
 

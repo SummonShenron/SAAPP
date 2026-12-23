@@ -3307,10 +3307,10 @@ async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonne
 
 
 @app.post("/api/sonnet/threads/{thread_id}/claim")
-async def sonnet_claim(thread_id: str, key = Depends(get_sonnet_key)):
+async def sonnet_claim(thread_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_sonnet_key)):
     """The home side takes the thread under a lease (claiming again renews it) and is told what to read and how to answer."""
     try:
-        return await asyncio.to_thread(sonnet_link.claim, sonnet_gate.db_or_503(), key, thread_id)
+        return await asyncio.to_thread(sonnet_link.claim, sonnet_gate.db_or_503(), key, thread_id, token=body.get("claim_token"))
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 
@@ -3334,10 +3334,10 @@ async def sonnet_message(thread_id: str, body: Dict[str, Any] = Body(...), key =
 
 
 @app.post("/api/sonnet/threads/{thread_id}/finish")
-async def sonnet_finish(thread_id: str, key = Depends(get_sonnet_key)):
+async def sonnet_finish(thread_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_sonnet_key)):
     """The home side has nothing more to add: the thread it holds is closed as done."""
     try:
-        return await asyncio.to_thread(sonnet_link.finish, sonnet_gate.db_or_503(), key, thread_id)
+        return await asyncio.to_thread(sonnet_link.finish, sonnet_gate.db_or_503(), key, thread_id, token=body.get("claim_token"))
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 
