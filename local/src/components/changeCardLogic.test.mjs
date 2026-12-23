@@ -73,7 +73,10 @@ test('every answer to a press has a sentence, and a failure says nothing was cha
   assert.equal(outcomeLine('declined', ''), 'Declined. Nothing was changed.');
   assert.equal(outcomeLine('failed', 'That event is no longer on your calendar.'), 'Nothing was changed. That event is no longer on your calendar.');
   assert.equal(outcomeLine('failed', ''), 'Nothing was changed.');
-  assert.match(outcomeLine('expired', ''), /no longer waiting.*nothing was changed/);
+  for (const action of [undefined, 'create', 'delete', 'watch_pr', 'send_request']) {      // a second press after a lost reply: the first may have gone through
+    const gone = outcomeLine('expired', '', action);
+    assert.ok(/no longer waiting/.test(gone) && /may have been (made|sent): check/.test(gone) && !/nothing was/i.test(gone), gone);
+  }
   assert.equal(outcomeLine('invalid', ''), 'That could not be sent.');
 });
 
@@ -85,7 +88,7 @@ test('an API request card words the answer without claiming nothing happened whe
   assert.equal(outcomeLine('failed', timedOut, 'send_request'), timedOut);
   assert.ok(!/Nothing was changed/.test(outcomeLine('failed', timedOut, 'send_request')));
   assert.equal(outcomeLine('failed', '', 'send_request'), 'The request could not be sent.');
-  assert.match(outcomeLine('expired', '', 'send_request'), /no longer waiting.*nothing was sent/);
+  assert.match(outcomeLine('expired', '', 'send_request'), /the request may have been sent/);
   assert.equal(outcomeLine('failed', 'x', 'delete'), 'Nothing was changed. x');          // every other card keeps its words
 });
 
@@ -105,5 +108,7 @@ test('a cloud task card is drawn, and a failed start never claims nothing happen
   assert.equal(outcomeLine('failed', unsure, 'start_cloud_task'), unsure);
   assert.match(outcomeLine('failed', '', 'start_cloud_task'), /could not tell whether it started/);
   assert.equal(outcomeLine('applied', 'The cloud task has started.', 'start_cloud_task'), 'The cloud task has started.');
-  for (const status of ['declined', 'expired']) assert.match(outcomeLine(status, '', 'start_cloud_task'), /[Nn]o task was started/);
+  assert.match(outcomeLine('declined', '', 'start_cloud_task'), /No task was started/);
+  const gone = outcomeLine('expired', '', 'start_cloud_task');      // a second press after a lost reply lands here, and the first may have started it
+  assert.ok(/may be running/.test(gone) && !/no task was started/i.test(gone), gone);
 });

@@ -11,6 +11,7 @@ This module reads those settings and decides; it makes no network call (backend/
 import hmac
 import os
 import re
+import unicodedata
 from typing import Any, Dict, Optional
 
 API_URL = "https://api.anthropic.com/v1/claude_code/routines/{routine_id}/fire"
@@ -19,11 +20,23 @@ SESSION_PREFIX = "https://claude.ai/"           # the only address a reply may g
 TASK_CHARS = 8000                               # refused when longer, never cut: the card shows exactly what is sent
 MIN_REPORT_KEY_CHARS = 32
 _ROUTINE_ID = re.compile(r"trig_[A-Za-z0-9]{6,100}")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# Characters that take no room, or reorder the ones around them, so the card would not show what is sent: control and format characters (zero-width ones, text direction, the invisible "tag"
+# alphabet), private and unassigned ones (by category), and these that are filed as letters or marks: variation selectors and fillers.
+_HIDDEN = frozenset({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)})
 
 # Words that ask for work to be done in the cloud. Only used for the one account that can start a task, to send the message to the tool agent (which has the tool) and to keep it from being read as a
-# request to edit the connected folder.
-_ASKS = re.compile(r"\bcloud (?:task|session)\b|\bcloud claude\b|\b(?:start|run|send|kick off|hand|have|let|do|put)\b[^.?!\n]{0,80}?\b(?:in|to|on) the cloud\b", re.IGNORECASE)
+# request to edit the connected folder, so it asks for more than a mention: a word that starts something, then a cloud task, or "this / a task ... in the cloud".
+_NOUN = r"(?:task|session|routine|job|run)"
+_NOT_A_THING = r"(?!\s+(?:card|button|feature|tool|code|page|tests?|report|key|setting|route|service|module|file)\b)"
+_START = r"(?:start|run|send|hand|have|let|get|do|put|launch|queue|kick off|spin up|fire off|ask|tell|use|want|need)"
+_ASKS = re.compile(
+    rf"\b(?:start|kick off|spin up|launch|fire off|queue|run)\s+(?:(?:a|an|another|the|that|this)\s+)?(?:new\s+)?(?:claude\s+)?cloud\s+{_NOUN}\b{_NOT_A_THING}"
+    rf"|\b(?:make|create|send|use|want|need|have|do)\s+(?:a|an|another)\s+(?:new\s+)?(?:claude\s+)?cloud\s+{_NOUN}\b{_NOT_A_THING}"
+    rf"|\b{_START}\s+(?:(?:this|that|it|these|those|claude)\b|(?:a|an|another|the)\s+(?:new\s+)?(?:claude\s+)?(?:{_NOUN}|work|fix|change|rest)\b)[^.?!,;\n]{{0,60}}?\b(?:in|to|on) the cloud\b"
+    rf"|\bkick (?:this|that|it) off\b[^.?!,;\n]{{0,60}}?\b(?:in|to|on) the cloud\b"
+    rf"|\b(?:have|let|get|ask|tell)\s+cloud claude\b",
+    re.IGNORECASE)
+_NOT = re.compile(r"\b(?:don['’]?t|do not|never|not|no|without|instead of|rather than|stop)\b", re.IGNORECASE)
 
 
 def _setting(name: str) -> str:
@@ -40,14 +53,21 @@ def can_start(username: Any) -> bool:
 
 
 def asks_for_cloud_task(text: Any) -> bool:
-    return bool(_ASKS.search(str(text or "")[:4000]))
+    """Whether the words ask for something to be started in the cloud. A request turned down in the same clause ("don't start a cloud task, fix it here") is not one."""
+    words = str(text or "")[:4000]
+    for found in _ASKS.finditer(words):
+        clause = max(words.rfind(mark, 0, found.start()) for mark in ".?!,;\n") + 1
+        if not _NOT.search(words[clause:found.end()]):
+            return True
+    return False
 
 
 def clean_task(value: Any) -> str:
-    """The task as it will be shown and sent: line breaks kept, other control characters out, ends trimmed. Empty when it is not text."""
+    """The task as it will be shown and sent: line breaks and tabs kept, every character that would not show on the card out, ends trimmed. Empty when it is not text."""
     if not isinstance(value, str):
         return ""
-    return _CONTROL.sub("", value.replace("\r\n", "\n").replace("\r", "\n")).strip()
+    lines = value.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
+    return "".join(c for c in lines if c in "\n\t" or (ord(c) not in _HIDDEN and unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cn", "Cs"))).strip()
 
 
 def fire_request(task: str) -> Dict[str, Any]:
@@ -81,9 +101,14 @@ def failure_reason(status: Optional[int]) -> str:
     return _NOT_STARTED.get(status, UNSURE) if status is not None else UNSURE
 
 
+def can_report() -> bool:
+    """Whether a report sent back would be taken: a report key is set and long enough to be one."""
+    return len(_setting("CLOUD_REPORT_KEY")) >= MIN_REPORT_KEY_CHARS
+
+
 def report_key_ok(presented: Any) -> bool:
     """Whether this is the report key. Always False while none is set or it is too short to be one. Compared in constant time."""
     wanted = _setting("CLOUD_REPORT_KEY")
-    if len(wanted) < MIN_REPORT_KEY_CHARS or not isinstance(presented, str) or not presented:
+    if not can_report() or not isinstance(presented, str) or not presented:
         return False
     return hmac.compare_digest(presented.encode("utf-8"), wanted.encode("utf-8"))

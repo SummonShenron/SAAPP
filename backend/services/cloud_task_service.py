@@ -47,4 +47,5 @@ def apply(proposal: Dict[str, Any], post: Callable[..., Any] = None) -> str:
     except ValueError:
         link = ""
     where = f"Watch it here: {link}" if link else "Find it at claude.ai/code."
-    return f"The cloud task has started. {where} Its report will show in the strip at the top of the page."
+    report = "Its report will show in the strip at the top of the page." if cloud_tasks.can_report() else "Reports are not set up, so follow it there."
+    return f"The cloud task has started. {where} {report}"

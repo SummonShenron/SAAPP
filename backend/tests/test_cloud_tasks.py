@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import sys
+import threading
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -15,6 +16,7 @@ import requests
 from backend.services import agent_workflow as aw
 from backend.services import change_cards as cards
 from backend.services import native_tools
+from backend.services import steering
 from backend.services import cloud_task_service as service
 from backend.state.graph_state import GraphState
 from backend.tests.fake_runner_db import FakeDB
@@ -447,3 +449,110 @@ def test_the_script_says_when_sonic_refused_it_and_when_there_is_nothing_to_send
     report.write_text("  \n", encoding="utf-8")
     assert script.main([str(report)], env, lambda *a: (200, b"{}")) == 1 and "empty" in capsys.readouterr().out
     assert script.main([str(tmp_path / "missing.md")], env) == 1 and script.main([], env) == 2
+
+
+# ---- what Opus's review found (PR #236) -------------------------------------------------------------------------------------------------------------------
+
+def _slow_card(outcome="Started."):
+    """A registered card whose apply does not return until `release` is set: a start that is still on its way."""
+    release = threading.Event()
+
+    def apply(proposal):
+        release.wait(5)
+        return outcome
+
+    proposal = {"proposal_id": "slow", "username": USER, "title": "t", "subject": "cloud task", "card": {}, "apply": apply}
+    cards.register(proposal)
+    return release
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_a_press_still_being_carried_out_is_waited_for_past_the_limit_and_past_stop(stop):
+    async def go():
+        run = steering.open_run("jack::cloud", [])
+        try:
+            release = _slow_card()
+            waiter = asyncio.create_task(cards.wait_for("slow", timeout=0.05))
+            await asyncio.sleep(0.01)
+            pressed = asyncio.create_task(cards.decide(USER, "slow", "apply"))
+            await asyncio.sleep(0.01)
+            if stop:
+                steering.request_stop("jack::cloud")
+            await asyncio.sleep(0.2)
+            early = waiter.done()
+            release.set()
+            return early, await waiter, await pressed
+        finally:
+            steering.close_run("jack::cloud", run)
+
+    early, told, replied = asyncio.run(go())
+    assert not early and told == {"kind": "applied", "message": "Started."} and replied["status"] == "applied"
+
+
+def test_a_press_that_outlives_the_extra_wait_is_told_as_unsure_never_as_nothing(monkeypatch):
+    monkeypatch.setattr(cards, "CARRY_OUT_SECONDS", 0.05)
+
+    async def go():
+        release = _slow_card()
+        waiter = asyncio.create_task(cards.wait_for("slow", timeout=0.05))
+        await asyncio.sleep(0.01)
+        pressed = asyncio.create_task(cards.decide(USER, "slow", "apply"))
+        told = await asyncio.wait_for(waiter, 3)
+        release.set()
+        await pressed
+        return told
+
+    told = asyncio.run(go())
+    assert told == {"kind": "unsure", "message": ""}
+    said = cards.result_text({"subject": "cloud task"}, told)
+    assert said.startswith("UNSURE") and "it may have happened" in said
+
+
+def test_the_turn_still_hears_when_the_request_that_carried_the_press_is_dropped():
+    async def go():
+        release = _slow_card()
+        waiter = asyncio.create_task(cards.wait_for("slow", timeout=2))
+        await asyncio.sleep(0.01)
+        pressed = asyncio.create_task(cards.decide(USER, "slow", "apply"))
+        await asyncio.sleep(0.01)
+        pressed.cancel()                       # the browser went away mid-press
+        await asyncio.sleep(0.01)
+        release.set()
+        return await asyncio.wait_for(waiter, 1)
+
+    assert asyncio.run(go()) == {"kind": "applied", "message": "Started."}
+
+
+@pytest.mark.parametrize("text", ["fix the cloud task card so the button is blue", "don't start a cloud task, just fix it here in app.py", "Don’t run this in the cloud", "do not send it to the cloud",
+                                  "fix it here instead of using a cloud session", "why does the cloud session link 404? fix it", "make the cloud task card wider", "run the cloud task tests",
+                                  "create a cloud task card in settings", "add the report line, then start the cloud task card animation",
+                                  "uploads fail when I have files in the cloud, fix that"])
+def test_a_mention_or_a_refusal_leaves_the_edit_alone(text):
+    assert not cloud_tasks.asks_for_cloud_task(text)
+
+
+@pytest.mark.parametrize("text", ["kick off a cloud routine to fix the tests", "spin up a claude session in the cloud to fix it", "create a cloud job for the docs", "kick this off in the cloud",
+                                  "I can't get to it, so start a cloud task", "don't wait for me. start a cloud task"])
+def test_more_ways_of_asking(text):
+    assert cloud_tasks.asks_for_cloud_task(text)
+
+
+@pytest.mark.parametrize("key", ["", "short", None])
+def test_no_report_is_promised_when_none_could_arrive(monkeypatch, key):
+    fake_post(monkeypatch)
+    monkeypatch.delenv("CLOUD_REPORT_KEY") if key is None else monkeypatch.setenv("CLOUD_REPORT_KEY", key)
+    said = service.apply(service.prepare(USER, {"task": TASK}))
+    assert "Reports are not set up" in said and "will show" not in said and LINK in said
+    monkeypatch.setenv("CLOUD_REPORT_KEY", REPORT_KEY)
+    assert "Its report will show" in service.apply(service.prepare(USER, {"task": TASK}))
+
+
+@pytest.mark.parametrize("hidden", ["\u202e", "\u200b", "\u200d", "\u2066", "\u2060", "\ufeff", "\u00ad", "\x85", "\U000e0041", "\ufe0f", "\U000e0101", "\u3164", "\u180e", "\u034f", "\ue000", "\ud800"])
+def test_nothing_the_card_cannot_show_is_sent(hidden):
+    assert cloud_tasks.clean_task(f"delete{hidden} nothing") == "delete nothing", hex(ord(hidden))
+
+
+def test_ordinary_text_in_any_language_is_kept_and_odd_line_breaks_become_lines():
+    text = "Fix café, naïve, 日本語, العربية, हिन्दी and 🎉.\n\t- step"
+    assert cloud_tasks.clean_task(text) == text
+    assert cloud_tasks.clean_task("one\u2028two\u2029three") == "one\ntwo\nthree"

@@ -71,7 +71,8 @@ export function outcomeLine(status: ChangeStatus, message: string, action?: stri
   if (status === 'applied') return message ? `Done. ${message}` : 'Done.';
   if (status === 'declined') return action === 'watch_pr' ? "Okay, I won't watch it." : 'Declined. Nothing was changed.';
   if (status === 'failed') return message ? `Nothing was changed. ${message}` : 'Nothing was changed.';
-  if (status === 'expired') return 'Sonic is no longer waiting for this, so nothing was changed. Ask again if you still want it.';
+  // A second press after a lost reply lands here too, and the first may have gone through: so it does not say nothing happened.
+  if (status === 'expired') return 'This card is no longer waiting. If you had already pressed it, the change may have been made: check before asking again.';
   return 'That could not be sent.';
 }
 
@@ -80,7 +81,7 @@ function cloudOutcomeLine(status: ChangeStatus, message: string): string {
   if (status === 'applied') return message || 'Started.';
   if (status === 'declined') return 'Declined. No task was started.';
   if (status === 'failed') return message || 'I could not tell whether it started. Look at claude.ai/code before asking again.';
-  if (status === 'expired') return 'Sonic is no longer waiting for this, so no task was started. Ask again if you still want it.';
+  if (status === 'expired') return 'This card is no longer waiting. If you had already pressed Start, the task may be running: look at claude.ai/code before asking again.';
   return 'That could not be sent.';
 }
 
@@ -89,6 +90,6 @@ function requestOutcomeLine(status: ChangeStatus, message: string): string {
   if (status === 'applied') return message ? `Sent. ${message}` : 'Sent.';
   if (status === 'declined') return 'Declined. Nothing was sent.';
   if (status === 'failed') return message || 'The request could not be sent.';
-  if (status === 'expired') return 'Sonic is no longer waiting for this, so nothing was sent. Ask again if you still want it.';
+  if (status === 'expired') return 'This card is no longer waiting. If you had already pressed it, the request may have been sent: check before asking again.';
   return 'That could not be sent.';
 }
