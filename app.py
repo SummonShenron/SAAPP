@@ -80,8 +80,9 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import cloud_tasks, muse_link, muse_reading, sonnet_access, sonnet_link
+from backend.utils import checkins, cloud_tasks, muse_link, muse_reading, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
+from backend.services import checkin_service
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -385,6 +386,8 @@ async def lifespan(app: FastAPI):
     edit_landing_task = spawn_background_task(edit_landing_check.run_schedule(get_db))
     # Closes Browser panes left idle or open too long (backend/services/browser_pane.py): their cloud browser is billed by the minute.
     pane_sweep_task = spawn_background_task(browser_pane.sweep_forever())
+    # Sonic's own chance, about once a day, to talk with the person's home Sonnet, for whoever switched it on (backend/services/checkin_service.py).
+    checkin_task = spawn_background_task(checkin_service.run_schedule(get_db, lambda username: sonnet_gate.allowed(username)))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -414,6 +417,7 @@ async def lifespan(app: FastAPI):
     pattern_notes_task.cancel()
     edit_landing_task.cancel()
     pane_sweep_task.cancel()
+    checkin_task.cancel()
     for pane_owner in list(browser_pane.panes._panes):
         await browser_pane.panes.close(pane_owner, "server_stopped")
     watchdog_task.cancel()
@@ -3325,10 +3329,10 @@ async def sonnet_cancel(thread_id: str, current_user = Depends(get_member_user))
 
 
 @app.get("/api/sonnet/next")
-async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), key = Depends(get_sonnet_key)):
+async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), checkin: bool = Query(False), key = Depends(get_sonnet_key)):
     """The home poller asks "anything for me?": the id of a thread waiting for it (not claimed), or null after up to `wait` seconds."""
     try:
-        return {"thread_id": await sonnet_link.wait_for_work(sonnet_gate.db_or_503(), key, wait)}
+        return {"thread_id": await sonnet_link.wait_for_work(sonnet_gate.db_or_503(), key, wait, checkins=checkin)}
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 
@@ -3364,9 +3368,46 @@ async def sonnet_message(thread_id: str, body: Dict[str, Any] = Body(...), key =
 async def sonnet_finish(thread_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_sonnet_key)):
     """The home side has nothing more to add: the thread it holds is closed as done."""
     try:
-        return await asyncio.to_thread(sonnet_link.finish, sonnet_gate.db_or_503(), key, thread_id, token=body.get("claim_token"))
+        return await asyncio.to_thread(sonnet_link.finish, sonnet_gate.db_or_503(), key, thread_id, token=body.get("claim_token"), body=body)
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
+
+
+# ---- Check-ins: Sonic's own chance to talk with home Sonnet (docs/check-ins-study.md, backend/utils/checkins.py) --------------------------------------------------------------
+
+@app.get("/api/checkins")
+async def checkins_page(current_user = Depends(get_member_user)):
+    """Whether this person may use check-ins, whether they have them on, and the past ones."""
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(sonnet_gate.allowed, username):
+        return {"available": False}
+    return {"available": True, **await asyncio.to_thread(checkin_service.page, sonnet_gate.db_or_503(), username)}
+
+
+@app.post("/api/checkins/settings")
+async def checkins_switch(body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
+    """Switches check-ins on or off: {"on": true, "tz": "America/Chicago"}. Off also stops an exchange that is open."""
+    username = await sonnet_gate.person(current_user)
+    return await checkin_service.switch(sonnet_gate.db_or_503(), username, body.get("on") is True, body.get("tz"))
+
+
+@app.get("/api/checkins/export")
+async def checkins_export(current_user = Depends(get_member_user)):
+    """Everything recorded for the study, as data."""
+    username = await sonnet_gate.person(current_user)
+    return {"records": await asyncio.to_thread(checkins.export, sonnet_gate.db_or_503(), username)}
+
+
+@app.delete("/api/checkins")
+async def checkins_delete_all(current_user = Depends(get_member_user)):
+    """Deletes every exchange. Open to them even if the link has since been switched off for their account."""
+    return {"deleted": await checkin_service.remove(sonnet_gate.db_or_503(), current_user.get("sub"), None)}
+
+
+@app.delete("/api/checkins/{day}")
+async def checkins_delete_one(day: str, current_user = Depends(get_member_user)):
+    """Deletes one day's exchange."""
+    return {"deleted": await checkin_service.remove(sonnet_gate.db_or_503(), current_user.get("sub"), day)}
 
 
 @app.get("/api/shared-moments")

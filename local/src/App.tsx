@@ -11,6 +11,7 @@ const SelfServicePage = lazy(() => import("./pages/SelfService").then(m => ({ de
 const TidyPage = lazy(() => import("./pages/Tidy").then(m => ({ default: m.TidyPage })));
 const MemoryPage = lazy(() => import("./pages/Memory").then(m => ({ default: m.MemoryPage })));
 const ReadingPage = lazy(() => import("./pages/Reading").then(m => ({ default: m.ReadingPage })));
+const ConnectionsPage = lazy(() => import("./pages/Connections").then(m => ({ default: m.ConnectionsPage })));
 const TasksPage = lazy(() => import("./pages/Tasks").then(m => ({ default: m.TasksPage })));
 const MeetingsPage = lazy(() => import("./pages/Meetings").then(m => ({ default: m.MeetingsPage })));
 const IntegrationsPage = lazy(() => import("./pages/Integrations").then(m => ({ default: m.IntegrationsPage })));
@@ -87,6 +88,7 @@ function App() {
         <Route path="/tidy" element={<TidyPage />} />
         <Route path="/memory" element={<MemoryPage />} />
         <Route path="/reading" element={<ReadingPage />} />
+        <Route path="/connections" element={<ConnectionsPage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/meetings" element={<MeetingsPage />} />
         <Route path="/integrations" element={<IntegrationsPage />} />

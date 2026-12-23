@@ -10,6 +10,7 @@ Written 2026-11-05, first pass. The rule it checks (Jack's): **nothing sends a p
 | Anthropic Claude (Haiku, Sonnet) | The tool steps of a request, including emails, events and files Sonic reads in them; a reading of a change; a reading of a whole plan | The person (Tool or Execute model) | Yes (corrected 2026-11-05, see F3 and F4) |
 | OpenAI GPT | Replies (Base model) or tool steps (Tool or Execute model); never inside a safety context | The person | Yes |
 | Tavily, then public search engines | The search words | Used when the person asks for a web search | Added 2026-11-05 |
+| Gemini, then Claude Haiku: check-ins | Fixed words written by us, home Sonnet's replies and earlier check-ins; nothing about the person (added 2026-12-22) | The person, by switching check-ins on (admins, off by default) | Yes |
 | Browserless | The address and what the page shows; for a check of a page Sonic wrote, everything in that page (and pictures of it go to Gemini to be described) | Used when the person asks Sonic to look at a page | Added |
 | Google Maps | The places and areas named | Used for a place or distance question | Added |
 | Google image model | The description of the picture | Used when the person asks for one | Added |

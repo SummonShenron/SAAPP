@@ -1,0 +1,808 @@
+"""Check-ins (backend/utils/checkins.py, backend/services/checkin_service.py): Sonic's own chance to talk with home Sonnet. No model and no real database here:
+Sonic's words are scripted and home Sonnet posts through the link's own functions, as the worker's calls do."""
+import asyncio
+import inspect
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.auth import isolation_auth as ia
+from backend.services import checkin_service as service
+from backend.tests.fake_runner_db import FakeDB
+from backend.tests.import_app import import_app
+from backend.utils import checkins as ck
+from backend.utils import memory_erase
+from backend.utils import self_counters
+from backend.utils import sonnet_link as sl
+from backend.utils.time_utils import local_now
+
+app_module = import_app()
+USER, TZ = "jack", "America/Chicago"
+FLASH, HAIKU = "gemini-test-flash", "claude-test-haiku"
+USED = {"input": 100, "output": 20}
+
+
+@pytest.fixture(autouse=True)
+def fixed_models_and_counts(monkeypatch):
+    monkeypatch.setenv("CHECKIN_FIRST_MODEL", FLASH)
+    monkeypatch.setenv("CHECKIN_MODEL", HAIKU)
+    counts = []
+    monkeypatch.setattr(service, "record_turn_counts", lambda wanted: counts.append(wanted))
+    sl.forget_allowed()
+    yield counts
+    sl.forget_allowed()
+
+
+@pytest.fixture()
+def db():
+    return FakeDB()
+
+
+def at(hour, days=0, minute=0):
+    """That hour of the person's own day, today or `days` from now, as the UTC moment the code is handed."""
+    day = local_now(TZ) + timedelta(days=days)
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def on(db, now=None):
+    return ck.set_on(db, USER, True, TZ, now or at(0, -1))
+
+
+def home(db, now):
+    """A home worker that can take check-ins, seen just now. Returns its key record."""
+    made = sl.create_key(db, USER, now) if not sl._live_keys(db, USER) else None
+    key = sl.authenticate(db, made["key"]) if made else sl._live_keys(db, USER)[0]
+    sl.check_in(db, key, now, checkins=True)
+    return key
+
+
+class Sonic:
+    """Sonic's scripted turns; keeps what it was told."""
+
+    def __init__(self, *replies):
+        self.replies, self.asked = list(replies), []
+
+    async def __call__(self, model, system, prompt):
+        self.asked.append((model, system, prompt))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply, dict(USED)
+
+
+def tick(db, now, sonic, spend=lambda username: True):
+    return asyncio.run(service.tick(db, ck.settings(db, USER), now, spend, sonic))
+
+
+def sonnet_says(db, now, text, kind="answer", **extra):
+    """Home Sonnet takes the waiting thread and posts, the way the worker does."""
+    key = home(db, now)
+    thread_id = sl.next_thread(db, key, now, checkins=True)
+    view = sl.claim(db, key, thread_id, now)
+    body = {"kind": kind, "to": "sonic", "text": text, "claim_token": view["claim_token"], "model": "claude-sonnet-test", **extra}
+    assert sl.post_from_home(db, key, thread_id, body, now) == {"ok": True, "kept": True}
+    return view
+
+
+def today(db, now):
+    return ck.for_day(db, USER, local_now(TZ, now).date().isoformat())
+
+
+# ---- switched on, and when --------------------------------------------------------------------------------------------------------------------------
+
+def test_it_is_off_until_switched_on_and_the_seed_is_kept(db):
+    assert ck.settings(db, USER) == {} and ck.turned_on(db) == []
+    first = on(db)
+    ck.set_on(db, USER, False)
+    again = ck.set_on(db, USER, True, TZ)
+    assert first["seed"] == again["seed"] and len(first["seed"]) >= 16 and [s["username"] for s in ck.turned_on(db)] == [USER]
+    ck.set_on(db, USER, False)
+    assert ck.turned_on(db) == []
+
+
+def test_each_days_moment_is_in_waking_hours_and_each_pair_of_chances_has_one_of_each_condition():
+    days = [f"day-{n}" for n in range(200)]
+    hours = {ck.moment("seed", day)[0] for day in days}
+    assert min(hours) == ck.FIRST_HOUR and max(hours) == ck.LAST_HOUR - 1
+    pairs = [(ck.condition("seed", n), ck.condition("seed", n + 1)) for n in range(0, 100, 2)]
+    assert all(sorted(pair) == ["A", "B"] for pair in pairs) and len(set(pairs)) == 2
+    assert [ck.phase(n) for n in (0, 13, 14)] == ["pilot", "pilot", "main"]
+
+
+@pytest.mark.parametrize("reply,kind,text", [
+    ("PASS", "pass", ""), ("pass.", "pass", ""), ("  Pass!\n", "pass", ""), ("PASS: nothing to ask today", "pass", "nothing to ask today"), ("PASS\nquiet day", "pass", "quiet day"),
+    ("Pass me your view on this: tabs or spaces?", "send", "Pass me your view on this: tabs or spaces?"), ("pass: the salt, please, is an old joke", "send", "pass: the salt, please, is an old joke"),
+    ("I would rather not guess. What do you think?", "send", "I would rather not guess. What do you think?"), ("", "none", ""), (None, "none", ""),
+])
+def test_what_sonics_answer_is_taken_to_be(reply, kind, text):
+    assert ck.read_reply(reply) == (kind, text)
+
+
+def test_nothing_happens_before_the_moment(db, fixed_models_and_counts):
+    seed = on(db)["seed"]
+    now = at(8)
+    home(db, now)
+    sonic = Sonic()
+    assert tick(db, now, sonic) == "early" and sonic.asked == [] and today(db, now) is None
+    hour, minute = ck.moment(seed, local_now(TZ, now).date().isoformat())
+    assert tick(db, at(hour, 0, minute) - timedelta(minutes=1), sonic) == "early"
+
+
+def test_no_home_worker_means_waiting_and_then_a_day_written_off(db, fixed_models_and_counts):
+    on(db)
+    sonic = Sonic()
+    assert tick(db, at(22, 0, 30), sonic) == "no_peer_yet" and today(db, at(22)) is None
+    assert tick(db, at(23), sonic) == ck.NO_PEER
+    record = today(db, at(23))
+    assert (record["status"], record["end_reason"], record["invited"]) == (ck.SKIPPED, ck.NO_PEER, False) and sonic.asked == [] and {"checkin_no_peer": 1} in fixed_models_and_counts
+    assert tick(db, at(23, 0, 5), sonic) == "done_today"
+
+
+def test_an_old_worker_is_neither_counted_as_there_nor_given_a_check_in(db):
+    on(db)
+    now = at(22, 0, 30)
+    made = sl.create_key(db, USER, now)
+    key = sl.authenticate(db, made["key"])
+    sl.check_in(db, key, now)                              # an older worker: it asks for work and says nothing about check-ins
+    assert sl.is_connected(db, USER, now) and not sl.checkin_ready(db, USER, now)
+    assert tick(db, now, Sonic()) == "no_peer_yet"
+    home(db, now)
+    assert tick(db, now, Sonic("Hello.")) == "sent"
+    assert sl.next_thread(db, key, now) is None and sl.next_thread(db, key, now, checkins=True) is not None
+
+
+def test_switching_on_after_the_day_has_closed_records_no_miss(db):
+    on(db, at(23, 0, 10))
+    assert tick(db, at(23, 0, 20), Sonic()) == "switched_on_too_late" and today(db, at(23)) is None
+
+
+def test_over_budget_is_recorded_and_sonic_is_not_asked(db, fixed_models_and_counts):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic()
+    assert tick(db, now, sonic, spend=lambda username: False) == ck.BUDGET and sonic.asked == []
+    assert (today(db, now)["status"], today(db, now)["end_reason"]) == (ck.SKIPPED, ck.BUDGET) and {"checkin_budget": 1} in fixed_models_and_counts
+
+
+# ---- the exchange -----------------------------------------------------------------------------------------------------------------------------------
+
+def test_passing_is_recorded_with_the_record_made_first(db, fixed_models_and_counts):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+
+    class Watching(Sonic):
+        async def __call__(self, model, system, prompt):
+            assert today(db, now)["status"] == ck.PROPOSED          # on record before Sonic decides
+            return await super().__call__(model, system, prompt)
+
+    sonic = Watching("PASS: not today")
+    assert tick(db, now, sonic) == ck.DECLINED
+    record = today(db, now)
+    assert (record["status"], record["decision"], record["pass_reason"], record["invited"], record["messages"]) == (ck.SKIPPED, "pass", "not today", True, [])
+    assert record["usage"] == {"calls": 1, "input": 100, "output": 20} and db[sl.THREADS].docs == {}
+    assert {"checkin_offered": 1} in fixed_models_and_counts and {"checkin_passed": 1} in fixed_models_and_counts
+
+
+def test_the_opening_turn_is_the_frozen_invitation_with_nothing_about_the_person(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("PASS")
+    tick(db, now, sonic)
+    model, system, prompt = sonic.asked[0]
+    assert model == FLASH and prompt.startswith(ck.INVITATION) and prompt.endswith(ck.ASK_FIRST) and "Earlier exchanges" not in prompt
+    assert ck.ABOUT_PEER in system and "WHO YOU ARE" in system and USER not in system + prompt
+
+
+def test_a_whole_exchange_runs_to_the_cap_and_keeps_every_word(db, fixed_models_and_counts):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("What do you notice first in a codebase?", "Why that?", "Then I will leave it there.")
+    assert tick(db, now, sonic) == "sent" and today(db, now)["status"] == ck.QUEUED
+    assert tick(db, now, sonic) == "waiting" and len(sonic.asked) == 1
+    for number, reply in enumerate(("The names.", "They say what the writer meant."), 1):
+        sonnet_says(db, now, reply)
+        assert tick(db, now, sonic) == "sent"
+        assert len(today(db, now)["messages"]) == number * 2 + 1
+    sonnet_says(db, now, "Good talk.")
+    assert tick(db, now, sonic) == ck.CAP
+    record = today(db, now)
+    assert (record["status"], record["delivered"], record["peer_model"], record["sonic_model"]) == (ck.COMPLETED, True, "claude-sonnet-test", FLASH)
+    assert [(m["from"], m["text"]) for m in record["messages"]] == [("sonic", "What do you notice first in a codebase?"), ("sonnet", "The names."), ("sonic", "Why that?"),
+                                                                     ("sonnet", "They say what the writer meant."), ("sonic", "Then I will leave it there."), ("sonnet", "Good talk.")]
+    assert [asked[0] for asked in sonic.asked] == [FLASH, FLASH, FLASH] and record["usage"]["calls"] == 3       # one exchange keeps one model, though Sonnet has now spoken
+    assert "The names." in sonic.asked[1][2] and sonic.asked[1][2].endswith(ck.ASK_NEXT)
+    assert sum(c.get("checkin_reply", 0) for c in fixed_models_and_counts) == 3 and sum(c.get("checkin_sent", 0) for c in fixed_models_and_counts) == 3
+    assert {"checkin_completed": 1} in fixed_models_and_counts
+    assert tick(db, now + timedelta(minutes=1), sonic) == "done_today"
+
+
+def test_sonic_can_end_it_and_so_can_sonnet(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.", "PASS: that will do")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "Hello yourself.")
+    assert tick(db, now, sonic) == ck.CONCLUDED
+    record = today(db, now)
+    assert (record["status"], record["ended_by"], record["pass_reason"], len(record["messages"])) == (ck.COMPLETED, "sonic", "that will do", 2)
+    assert [doc["status"] for doc in db[sl.THREADS].docs.values()] == [sl.DONE]
+
+    later = at(22, 1, 30)
+    home(db, later)
+    sonic = Sonic("Once more?")
+    tick(db, later, sonic)
+    sonnet_says(db, later, "Only to say goodbye.", end=True)
+    assert tick(db, later, sonic) == ck.CONCLUDED and today(db, later)["ended_by"] == "peer" and len(sonic.asked) == 1
+
+
+def test_haiku_takes_over_once_the_two_families_have_met_and_not_before(db):
+    on(db)
+    first = at(22, 0, 30)
+    home(db, first)
+    sonic = Sonic("PASS")
+    tick(db, first, sonic)
+    second = at(22, 1, 30)
+    home(db, second)
+    sonic = Sonic("Hello.", "PASS")
+    tick(db, second, sonic)
+    assert sonic.asked[0][0] == FLASH                       # a day Sonic passed is not a meeting
+    sonnet_says(db, second, "Hello.")
+    tick(db, second, sonic)
+    ck.delete(db, USER, today(db, second)["_id"])           # deleting it does not undo that they met
+    third = at(22, 2, 30)
+    home(db, third)
+    sonic = Sonic("PASS")
+    tick(db, third, sonic)
+    assert sonic.asked[0][0] == HAIKU and today(db, third)["sonic_model"] == HAIKU
+
+
+def test_only_condition_b_is_shown_earlier_exchanges(db):
+    seed = on(db)["seed"]
+    shown = {}
+    for day in range(1, 5):
+        now = at(22, day, 30)
+        home(db, now)
+        sonic = Sonic(f"Question {day}?", "PASS")
+        tick(db, now, sonic)
+        record = today(db, now)
+        shown[record["condition"], day] = (sonic.asked[0][2], record["history_ids"])
+        sonnet_says(db, now, f"Answer {day}.")
+        tick(db, now, sonic)
+        assert (ck.INVITATION in sonic.asked[1][2]) and (("Earlier exchanges" in sonic.asked[1][2]) == ("Earlier exchanges" in sonic.asked[0][2]))
+    assert [record["condition"] for record in sorted(db[ck.COLLECTION].find({"kind": "opportunity"}), key=lambda r: r["day"])] == [ck.condition(seed, n) for n in range(4)]
+    for (condition, day), (prompt, ids) in shown.items():
+        earlier = [f"Answer {before}." for before in range(1, day)]
+        if condition == "A":
+            assert ids == [] and "Earlier exchanges" not in prompt and not any(words in prompt for words in earlier)
+        else:
+            assert len(ids) == min(day - 1, ck.HISTORY_EXCHANGES) and all(words in prompt for words in earlier[-ck.HISTORY_EXCHANGES:])
+
+
+def test_history_holds_only_answered_finished_exchanges_within_the_size_limit(db):
+    now = at(12)
+    for day, status, speaker, size in (("d1", ck.COMPLETED, "sonnet", 10), ("d2", ck.SKIPPED, "sonic", 10), ("d3", ck.QUEUED, "sonnet", 10), ("d4", ck.COMPLETED, "sonnet", 4000), ("d5", ck.COMPLETED, "sonnet", 4000)):
+        ck.create(db, ck.new_record(USER, day, status, "", now, messages=[{"n": 1, "from": speaker, "text": day * (size // 2), "at": now}]))
+    text, ids = ck.history(db, USER, "none")
+    assert ids == [ck.record_id(USER, "d5")] and len(text) <= ck.HISTORY_CHARS          # d4 is dropped to fit; d2 had no answer; d3 is still open
+    assert ck.history(db, USER, "none", [ck.record_id(USER, "d1")])[1] == [ck.record_id(USER, "d1")]
+
+
+# ---- when it goes wrong -----------------------------------------------------------------------------------------------------------------------------
+
+def test_a_model_failure_is_a_failed_day_and_nothing_is_sent(db, fixed_models_and_counts):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    assert tick(db, now, Sonic(RuntimeError("boom"))) == ck.ERROR
+    assert (today(db, now)["status"], today(db, now)["end_reason"]) == (ck.FAILED, ck.ERROR) and db[sl.THREADS].docs == {} and {"checkin_failed": 1} in fixed_models_and_counts
+
+
+def test_a_reply_that_never_comes_expires_and_says_whether_it_arrived(db):
+    on(db)
+    now = at(20)
+    seed = ck.settings(db, USER)["seed"]
+    hour, minute = ck.moment(seed, local_now(TZ, now).date().isoformat())
+    now = at(hour, 0, minute)
+    home(db, now)
+    sonic = Sonic("Anyone there?")
+    tick(db, now, sonic)
+    assert tick(db, now + timedelta(seconds=sl.WAIT_SECONDS_FOR["checkin"] + 1), sonic) == ck.NO_PEER
+    assert (today(db, now)["status"], today(db, now)["end_reason"]) == (ck.EXPIRED, ck.NO_PEER)
+
+
+def test_a_worker_that_could_not_answer_is_not_recorded_as_having_spoken(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "Home Sonnet has reached its limit for today.", failed=True)
+    assert tick(db, now, sonic) == ck.ERROR
+    record = today(db, now)
+    assert record["status"] == ck.FAILED and [m["from"] for m in record["messages"]] == ["sonic"] and record["delivered"] and not ck.has_met(db, USER)
+
+
+def test_a_turn_cut_off_mid_decision_is_closed_after_a_while(db):
+    on(db)
+    now = at(22, 0, 30)
+    ck.create(db, ck.new_record(USER, local_now(TZ, now).date().isoformat(), ck.PROPOSED, "", now, invited=True))
+    assert tick(db, now + timedelta(minutes=1), Sonic()) == "deciding"
+    assert tick(db, now + timedelta(minutes=service.STUCK_MINUTES + 1), Sonic()) == ck.ERROR
+
+
+def test_the_person_cannot_write_into_a_check_in_but_can_stop_it(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    tick(db, now, Sonic("Hello."))
+    thread_id = today(db, now)["thread_id"]
+    with pytest.raises(sl.Refused):
+        sl.post_note(db, USER, thread_id, "hi both", now)
+    assert sl.cancel_open(db, USER, now) == 1
+    assert tick(db, now, Sonic()) == ck.STOPPED and today(db, now)["status"] == ck.CANCELLED
+
+
+def test_one_account_without_the_link_is_left_alone_and_one_failure_does_not_stop_the_rest(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.")
+    assert asyncio.run(service.pass_once(db, lambda username: False, now, lambda u: True, sonic)) is False and sonic.asked == []
+    assert asyncio.run(service.pass_once(db, lambda username: True, now, lambda u: True, sonic)) is True
+    assert asyncio.run(service.pass_once(db, lambda username: False, now, lambda u: True, sonic)) is False       # admin no longer: the open one is stopped
+    assert today(db, now)["status"] == ck.CANCELLED
+
+    def boom(username):
+        raise RuntimeError("directory gone")
+
+    assert asyncio.run(service.pass_once(db, boom, now, lambda u: True, sonic)) is False
+
+
+# ---- what each model was sent (the study keeps every word) ------------------------------------------------------------------------------------------
+
+def test_the_record_keeps_exactly_what_each_side_was_sent_on_every_turn(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.", "Why those?", "PASS")
+    tick(db, now, sonic)
+    for turn, words in enumerate(("The names.", "Sound."), 1):
+        sonnet_says(db, now, words, sent={"system": f"system {turn}", "prompt": f"prompt {turn}\n  spaced   out ", "tool_version": "9.9"})
+        tick(db, now, sonic)
+    record = today(db, now)
+    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, prompt) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
+    assert [(c["who"], c["model"], c["system"], c["prompt"], c["tool_version"]) for c in record["peer_calls"]] == [
+        ("sonnet", "claude-sonnet-test", f"system {turn}", f"prompt {turn}\n  spaced   out ", "9.9") for turn in (1, 2)]
+    assert all(c["at"] == now.isoformat() for c in record["sonic_calls"] + record["peer_calls"])
+    exported, listed = ck.export(db, USER)[0], ck.listing(db, USER)[0]
+    assert len(exported["sonic_calls"]) == 3 and len(exported["peer_calls"]) == 2 and "sonic_calls" not in listed and "peer_calls" not in listed
+
+
+@pytest.mark.parametrize("reply", ["PASS", RuntimeError("down")])
+def test_what_sonic_was_sent_is_kept_when_it_passes_or_fails(db, reply):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic(reply)
+    tick(db, now, sonic)
+    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], sonic.asked[0][2])]
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_what_home_sonnet_was_sent_is_kept_when_it_says_nothing(db, failed):
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    thread_id = sl.next_thread(db, key, now, checkins=True)
+    token = sl.claim(db, key, thread_id, now)["claim_token"]
+    body = {"claim_token": token, "model": "claude-sonnet-test", "sent": {"system": "s", "prompt": "p"}}
+    if failed:
+        sl.post_from_home(db, key, thread_id, {**body, "kind": "answer", "to": "sonic", "text": "sorry", "failed": True}, now)
+    else:
+        sl.finish(db, key, thread_id, now, token=token, body=body)
+    tick(db, now, sonic)
+    record = today(db, now)
+    assert [(c["system"], c["prompt"], c["model"]) for c in record["peer_calls"]] == [("s", "p", "claude-sonnet-test")] and record["peer_model"] == ("" if failed else "claude-sonnet-test")
+
+
+def a_past(db, now, day="d0", words="The old names."):
+    """An earlier finished exchange that home Sonnet answered."""
+    ck.create(db, ck.new_record(USER, day, ck.COMPLETED, ck.CONCLUDED, now - timedelta(days=3), invited=True,
+                                messages=[{"n": 1, "from": "sonic", "text": "What did you notice?", "at": now}, {"n": 2, "from": "sonnet", "text": words, "at": now}]))
+    return ck.record_id(USER, day)
+
+
+def as_condition(monkeypatch, letter):
+    monkeypatch.setattr(ck, "condition", lambda seed, index: letter)
+
+
+@pytest.mark.parametrize("letter", ["A", "B"])
+def test_in_b_both_sides_are_shown_the_same_record_and_in_a_neither_is(db, monkeypatch, letter):
+    as_condition(monkeypatch, letter)
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    a_past(db, now)
+    sonic = Sonic("Hello again.")
+    tick(db, now, sonic)
+    view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
+    record, _ = ck.history(db, USER, today(db, now)["_id"])
+    _, system, prompt = sonic.asked[0]
+    if letter == "B":
+        assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
+        assert system.endswith(ck.ABOUT_PEER_SHARED)
+    else:
+        assert "earlier" not in view and "The old names." not in prompt and system.endswith(ck.ABOUT_PEER)
+
+
+def test_b_with_nothing_earlier_is_told_of_no_record(db, monkeypatch):
+    as_condition(monkeypatch, "B")
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].endswith(ck.ABOUT_PEER)
+
+
+def test_only_a_check_in_carries_a_record(db):
+    now = at(12)
+    home(db, now)
+    thread_id = sl.open_thread(db, USER, "talk", sl.QUESTION, "hi", now, earlier="private")["thread_id"]
+    assert "earlier" not in sl.get_thread(db, USER, thread_id, now)
+
+
+def test_deleting_an_exchange_takes_the_copies_later_prompts_hold(db, monkeypatch):
+    as_condition(monkeypatch, "B")
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    old = a_past(db, now)
+    sonic = Sonic("Hello again.", "PASS")
+    tick(db, now, sonic)
+    first = sonnet_says(db, now, "Yes, the names.", sent={"system": "s", "prompt": "shown: The old names."})
+    tick(db, now, sonic)
+    asyncio.run(service.remove(db, USER, old.rsplit(":", 1)[-1]))
+    record = today(db, now)
+    assert first["earlier"] and record["history_removed"] and "The old names." not in str(db[ck.COLLECTION].docs) + str(db[sl.THREADS].docs)
+    assert [c["prompt"] for c in record["sonic_calls"] + record["peer_calls"]] == [sl.REMOVED] * 3 and record["messages"][1]["text"] == "Yes, the names."
+
+
+def test_deleting_an_exchange_leaves_records_that_never_showed_it(db, monkeypatch):
+    as_condition(monkeypatch, "A")
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    old = a_past(db, now)
+    sonic = Sonic("PASS")
+    tick(db, now, sonic)
+    ck.delete(db, USER, old)
+    record = today(db, now)
+    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == sonic.asked[0][2]
+
+
+@pytest.mark.parametrize("who", ["sonic", "sonnet"])
+def test_words_deleted_while_a_model_is_writing_are_not_written_back(db, monkeypatch, who):
+    as_condition(monkeypatch, "B")
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    old = a_past(db, now)
+
+    class Deletes(Sonic):
+        async def __call__(self, model, system, prompt):
+            if who == "sonic":
+                ck.delete(db, USER, old)
+            return await super().__call__(model, system, prompt)
+
+    sonic = Deletes("Hello again.")
+    tick(db, now, sonic)
+    thread_id = sl.next_thread(db, key, now, checkins=True)
+    view = sl.claim(db, key, thread_id, now)
+    if who == "sonnet":
+        ck.delete(db, USER, old)
+    sl.post_from_home(db, key, thread_id, {"kind": "answer", "to": "sonic", "text": "Hm.", "claim_token": view["claim_token"], "sent": {"system": "s", "prompt": view.get("earlier") or "no record"}}, now)
+    sonic.replies.append("PASS")
+    tick(db, now, sonic)
+    record = today(db, now)
+    kept = record.get("sonic_calls", []) + record.get("peer_calls", [])
+    assert len(kept) >= 2 and all("The old names." not in c["prompt"] for c in kept), kept
+    assert "The old names." not in str(db[sl.THREADS].docs) and (who == "sonnet" or "earlier" not in view)
+
+
+def test_home_sonnet_is_never_shown_an_exchange_sonic_was_not(db, monkeypatch):
+    """One deleted while Sonic writes must not be replaced by an older one that only home Sonnet would then see."""
+    as_condition(monkeypatch, "B")
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    for n in range(ck.HISTORY_EXCHANGES + 1):
+        a_past(db, now, f"d{n}", f"words {n}")
+
+    class Deletes(Sonic):
+        async def __call__(self, model, system, prompt):
+            ck.delete(db, USER, ck.record_id(USER, f"d{ck.HISTORY_EXCHANGES}"))
+            return await super().__call__(model, system, prompt)
+
+    sonic = Deletes("Hello.")
+    tick(db, now, sonic)
+    earlier = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)["earlier"]
+    assert "words 0" not in sonic.asked[0][2] and "words 0" not in earlier and "words 1" in earlier and f"words {ck.HISTORY_EXCHANGES}" not in earlier
+
+
+def test_only_a_check_in_keeps_what_was_sent_and_it_is_bounded(db):
+    now = at(22, 0, 30)
+    key = home(db, now)
+    on(db)
+    for purpose, kind in ((sl.CHECKIN, sl.MESSAGE), ("talk", sl.QUESTION)):
+        thread_id = sl.open_thread(db, USER, purpose, kind, "hi", now)["thread_id"]
+        token = sl.claim(db, key, thread_id, now)["claim_token"]
+        sl.post_from_home(db, key, thread_id, {"kind": "answer", "to": "sonic", "text": "ok", "claim_token": token,
+                                               "sent": {"system": "s" * (sl.SENT_SYSTEM_CHARS + 9), "prompt": "p" * (sl.SENT_PROMPT_CHARS + 9), "tool_version": "v" * 200}}, now)
+        calls = sl.get_thread(db, USER, thread_id, now).get("calls")
+        if purpose == sl.CHECKIN:
+            assert [(len(c["system"]), len(c["prompt"]), len(c["tool_version"])) for c in calls] == [(sl.SENT_SYSTEM_CHARS, sl.SENT_PROMPT_CHARS, 80)]
+        else:
+            assert calls is None
+        if purpose == "talk":
+            again = sl.open_thread(db, USER, "talk", sl.QUESTION, "once more", now)["thread_id"]
+            token = sl.claim(db, key, again, now)["claim_token"]
+            sl.finish(db, key, again, now, token=token, body={"model": "m", "sent": {"system": "s", "prompt": "p"}})
+            assert "calls" not in sl.get_thread(db, USER, again, now)
+
+
+def test_the_study_page_shows_every_instruction_as_the_code_has_it():
+    import importlib.util
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("sonnet_worker_words", root / "home_link" / "sonnet_worker.py")
+    worker = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = worker
+    spec.loader.exec_module(worker)
+    page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
+    for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM, worker.CHECKIN_SYSTEM_SHARED, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"]):
+        assert words in page, words[:60]
+
+
+# ---- the edges --------------------------------------------------------------------------------------------------------------------------------------
+
+def test_one_record_a_day_even_if_two_passes_race(db):
+    first = ck.new_record(USER, "d1", ck.PROPOSED, "", at(12))
+    assert ck.create(db, first) is True
+    assert ck.create(db, ck.new_record(USER, "d1", ck.SKIPPED, ck.BUDGET, at(12))) is False
+    assert ck.for_day(db, USER, "d1")["status"] == ck.PROPOSED
+
+
+@pytest.mark.parametrize("how", ["off", "delete"])
+def test_switching_off_or_deleting_while_sonic_is_writing_sends_nothing_that_lasts(db, how):
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+
+    class Interrupted(Sonic):
+        async def __call__(self, model, system, prompt):
+            if how == "off":
+                await service.switch(db, USER, False, TZ)
+            else:
+                await service.remove(db, USER, None)
+            return await super().__call__(model, system, prompt)
+
+    assert tick(db, now, Interrupted("Hello.")) == ck.STOPPED
+    assert sl.next_thread(db, key, now, checkins=True) is None and ck.open_record(db, USER) is None
+    assert "Hello." not in str(db[ck.COLLECTION].docs)
+
+
+def test_deleting_an_open_exchange_means_nothing_said_later_is_kept(db):
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    tick(db, now, Sonic("Hello."))
+    thread_id = sl.next_thread(db, key, now, checkins=True)
+    view = sl.claim(db, key, thread_id, now)
+    assert asyncio.run(service.remove(db, USER, today(db, now)["day"])) == 1
+    assert sl.post_from_home(db, key, thread_id, {"kind": "answer", "to": "sonic", "text": "late", "claim_token": view["claim_token"]}, now) == {"ok": True, "kept": False}
+    assert db[sl.THREADS].docs == {}
+
+
+def test_a_stopped_or_deleted_record_is_never_written_again(db):
+    ck.create(db, ck.new_record(USER, "d1", ck.CANCELLED, ck.STOPPED, at(12)))
+    ck.create(db, ck.new_record(USER, "d2", ck.QUEUED, "", at(12)))
+    ck.delete(db, USER, ck.record_id(USER, "d2"))
+    for day in ("d1", "d2"):
+        assert ck.update(db, USER, ck.record_id(USER, day), at(13), status=ck.QUEUED, messages=[{"text": "back"}]) is False
+    assert "back" not in str(db[ck.COLLECTION].docs)
+
+
+def test_the_timezone_is_the_persons_and_a_blank_one_does_not_replace_it(db):
+    assert ck.set_on(db, USER, True, "Asia/Tokyo")["tz"] == "Asia/Tokyo"
+    assert ck.set_on(db, USER, False, "")["tz"] == "Asia/Tokyo"
+
+
+def test_a_record_says_which_protocol_prompt_and_code_made_it(db, monkeypatch):
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "abcdef0123456789")
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    tick(db, now, Sonic("PASS"))
+    record = today(db, now)
+    assert (record["protocol_version"], record["prompt_version"], record["code_version"], record["tz"]) == (ck.PROTOCOL_VERSION, ck.prompt_version(), "abcdef012345", TZ)
+
+
+def test_only_answered_and_finished_exchanges_are_history(db):
+    now = at(12)
+    for day, status, speaker in (("d1", ck.COMPLETED, "sonnet"), ("d2", ck.SKIPPED, "sonic"), ("d3", ck.QUEUED, "sonnet")):
+        ck.create(db, ck.new_record(USER, day, status, "", now, messages=[{"n": 1, "from": speaker, "text": f"words of {day}", "at": now}]))
+    text, ids = ck.history(db, USER, "none")
+    assert ids == [ck.record_id(USER, "d1")] and "words of d1" in text and "words of d2" not in text and "words of d3" not in text
+
+
+def test_a_message_over_the_links_limit_is_cut(db):
+    assert ck.read_reply("x" * (sl.TEXT_CHARS + 500)) == ("send", "x" * sl.TEXT_CHARS)
+
+
+def test_a_worker_seen_after_the_day_has_closed_is_not_offered_to(db):
+    on(db)
+    now = at(23, 0, 5)
+    home(db, now)
+    sonic = Sonic()
+    assert tick(db, now, sonic) == ck.NO_PEER and sonic.asked == []
+
+
+def test_low_power_part_way_ends_the_exchange_without_asking_sonic_again(db, fixed_models_and_counts):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "Hello yourself.")
+    assert tick(db, now, sonic, spend=lambda username: False) == ck.BUDGET and len(sonic.asked) == 1
+    record = today(db, now)
+    assert (record["status"], record["end_reason"], len(record["messages"])) == (ck.COMPLETED, ck.BUDGET, 2) and [doc["status"] for doc in db[sl.THREADS].docs.values()] == [sl.DONE]
+    assert {"checkin_budget": 1} in fixed_models_and_counts
+
+
+# ---- the model call ---------------------------------------------------------------------------------------------------------------------------------
+
+class Reply:
+    def __init__(self, content):
+        self.content, self.usage_metadata = content, {}
+
+
+@pytest.mark.parametrize("content,words", [("Hello.", "Hello."), ([{"type": "text", "text": "Hel"}, {"type": "thinking", "text": "no"}, "lo."], "Hello.")])
+def test_the_words_of_a_reply_are_read(monkeypatch, content, words):
+    class Model:
+        async def ainvoke(self, messages):
+            return Reply(content)
+
+    monkeypatch.setitem(service._models, FLASH, Model())
+    assert asyncio.run(service.write_as_sonic(FLASH, "s", "p"))[0] == words
+
+
+@pytest.mark.parametrize("note", ["[System Note: AI model is experiencing high traffic. Please try again.]", "[DEV_MODE] Mock LLM Response."])
+def test_an_overload_note_is_never_sent_as_sonics_words(monkeypatch, note):
+    class Model:
+        async def ainvoke(self, messages):
+            return Reply(note)
+
+    monkeypatch.setitem(service._models, FLASH, Model())
+    with pytest.raises(RuntimeError):
+        asyncio.run(service.write_as_sonic(FLASH, "s", "p"))
+
+
+def test_neither_model_has_a_fallback_and_each_is_made_for_its_family():
+    from backend.models import claude_llm, models
+
+    flash, haiku = service._make("gemini-3.6-flash"), service._make("claude-haiku-5-5")
+    assert isinstance(flash, models.LazyLLM) and flash.fallback_model is None
+    assert isinstance(haiku, claude_llm.ClaudeLLM) and haiku.fallback is None
+
+
+def test_the_models_used_when_nothing_is_set(monkeypatch):
+    from backend.models import claude_llm, models
+
+    monkeypatch.delenv("CHECKIN_FIRST_MODEL")
+    monkeypatch.delenv("CHECKIN_MODEL")
+    assert service.first_model() == models.stream_llm.model_name and service.first_model().startswith("gemini")
+    assert service.later_model() == claude_llm.DEFAULT_MODEL
+
+
+def test_a_check_in_stops_when_either_budget_says_so(monkeypatch):
+    for mine, everyones, expected in ((True, True, True), (False, True, False), (True, False, False)):
+        monkeypatch.setattr(service.budget_guard, "current_state", lambda db=None, now=None, username=None: {"ok": mine if username else everyones})
+        monkeypatch.setattr(service.budget_guard, "allows", lambda feature, state: state["ok"])
+        assert service.may_spend(USER) is expected
+
+
+def test_nothing_either_side_says_can_reach_a_log_line():
+    source = inspect.getsource(service)
+    lines = [line.strip() for line in source.splitlines() if "logger." in line and "getLogger" not in line]
+    assert lines and all("type(problem).__name__" in line for line in lines)
+
+
+# ---- keeping, deleting, showing ---------------------------------------------------------------------------------------------------------------------
+
+def test_the_record_and_the_switch_are_erased_with_memory_and_every_counter_is_known():
+    assert ck.COLLECTION in memory_erase.ERASED_COLLECTIONS
+    assert all(key in self_counters._PLAIN_KEYS for key in self_counters.CHECKIN_KEYS)
+
+
+def test_deleting_removes_the_words_and_does_not_give_a_second_chance_that_day(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("secret words", "PASS")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "their words")
+    tick(db, now, sonic)
+    assert ck.delete(db, USER, None) == 1
+    assert "secret words" not in str(db[ck.COLLECTION].docs) and "their words" not in str(db[ck.COLLECTION].docs) and db[sl.THREADS].docs == {}
+    assert ck.listing(db, USER) == [] and ck.export(db, USER) == [] and ck.invited_count(db, USER) == 1 and ck.settings(db, USER)["on"]
+    assert tick(db, now + timedelta(minutes=1), Sonic()) == "done_today"
+
+
+def test_one_persons_records_are_not_anothers(db):
+    ck.create(db, ck.new_record("sam", "d1", ck.COMPLETED, "", at(12), messages=[{"n": 1, "from": "sonnet", "text": "sam's", "at": at(12)}]))
+    assert ck.listing(db, USER) == [] and ck.export(db, USER) == [] and ck.history(db, USER, "none") == ("", []) and ck.delete(db, USER, ck.record_id("sam", "d1")) == 0
+    assert len(ck.listing(db, "sam")) == 1
+
+
+# ---- over HTTP --------------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture()
+def server(monkeypatch, db):
+    monkeypatch.setattr(app_module, "get_db", lambda: db)
+    monkeypatch.setattr(app_module, "load_directory", lambda: {})
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: username == USER)
+    app_module.app.dependency_overrides[ia.get_member_user] = lambda: {"sub": USER}
+    yield TestClient(app_module.app, raise_server_exceptions=False)
+    app_module.app.dependency_overrides.clear()
+
+
+def test_the_page_switches_it_lists_without_the_condition_and_exports_with_it(server, db):
+    assert server.get("/api/checkins").json() == {"available": True, "on": False, "peer_ready": False, "items": []}
+    assert server.post("/api/checkins/settings", json={"on": "yes", "tz": TZ}).json()["on"] is False       # only a real true switches it on
+    assert server.post("/api/checkins/settings", json={"on": True, "tz": TZ}).json()["on"] is True
+    now = at(22, 0, 30)
+    home(db, now)
+    tick(db, now, Sonic("Hello."))
+    listed = server.get("/api/checkins").json()["items"]
+    assert [item["status"] for item in listed] == [ck.QUEUED] and not {"condition", "phase", "history_ids", "seed"} & set(listed[0])
+    exported = server.get("/api/checkins/export").json()["records"][0]
+    assert exported["condition"] in ("A", "B") and exported["phase"] == "pilot" and exported["messages"][0]["text"] == "Hello." and "thread_id" not in exported
+
+    off = server.post("/api/checkins/settings", json={"on": False}).json()
+    assert off["on"] is False and off["items"][0]["status"] == ck.CANCELLED and [doc["status"] for doc in db[sl.THREADS].docs.values()] == [sl.CANCELLED]
+    day = listed[0]["day"]
+    assert server.delete(f"/api/checkins/{day}").json() == {"deleted": 1} and server.delete("/api/checkins").json() == {"deleted": 0}
+
+
+def test_only_an_admin_who_is_not_a_guest_has_it(server, db, monkeypatch):
+    app_module.app.dependency_overrides[ia.get_member_user] = lambda: {"sub": "sam"}
+    assert server.get("/api/checkins").json() == {"available": False}
+    assert server.post("/api/checkins/settings", json={"on": True}).status_code == 403
+    assert server.get("/api/checkins/export").status_code == 403
+    assert db[ck.COLLECTION].docs == {}
+
+
+def test_the_workers_calls_say_whether_it_can_take_check_ins(server, db):
+    made = sl.create_key(db, USER)
+    headers = {"Authorization": f"Bearer {made['key']}"}
+    ck.set_on(db, USER, True, TZ)
+    server.get("/api/sonnet/next?wait=1", headers=headers)
+    assert not sl.checkin_ready(db, USER)
+    server.get("/api/sonnet/next?wait=1&checkin=1", headers=headers)
+    assert sl.checkin_ready(db, USER)
+
+
+def test_the_schedule_is_started_with_the_server_and_stopped_with_it():
+    source = inspect.getsource(app_module.lifespan)
+    assert "checkin_service.run_schedule(get_db" in source and "checkin_task.cancel()" in source

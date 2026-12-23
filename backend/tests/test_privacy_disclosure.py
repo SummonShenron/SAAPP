@@ -40,6 +40,7 @@ def test_every_service_the_code_talks_to_is_named_on_the_privacy_page():
 MODEL_CLIENT_FILES = {
     "backend/models/models.py",
     "backend/models/openai_llm.py",
+    "backend/services/checkin_service.py",      # Sonic's side of a check-in: its own words and home Sonnet's, nothing about the person, and only when they switch it on
     "backend/services/image_gen.py",
     "backend/services/orchestrator.py",
     "backend/services/search.py",
