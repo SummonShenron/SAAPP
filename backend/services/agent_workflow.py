@@ -5289,6 +5289,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if tool_action == "consult_sonnet":
                 return await _consult_sonnet(args)
             if tool_action == "start_cloud_task":
+                if not state.get("cloud_task_ready"):              # the model can call a tool it was not offered
+                    from backend.utils.self_counters import record_turn_counts
+
+                    await asyncio.to_thread(record_turn_counts, {"cloud_task_refused": 1})
+                    return "ERROR: cloud tasks are not available in this turn, so nothing was shown. Say so plainly."
                 if untrusted_used:
                     # A cloud task can change and push code: text written by someone else must not be able to set one in motion, not even as a card to press.
                     from backend.utils.self_counters import record_turn_counts

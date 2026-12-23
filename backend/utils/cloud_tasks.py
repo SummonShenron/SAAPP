@@ -19,6 +19,7 @@ API_VERSION = "2023-06-01"
 SESSION_PREFIX = "https://claude.ai/"           # the only address a reply may give as the session's link
 TASK_CHARS = 8000                               # refused when longer, never cut: the card shows exactly what is sent
 MIN_REPORT_KEY_CHARS = 32
+MAX_REPORT_BODY_CHARS = 100_000                 # what the script sends at most; the inbox keeps far less and says it was cut
 _ROUTINE_ID = re.compile(r"trig_[A-Za-z0-9]{6,100}")
 # Characters that take no room, or reorder the ones around them, so the card would not show what is sent: control and format characters (zero-width ones, text direction, the invisible "tag"
 # alphabet), private and unassigned ones (by category), and these that are filed as letters or marks: variation selectors and fillers.

@@ -8,7 +8,7 @@ HOW. A plain ASGI middleware (it looks at headers only, never at the body), one 
 could be traced to a person after a restart. Three rules, each with TWO limits:
 
   auth     POST /api/login, /api/runner/pair, /api/extension/pair   10 a minute per address, 200 a minute across everyone
-  webhook  the three webhook endpoints         120 a minute per address, 1000 across everyone (GitHub sends from a few addresses and a busy repo sends bursts)
+  webhook  the three webhooks, a cloud report  120 a minute per address, 1000 across everyone (GitHub sends from a few addresses and a busy repo sends bursts)
   guest    any other request that claims the shared guest identity   120 a minute per address, 1500 across everyone (a page load is a dozen requests, and an office shares one address)
 
 The second limit is the one that still works when the first is dodged: if a caller can make up the address the server sees (see TRUSTED_PROXY_HOPS), each made-up address has its own allowance, but the total across
@@ -47,7 +47,7 @@ RULES: Dict[str, Tuple[str, int, str, int]] = {
     "guest": ("RATE_GUEST_PER_MIN", 120, "RATE_GUEST_ALL_PER_MIN", 1500),
 }
 AUTH_PATHS = frozenset({"/api/login", "/api/runner/pair", "/api/extension/pair"})
-WEBHOOK_PATHS = frozenset({"/webhooks/github", "/api/v1/webhooks/ingest", "/api/billing/webhook"})
+WEBHOOK_PATHS = frozenset({"/webhooks/github", "/api/v1/webhooks/ingest", "/api/billing/webhook", "/api/cloud/report"})
 KEYS = tuple(f"rate_limited_{rule}{suffix}" for rule in RULES for suffix in ("", "_all"))    # the Sonic Health counters (backend/utils/self_counters.py lists the same)
 
 Scope = Dict[str, Any]

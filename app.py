@@ -1106,7 +1106,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):
         initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
-    if not is_guest_username(username) and cloud_tasks.can_start(username):
+    if not is_guest_username(username) and cloud_tasks.can_start(username) and await asyncio.to_thread(sonnet_gate.allowed, username):      # an admin: who sees the report
         initial_state["cloud_task_ready"] = True
 
     initial_state["attachment_summaries"] = attachment_summaries
@@ -3239,8 +3239,12 @@ async def cloud_report(body: Dict[str, Any] = Body(...), _key = Depends(get_clou
     username = cloud_tasks.owner()
     if not username or not await asyncio.to_thread(sonnet_gate.allowed, username):
         raise HTTPException(status_code=403, detail="Reports are not set up on this server.")
+    text = body.get("text")
+    if not isinstance(text, str) or len(text) > cloud_tasks.MAX_REPORT_BODY_CHARS:
+        await asyncio.to_thread(record_turn_counts, {"cloud_report_refused": 1})
+        raise HTTPException(status_code=400, detail=f"Send the report as text of at most {cloud_tasks.MAX_REPORT_BODY_CHARS} characters.")
     try:
-        made = await asyncio.to_thread(sonnet_link.add_report, sonnet_gate.db_or_503(), username, body.get("text"))
+        made = await asyncio.to_thread(sonnet_link.add_report, sonnet_gate.db_or_503(), username, text)
     except sonnet_link.Refused as refused:
         await asyncio.to_thread(record_turn_counts, {"cloud_report_refused": 1})
         raise sonnet_access.http_error(refused)

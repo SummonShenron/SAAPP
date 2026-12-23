@@ -13,7 +13,7 @@ from backend.utils.change_error import ChangeError
 
 TIMEOUT_SECONDS = 30
 NOTICE = ("It runs on Anthropic's machines, on the repository set up in your routine, so it works while your computer is off. Work you have not pushed is not there. "
-          "It can change code and push a branch without asking you, and it uses your Claude plan.")
+          "It can change and push code without asking you, and it uses your Claude plan.")
 
 
 def prepare(username: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -35,17 +35,20 @@ def apply(proposal: Dict[str, Any], post: Callable[..., Any] = None) -> str:
     if not cloud_tasks.can_start(proposal["username"]):
         raise ChangeError("cloud tasks are not set up for this account any more. Nothing was sent.")
     request = cloud_tasks.fire_request(proposal["request"]["task"])
+    # Anything unexpected from here on leaves it unknown whether a session started: it is never left to the card's general "nothing was changed".
     try:
         response = (post or requests.post)(request["url"], headers=request["headers"], json=request["json"], timeout=TIMEOUT_SECONDS, allow_redirects=False)
         status = response.status_code
-    except requests.RequestException:
+        if status != 200:
+            raise ChangeError(cloud_tasks.failure_reason(status))
+        try:
+            link = cloud_tasks.session_link(response.json())
+        except ValueError:
+            link = ""
+    except ChangeError:
+        raise
+    except Exception:
         raise ChangeError(cloud_tasks.failure_reason(None))
-    if status != 200:
-        raise ChangeError(cloud_tasks.failure_reason(status))
-    try:
-        link = cloud_tasks.session_link(response.json())
-    except ValueError:
-        link = ""
     where = f"Watch it here: {link}" if link else "Find it at claude.ai/code."
     report = "Its report will show in the strip at the top of the page." if cloud_tasks.can_report() else "Reports are not set up, so follow it there."
     return f"The cloud task has started. {where} {report}"

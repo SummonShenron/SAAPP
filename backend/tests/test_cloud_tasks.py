@@ -148,6 +148,25 @@ def test_when_it_may_have_started_that_is_said_and_it_is_not_tried_again(monkeyp
     assert str(problem.value) == cloud_tasks.UNSURE and len(calls) == 1 and TOKEN not in str(problem.value)
 
 
+class Broken(Reply):
+    """A reply that fails in a way nobody planned for, after the request has gone."""
+
+    def json(self):
+        raise RuntimeError("unexpected " + TOKEN)
+
+
+@pytest.mark.parametrize("reply", [RuntimeError(TOKEN), UnicodeError(TOKEN), Broken()])
+def test_an_unplanned_error_after_sending_never_says_nothing_happened(monkeypatch, reply):
+    calls = fake_post(monkeypatch, reply)
+
+    async def go():
+        proposal = service.prepare(USER, {"task": TASK})
+        cards.register(proposal)
+        return await cards.decide(USER, proposal["proposal_id"], "apply")
+
+    assert asyncio.run(go()) == {"status": "failed", "message": cloud_tasks.UNSURE} and len(calls) == 1
+
+
 @pytest.mark.parametrize("body", ["<html>", {}, {**STARTED, "type": "other"}, {**STARTED, "claude_code_session_url": "https://evil.example/x"},
                                   {**STARTED, "claude_code_session_url": LINK + " click https://evil.example"}, {**STARTED, "claude_code_session_url": None}])
 def test_a_success_without_a_claude_link_points_to_the_site_instead(monkeypatch, body):
@@ -268,6 +287,12 @@ def test_a_call_for_another_account_shows_no_card(monkeypatch):
     assert seen["cards"] == [] and calls == [] and seen["observations"][0].startswith("ERROR: nothing was shown") and {"cloud_task_refused": 1} in seen["counts"]
 
 
+def test_a_tool_that_was_not_offered_shows_no_card_when_called_anyway(monkeypatch):
+    calls = fake_post(monkeypatch)
+    seen = drive(monkeypatch, press("apply"), extra={"cloud_task_ready": False})
+    assert seen["cards"] == [] and calls == [] and seen["observations"][0].startswith("ERROR: cloud tasks are not available") and {"cloud_task_refused": 1} in seen["counts"]
+
+
 def test_no_cloud_task_in_a_message_that_read_someone_elses_words(monkeypatch):
     calls = fake_post(monkeypatch)
     seen = drive(monkeypatch, press("apply"), extra={"shared_page_used": True})
@@ -307,10 +332,12 @@ def test_a_chat_turn_says_cloud_tasks_are_ready_only_for_the_named_account(chat_
             yield {"event": "on_chain_end", "data": {"output": {**state, "relevance_grade": "conversational", "voice_payload": {"source_type": "conversational", "data": ""}, "documents": []}}}
 
     monkeypatch.setitem(app_module.services, "compiled_workflow", Graph())
-    for named in ("someone-else", CHAT_USER):
+    for named, admin in (("someone-else", True), (CHAT_USER, False), (CHAT_USER, True)):
         monkeypatch.setenv("CLOUD_TASK_USER", named)
+        monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username, admin=admin: admin)
+        sl.forget_allowed()
         run(turn("start a cloud task to do step 1", change_cards=True))
-    assert seen == [None, True]
+    assert seen == [None, None, True]           # not the named account; named but not an admin (no inbox for the report); both
 
 
 # ---- the report -------------------------------------------------------------------------------------------------------------------------------------------
@@ -382,6 +409,17 @@ def test_the_route_takes_a_report_with_the_report_key_and_nothing_else(server, m
     assert counts == [{"cloud_report_received": 1}]
     assert client.post("/api/cloud/report", json={"text": "  "}, headers=bearer(REPORT_KEY)).status_code == 400
     assert counts[-1] == {"cloud_report_refused": 1}
+
+
+@pytest.mark.parametrize("text", [None, 7, {"a": "b"}, ["x"], "x" * (cloud_tasks.MAX_REPORT_BODY_CHARS + 1)], ids=["nothing", "number", "object", "list", "too long"])
+def test_the_route_takes_only_text_of_a_sensible_size(server, text):
+    client, db, counts = server
+    assert client.post("/api/cloud/report", json={"text": text}, headers=bearer(REPORT_KEY)).status_code == 400
+    assert db[sl.THREADS].docs == {} and counts == [{"cloud_report_refused": 1}]
+
+
+def test_the_script_never_sends_more_than_the_route_takes():
+    assert _script().MAX_READ_CHARS == cloud_tasks.MAX_REPORT_BODY_CHARS
 
 
 def test_the_route_is_shut_when_the_named_account_is_not_an_admin(server, monkeypatch):

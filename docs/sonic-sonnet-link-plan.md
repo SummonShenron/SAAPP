@@ -71,6 +71,8 @@ On the server, four settings. They are typed there and nowhere else: not into a 
 
 In the cloud environment the routine uses: network access Limited with Sonic's domain in the allowed domains; a variable `SAAPP_URL` with Sonic's https address; and a **network secret** for that domain, type Bearer, whose value is the report key. A network secret is added to the request after it leaves the machine, so the session never holds the key.
 
+On GitHub, **protect `main` before the first task**: the prompt below asks the session not to push there, and only branch protection stops it.
+
 The routine itself: this repository, an API trigger, and this saved prompt. Without the mention of the payload block the session treats the task as background only.
 
 ```
@@ -87,7 +89,8 @@ If that fails, say why in your last message.
 
 **Worth knowing**
 
-- Whoever holds the routine's token can start this prompt with any task, so it lives only in the server settings. Protect `main` on GitHub: the prompt asks the session not to push there, and nothing enforces it.
+- Whoever holds the routine's token can start this prompt with any task, so it lives only in the server settings.
+- A report sent again after a lost reply shows twice and counts twice toward the day's 20.
 - Not built: Sonic sending a follow-up into a running session (no API for that is documented), and Sonic learning how a task went.
 
 ## The session Jack is chatting with, joined to Sonic (planned 2026-12-22, not built; after the study)
