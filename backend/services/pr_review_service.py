@@ -97,20 +97,39 @@ def _read_text(root: Path, path: str) -> Optional[str]:
         return None
 
 
-def _walk(root: Path) -> Iterator[Tuple[str, str]]:
+def _walk(root: Path, under: str = "", missed: Optional[List[str]] = None) -> Iterator[Tuple[str, str]]:
+    """(path, text) of the files a search looks through: all of them, or the folder `under`. What had to be left unread goes in `missed`."""
+    missed = [] if missed is None else missed
     seen = 0
-    for current, dirs, names in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+    for current, dirs, names in os.walk(root / under):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         for name in sorted(names):
             if not name.endswith(_SEARCH_SUFFIXES):
                 continue
             seen += 1
             if seen > SEARCH_FILES:
+                missed.append(f"files past the first {SEARCH_FILES}")
                 return
-            path = Path(current) / name
-            text = _read_text(root, str(path.relative_to(root)))
+            relative = (Path(current) / name).relative_to(root).as_posix()
+            text = _read_text(root, relative)
             if text is not None:
-                yield path.relative_to(root).as_posix(), text
+                yield relative, text
+            else:
+                missed.append(f"{relative} (too large or unreadable)")
+
+
+def _search(root: Path, term: Any, under: str) -> str:
+    under = under.strip().strip("/")
+    missed: List[str] = []
+    if not under:
+        return pr_review.search_hits(_walk(root, "", missed), term, missed)
+    target = (root / under).resolve()
+    if not target.is_relative_to(root.resolve()) or not target.exists():
+        return "ERROR: no such file or folder at the pull request's head commit."
+    if target.is_file():                   # one named file is searched whatever its type
+        text = _read_text(root, under)
+        return pr_review.search_hits([(under, text)], term) if text is not None else "ERROR: that file is too large or unreadable, so it was not searched."
+    return pr_review.search_hits(_walk(root, under, missed), term, missed)
 
 
 class _Meter:
@@ -178,7 +197,7 @@ async def _pass(llm: Any, meter: _Meter, root: Path, item: Dict[str, Any], patch
                 out.update(findings=found, not_checked=not_checked, submitted=True)
                 return out
             result = await asyncio.to_thread(_run_tool, root, patches, name, args)
-            messages.append(ToolMessage(content=result[:16000], tool_call_id=str(call.get("id") or f"call_{step}_{index}"), name=name))
+            messages.append(ToolMessage(content=pr_review.fit(result), tool_call_id=str(call.get("id") or f"call_{step}_{index}"), name=name))
         if last:
             break
     out["failed"] = not out["submitted"]
@@ -194,7 +213,7 @@ def _run_tool(root: Path, patches: Dict[str, str], name: str, args: Dict[str, An
         text = _read_text(root, path)
         return pr_review.numbered_window(path, text, args.get("start_line"), args.get("line_count")) if text is not None else "ERROR: no such file at the pull request's head commit."
     if name == "search":
-        return pr_review.search_hits(_walk(root), args.get("term"))
+        return _search(root, args.get("term"), str(args.get("path") or ""))
     return f"ERROR: unknown tool {name[:40]}."
 
 
