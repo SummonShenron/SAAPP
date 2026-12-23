@@ -424,6 +424,12 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     "consult_muse": _object({
         "note": {"type": "string", "description": "a plain question or short note for their Muse, at most 600 characters; shown to the person word for word on a card before anything is sent. Never a request to act"},
     }, ["note"]),
+    # talking with the person's own home Claude session (backend/services/sonnet_consult.py): words both ways, and nothing it can do with them but answer.
+    "consult_sonnet": _object({
+        "message": {"type": "string", "description": "what to say to their home Sonnet, in plain words, with everything it needs (it does not see this conversation); leave it out to read the conversation so far"},
+        "answers_their_question": {"type": "boolean", "description": "true only when this message is THEIR answer to a question home Sonnet asked them, because they just asked you to send it"},
+        "new_conversation": {"type": "boolean", "description": "true when this message is about a different subject from the conversation so far, so home Sonnet starts fresh instead of carrying on"},
+    }, []),
     "browser_pane_go": _object({"url": {"type": "string", "description": "a public web address, such as reddit.com/r/python"}}, ["url"]),
     # Sonic looking at the page it wrote, sealed off from the internet (backend/services/page_look.py). No arguments: the server takes the page from the conversation.
     "check_my_page": _object({}),

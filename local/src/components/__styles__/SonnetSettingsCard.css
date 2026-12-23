@@ -1,0 +1,33 @@
+/* Settings, "Home Sonnet" (SonnetSettingsCard.tsx). Builds on the Account page's own card, button and hint classes. */
+.sonnet-intro { margin-top: 0; }
+
+.sonnet-state { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.8rem; }
+
+.sonnet-dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.sonnet-dot-on { background: var(--accent-success); }
+
+.sonnet-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.8rem; }
+
+.sonnet-box {
+  margin-top: 1rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-muted) 6%, transparent);
+}
+
+.sonnet-step { margin-top: 0.7rem; }
+
+.sonnet-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; }
+
+.sonnet-code { min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: 0.8rem; }
+
+.sonnet-done { margin-top: 0.6rem; }

@@ -218,6 +218,10 @@ _PLAIN_KEYS = _PLAIN_KEYS + EXTENSION_KEYS
 MUSE_KEYS = ("muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered",
              "muse_consult_shown", "muse_consult_applied", "muse_consult_declined", "muse_consult_refused", "muse_consult_failed", "muse_consult_timeout", "muse_consult_typed")
 _PLAIN_KEYS = _PLAIN_KEYS + MUSE_KEYS
+# Sonic and the person's home Sonnet (backend/services/sonnet_consult.py): a message sent, a reply that came, one still not there when the wait ran out, a refusal, the conversation read, a turn kept out of
+# memory, and second looks at a change asked for or not possible. Counts only.
+SONNET_KEYS = ("sonnet_asked", "sonnet_answered", "sonnet_slow", "sonnet_refused", "sonnet_read", "sonnet_turn_not_remembered", "sonnet_look_asked", "sonnet_look_skipped")
+_PLAIN_KEYS = _PLAIN_KEYS + SONNET_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)
 # Commit, push and pull request on ONE runner card (backend/utils/pr_followup.py): cards shown with a pull request on them, pull requests opened after the push, and ones that could not be (the push worked). Counts only.

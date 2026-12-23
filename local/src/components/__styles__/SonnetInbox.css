@@ -1,0 +1,71 @@
+/* The home Sonnet inbox strip (SonnetInbox.tsx). Sits with the GitHub notices strip and looks like it. */
+.sonnet-inbox {
+  flex: 0 0 auto;
+  max-height: 50vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.sonnet-thread { padding: 0.45rem 1rem; }
+
+.sonnet-thread-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+
+.sonnet-thread-dot { flex: 0 0 auto; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #7c3aed; }
+
+.sonnet-thread-title { display: flex; flex: 1 1 16rem; flex-wrap: wrap; gap: 0 0.6rem; min-width: 0; overflow-wrap: anywhere; }
+
+.sonnet-thread-preview { opacity: 0.75; }
+
+.sonnet-thread-actions { display: flex; gap: 0.75rem; }
+
+.sonnet-thread-actions button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.sonnet-thread-body { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; margin-top: 0.5rem; }
+
+.sonnet-thread-messages { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; margin: 0; padding: 0; list-style: none; }
+
+.sonnet-thread-messages li { display: flex; flex-direction: column; }
+
+.sonnet-thread-name { font-weight: 600; }
+
+/* plain text with its own line breaks */
+.sonnet-thread-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.sonnet-thread-body textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.sonnet-thread-send {
+  padding: 0.3rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sonnet-thread-actions button:disabled, .sonnet-thread-send:disabled { opacity: 0.5; cursor: default; }
+
+.sonnet-thread-error { padding: 0 1rem 0.45rem; color: #b45309; }

@@ -1,0 +1,60 @@
+/**
+ * The words behind Settings, "Home Sonnet" (components/SonnetSettingsCard.tsx; backend/utils/sonnet_link.py, docs/sonic-sonnet-link-plan.md), kept apart from the component so they can be tested without a browser.
+ * Home Sonnet is the person's own Claude Code session at home: Sonic cannot call it, so it calls Sonic with the key made there.
+ */
+import type { SonnetStatus } from './api';
+import { agoText } from './runnerLogic.ts';      // with the extension: the test runner loads this file directly, and needs it (the build allows it)
+
+/** How often the page looks again while a new key waits for its first use. */
+export const POLL_WAITING_MS = 5000;
+/** How often it looks after that. */
+export const POLL_QUIET_MS = 30000;
+
+/** How long to wait before asking the server again, or null for never (no link here, or no key made). */
+export function pollInterval(status: SonnetStatus | null): number | null {
+  if (!status || !status.available || !status.has_key) return null;
+  return status.last_seen ? POLL_QUIET_MS : POLL_WAITING_MS;
+}
+
+/** One sentence on where the connection stands. Home only checks in while its worker is running, so a quiet home is not called broken. */
+export function connectionLine(status: SonnetStatus | null, now: number): string {
+  if (!status || !status.available) return '';
+  if (!status.has_key) return 'Not connected. Make a key to set up the computer at home.';
+  const ago = agoText(status.last_seen, now);
+  if (status.connected) return `Connected. Home checked in ${ago || 'just now'}.`;
+  if (!ago) return 'A key is made. Nothing from home has used it yet; this page looks again by itself.';
+  return `Home last checked in ${ago}.`;
+}
+
+/** "1 thread is open, 1 waiting for you." '' when nothing is open. */
+export function threadsLine(status: SonnetStatus | null): string {
+  const open = status?.open ?? 0;
+  if (open < 1) return '';
+  const waiting = status?.inbox ?? 0;
+  return `${open} thread${open === 1 ? ' is' : 's are'} open${waiting > 0 ? `, ${waiting} waiting for you` : ''}.`;
+}
+
+/** The label of the main button. A new key replaces the old one at once, so the button says so. `making` is only while the key is being made. */
+export function keyLabel(status: SonnetStatus | null, making: boolean): string {
+  if (making) return 'Making a key...';
+  return status?.has_key ? 'Make a new key' : 'Make a key';
+}
+
+export const REPLACE_NOTE = 'Making a new key stops the old one at once. Home will need the new key before it can reach Sonic again.';
+
+/**
+ * The PowerShell lines that set up one terminal window at home, in order, then check it. NONE of them holds the key: the second one asks for it with hidden input, so it is never in the history or on screen.
+ * Only the address is filled in. home_link/sonnet_say.py and home_link/sonnet_worker.py read these two variables.
+ */
+export function setupCommands(address: string): { label: string; command: string }[] {
+  const base = address.replace(/\/+$/, '').replace(/'/g, "''");
+  return [
+    { label: 'Where Sonic is', command: `$env:SONNET_LINK_URL = '${base}'` },
+    { label: 'Your key (it asks for it with hidden input: run this, then copy the key above and paste it there)', command: "$env:SONNET_LINK_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Key' -AsSecureString)).Password" },
+    { label: 'Check that it works', command: 'python home_link\\sonnet_say.py --check' },
+    { label: 'First time only: what the worker needs', command: 'python -m venv home_link\\.venv; home_link\\.venv\\Scripts\\python.exe -m pip install -r home_link\\requirements.txt' },
+    { label: 'First time only, in your own PowerShell window: sign in with your Claude plan. It prints a token that lasts a year; keep it somewhere safe, such as a password manager', command: 'home_link\\.venv\\Lib\\site-packages\\claude_agent_sdk\\_bundled\\claude.exe setup-token' },
+    { label: 'Let home Sonnet answer Sonic (it asks for that token with hidden input; it uses your plan\'s limits, the same ones your own sessions use; Ctrl+C stops it)', command: 'home_link\\.venv\\Scripts\\python.exe home_link\\sonnet_worker.py' },
+    { label: 'Ask Sonic something from home (it lands in your inbox here)', command: 'python home_link\\sonnet_say.py "your question"' },
+  ];
+}

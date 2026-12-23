@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ApplyResult, UndoResult } from '../localEdits';
 import type { EditProposal } from '../localEditsCore';
+import SonnetSecondLook from './SonnetSecondLook';
 import './__styles__/LocalEditCard.css';
 
 // What Help Mode says for the buttons: a card for the connected folder, and one for Sonic's memory.md, which writes somewhere else.
@@ -147,6 +148,8 @@ export default function LocalEditCard({ proposal, canApply, onApply, onUndo, onD
           )}
         </div>
       ))}
+
+      {proposal.lookId && <SonnetSecondLook threadId={proposal.lookId} />}
 
       {errors.length > 0 && (
         <div className="led-errors" role="alert">

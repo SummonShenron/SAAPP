@@ -241,7 +241,7 @@ async def _drive(monkeypatch, db, calls, *, press="apply", state_extra=None, que
                 how = press[shown_before] if isinstance(press, list) else press
                 if how == "typed":
                     steering.submit("jack::typed", "make it shorter")         # a message typed into the waiting turn, instead of a press
-                else:
+                elif how != "never":
                     await cards.decide("jack", shown[shown_before]["proposal_id"], how)
                 return
             await asyncio.sleep(0.005)
@@ -253,7 +253,11 @@ async def _drive(monkeypatch, db, calls, *, press="apply", state_extra=None, que
             helpers = [asyncio.create_task(press_when_shown(index)) for index in range(len(calls))]
             if muse_for is not None:
                 helpers.append(asyncio.create_task(fake_muse(db, key, muse_for)))
-            seen["observations"].extend(await asyncio.gather(*(kwargs["act"](call) for call in calls)))
+            async def later(call):
+                await asyncio.sleep(call.get("delay", 0))
+                return await kwargs["act"](call)
+
+            seen["observations"].extend(await asyncio.gather(*(later(call) for call in calls)))
             for helper in helpers:
                 helper.cancel()
             return {"final_answer": "done", "attempts": [], "show_work": False}
@@ -295,6 +299,7 @@ def test_the_tool_is_offered_only_with_muse_connected_and_a_page_that_can_show_t
     said = offered["consult_muse"]
     assert "THEIR Muse" in said and "presses Send first" in said and "Say \"Muse says...\"" in said and "never a request to post, message, email" in said
     assert "ask_muse" in offered, "the lookup is still there"
+    assert mr.CONSULT_LINE in said, "a note is a question, never a request to act: the model is told so where the tool is offered"
 
 
 def test_send_saves_the_note_then_waits_for_muses_answer_and_hands_it_back_as_data(monkeypatch):
@@ -500,7 +505,7 @@ def test_no_page_or_prompt_promises_that_a_note_is_read_only():
     tips = (root / "local/src/components/helpTips.ts").read_text(encoding="utf-8")
     assert "Sonic never asks Muse to post, message, buy or change anything" not in card and "it is Muse that decides what to do with it" in card and "Looking things up is read only" in card
     assert "Read only: Muse does the looking" not in tips and "Muse decides what to do with it" in tips and "Looking things up is read only" in tips
-    assert "Both are read only" not in mr.LINE and "ask_muse is read only" in mr.LINE and "it is Muse that decides what to do with it" in mr.LINE
+    assert "Both are read only" not in mr.LINE and "ask_muse is read only" in mr.LINE and "it is Muse that decides what to do with it" in mr.CONSULT_LINE
 
 
 def test_the_changelog_line_is_true_for_everyone_with_muse_and_promises_no_answer():
@@ -532,3 +537,70 @@ def test_the_consult_module_logs_nothing():
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names} | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     assert "logging" not in imported
     assert not [node for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr in ("getLogger", "info", "warning", "error", "debug", "exception")]
+
+
+# ---- what the other Muse line may name, the mark a note leaves, and the waiting line ---------------------------------------------------------------------------
+
+LOOK = {"tool_action": "ask_muse", "args": {"kind": "my_latest_posts", "target": "2"}}
+LOOKED = {"status": "found", "items": [{"url": POST, "caption": "sunset"}]}
+ALREADY_READ = "ERROR: this message already read content written by someone else"
+
+
+def test_the_note_tool_is_named_only_where_it_is_offered(monkeypatch):
+    without = asyncio.run(_drive(monkeypatch, FakeDB(), [], state_extra=on(), change_cards=False))["tools"]
+    assert "consult_muse" not in without and "consult_muse" not in without["ask_muse"] and "ask_muse is read only" in without["ask_muse"]
+    offered = asyncio.run(_drive(monkeypatch, FakeDB(), [], state_extra=on()))["tools"]
+    assert "it is Muse that decides what to do with it" in offered["consult_muse"] and "consult_muse" not in mr.LINE
+
+
+@pytest.mark.parametrize("note,press", [(NOTE, "decline"), (NOTE, "typed"), (NOTE, "never"), ("x" * 601, "apply")], ids=["declined", "typed", "no-press", "refused"])
+def test_a_note_that_never_reached_muse_does_not_count_as_reading_somebody_elses_words(monkeypatch, note, press):
+    monkeypatch.setattr(cards, "WAIT_SECONDS", 0.2)
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [consult(note), LOOK], state_extra=on(), press=press, muse_for=LOOKED))
+    assert not seen["observations"][1].startswith("ERROR"), seen["observations"][1]
+    assert [r["kind"] for r in requests(db)] == ["my_latest_posts"], "only the lookup reached the queue"
+
+
+def test_a_sent_note_still_counts_after_a_second_one_is_refused(monkeypatch):
+    db = FakeDB()
+    seen = asyncio.run(_drive(monkeypatch, db, [consult(), consult("and another thing"), LOOK], state_extra=on(), muse_for=ANSWER))
+    assert seen["observations"][2].startswith(ALREADY_READ) and len(requests(db)) == 1
+
+
+def test_a_refused_second_note_does_not_clear_the_mark_while_the_first_is_still_waiting(monkeypatch):
+    monkeypatch.setattr(cards, "WAIT_SECONDS", 0.6)
+    db = FakeDB()
+    connect(db)
+    calls = [consult(), consult("and another thing"), {**LOOK, "delay": 0.2}]
+    seen = asyncio.run(_drive(monkeypatch, db, calls, state_extra=on(), press="never", parallel=True))
+    assert seen["observations"][1].startswith("ERROR: you have already put a note") and seen["observations"][2].startswith(ALREADY_READ)
+
+
+def test_the_waiting_line_names_the_buttons_the_card_has(monkeypatch):
+    monkeypatch.setattr(cards, "WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(cards, "HEARTBEAT_SECONDS", 0.05)
+    db = FakeDB()
+    connect(db)
+    seen = asyncio.run(_drive(monkeypatch, db, [consult()], state_extra=on(), press="never"))
+    waits = [c.args[1] for c in seen["emit"].call_args_list if c.args[0] == "trace_detail" and str(c.args[1].get("title", "")).startswith("Waiting for you")]
+    assert waits and waits[0]["title"] == "Waiting for you to press Send or Decline..."
+    assert waits[0]["detail"].endswith("Nothing changes until you press Send.") and "apply" not in waits[0]["detail"].lower()
+
+
+def test_the_waiting_line_uses_a_cards_own_second_button(monkeypatch):
+    monkeypatch.setattr(cards, "WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(cards, "HEARTBEAT_SECONDS", 0.05)
+    real = muse_consult.prepare
+
+    def named(*args):
+        proposal = real(*args)
+        proposal["card"]["decline_label"] = "Keep it here"
+        return proposal
+
+    monkeypatch.setattr(muse_consult, "prepare", named)
+    db = FakeDB()
+    connect(db)
+    seen = asyncio.run(_drive(monkeypatch, db, [consult()], state_extra=on(), press="never"))
+    titles = [c.args[1]["title"] for c in seen["emit"].call_args_list if c.args[0] == "trace_detail" and c.args[1]["title"].startswith("Waiting for you")]
+    assert titles and titles[0] == "Waiting for you to press Send or Keep it here..."

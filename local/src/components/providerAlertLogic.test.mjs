@@ -45,7 +45,7 @@ test('it is wired in: the admin budget view carries it, the strip is mounted und
   assert.match(api, /import type \{ ProviderAlertItem \} from '\.\/components\/providerAlertLogic';/);
   const layout = read('./Layout.tsx');
   assert.match(layout, /import ProviderAlert from "\.\/ProviderAlert";/);
-  assert.match(layout, /<TopBar [^\n]*\/>\n\s+<ProviderAlert enabled=\{isAdmin && authReady\} \/>\n\s+<GithubNotices [^\n]*\/>\n\s+<div className="app-content">/, 'right under the top bar, only for an admin who is signed in');
+  assert.match(layout, /<TopBar [^\n]*\/>\n\s+<ProviderAlert enabled=\{isAdmin && authReady\} \/>\n\s+<GithubNotices [^\n]*\/>\n\s+<SonnetInbox [^\n]*\/>\n\s+<div className="app-content">/, 'right under the top bar, only for an admin who is signed in');
   const strip = read('./ProviderAlert.tsx');
   assert.match(strip, /api\.getBudget\(\)\.then\(view => \{ if \(!cancelled\) setAlerts\(alertsOf\(view\)\); \}\)\.catch\(/);
   assert.match(strip, /window\.setInterval\(ask, ALERT_POLL_MS\)/);

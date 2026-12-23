@@ -85,6 +85,8 @@ class GraphState(TypedDict):
     change_cards: Optional[bool]                # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so propose_calendar_change may be offered (backend/services/change_cards.py)
     open_tab_line: Optional[str]               # while they let Sonic look at one tab of their own browser: one line saying so and where (backend/utils/browser_extension.py tab_line)
     muse_line: Optional[str]                    # while their Muse (Meta's assistant) has checked in lately and may be asked: one line saying so (backend/utils/muse_reading.py LINE); empty otherwise
+    sonnet_away: Optional[str]                  # while their home Sonnet is set up but its worker is not checking in: one line saying so and when it last did (sonnet_consult.away_line); empty otherwise
+    sonnet_line: Optional[str]                  # while an admin's home Sonnet worker has checked in lately: one line saying so (backend/services/sonnet_consult.py LINE); empty otherwise
     shared_page_used: Optional[bool]              # a page shared from their own browser is part of this message (backend/utils/browser_extension.py): other people's words
     browser_pane_line: Optional[str]            # while their Browser pane is open: one line saying so and where (backend/services/browser_pane.py); empty otherwise
     runner_cards: Optional[bool]                # the page can show a local-runner check card (Run / Cancel), so the run_local_check tool may be offered (backend/utils/runner_jobs.py)
