@@ -92,8 +92,11 @@ def _kept(thread: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 async def _finish(db: Any, record: Dict[str, Any], status: str, reason: str, now: datetime, **fields: Any) -> str:
-    await asyncio.to_thread(checkins.update, db, record["username"], record["_id"], now, status=status, end_reason=reason, **fields)
-    if status == checkins.COMPLETED:
+    if not await asyncio.to_thread(checkins.update, db, record["username"], record["_id"], now, status=status, end_reason=reason, **fields):
+        return reason                                  # stopped or deleted meanwhile: nothing was recorded, so nothing is counted
+    if reason == checkins.DECLINED:
+        await asyncio.to_thread(_count, "checkin_passed")
+    elif status == checkins.COMPLETED:
         await asyncio.to_thread(_count, "checkin_completed")
     elif status in (checkins.FAILED, checkins.EXPIRED):
         await asyncio.to_thread(_count, "checkin_failed")
@@ -184,7 +187,6 @@ async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: MaySpen
     if kind == "none":
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **asked)
     if kind == "pass":
-        await asyncio.to_thread(_count, "checkin_passed")
         return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now, decision="pass", pass_reason=words, **asked)
     shared = ""                                        # condition B: home Sonnet is shown the same record; read now, so one deleted while Sonic wrote is not in it
     if record["history_ids"]:

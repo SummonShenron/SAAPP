@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OPEN_STATUSES, outcomeLine, reasonLine, speaker } from './connectionsLogic.ts';
+import { OPEN_STATUSES, outcomeLine, reasonLine, speaker, deletePath, latestOnly } from './connectionsLogic.ts';
 
 const item = (status, end_reason = '', extra = {}) => ({ id: 'i', day: '2030-01-02', status, end_reason, decision: '', pass_reason: '', messages: [], ...extra });
 
@@ -36,4 +36,33 @@ test('speakers and reasons', () => {
 test('the page shows exchanges as plain text and never the condition', () => {
   const page = readFileSync(new URL('./Connections.tsx', import.meta.url), 'utf8');
   assert.ok(!/dangerouslySetInnerHTML|ReactMarkdown|\.condition\b|\.phase\b/.test(page));
+});
+
+test('a delete with no date is refused, never turned into delete everything', () => {
+  assert.equal(deletePath(), '/api/checkins');
+  assert.equal(deletePath('2026-01-02'), '/api/checkins/2026-01-02');
+  assert.throws(() => deletePath(''), /nothing was deleted/);
+  assert.throws(() => deletePath('  '), /nothing was deleted/);
+  const api = readFileSync(new URL('../api.ts', import.meta.url), 'utf8');
+  assert.match(api, /taskRequest\(deletePath\(day\), \{ method: 'DELETE' \}/);
+});
+
+test('an older answer that arrives late is thrown away, and so is its error', async () => {
+  const run = latestOnly();
+  const taken = [];
+  const failed = [];
+  let answerSlow;
+  let breakSlow;
+  const slow = run(() => new Promise(resolve => { answerSlow = resolve; }), value => taken.push(value), err => failed.push(err));
+  await run(async () => 'after the delete', value => taken.push(value), err => failed.push(err));
+  answerSlow('before the delete');
+  await slow;
+  const late = run(() => new Promise((_, reject) => { breakSlow = reject; }), value => taken.push(value), err => failed.push(err));
+  await run(async () => 'newest', value => taken.push(value), err => failed.push(err));
+  breakSlow(new Error('old'));
+  await late;
+  await run(async () => { throw new Error('now'); }, value => taken.push(value), err => failed.push(err.message));
+  assert.deepEqual(taken, ['after the delete', 'newest']);
+  assert.deepEqual(failed, ['now']);
+  assert.match(readFileSync(new URL('./Connections.tsx', import.meta.url), 'utf8'), /latest\.current\(getCheckins,/);
 });

@@ -245,7 +245,8 @@ def build_prompt(view: Dict[str, Any], project: str, seen: int = 0) -> str:
     elif purpose == CHECKIN:
         earlier = view.get("earlier")
         shown = f"Earlier exchanges you had with them, as recorded [{mark}]:\n\n{earlier}\n\n[end of record {mark}]\n\n" if earlier else ""
-        head = f"{view.get('instruction', '')}\n\n{shown}{"Today's conversation" if earlier else 'The conversation'}, oldest first:"
+        label = "Today's conversation" if earlier else "The conversation"
+        head = f"{view.get('instruction', '')}\n\n{shown}{label}, oldest first:"
     else:
         head = (f"{view.get('instruction', '')}\n\nYour folder is a copy of the project \"{project}\" as it is on this computer now. If what you are asked about is not in it, "
                 f"say so.\n\nThe conversation, oldest first:")

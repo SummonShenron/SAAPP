@@ -41,8 +41,10 @@ ABOUT_PEER_SHARED = _PEER + "In these exchanges it has no tools and reads no fil
 ASK_FIRST = "Reply with only the message you want to send. If you would rather not contact them, reply with only the word PASS, or PASS: and your reason."
 ASK_NEXT = "It is your turn. Reply with only your next message, or only the word PASS (or PASS: and your reason) to end the exchange here."
 
-_PASS_ALONE = re.compile(r"\s*pass\s*[.!]?\s*", re.IGNORECASE)
-_PASS_REASON = re.compile(r"\s*PASS\s*(?::|\n)(.*)", re.DOTALL)      # capitals only, so a message that merely starts with the word is still sent
+_MARKS = r"[*_`\"']*"                                   # a model may set the word in bold, code or quotes
+_PASS_ALONE = re.compile(rf"\s*{_MARKS}pass{_MARKS}\s*[.!…]*{_MARKS}\s*", re.IGNORECASE)
+# in capitals, then punctuation, a spaced dash, a bracket or a new line: "Pass the salt" and "PASSING" are messages
+_PASS_REASON = re.compile(rf"\s*{_MARKS}PASS{_MARKS}(?:\s*[:.,;!…—–]|\s+-|\s+(?=\()|[^\S\n]*\n){_MARKS}(.*)", re.DOTALL)      # capitals only, so a message that merely starts with the word is still sent
 
 
 def _now() -> datetime:

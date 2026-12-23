@@ -624,6 +624,32 @@ def test_a_check_in_with_a_record_shows_it_to_home_sonnet_and_says_so(db, home):
     assert [c["system"] for c in thread(db, first[0])["calls"]] == [w.CHECKIN_SYSTEM_SHARED] * 2
 
 
+def test_the_worker_uses_no_f_string_that_needs_python_3_12():
+    """The project supports 3.11, where an expression inside an f-string may not reuse its quote or hold a backslash. CI and this machine are newer, so the code is read token by token."""
+    import io
+    import tokenize
+
+    if not hasattr(tokenize, "FSTRING_START"):
+        compile((ROOT / "home_link/sonnet_worker.py").read_text(encoding="utf-8"), "sonnet_worker.py", "exec")     # on 3.11 itself, compiling is the check
+        return
+    open_quotes, depth, bad = [], [], []
+    for token in tokenize.generate_tokens(io.StringIO((ROOT / "home_link/sonnet_worker.py").read_text(encoding="utf-8")).readline):
+        if token.type == tokenize.FSTRING_END:
+            open_quotes.pop()
+            depth.pop()
+            continue
+        if open_quotes and depth[-1] and token.type != tokenize.FSTRING_MIDDLE:
+            quoted = token.type in (tokenize.STRING, tokenize.FSTRING_START)
+            if (quoted and token.string.lstrip("rRbBfFuU").startswith(open_quotes[-1])) or "\\" in token.string:
+                bad.append(token.start[0])
+        if token.type == tokenize.FSTRING_START:
+            open_quotes.append(token.string.lstrip("rRbBfF"))
+            depth.append(0)
+        elif open_quotes and token.type == tokenize.OP and token.string in "{}":
+            depth[-1] += 1 if token.string == "{" else -1
+    assert not bad, f"lines {sorted(set(bad))} need Python 3.12"
+
+
 def test_ending_a_check_in_without_a_word_closes_it(db, home):
     worker = home(FakeSDK(said("END")))
     thread_id = checkin(db)

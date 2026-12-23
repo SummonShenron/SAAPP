@@ -1,5 +1,5 @@
 // src/api.ts
-import type { CheckinPage } from './pages/connectionsLogic';
+import { deletePath, type CheckinPage } from './pages/connectionsLogic';
 import type { SessionCheck } from './utils/authReady';
 import { IDLE_LIMIT_MS, isKeepaliveLine, readOrGiveUp } from './streamWatchdog';
 import { ChatSendError, kindForStatus, safeDetail, toChatSendError } from './chatErrors';
@@ -2994,7 +2994,7 @@ export const getCheckins = (): Promise<CheckinPage> => taskRequest('/api/checkin
 export const setCheckins = (on: boolean, tz: string): Promise<CheckinPage> => taskRequest('/api/checkins/settings', { method: 'POST', body: JSON.stringify({ on, tz }) }, 'Could not change that.');
 export const exportCheckins = (): Promise<{ records: unknown[] }> => taskRequest('/api/checkins/export', {}, 'Could not gather the study data.');
 export const deleteCheckins = (day?: string): Promise<{ deleted: number }> =>
-  taskRequest(day ? `/api/checkins/${encodeURIComponent(day)}` : '/api/checkins', { method: 'DELETE' }, 'Could not delete that.');
+  taskRequest(deletePath(day), { method: 'DELETE' }, 'Could not delete that.');
 
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
 export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {

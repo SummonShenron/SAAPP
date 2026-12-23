@@ -12,10 +12,21 @@ import sys
 from types import ModuleType
 from unittest.mock import patch
 
+from backend.utils.rate_limit import Limiter, RateLimitMiddleware
+
 
 def no_services() -> dict:
     """What startup_services() returns, with nothing behind it."""
     return {"user_directory": {}, "vector_store": None, "user_memory_vector_store": None, "compiled_workflow": None, "checkpointer": None}
+
+
+def forget_rate_limits() -> None:
+    """Empties the app's request counts. The app and its limiter are one for the whole test process, so without this a test could be refused (429) for requests other test files made in the minute before it."""
+    layer = getattr(getattr(sys.modules.get("app"), "app", None), "middleware_stack", None)
+    while layer is not None:
+        if isinstance(layer, RateLimitMiddleware):
+            layer.limiter = Limiter()
+        layer = getattr(layer, "app", None)
 
 
 def import_app() -> ModuleType:

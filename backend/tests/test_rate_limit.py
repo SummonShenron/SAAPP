@@ -332,3 +332,17 @@ def test_a_refusal_still_carries_the_cors_headers_a_browser_needs_to_read_it(cli
     assert refused.headers["access-control-allow-origin"] == "https://sonicassistant.com"
     assert refused.headers["retry-after"].isdigit()
     assert refused.json()["code"] == "rate_limited"
+
+
+def test_a_test_does_not_inherit_the_requests_counted_before_it():
+    """The CI failure of 2026-12-23: a guest request was refused because other files had used the minute's allowance."""
+    from fastapi.testclient import TestClient
+
+    from backend.tests.import_app import forget_rate_limits, import_app
+
+    client = TestClient(import_app().app, raise_server_exceptions=False)
+    ask = lambda: client.get("/api/github-notices", headers={"X-Principal": "guest"}).status_code
+    codes = [ask() for _ in range(rl.per_address_limit("guest") + 1)]
+    assert codes[-1] == 429
+    forget_rate_limits()
+    assert ask() != 429

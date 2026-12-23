@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { deleteCheckins, exportCheckins, getCheckins, setCheckins } from '../api';
-import { OPEN_STATUSES, outcomeLine, reasonLine, speaker, type CheckinPage } from './connectionsLogic';
+import { latestOnly, OPEN_STATUSES, outcomeLine, reasonLine, speaker, type CheckinPage } from './connectionsLogic';
 import './__styles__/SelfService.css';
 import './__styles__/Reading.css';
 
@@ -17,9 +17,8 @@ export const ConnectionsPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    try { setPage(await getCheckins()); setError(''); } catch (err) { setError(failed(err)); }
-  }, []);
+  const latest = useRef(latestOnly());
+  const load = useCallback(() => latest.current(getCheckins, value => { setPage(value); setError(''); }, err => setError(failed(err))), []);
 
   useEffect(() => { void load(); }, [load]);
 

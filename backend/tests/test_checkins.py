@@ -645,6 +645,33 @@ def test_only_answered_and_finished_exchanges_are_history(db):
     assert ids == [ck.record_id(USER, "d1")] and "words of d1" in text and "words of d2" not in text and "words of d3" not in text
 
 
+@pytest.mark.parametrize("reply", ["PASS - not today", "PASS. I'd rather not.", "PASS, quiet day", "PASS; nothing to say", "PASS — nothing", "PASS (not today)", "**PASS**", "`PASS`",
+                                   "**PASS**: nothing today", "PASS..."])
+def test_a_decline_in_other_punctuation_is_not_sent_as_a_message(reply):
+    assert ck.read_reply(reply)[0] == "pass", reply
+
+
+@pytest.mark.parametrize("reply", ["Pass the idea on: what do you notice first?", "PASSING thought, what are you reading?", "Pass, then fail: which do you learn from?", "PASS-through is an odd phrase, isn't it?",
+                                   "PASS keeps a chance open, don't you think?"])
+def test_a_message_that_only_begins_like_a_decline_is_still_sent(reply):
+    assert ck.read_reply(reply) == ("send", reply)
+
+
+@pytest.mark.parametrize("said", ["PASS", "Hello."])
+def test_nothing_is_counted_for_an_outcome_that_was_never_recorded(db, fixed_models_and_counts, said):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+
+    class Deletes(Sonic):
+        async def __call__(self, model, system, prompt):
+            ck.delete(db, USER)
+            return await super().__call__(model, system, prompt)
+
+    tick(db, now, Deletes(said))
+    assert not [c for c in fixed_models_and_counts if set(c) & {"checkin_passed", "checkin_completed", "checkin_failed", "checkin_sent"}], fixed_models_and_counts
+
+
 def test_a_message_over_the_links_limit_is_cut(db):
     assert ck.read_reply("x" * (sl.TEXT_CHARS + 500)) == ("send", "x" * sl.TEXT_CHARS)
 

@@ -5,6 +5,27 @@ export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: bo
 
 export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply'];
 
+/** Where a delete goes. No day means every check-in, so an empty one is refused: it must never turn into that. */
+export function deletePath(day?: string): string {
+  if (day === undefined) return '/api/checkins';
+  if (!day.trim()) throw new Error('That check-in has no date, so nothing was deleted.');
+  return `/api/checkins/${encodeURIComponent(day)}`;
+}
+
+/** Only the answer to the newest request is used, so a slow refresh cannot put back what was deleted after it was asked. */
+export function latestOnly() {
+  let newest = 0;
+  return async <T>(work: () => Promise<T>, take: (value: T) => void, fail: (err: unknown) => void): Promise<void> => {
+    const mine = ++newest;
+    try {
+      const value = await work();
+      if (mine === newest) take(value);
+    } catch (err) {
+      if (mine === newest) fail(err);
+    }
+  };
+}
+
 export const speaker = (from: string): string => (from === 'sonic' ? 'Sonic' : 'Home Sonnet');
 
 export function outcomeLine(item: CheckinItem): string {
