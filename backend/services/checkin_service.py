@@ -1,0 +1,414 @@
+"""Runs the check-ins (backend/utils/checkins.py): offers today's chance, carries the exchange over the home Sonnet link, and keeps the record.
+
+Sonic's side is a plain model call with no tools: the only thing that can happen is that this module sends its words to home Sonnet. Nothing said on either side
+is put in a log line.
+
+Which model speaks as Sonic: Gemini Flash until one exchange has actually taken place, so the first meeting is between two model families; Claude Haiku after
+that. Each record names the one that spoke, and one exchange keeps one model from start to end.
+"""
+import asyncio
+import logging
+import os
+import threading
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+
+from backend.utils import budget_guard, checkins, llm_usage, sonnet_link
+from backend.utils.self_counters import record_turn_counts
+from backend.utils.time_utils import local_now
+
+logger = logging.getLogger("SASS Logger")
+
+FIRST_DELAY_SECONDS = 60.0
+WAITING_SECONDS = 15.0                                 # while an exchange is open
+IDLE_SECONDS = 300.0
+STUCK_MINUTES = 5                                      # a chance still undecided after this long was cut off (a restart mid-call)
+MAX_REPLY_TOKENS = 800
+
+# Why Run now is refused, as the person reads it.
+NOT_ON = "Switch check-ins on first."
+STILL_GOING = "An exchange is still going. Wait for it to finish."
+NO_WORKER = "Home Sonnet is not there. Start the home worker first."
+LOW_POWER = "Check-ins are paused while Sonic is in low-power mode."
+ENOUGH = f"That is {checkins.MANUAL_PER_DAY} runs in 24 hours, the most for now."
+
+Write = Callable[[str, str, str], Awaitable[Tuple[str, Dict[str, int]]]]     # (model, system, prompt) -> (words, tokens used)
+MaySpend = Callable[[str], bool]
+
+_models: Dict[str, Any] = {}
+_wake: Optional[asyncio.Event] = None                   # set while the schedule runs, so a press does not wait out its pause
+_press = threading.Lock()                              # a press is checked and noted, and a chance's record made, one at a time
+
+
+def first_model() -> str:
+    from backend.models import models
+
+    return os.getenv("CHECKIN_FIRST_MODEL", "").strip() or models.stream_llm.model_name
+
+
+def later_model() -> str:
+    from backend.models import claude_llm
+
+    return os.getenv("CHECKIN_MODEL", "").strip() or claude_llm.DEFAULT_MODEL
+
+
+def _make(name: str) -> Any:
+    """The model, with NO fallback: a day answered by another model would not be the same experiment."""
+    if name.startswith("claude"):
+        from backend.models import claude_llm
+
+        return claude_llm.ClaudeLLM(model_name=name, fallback=None, effort="low", thinking_off=True, max_tokens=MAX_REPLY_TOKENS, drop_block=False)
+    from backend.models import models
+
+    return models.LazyLLM(model_name=name, fallback_model=None, temperature=0.7, thinking_level="minimal")
+
+
+async def write_as_sonic(name: str, system: str, prompt: str) -> Tuple[str, Dict[str, int]]:
+    """One plain call."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    if name not in _models:
+        _models[name] = _make(name)
+    reply = await _models[name].ainvoke([SystemMessage(content=system), HumanMessage(content=prompt)])
+    content = reply.content
+    words = content if isinstance(content, str) else "".join(part if isinstance(part, str) else str(part.get("text", "")) for part in content if isinstance(part, str) or part.get("type") == "text")
+    if words.lstrip().startswith(("[System Note:", "[DEV_MODE]")):      # the Gemini wrapper answers an overload with a note in place of a reply: those are not Sonic's words
+        raise RuntimeError("no real reply")
+    return words, llm_usage.usage_of(reply)
+
+
+def may_spend(username: str) -> bool:
+    """A check-in is an optional extra: it stops in low-power mode, on the shared budget or the person's own."""
+    return (budget_guard.allows("checkins", budget_guard.current_state())
+            and budget_guard.allows("checkins", budget_guard.current_state(username=username)))
+
+
+def _count(key: str, amount: int = 1) -> None:
+    record_turn_counts({key: amount})
+
+
+def _made_by(settings: Dict[str, Any]) -> Dict[str, str]:
+    return {"tz": settings.get("tz") or "", "code_version": os.getenv("RENDER_GIT_COMMIT", "")[:12]}
+
+
+def _add_usage(total: Dict[str, int], used: Dict[str, int]) -> Dict[str, int]:
+    out = dict(total or {})
+    out["calls"] = out.get("calls", 0) + 1
+    for key, value in (used or {}).items():
+        if isinstance(value, int):
+            out[key] = out.get(key, 0) + value
+    return out
+
+
+def _kept(thread: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The thread's messages as the record keeps them: the exact words, who said them and when (the link's own copy goes after a week)."""
+    return [{"n": m.get("n"), "from": m.get("from"), "text": m.get("text"), "origin": "assistant_generated", "at": datetime.fromisoformat(m["at"])} for m in thread.get("messages") or []]
+
+
+async def _finish(db: Any, record: Dict[str, Any], status: str, reason: str, now: datetime, **fields: Any) -> str:
+    if not await asyncio.to_thread(checkins.update, db, record["username"], record["_id"], now, status=status, end_reason=reason, **fields):
+        return reason                                  # stopped or deleted meanwhile: nothing was recorded, so nothing is counted
+    if reason == checkins.DECLINED:
+        await asyncio.to_thread(_count, "checkin_passed")
+    elif status == checkins.COMPLETED:
+        await asyncio.to_thread(_count, "checkin_completed")
+    elif status in (checkins.FAILED, checkins.EXPIRED):
+        await asyncio.to_thread(_count, "checkin_failed")
+    return reason
+
+
+async def cancel(db: Any, record: Dict[str, Any], now: datetime) -> str:
+    """Stops an open exchange: nothing home Sonnet says later is kept."""
+    if record.get("thread_id"):
+        await asyncio.to_thread(sonnet_link.cancel, db, record["username"], record["thread_id"], now)
+    return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now)
+
+
+def page(db: Any, username: str) -> Dict[str, Any]:
+    """What the Connections page shows. Blocking."""
+    current = checkins.settings(db, username)
+    return {"on": bool(current.get("on")), "peer_ready": sonnet_link.checkin_ready(db, username), "run_asked": checkins.run_asked(current, datetime.now(timezone.utc)), "items": checkins.listing(db, username)}
+
+
+def run_refusal(db: Any, username: str, now: datetime, spend: MaySpend = may_spend) -> str:
+    """Why a check-in cannot be started by hand right now, or "". A refusal records nothing: it is not one of the chances being studied. Blocking."""
+    if not checkins.settings(db, username).get("on"):
+        return NOT_ON
+    if checkins.open_record(db, username):
+        return STILL_GOING
+    if not sonnet_link.checkin_ready(db, username, now):
+        return NO_WORKER
+    if checkins.manual_count(db, username, now - timedelta(hours=24)) >= checkins.MANUAL_PER_DAY:
+        return ENOUGH
+    try:
+        sonnet_link.ensure_room(db, username, sonnet_link.CHECKIN, now)
+    except sonnet_link.Refused as refused:
+        return str(refused)
+    return "" if spend(username) else LOW_POWER
+
+
+def nudge() -> None:
+    if _wake is not None:
+        _wake.set()
+
+
+async def ask_run(db: Any, username: str, now: Optional[datetime] = None, spend: MaySpend = may_spend) -> str:
+    """Run now was pressed: "" when the schedule will run one, or why not."""
+    now = now or datetime.now(timezone.utc)
+    refused = await asyncio.to_thread(_note_press, db, username, now, spend)
+    if not refused:
+        nudge()
+    return refused
+
+
+def _note_press(db: Any, username: str, now: datetime, spend: MaySpend) -> str:
+    with _press:
+        refused = run_refusal(db, username, now, spend)
+        if not refused:
+            checkins.ask_run(db, username, now)
+    return refused
+
+
+def _make_record(db: Any, record: Dict[str, Any]) -> bool:
+    """Makes the chance's record. A press stays noted until its record is there, so the page never sees neither, and a second press cannot slip between them. Blocking."""
+    with _press:
+        made = checkins.create(db, record)
+        if made and record.get("trigger") == checkins.MANUAL:
+            checkins.clear_run(db, record["username"])
+    return made
+
+
+async def switch(db: Any, username: str, on: bool, tz: Any) -> Dict[str, Any]:
+    await asyncio.to_thread(checkins.set_on, db, username, on, tz)
+    if not on:
+        record = await asyncio.to_thread(checkins.open_record, db, username)
+        if record:
+            await cancel(db, record, datetime.now(timezone.utc))
+    return await asyncio.to_thread(page, db, username)
+
+
+async def remove(db: Any, username: str, key: Optional[str]) -> int:
+    """Deletes one exchange, or all of them. An open one's thread goes with it, so nothing said later is kept."""
+    wanted = None if key is None else checkins.record_id(username, key)
+    return await asyncio.to_thread(checkins.delete, db, username, wanted)
+
+
+async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], write: Write, now: datetime) -> Tuple[str, str, Dict[str, Any]]:
+    """Sonic's turn: what it decided ("send", "pass" or "none"), its words, and what the record gains: the token counts, and exactly what Sonic was sent."""
+    earlier = ""
+    if record.get("history_ids"):                      # only ever filled in condition B
+        earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
+    system, prompt = checkins.system_prompt(bool(earlier)), checkins.build_prompt(earlier, messages)
+    calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
+    try:
+        words, used = await write(record["sonic_model"], system, prompt)
+    except Exception as problem:
+        logger.warning("[checkins] Sonic's turn failed (%s).", type(problem).__name__)
+        return "none", "", {"usage": _add_usage(record.get("usage") or {}, {}), "sonic_calls": calls}
+    words, leaving = checkins.split_farewell(words)
+    kind, text = checkins.read_reply(words)
+    parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
+    latest = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"])
+    if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
+        calls = checkins.without_prompts(calls)
+    return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
+
+
+async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
+    """Today's chance, if its moment has come: recorded first, then put to Sonic. Returns what happened in a word."""
+    username = settings["username"]
+    local = local_now(settings.get("tz"), now)
+    day = local.date().isoformat()
+    if await asyncio.to_thread(checkins.for_day, db, username, day):
+        return "done_today"
+    hour, minute = checkins.moment(settings["seed"], day)
+    if (local.hour, local.minute) < (hour, minute):
+        return "early"
+    ready = local.hour < checkins.CLOSE_HOUR and await asyncio.to_thread(sonnet_link.checkin_ready, db, username, now)
+    if not ready:
+        if local.hour < checkins.CLOSE_HOUR:
+            return "no_peer_yet"
+        since = local_now(settings.get("tz"), sonnet_link._aware(settings.get("since")) or now)
+        if since.date() == local.date() and since.hour >= checkins.CLOSE_HOUR:
+            return "switched_on_too_late"
+        if await asyncio.to_thread(checkins.create, db, checkins.new_record(username, day, checkins.SKIPPED, checkins.NO_PEER, now, **_made_by(settings))):
+            await asyncio.to_thread(_count, "checkin_no_peer")
+        return checkins.NO_PEER
+    if not await asyncio.to_thread(spend, username):
+        if await asyncio.to_thread(checkins.create, db, checkins.new_record(username, day, checkins.SKIPPED, checkins.BUDGET, now, **_made_by(settings))):
+            await asyncio.to_thread(_count, "checkin_budget")
+        return checkins.BUDGET
+    return await _invite(db, settings, day, day, checkins.SCHEDULED, now, write)
+
+
+async def run_by_hand(db: Any, settings: Dict[str, Any], now: datetime, write: Write = write_as_sonic) -> str:
+    """A chance the person started: the same as the daily one, at this moment, kept under its own key and marked."""
+    username = settings["username"]
+    day = local_now(settings.get("tz"), now).date().isoformat()
+    key = await asyncio.to_thread(checkins.manual_key, db, username, day)
+    return await _invite(db, settings, day, key, checkins.MANUAL, now, write)
+
+
+async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger: str, now: datetime, write: Write) -> str:
+    """One chance, recorded before Sonic is asked, and carried as far as the message home Sonnet is waiting on."""
+    username = settings["username"]
+    index = await asyncio.to_thread(checkins.invited_count, db, username)
+    condition = checkins.condition(settings["seed"], index)
+    speaker = later_model() if await asyncio.to_thread(checkins.has_met, db, username) else first_model()
+    record = checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, condition=condition, phase=checkins.phase(index), seed=settings["seed"], history_ids=[],
+                                 sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, **_made_by(settings))
+    if condition == "B":
+        _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"])
+    if not await asyncio.to_thread(_make_record, db, record):
+        return "done_today"
+    current = await asyncio.to_thread(checkins.settings, db, username)          # the switch, read again: a switch-off before the record was there found nothing to stop
+    if not current:                                    # cleared altogether
+        await asyncio.to_thread(checkins.drop, db, username, record["_id"])
+        return checkins.STOPPED
+    if not current.get("on"):
+        return await cancel(db, record, now)
+    await asyncio.to_thread(_count, "checkin_offered")
+    kind, words, asked = await _ask(db, record, [], write, now)
+    if kind == "none":
+        return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **asked)
+    if kind == "pass":
+        return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now, decision="pass", pass_reason=words, **asked)
+    shared = ""                                        # condition B: home Sonnet is shown the same record; read now, so one deleted while Sonic wrote is not in it
+    if record["history_ids"]:
+        shared, _ = await asyncio.to_thread(checkins.history, db, username, record["_id"], record["history_ids"])
+    thread_id = sonnet_link.new_thread_id()
+    unsent = [{"n": 1, "from": sonnet_link.SONIC, "text": words, "origin": "assistant_generated", "at": now}]
+    # saved before it is sent: after a restart in between, the record still has the decision and knows which thread is its own
+    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, decision="send", thread_id=thread_id, messages=unsent, **asked):
+        return checkins.STOPPED                        # switched off or deleted while Sonic was writing: nothing is sent
+    try:
+        await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHECKIN, sonnet_link.MESSAGE, words, now, shared, thread_id)
+        thread = await asyncio.to_thread(sonnet_link.get_thread, db, username, thread_id, now)
+    except sonnet_link.Refused:
+        return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now, messages=[])
+    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, messages=_kept(thread)):
+        await asyncio.to_thread(sonnet_link.cancel, db, username, thread_id, now)                # stopped in the moment between the two
+        return checkins.STOPPED
+    await asyncio.to_thread(_count, "checkin_sent")
+    return "sent"
+
+
+async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
+    """Moves an open exchange on: keeps what home Sonnet said, gives Sonic its turn, or closes the record the way the thread closed."""
+    username = record["username"]
+    if record.get("status") == checkins.PROPOSED:
+        if (sonnet_link._aware(record.get("updated_at")) or now) > now - timedelta(minutes=STUCK_MINUTES):
+            return "deciding"
+        return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+    thread = await asyncio.to_thread(sonnet_link.get_thread, db, username, record.get("thread_id"), now)
+    if thread is None:
+        return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+    messages = _kept(thread)
+    replies = sum(1 for m in messages if m["from"] == sonnet_link.SONNET)
+    new_replies = replies - sum(1 for m in record.get("messages") or [] if m.get("from") == sonnet_link.SONNET)
+    if new_replies > 0:
+        await asyncio.to_thread(_count, "checkin_reply", new_replies)
+    kept = {"messages": messages, "delivered": bool(thread.get("delivered")), "peer_model": thread.get("peer_model") or record.get("peer_model") or "",
+            "peer_calls": thread.get("calls") or record.get("peer_calls") or []}
+    record = {**record, **kept}
+    state = thread.get("status")
+    if state not in sonnet_link.OPEN_STATES:
+        if state == sonnet_link.DONE:
+            return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic" if record.get("sonic_done") else "peer", **kept)
+        if state == sonnet_link.CAPPED:
+            return await _finish(db, record, checkins.COMPLETED, checkins.CAP, now, **kept)
+        if state == sonnet_link.EXPIRED:
+            return await _finish(db, record, checkins.EXPIRED, checkins.TIMEOUT if thread.get("delivered") else checkins.NO_PEER, now, **kept)
+        if state == sonnet_link.CANCELLED:
+            return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now, **kept)
+        return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **kept)
+    if thread.get("waiting_on") != sonnet_link.SONIC:
+        status = checkins.AWAITING if state == sonnet_link.WORKING else checkins.QUEUED
+        await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=status, **kept)
+        return "waiting"
+    await asyncio.to_thread(checkins.update, db, username, record["_id"], now, **kept)        # their words are kept before Sonic's turn, whatever happens in it
+    if record.get("sonic_done"):                       # home Sonnet has answered the goodbye
+        await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
+        return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic")
+    if not await asyncio.to_thread(spend, username):
+        await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
+        await asyncio.to_thread(_count, "checkin_budget")
+        return await _finish(db, record, checkins.COMPLETED, checkins.BUDGET, now)
+    kind, words, asked = await _ask(db, record, messages, write, now)
+    if kind == "pass":
+        asked.update(sonic_done=True, pass_reason=words)
+    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, **asked):   # saved before anything moves, as for the opening message
+        return "changed"
+    if kind != "send":
+        await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
+        if kind == "none":
+            return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+        return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic")
+    try:
+        sent = await asyncio.to_thread(sonnet_link.post_checkin, db, username, record["thread_id"], words, now)
+    except sonnet_link.Refused:
+        return "changed"                               # stopped or expired while Sonic was writing: the next look closes it
+    await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, messages=_kept(sent))
+    await asyncio.to_thread(_count, "checkin_sent")
+    return "sent"
+
+
+async def tick(db: Any, settings: Dict[str, Any], now: Optional[datetime] = None, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
+    """One look for one person who has it on."""
+    now = now or datetime.now(timezone.utc)
+    record = await asyncio.to_thread(checkins.open_record, db, settings["username"])
+    if record:
+        return await advance(db, record, now, spend, write)
+    if settings.get("run_asked_at") and checkins.run_asked(await asyncio.to_thread(checkins.settings, db, settings["username"]), now):
+        if not await asyncio.to_thread(run_refusal, db, settings["username"], now, spend):      # looked at again: the worker or the budget may have gone since the press
+            return await run_by_hand(db, settings, now, write)
+        await asyncio.to_thread(checkins.clear_run, db, settings["username"])
+    return await offer(db, settings, now, spend, write)
+
+
+async def pass_once(db: Any, allowed: Callable[[str], bool], now: Optional[datetime] = None, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> bool:
+    """One pass over everyone who has it on. True while some exchange is open, so the next pass comes soon."""
+    open_somewhere = False
+    for settings in await asyncio.to_thread(checkins.turned_on, db):
+        username = settings.get("username")
+        try:
+            if not await asyncio.to_thread(allowed, username):
+                record = await asyncio.to_thread(checkins.open_record, db, username)
+                if record:
+                    await cancel(db, record, now or datetime.now(timezone.utc))
+                continue
+            await tick(db, settings, now, spend, write)
+            open_somewhere = bool(await asyncio.to_thread(checkins.open_record, db, username)) or open_somewhere
+        except Exception as problem:
+            logger.warning("[checkins] a pass failed (%s).", type(problem).__name__)
+    try:                                               # an exchange left open for someone who has it off is closed, not left waiting for good
+        for record in await asyncio.to_thread(checkins.all_open, db):
+            if not (await asyncio.to_thread(checkins.settings, db, record.get("username"))).get("on"):
+                await cancel(db, record, now or datetime.now(timezone.utc))
+    except Exception as problem:
+        logger.warning("[checkins] closing what was left open failed (%s).", type(problem).__name__)
+    return open_somewhere
+
+
+async def _pause(wake: asyncio.Event, seconds: float) -> None:
+    """Sleeps, or less when a press wakes it. Cleared only after waking, so a press during a pass is not lost."""
+    try:
+        await asyncio.wait_for(wake.wait(), seconds)
+    except asyncio.TimeoutError:
+        return
+    wake.clear()
+
+
+async def run_schedule(get_db: Callable[[], Any], allowed: Callable[[str], bool]) -> None:
+    global _wake
+    await asyncio.sleep(FIRST_DELAY_SECONDS)
+    _wake = asyncio.Event()
+    while True:
+        soon = False
+        try:
+            db = get_db()
+            if db is not None:
+                soon = await pass_once(db, allowed)
+        except Exception as problem:
+            logger.warning("[checkins] the schedule could not look (%s).", type(problem).__name__)
+        await _pause(_wake, WAITING_SECONDS if soon else IDLE_SECONDS)

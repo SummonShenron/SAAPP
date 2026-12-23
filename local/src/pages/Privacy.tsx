@@ -54,6 +54,10 @@ export const PrivacyPage: React.FC = () => {
           <li>
             <strong>As the Execute model:</strong> if you set the Execute model to Claude, the steps that carry out an approved plan in Plan mode go to Anthropic, whatever your Tool model is. Leave it on "Same as Tool" and nothing changes. A server can also be set to carry out plans on Claude, but only for people whose own Tool model is already Claude: it never moves anyone's code to Anthropic who did not choose Anthropic.
           </li>
+          <li>
+            <strong>Check-ins (admins only, off until you switch it on under Connections):</strong> Sonic may talk with your home Sonnet on its own. Those words go to Google's Gemini for the first exchange and to Anthropic
+            after it, whatever your Base model is, and to Anthropic through your own Claude plan for home Sonnet. Nothing about you is put into them. On some days both are also shown your earlier check-ins.
+          </li>
           <li>Anthropic handles that text under its own terms. The readings above receive only your request or plan and the change itself, not your Memory notes or account details.</li>
         </ul>
 

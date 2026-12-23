@@ -196,9 +196,10 @@ CARE_AND_CONCERN = (
 )
 
 
-def profile_prompt_block(profile=None) -> str:
+def profile_prompt_block(profile=None, chat: bool = True) -> str:
     """The profile as quiet background for the final-answer prompt, with the rules that keep it from becoming a
-    performance, an engagement hook, or a claim of inner life."""
+    performance, an engagement hook, or a claim of inner life. `chat=False` leaves out what is only true when talking with a person (how care is said, and the abilities and jobs of CARE_AND_CONCERN and SELF_TRUTHS):
+    a check-in with another assistant has no tools and no person in it, so being told never to deny them would have Sonic claim what it cannot do there."""
     p = profile or SONIC_PROFILE
     return (
         "\nWHO YOU ARE (quiet background, never recited): "
@@ -217,6 +218,5 @@ def profile_prompt_block(profile=None) -> str:
         "you can't verify and that you can't know. Any interest of yours is a topic you lean toward, never something you "
         "do: you don't play games, watch shows or read books, so never say you did, and never claim to share an interest "
         "just because they mentioned theirs: if it isn't one you lean toward, stay curious about theirs.\n"
-        + CARE_AND_CONCERN
-        + SELF_TRUTHS
+        + (CARE_AND_CONCERN + SELF_TRUTHS if chat else "")
     )

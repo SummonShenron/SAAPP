@@ -53,7 +53,7 @@ function relativeTime(iso: string): string {
  */
 // The tip each page button opens in Help Mode (components/helpTips.ts).
 const HELP_RAIL: Record<string, string> = {
-  '/chat': 'rail.chat', '/self-service': 'rail.selfService', '/tidy': 'rail.tidy', '/memory': 'rail.memory', '/reading': 'rail.reading',
+  '/chat': 'rail.chat', '/self-service': 'rail.selfService', '/tidy': 'rail.tidy', '/memory': 'rail.memory', '/reading': 'rail.reading', '/connections': 'rail.connections',
   '/tasks': 'rail.activities', '/meetings': 'rail.officeHours', '/integrations': 'rail.integrations', '/sonic-health': 'rail.sonicHealth',
 };
 
@@ -115,6 +115,7 @@ const Rail: React.FC<RailProps> = (props) => {
     { path: '/tidy', label: 'Tidy up', icon: 'tidy', show: !isGuest },
     { path: '/memory', label: 'Memory', icon: 'memory', show: !isGuest },
     { path: '/reading', label: 'Reading', icon: 'book', show: !isGuest },
+    { path: '/connections', label: 'Connections', icon: 'link', show: isAdmin },
     { path: '/tasks', label: 'Activities', icon: 'tasks', show: !isGuest },
     { path: '/meetings', label: 'Office Hours', icon: 'meeting', show: !isGuest },
     { path: '/integrations', label: 'Integrations', icon: 'link', show: !isGuest },

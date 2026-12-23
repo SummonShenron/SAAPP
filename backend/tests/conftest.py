@@ -149,6 +149,14 @@ def background_index_builds_never_outlive_their_test(block_real_embedding_calls,
 
 
 @pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    """Each test starts with no requests counted against it (backend/tests/import_app.py says why)."""
+    from backend.tests.import_app import forget_rate_limits
+
+    forget_rate_limits()
+
+
+@pytest.fixture(autouse=True)
 def scripted_tool_agent_model(monkeypatch):
     """The tool agent runs on the native loop (the old ReAct loop is gone). The Gemini models the tool agent uses by default answer through ScriptedDecisionLLM, so a test that
     scripts aw.lite_llm.ainvoke drives the loop and no test can reach a real model through the tool agent. (tool_agent_llm itself is untouched: a test of which model it picks still sees the real choice.)"""

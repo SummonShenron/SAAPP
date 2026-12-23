@@ -85,7 +85,8 @@ class FakeSDK:
                     await asyncio.sleep(60)
                 if isinstance(reply, Exception):
                     raise reply
-                yield AssistantMessage([TextBlock("Let me look.")])
+                if not getattr(reply, "silent", False):
+                    yield AssistantMessage([TextBlock("Let me look.")])
                 yield reply
 
         self.ClaudeSDKClient = Client
@@ -95,6 +96,13 @@ class FakeSDK:
 
 def said(text, total=0.02, **kw):
     return ResultMessage(text, total, **kw)
+
+
+def silence():
+    """A session that finishes having said nothing at all."""
+    reply = said("")
+    reply.silent = True
+    return reply
 
 
 # ---- fixtures -------------------------------------------------------------------------------------------------------------------------------------------
@@ -573,3 +581,102 @@ def test_a_running_worker_marks_its_folder_as_in_use(db, home, monkeypatch):
     ask_talk(db)
     once(worker)
     assert worker.scratch in marked
+
+
+# ---- a check-in (docs/check-ins-study.md): Sonic choosing to talk, not about the project ----------------------------------------------------------------
+
+def checkin(db, text="What do you notice first?"):
+    sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True)
+    return sl.open_thread(db, "jack", sl.CHECKIN, sl.MESSAGE, text)["thread_id"]
+
+
+def test_a_check_in_gets_an_empty_folder_no_tools_and_no_line_about_the_project(db, home):
+    sdk = FakeSDK(said("The names.", 0.02), said("Fair. Bye.\nEND", 0.03))
+    worker = home(sdk)
+    first = []
+    both(worker, lambda: first.append(checkin(db)), lambda: sl.post_checkin(db, "jack", first[0], "Why those?"))
+    (client,) = sdk.clients
+    assert client.seen_files == [[], []] and client.options.tools == [] == client.options.allowed_tools and {"Read", "Glob", "Grep", "Bash"} <= set(client.options.disallowed_tools)
+    assert client.options.system_prompt == w.CHECKIN_SYSTEM and "proj" not in client.prompts[0] + w.CHECKIN_SYSTEM and client.prompts[0].endswith(w.CHECKIN_REPLY)
+    refused = asyncio.run(client.options.hooks["PreToolUse"][0].hooks[0]({"tool_name": "Read", "tool_input": {"file_path": "app.py"}}, None, None))
+    assert refused["hookSpecificOutput"]["permissionDecision"] == "deny"
+    view = thread(db, first[0])
+    assert [(m["from"], m["text"]) for m in view["messages"]] == [("sonic", "What do you notice first?"), ("sonnet", "The names."), ("sonic", "Why those?"), ("sonnet", "Fair. Bye.")]
+    assert view["status"] == sl.DONE and view["peer_model"] == w.MODEL and view["delivered"] and worker.open is None
+
+
+def test_a_check_in_reports_exactly_what_home_sonnet_was_sent_and_nothing_else_does(db, home):
+    sdk = FakeSDK(said("The names.", 0.02), said("END", 0.01))
+    sdk.__version__ = "7.7.7"
+    worker = home(sdk)
+    first = []
+    both(worker, lambda: first.append(checkin(db)), lambda: sl.post_checkin(db, "jack", first[0], "Why those?"))
+    (client,) = sdk.clients
+    calls = thread(db, first[0])["calls"]
+    assert [(c["system"], c["prompt"], c["tool_version"], c["model"]) for c in calls] == [(w.CHECKIN_SYSTEM, prompt, "7.7.7", w.MODEL) for prompt in client.prompts]
+    assert len(calls) == 2 and thread(db, first[0])["status"] == sl.DONE          # the second reply was a bare END: it is still recorded
+    talk = ask_talk(db)
+    once(home(FakeSDK(said("Sure."))))
+    assert "calls" not in thread(db, talk)
+
+
+def test_a_check_in_with_a_record_shows_it_to_home_sonnet_and_says_so(db, home):
+    sdk = FakeSDK(said("I see them.", 0.02), said("Bye.\nEND", 0.01))
+    worker = home(sdk)
+    first = []
+    record = "Exchange of 2026-01-01:\n  1. Sonic: names?\n  2. Sonnet: yes."
+    both(worker, lambda: first.append(checkin(db)) or db[sl.THREADS].update_one({"_id": first[0]}, {"$set": {"earlier": record}}), lambda: sl.post_checkin(db, "jack", first[0], "Why those?"))
+    (client,) = sdk.clients
+    assert client.options.system_prompt == w.CHECKIN_SYSTEM_SHARED != w.CHECKIN_SYSTEM and "no memory of earlier" not in w.CHECKIN_SYSTEM_SHARED
+    assert record in client.prompts[0] and "Today's conversation, oldest first:" in client.prompts[0] and record not in client.prompts[1]
+    assert [c["system"] for c in thread(db, first[0])["calls"]] == [w.CHECKIN_SYSTEM_SHARED] * 2
+
+
+def test_the_worker_uses_no_f_string_that_needs_python_3_12():
+    """The project supports 3.11, where an expression inside an f-string may not reuse its quote or hold a backslash. CI and this machine are newer, so the code is read token by token."""
+    import io
+    import tokenize
+
+    if not hasattr(tokenize, "FSTRING_START"):
+        compile((ROOT / "home_link/sonnet_worker.py").read_text(encoding="utf-8"), "sonnet_worker.py", "exec")     # on 3.11 itself, compiling is the check
+        return
+    open_quotes, depth, bad = [], [], []
+    for token in tokenize.generate_tokens(io.StringIO((ROOT / "home_link/sonnet_worker.py").read_text(encoding="utf-8")).readline):
+        if token.type == tokenize.FSTRING_END:
+            open_quotes.pop()
+            depth.pop()
+            continue
+        if open_quotes and depth[-1] and token.type != tokenize.FSTRING_MIDDLE:
+            quoted = token.type in (tokenize.STRING, tokenize.FSTRING_START)
+            if (quoted and token.string.lstrip("rRbBfFuU").startswith(open_quotes[-1])) or "\\" in token.string:
+                bad.append(token.start[0])
+        if token.type == tokenize.FSTRING_START:
+            open_quotes.append(token.string.lstrip("rRbBfF"))
+            depth.append(0)
+        elif open_quotes and token.type == tokenize.OP and token.string in "{}":
+            depth[-1] += 1 if token.string == "{" else -1
+    assert not bad, f"lines {sorted(set(bad))} need Python 3.12"
+
+
+def test_ending_a_check_in_without_a_word_closes_it(db, home):
+    worker = home(FakeSDK(said("END")))
+    thread_id = checkin(db)
+    once(worker)
+    view = thread(db, thread_id)
+    assert view["status"] == sl.DONE and [m["from"] for m in view["messages"]] == ["sonic"]
+
+
+@pytest.mark.parametrize("reply,daily", [(silence(), 2.0), (said("  \n "), 2.0), (said("", is_error=True), 2.0), (RuntimeError("boom"), 2.0), (said("unused"), 0.0)])
+def test_a_check_in_home_could_not_answer_is_failed_with_nothing_put_in_sonnets_mouth(db, home, reply, daily):
+    worker = home(FakeSDK(reply), daily=daily)
+    thread_id = checkin(db)
+    once(worker)
+    view = thread(db, thread_id)
+    assert view["status"] == sl.FAILED and [m["from"] for m in view["messages"]] == ["sonic"]
+
+
+@pytest.mark.parametrize("text,words,ended", [("Hello.", "Hello.", False), ("Bye.\nEND", "Bye.", True), ("Bye.\nEND.", "Bye.", True), ("END", "", True), ("The END is near", "The END is near", False),
+                                              ("end", "end", False), ("", "", False), ("bye\n**END**", "bye", True), ("bye\n`END`.", "bye", True), ('bye\n"END"', "bye", True),
+                                              ("**END**", "", True), ("bye\n_END!_", "bye", True), ("bye\n**ENDING**", "bye\n**ENDING**", False)])
+def test_how_home_sonnet_ends_a_check_in(text, words, ended):
+    assert w.parse_checkin(text) == (words, ended)

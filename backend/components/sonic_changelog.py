@@ -2635,6 +2635,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "checkins",
+        "requires": [
+            "backend/services/checkin_service.py::def offer",
+            "local/src/pages/Connections.tsx",
+        ],
+        "month": "2026-12",
+        "title": "Checking in with your home Sonnet",
+        "line": (
+            "For admins running the home Sonnet worker: switch it on under Connections and about once a day, or when you press Run now, I may talk with your home Sonnet about anything, or not. At most three messages each, all readable."
+        ),
+        "keywords": ["check in with sonnet", "check-ins", "connections page"],
+        "volunteer": [],
+    },
+    {
         "id": "reply_cut_note",
         "requires": [
             "backend/utils/reply_cut.py::def with_note",

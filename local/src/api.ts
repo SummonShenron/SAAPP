@@ -1,4 +1,5 @@
 // src/api.ts
+import { deletePath, type CheckinPage } from './pages/connectionsLogic';
 import type { SessionCheck } from './utils/authReady';
 import { IDLE_LIMIT_MS, isKeepaliveLine, readOrGiveUp } from './streamWatchdog';
 import { ChatSendError, kindForStatus, safeDetail, toChatSendError } from './chatErrors';
@@ -2987,6 +2988,14 @@ export const getSonnetThread = async (id: string): Promise<unknown> => {
   return res.json();
 };
 export const stopSonnetThread = (id: string): Promise<{ stopped: boolean }> => taskRequest(`/api/sonnet/threads/${encodeURIComponent(id)}/cancel`, { method: 'POST' }, 'Could not stop that thread.');
+
+/** Sonic's check-ins with home Sonnet (backend/utils/checkins.py): the switch, the past ones, the study data and Delete. Admins only; the server checks. */
+export const getCheckins = (): Promise<CheckinPage> => taskRequest('/api/checkins', {}, 'Could not load the check-ins.');
+export const setCheckins = (on: boolean, tz: string): Promise<CheckinPage> => taskRequest('/api/checkins/settings', { method: 'POST', body: JSON.stringify({ on, tz }) }, 'Could not change that.');
+export const runCheckin = (): Promise<CheckinPage> => taskRequest('/api/checkins/run', { method: 'POST' }, 'Could not start one.');
+export const exportCheckins = (): Promise<{ records: unknown[] }> => taskRequest('/api/checkins/export', {}, 'Could not gather the study data.');
+export const deleteCheckins = (day?: string): Promise<{ deleted: number }> =>
+  taskRequest(deletePath(day), { method: 'DELETE' }, 'Could not delete that.');
 
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
 export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {
