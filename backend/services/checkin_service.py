@@ -205,6 +205,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     except Exception as problem:
         logger.warning("[checkins] Sonic's turn failed (%s).", type(problem).__name__)
         return "none", "", {"usage": _add_usage(record.get("usage") or {}, {}), "sonic_calls": calls}
+    calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
     words, leaving = checkins.split_farewell(words)
     kind, text = checkins.read_reply(words)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns

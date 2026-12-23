@@ -615,6 +615,7 @@ def test_a_check_in_reports_exactly_what_home_sonnet_was_sent_and_nothing_else_d
     calls = thread(db, first[0])["calls"]
     assert [(c["system"], c["prompt"], c["tool_version"], c["model"]) for c in calls] == [(w.CHECKIN_SYSTEM, prompt, "7.7.7", w.MODEL) for prompt in client.prompts]
     assert len(calls) == 2 and thread(db, first[0])["status"] == sl.DONE          # the second reply was a bare END: it is still recorded
+    assert [c["reply"] for c in calls] == ["The names.", "END"]                   # as each came back
     talk = ask_talk(db)
     once(home(FakeSDK(said("Sure."))))
     assert "calls" not in thread(db, talk)

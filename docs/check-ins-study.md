@@ -14,7 +14,7 @@ These are questions about behavior under these prompts and this schedule. An ask
 - Off until switched on (Connections page, admins only). Switching off stops an open exchange.
 - Chance picks **when**, never whether: a moment between 09:00 and 22:00 in the person's time, from a saved seed. From that moment, the first time a home worker that can take check-ins is there, Sonic is offered the chance. If none is there by 23:00, the day is recorded as missed and Sonic was never asked.
 - One scheduled chance a day. The record is written before Sonic decides.
-- **Run now** (Connections page) gives an extra chance at that moment, so the study need not take weeks. It is the same invitation, models and limits, marked `trigger: manual`, under the key `day.2`, `day.3` and so on. It does not use up the day's scheduled chance. It follows the same A/B sequence and counts toward the pilot; you choose only when. At most 8 in 24 hours, one at a time. A press that cannot start (no worker, low power) records nothing.
+- **Run now** (Connections page) gives an extra chance at that moment, so the study need not take weeks. It is the same invitation, models and limits, marked `trigger: manual`, under the key `day.2`, `day.3` and so on. It does not use up the day's scheduled chance. It follows the same A/B sequence and counts toward the pilot; you choose only when. At most 40 in 24 hours, one at a time (8 until 2026-12-23). A press that cannot start (no worker, low power) records nothing.
 - At most three messages each. Either side may end earlier: Sonic answers PASS; home Sonnet ends its reply with END.
 - If Sonic writes a message and then PASS on its last line, the message is sent without the PASS, home Sonnet may answer it once, and Sonic takes no more turns (`sonic_done`, `ended_by: sonic`). It is answered once because home Sonnet only reads a message when asked to reply to it.
 - A reply from home Sonnet with nothing in it is a failed day, not a message.
@@ -145,6 +145,8 @@ One per day in `assistant_interactions`: day, status, end reason, Sonic's decisi
 | cancelled | cancelled | stopped by the person |
 
 Deleting removes the words, including the copies inside later exchanges' saved prompts (those records are marked `history_removed`), and leaves an empty marker for the day, so there is no second chance that day. "Clear All" on the Memory page deletes everything, including the switch.
+
+**Replies as they came.** Beside each prompt the record keeps the reply itself, before code reads it: before a goodbye's PASS line or home Sonnet's END is taken off, and before anything is cut. It was added on 2026-12-23, so the first runs do not have it.
 
 ## Differences from the drafts
 

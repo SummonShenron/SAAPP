@@ -54,7 +54,7 @@ SONIC_WAIT_MINUTES = 60                                # how long a thread waits
 RESULT_DAYS = 7                                        # a finished thread is kept this long, anything else a day
 MAX_MESSAGES = {"advisor": 2, "talk": 14, "look": 2, "checkin": 6}      # Sonic's and home-Sonnet's messages in one thread
 MAX_NOTES = 5                                          # Jack's notes in one thread
-DAILY_THREADS = {"advisor": 100, "talk": 30, "look": 40, "checkin": 10}   # threads opened in any 24 hours, for each person
+DAILY_THREADS = {"advisor": 100, "talk": 30, "look": 40, "checkin": 50}   # threads opened in any 24 hours, for each person
 SONNET_OPENED_PER_DAY = 10                             # of the talk threads, how many home-Sonnet may open itself
 TEXT_CHARS = 4000                                      # one message (a brief for the advisor is at most 3,500)
 LOOK_CHARS = 24000                                     # the one message of a second look holds the request and the diff
@@ -612,6 +612,8 @@ def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str
         return {}
     entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": str(sent.get("prompt") or "")[:SENT_PROMPT_CHARS],
              "tool_version": str(sent.get("tool_version") or "")[:80], "at": now.isoformat()}
+    if "reply" in sent:                               # what came back, before the worker took END off; an older worker does not send it
+        entry["reply"] = str(sent.get("reply") or "")[:SENT_PROMPT_CHARS]
     if doc.get("scrubbed"):                           # an exchange it was shown has been deleted since: its words are not written back
         entry["prompt"] = REMOVED
     return {"calls": [*(doc.get("calls") or []), entry]}
