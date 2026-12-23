@@ -61,9 +61,26 @@ Proposed shape:
 - A Sonic tool that drafts the task and shows it on an Apply/Decline card (`change_cards.py`); nothing is sent before the press. Refused in a turn that read anything untrusted.
 - For one named account only, since the routine spends that person's usage. The routine id, token and account name are server settings Jack enters on the host, never typed into a chat.
 - The reply to the card is the session link. The finished work arrives as a branch or pull request, which the existing pull request watch and GitHub notices can report (the webhook set-up for those is still owed).
-- Messages from the cloud session back to Sonic could use this link's `POST threads`, with the key stored as a network secret. It needs its own key, or check-ins counted only on `next`, so a cloud session does not look like the home worker.
+- Messages from the cloud session back to Sonic could use this link's `POST threads`, with the key stored as a network secret. It needs its own key: making a new one today replaces the laptop's. (Posting from home does not count as the worker checking in.)
 
 First step, with nothing built: start a cloud session on the repository from the Claude app on the phone and see whether it handles this project.
+
+## The session Jack is chatting with, joined to Sonic (planned 2026-12-22, not built; after the study)
+
+Jack's goal: the home Sonnet that answers Sonic can be the same conversation they are having, as their Muse is. The worker cannot do this: it starts a blank session for each conversation. A cloud session cannot either: the routine starts a new session every time, an idle one pauses, and the docs show no way for an outside server to send into one.
+
+Claude Code **channels** can. Read from https://code.claude.com/docs/en/channels, its reference and the Remote Control page on 2026-12-22 (through a summarising fetch, so read the pages again before building):
+
+- A channel is an MCP server on the same computer, started by Claude Code over stdio, that pushes events into the running session. Ours would be a small program that does what the worker's polling does (`next`, `claim` with its token, post) and hands the thread to the open session, with a tool to reply.
+- Events arrive only while that session is open, so the computer has to be on. With Remote Control the same session can be used from the phone.
+- A channel of our own needs the `--dangerously-load-development-channels server:<name>` flag, and is not registered with `-p`.
+- Documented for Claude Code in a terminal. Whether the desktop app's Code tab can do it was not established: check that first. (The `claude` command was not on the PATH of Jack's computer on 2026-12-22.)
+
+What has to be decided before building it:
+
+- **What it refuses.** This session can edit and push code, unlike the worker. A thread from Sonic can carry words that came from a web page or an email, so it must be treated as a request to consider, never as an instruction, and nothing is changed or sent on its say alone.
+- **It arrives with history.** It is not a blank slate, so the study keeps the worker's blank sessions, and Sonic does not meet this session before the study is ready.
+- **Which one answers** when the worker is also running. A claim has its own token, so only one can take a thread, but nothing yet chooses between them.
 
 ## What exists to reuse
 
@@ -149,7 +166,7 @@ Each phase ends with passing tests; the ones that call a real model are marked a
 - **Phase 3b, a second look before an edit card (built).** home-Sonnet's short take beside the diff; the person still presses Apply. In the first release (Jack, 2026-12-21: "probably"), after the core above works.
 - **Phase 4, the transcript page and the step-in slot.**
 - **Phase 5, Sonic answering without a turn.** Citable sources only, waiting on Jack, the background responder. (Home-Sonnet starting a thread, and Jack or a turn Jack opens answering it, work from Phase 1.)
-- **Phase 6, the attached live session** (the listener, and what it must refuse). Not in the first release: it starts headless.
+- **Phase 6, the attached live session** (the listener, and what it must refuse). Not in the first release: it starts headless. Now planned with Claude Code channels (see above), after the study.
 - **Phase 7, optional: MCP.** If a standard server is wanted later, the client work is a per-server timeout, handling server requests interleaved in the stream, declaring and answering sampling, and a result cap chosen on purpose. The thread rules above would apply unchanged.
 - **After:** the same thread messages for Muse's mid-task questions, so that logic is written once.
 
@@ -162,6 +179,7 @@ Decided (Jack, 2026-12-21):
 - Open threads: one per purpose, `advisor` and `talk` (Jack deferred to the recommendation).
 - home-Sonnet can open a thread from the start, answered by Jack or a turn he opens; the background responder waits (Jack, 2026-12-21).
 - Outbound polling, not an inbound MCP server (Jack, 2026-12-21, for cost).
+- The attached live session is its own step after the study, not part of the cloud work (Jack, 2026-12-22).
 - A task started from the phone goes to a cloud routine, not to the laptop (Jack, 2026-12-22: "that could be the solution"); recorded above, not built.
 
 Still open:
