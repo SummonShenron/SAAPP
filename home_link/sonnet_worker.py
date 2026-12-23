@@ -453,6 +453,8 @@ class Worker:
                     self.out("  the session returned nothing.")
                     failure, words, extra = BROKEN, BROKEN, {"failed": True}
             if sent:
+                if ok:
+                    sent["reply"] = reply              # as it came, END and all, for the study
                 extra.update(model=self.model, sent=sent)
         outcome = await self._post(thread_id, token, kind, to, words, extra)
         if failure or ended or purpose not in ("talk", CHECKIN) or unrecorded:

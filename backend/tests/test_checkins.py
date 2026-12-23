@@ -1278,3 +1278,35 @@ def test_the_daily_chance_does_not_use_up_a_press(db):
     assert press(db, now) == ""
     assert asyncio.run(service.offer(db, ck.settings(db, USER), now, lambda username: True, Sonic("The daily one."))) == "sent"
     assert ck.settings(db, USER)["run_asked_at"] is not None
+
+
+def test_the_download_does_not_name_the_person(server, db, monkeypatch):
+    as_condition(monkeypatch, "B")
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    old = a_past(db, now)
+    tick(db, now, Sonic("Hello."))
+    records = server.get("/api/checkins/export").json()["records"]
+    assert f"{USER}:" not in str(records)
+    mine = ck.key_of(today(db, now)["_id"])
+    assert {r["id"]: r.get("history_ids") for r in records} == {ck.key_of(old): None, mine: [ck.key_of(old)]}
+
+
+@pytest.mark.parametrize("raw", ["**PASS**:   nothing   to add", "Bye for now.\n\nPASS: done"])
+def test_sonics_reply_is_kept_as_it_came(db, raw):
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    tick(db, now, Sonic(raw))
+    assert today(db, now)["sonic_calls"][0]["reply"] == raw and ck.export(db, USER)[0]["sonic_calls"][0]["reply"] == raw
+
+
+def test_home_sonnets_reply_is_kept_as_the_worker_reports_it(db):
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    tick(db, now, Sonic("Hello."))
+    sonnet_says(db, now, "Hi.", end=True, sent={"system": "s", "prompt": "p", "reply": "Hi.\n**END**"})
+    tick(db, now, Sonic())
+    assert today(db, now)["peer_calls"][0]["reply"] == "Hi.\n**END**"

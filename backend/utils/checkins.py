@@ -23,7 +23,7 @@ FIRST_HOUR, LAST_HOUR = 9, 22                          # today's moment falls be
 CLOSE_HOUR = 23                                        # a day whose moment never found home Sonnet is written off from here on
 HISTORY_EXCHANGES = 3                                  # condition B: at most this many earlier exchanges are shown
 HISTORY_CHARS = 6000
-MANUAL_PER_DAY = 8                                     # runs started by hand in 24 hours; below the link's own limit, so the daily chance always has room
+MANUAL_PER_DAY = 40                                    # runs started by hand in 24 hours; below the link's own limit, so the daily chance always has room
 RUN_ASKED_MINUTES = 10                                 # a run asked for and not started by then is forgotten
 SCHEDULED, MANUAL = "scheduled", "manual"              # who started a chance (`trigger`)
 
@@ -210,7 +210,7 @@ def _records(db: Any, username: str) -> List[Dict[str, Any]]:
     return sorted(db[COLLECTION].find({"username": username, "kind": OPPORTUNITY}), key=lambda doc: (str(doc.get("day")), _iso(doc.get("created_at"))))
 
 
-def listing(db: Any, username: str, limit: int = 60) -> List[Dict[str, Any]]:
+def listing(db: Any, username: str, limit: int = 200) -> List[Dict[str, Any]]:
     """What the Connections page shows, newest first. Not the condition or the phase: the person reads and codes these, and knowing which is which would colour it. Blocking."""
     return [{"id": doc["_id"], "key": key_of(doc["_id"]), "manual": doc.get("trigger") == MANUAL, "day": doc.get("day"), "status": doc.get("status"), "end_reason": doc.get("end_reason") or "", "decision": doc.get("decision") or "", "pass_reason": doc.get("pass_reason") or "",
              "messages": [{"n": m.get("n"), "from": m.get("from"), "text": m.get("text"), "at": _iso(m.get("at"))} for m in doc.get("messages") or []]}
@@ -222,7 +222,9 @@ def export(db: Any, username: str) -> List[Dict[str, Any]]:
     out = []
     for doc in _records(db, username):
         row = {key: value for key, value in doc.items() if key not in ("_id", "username", "thread_id", "seed")}      # the seed would give away every day still to come
-        row["id"] = doc["_id"]
+        row["id"] = key_of(doc["_id"])                  # the whole id starts with the username, and this file may be shared
+        if "history_ids" in row:
+            row["history_ids"] = [key_of(record) for record in row["history_ids"]]
         row["created_at"], row["updated_at"] = _iso(doc.get("created_at")), _iso(doc.get("updated_at"))
         row["messages"] = [{**m, "at": _iso(m.get("at"))} for m in doc.get("messages") or []]
         out.append(row)
