@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from backend.services import agent_workflow as aw
 from backend.services import pr_review_service as svc
@@ -709,3 +709,40 @@ def test_the_review_model_thinks_and_has_room_for_it(monkeypatch):
     monkeypatch.setattr(models, "haiku_reply_available", lambda: False)
     assert models.pr_review_llm() is None
     models._pr_review_llm.clear()
+
+
+def test_a_pass_can_search_one_file_or_folder_and_is_told_what_was_left_out(tmp_path, monkeypatch):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("PASS\n" * 40, encoding="utf-8")
+    (tmp_path / "tests" / "test_x.py").write_text("assert 'PASS'\n", encoding="utf-8")
+    (tmp_path / "notes.ini").write_text("PASS\n", encoding="utf-8")
+    everywhere = svc._run_tool(tmp_path, {}, "search", {"term": "PASS"})
+    assert "tests/test_x.py (1)" in everywhere.splitlines()[-1]
+    one = "tests/test_x.py:1: assert 'PASS'"
+    for path in ("tests/test_x.py", "tests", "tests/"):
+        assert svc._run_tool(tmp_path, {}, "search", {"term": "PASS", "path": path}) == one, path
+    assert svc._run_tool(tmp_path, {}, "search", {"term": "PASS", "path": "notes.ini"}) == "notes.ini:1: PASS"
+    for bad in ("../", "..", "nope.py"):
+        assert svc._run_tool(tmp_path, {}, "search", {"term": "PASS", "path": bad}).startswith("ERROR"), bad
+    monkeypatch.setattr(svc, "MAX_READ_BYTES", 100)
+    assert "(not searched: docs/a.md (too large or unreadable))" in svc._run_tool(tmp_path, {}, "search", {"term": "PASS"})
+    assert svc._run_tool(tmp_path, {}, "search", {"term": "PASS", "path": "docs/a.md"}).startswith("ERROR")
+    monkeypatch.setattr(svc, "SEARCH_FILES", 0)
+    assert "files past the first 0" in svc._run_tool(tmp_path, {}, "search", {"term": "PASS"})
+
+
+@run_async
+async def test_what_reaches_the_model_is_cut_with_that_said(checkout, monkeypatch):
+    monkeypatch.setattr(svc, "_run_tool", lambda root, patches, name, args: "q" * (pr_review.RESULT_CHARS + 50))
+    checkout.put({"backend/notes.py": NOTES})
+    llm = Script({"backend/notes.py": [[call("search", term="x")], [submit("backend/notes.py", 2, "return delete_many({'text': fact.text})")]]})
+    given, real = [], llm.ainvoke_tools
+
+    async def keep(messages, tools):
+        given.extend(message.content for message in messages if isinstance(message, ToolMessage))
+        return await real(messages, tools)
+
+    llm.ainvoke_tools = keep
+    await run(llm, github([entry("backend/notes.py")]))
+    assert given == [pr_review.fit("q" * (pr_review.RESULT_CHARS + 50))]

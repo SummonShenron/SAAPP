@@ -179,7 +179,7 @@ def test_a_file_window_is_numbered_from_where_it_starts_and_capped():
 def test_search_finds_exact_text_with_path_and_line_and_stops_at_the_limit():
     files = [("a.py", "x = 1\nneedle here\n"), ("b.py", "\n".join(["needle"] * 100))]
     hits = pr.search_hits(files, "needle").splitlines()
-    assert hits[0] == "a.py:2: needle here" and len(hits) == pr.SEARCH_HITS
+    assert hits[0] == "a.py:2: needle here" and len(hits) == pr.SEARCH_HITS + 1 and hits[-1].startswith("(cut: 76 more matches are not shown, in b.py (76).")
     assert pr.search_hits(files, "absent") == "(no matches)" and pr.search_hits(files, "  ").startswith("ERROR")
 
 
@@ -262,3 +262,50 @@ def test_the_stronger_model_is_only_asked_for_in_so_many_words():
 @pytest.mark.parametrize("value,expected", [(7, 7), ("7", 7), ("#7", 7), (" #12 ", 12), (0, None), ("abc", None), (None, None), (-3, None), ("1e3", None), (10 ** 9, None), (7.5, None)])
 def test_a_pull_request_number_is_read_from_an_argument(value, expected):
     assert pr_questions.pull_request_number(value) == expected
+
+
+# ---- a pass is told when it was not shown everything ------------------------------------------------------------------------------------------------
+
+def test_a_cut_search_says_where_the_rest_is_and_not_to_conclude_absence():
+    files = [("a.py", "\n".join(["PASS"] * 30)), ("z.py", "PASS"), ("tests/test_z.py", "x\nPASS\nPASS")]
+    out = pr.search_hits(files, "PASS").splitlines()
+    assert len(out) == pr.SEARCH_HITS + 1 and out[-1].startswith("(cut: 8 more matches are not shown, in tests/test_z.py (2), a.py (5), z.py (1).") and "`path`" in out[-1]
+    assert "(cut:" not in pr.search_hits([("a.py", "\n".join(["PASS"] * pr.SEARCH_HITS))], "PASS")
+
+
+def test_a_cut_search_names_only_so_many_files():
+    files = [(f"f{n:02}.py", "x") for n in range(pr.SEARCH_HITS + pr.SEARCH_MORE_FILES + 3)]
+    last = pr.search_hits(files, "x").splitlines()[-1]
+    assert "and 3 more files" in last and last.count(".py (1)") == pr.SEARCH_MORE_FILES
+
+
+def test_what_could_not_be_searched_is_said():
+    assert pr.search_hits([], "x", ["big.json (too large or unreadable)"]) == "(no matches)\n(not searched: big.json (too large or unreadable))"
+
+
+def test_a_long_window_gives_whole_lines_and_names_only_those_it_gave():
+    text = "\n".join(f"{n} " + "y" * 200 for n in range(1, 301))
+    window = pr.numbered_window("t.py", text, 1, pr.READ_LINES_MAX)
+    rows = window.splitlines()
+    last = int(rows[-2].split(":")[0])
+    assert len(window) <= pr.RESULT_CHARS and 1 < last < pr.READ_LINES_MAX and rows[-2].endswith("y" * 200)
+    assert rows[0] == f"t.py (lines 1-{last} of 300):" and f"from line {last + 1}" in rows[-1]
+    assert "(cut:" not in pr.numbered_window("t.py", text, 1, 10)
+
+
+def test_one_line_too_long_for_a_result_says_it_is_cut():
+    window = pr.numbered_window("t.py", "z" * (pr.RESULT_CHARS * 2), 1, 1)
+    assert len(window) <= pr.RESULT_CHARS and window.endswith("(line cut)")
+
+
+def test_any_other_result_that_is_too_long_says_it_was_cut():
+    assert pr.fit("a" * pr.RESULT_CHARS) == "a" * pr.RESULT_CHARS
+    cut = pr.fit("a" * (pr.RESULT_CHARS + 1))
+    assert len(cut) <= pr.RESULT_CHARS and "(cut:" in cut
+
+
+def test_a_pass_is_told_to_check_before_saying_something_is_missing():
+    system = pr.system_prompt("c")
+    assert "search with `path`" in system and "do not claim absence" in system
+    search = next(tool for tool in pr.tool_declarations() if tool["name"] == "search")
+    assert set(search["parameters"]["properties"]) == {"term", "path"} and search["parameters"]["required"] == ["term"]
