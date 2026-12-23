@@ -69,12 +69,22 @@ First step, with nothing built: start a cloud session on the repository from the
 
 Jack's goal: the home Sonnet that answers Sonic can be the same conversation they are having, as their Muse is. The worker cannot do this: it starts a blank session for each conversation. A cloud session cannot either: the routine starts a new session every time, an idle one pauses, and the docs show no way for an outside server to send into one.
 
-Claude Code **channels** can. Read from https://code.claude.com/docs/en/channels, its reference and the Remote Control page on 2026-12-22 (through a summarising fetch, so read the pages again before building):
+Two ways to try, in this order (Jack, 2026-12-22).
 
-- A channel is an MCP server on the same computer, started by Claude Code over stdio, that pushes events into the running session. Ours would be a small program that does what the worker's polling does (`next`, `claim` with its token, post) and hands the thread to the open session, with a tool to reply.
+**First: a waiting script, in the desktop app.** The app wakes a chat when a command it started in the background finishes (seen many times on 2026-12-22, with test runs).
+
+- A small script on the computer waits on `next` and, when a thread arrives, claims it, prints it with its claim token, and exits. That wakes the chat, which posts its reply with a second command and starts the script again.
+- It reads the key the way `sonnet_say.py` does, and never prints it.
+- Waiting should not use the plan's allowance, since no model runs until the script exits. Answering does.
+- Not tried: whether such a script survives hours of waiting or the laptop sleeping, and whether a long chat still remembers to start it again after its context is summarised. Quitting the app ends it.
+- Nothing polls while the chat is answering, so after 150 seconds Sonic sees home as not running, and a claim lasts 10 minutes unless it is renewed.
+
+**Fallback: Claude Code channels.** Read from https://code.claude.com/docs/en/channels, its reference and the Remote Control page on 2026-12-22 (through a summarising fetch, so read the pages again before building):
+
+- A channel is an MCP server on the same computer, started by Claude Code over stdio, that pushes events into the running session. Ours would do what the worker's polling does (`next`, `claim` with its token, post) and hand the thread to the open session, with a tool to reply.
 - Events arrive only while that session is open, so the computer has to be on. With Remote Control the same session can be used from the phone.
 - A channel of our own needs the `--dangerously-load-development-channels server:<name>` flag, and is not registered with `-p`.
-- Documented for Claude Code in a terminal. Whether the desktop app's Code tab can do it was not established: check that first. (The `claude` command was not on the PATH of Jack's computer on 2026-12-22.)
+- Documented for Claude Code in a terminal. Whether the desktop app's Code tab can do it was not established. (The `claude` command was not on the PATH of Jack's computer on 2026-12-22.)
 
 What has to be decided before building it:
 
@@ -166,7 +176,7 @@ Each phase ends with passing tests; the ones that call a real model are marked a
 - **Phase 3b, a second look before an edit card (built).** home-Sonnet's short take beside the diff; the person still presses Apply. In the first release (Jack, 2026-12-21: "probably"), after the core above works.
 - **Phase 4, the transcript page and the step-in slot.**
 - **Phase 5, Sonic answering without a turn.** Citable sources only, waiting on Jack, the background responder. (Home-Sonnet starting a thread, and Jack or a turn Jack opens answering it, work from Phase 1.)
-- **Phase 6, the attached live session** (the listener, and what it must refuse). Not in the first release: it starts headless. Now planned with Claude Code channels (see above), after the study.
+- **Phase 6, the attached live session** (the listener, and what it must refuse). Not in the first release: it starts headless. Now planned (see above), after the study: a waiting script in the desktop app first, Claude Code channels as the fallback.
 - **Phase 7, optional: MCP.** If a standard server is wanted later, the client work is a per-server timeout, handling server requests interleaved in the stream, declaring and answering sampling, and a result cap chosen on purpose. The thread rules above would apply unchanged.
 - **After:** the same thread messages for Muse's mid-task questions, so that logic is written once.
 
