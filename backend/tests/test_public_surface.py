@@ -52,7 +52,7 @@ def client():
 
 def classify(route):
     calls = calls_of(route)
-    if ia.get_member_user in calls or app_module.require_global_admin in calls or app_module.get_runner_key in calls or app_module.get_extension_key in calls or app_module.get_muse_key in calls or app_module.get_sonnet_key in calls:
+    if ia.get_member_user in calls or app_module.require_global_admin in calls or app_module.get_runner_key in calls or app_module.get_extension_key in calls or app_module.get_muse_key in calls or app_module.get_sonnet_key in calls or app_module.get_cloud_report_key in calls:
         return "members"
     if ia.get_current_user in calls:
         return "guest_reachable"

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { listSonnetInbox, sendSonnetNote, stopSonnetThread } from '../api';
-import { INBOX_POLL_MS, NOTE_CHARS, canSend, inboxOf, nameOf, previewOf, roundKey, type SonnetThread } from './sonnetInboxLogic.ts';
+import { INBOX_POLL_MS, NOTE_CHARS, canSend, inboxOf, nameOf, previewOf, roundKey, titleOf, type SonnetThread } from './sonnetInboxLogic.ts';
 import './__styles__/SonnetInbox.css';
 
 /**
  * A strip across the top of every page while home Sonnet is waiting for an answer from the person (backend/utils/sonnet_link.py, docs/sonic-sonnet-link-plan.md). It shows nothing when there is nothing.
- * Each thread is one row; "Answer" opens what was said, a box for the reply and Send. "Stop" ends the thread. Home Sonnet's reply to such an answer shows the same way, with "Read" and "Done" and no box.
+ * Each thread is one row; "Answer" opens what was said, a box for the reply and Send. "Stop" ends the thread. Home Sonnet's reply to such an answer shows the same way, with "Read" and "Done" and no box; so does a cloud task's report.
  * What home Sonnet wrote is shown as plain text, never as markup: it is untrusted.
  * Only admins ask the server (the server checks again). A failed look keeps what was last shown.
  */
@@ -59,7 +59,7 @@ const SonnetInbox: React.FC<{ enabled: boolean }> = ({ enabled }) => {
             <div className="sonnet-thread-row">
               <span className="sonnet-thread-dot" aria-hidden="true" />
               <span className="sonnet-thread-title">
-                <strong>{thread.replied ? 'Home Sonnet replied' : 'Home Sonnet is waiting for you'}</strong>
+                <strong>{titleOf(thread)}</strong>
                 {!expanded && <span className="sonnet-thread-preview">{previewOf(thread)}</span>}
               </span>
               <span className="sonnet-thread-actions">

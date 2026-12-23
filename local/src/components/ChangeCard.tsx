@@ -16,7 +16,7 @@ type State =
 /**
  * One change to the person's Google Calendar (Sonic's propose_calendar_change tool, backend/services/change_cards.py): what will change, to which event as Google has it now, who is emailed, and Apply
  * and Decline. Sonic's turn is waiting for the press; Apply makes the Google call on the server, once, with the person's own connection, and Sonic carries on with what really happened. If nobody is
- * waiting any more (the turn timed out or ended), the card says so and nothing is changed.
+ * waiting any more (the turn timed out or ended, or an earlier press was taken), the card says so, without claiming that nothing was changed.
  */
 export default function ChangeCard({ card }: ChangeCardProps) {
   const [state, setState] = useState<State>({ kind: 'open' });

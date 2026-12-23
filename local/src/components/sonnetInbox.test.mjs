@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { NOTE_CHARS, PREVIEW_CHARS, canSend, inboxOf, nameOf, previewOf, questionOf, roundKey } from './sonnetInboxLogic.ts';
+import { NOTE_CHARS, PREVIEW_CHARS, canSend, inboxOf, nameOf, previewOf, questionOf, roundKey, titleOf } from './sonnetInboxLogic.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (...parts) => fs.readFileSync(path.join(here, ...parts), 'utf8').replace(/\r\n/g, '\n');
@@ -33,7 +33,7 @@ test('a reply to my own answer is shown to be read, not answered', () => {
   assert.equal(reply.replied, true);
   assert.equal(questionOf(reply).text, 'Done then.');
   const strip = read('SonnetInbox.tsx');
-  assert.ok(strip.includes("thread.replied ? 'Home Sonnet replied' : 'Home Sonnet is waiting for you'") && strip.includes("thread.replied ? 'Done' : 'Stop'"));
+  assert.ok(strip.includes("<strong>{titleOf(thread)}</strong>") && strip.includes("thread.replied ? 'Done' : 'Stop'"));
   assert.ok(/\{!thread\.replied && \(<>\s*<textarea/.test(strip), 'no box to answer a reply');
 });
 
@@ -78,4 +78,13 @@ test('only admins who are signed in ask, the words stay plain text, and a hidden
   assert.ok(strip.includes('if (!enabled) return undefined;') && strip.includes('if (!document.hidden) load();'));
   assert.ok(!strip.includes('dangerouslySetInnerHTML') && !strip.includes('Markdown'), 'home Sonnet is untrusted: no markup, no links');
   assert.ok(strip.includes('{message.text}'));
+});
+
+test('a cloud task report comes through the same strip, named for what it is', () => {
+  const report = sent('r', [{ n: 1, from: 'cloud', kind: 'note', text: 'Step 1 is done.', at: '2026-12-22T12:00:00+00:00', untrusted: true }], { purpose: 'report', opened_by: 'cloud', status: 'done', waiting_on: null, asker: null, rounds: 0 });
+  const [thread] = inboxOf({ threads: [report] });
+  assert.deepEqual([thread.openedBy, thread.replied, nameOf(thread.messages[0].from), titleOf(thread)], ['cloud', true, 'Cloud task', 'Cloud task report']);
+  const [asked] = inboxOf({ threads: [sent('a', [message(1, 'sonnet', 'May I?')])] });
+  const [answered] = inboxOf({ threads: [sent('b', [message(1, 'sonnet', 'Done.')], { status: 'done' })] });
+  assert.deepEqual([titleOf(asked), titleOf(answered)], ['Home Sonnet is waiting for you', 'Home Sonnet replied']);
 });

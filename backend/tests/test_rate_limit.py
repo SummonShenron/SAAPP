@@ -60,7 +60,7 @@ def test_the_guest_turn_limit_reads_the_address_the_same_way(monkeypatch):
 
 @pytest.mark.parametrize("path,rule", [
     ("/api/login", "auth"), ("/api/login/", "auth"), ("/api/runner/pair", "auth"),
-    ("/webhooks/github", "webhook"), ("/api/v1/webhooks/ingest", "webhook"), ("/api/billing/webhook", "webhook"),
+    ("/webhooks/github", "webhook"), ("/api/v1/webhooks/ingest", "webhook"), ("/api/billing/webhook", "webhook"), ("/api/cloud/report", "webhook"),
 ])
 def test_the_doors_anyone_can_knock_on_have_their_own_rules_whoever_the_caller_claims_to_be(path, rule):
     assert rl.classify("POST", path, []) == rule
@@ -305,7 +305,7 @@ def test_the_real_login_door_refuses_an_address_after_its_limit_and_another_addr
 def test_the_real_webhooks_and_pairing_are_limited_too_while_an_ordinary_signed_in_route_is_not(client, monkeypatch):
     monkeypatch.setenv("RATE_WEBHOOK_PER_MIN", "2")
     monkeypatch.setenv("RATE_AUTH_PER_MIN", "2")
-    for path in ("/webhooks/github", "/api/v1/webhooks/ingest", "/api/billing/webhook", "/api/runner/pair"):
+    for path in ("/webhooks/github", "/api/v1/webhooks/ingest", "/api/billing/webhook", "/api/cloud/report", "/api/runner/pair"):
         ip = fresh_ip()                              # the three webhooks share one allowance per address, so each path gets its own address here
         codes = [client.post(path, content=b"{}", headers={"X-Forwarded-For": ip}).status_code for _ in range(4)]
         assert codes[2:] == [429, 429], path

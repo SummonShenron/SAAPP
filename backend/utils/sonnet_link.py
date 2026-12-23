@@ -35,6 +35,9 @@ KEYS, THREADS = "saapp_sonnet_keys", "saapp_sonnet_threads"
 
 PURPOSES = ("advisor", "talk", "look")               # `look`: one diff to take a second look at before the person presses Apply, one short reply
 SONIC, SONNET, JACK = "sonic", "sonnet", "jack"
+CLOUD = "cloud"                                      # a cloud task's report: the one purpose nobody can open with `open_thread`, and Sonic never reads it
+REPORT = "report"
+REPORTS_PER_DAY = 20
 ADVICE, QUESTION, ANSWER, NOTE = "advice", "question", "answer", "note"
 SENDER_KINDS = {SONIC: (ADVICE, QUESTION, ANSWER), SONNET: (QUESTION, ANSWER), JACK: (NOTE,)}
 
@@ -289,7 +292,7 @@ def _holds(doc: Optional[Dict[str, Any]], key: Dict[str, Any], token: Any) -> bo
 
 
 def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
-    messages = [{"n": m.get("n"), "from": m.get("from"), "kind": m.get("kind"), "text": m.get("text"), "at": (_aware(m.get("at")) or _now()).isoformat(), "untrusted": m.get("from") == SONNET}
+    messages = [{"n": m.get("n"), "from": m.get("from"), "kind": m.get("kind"), "text": m.get("text"), "at": (_aware(m.get("at")) or _now()).isoformat(), "untrusted": m.get("from") in (SONNET, CLOUD)}
                 for m in doc.get("messages") or []]
     return {"thread_id": doc["_id"], "purpose": doc.get("purpose"), "opened_by": doc.get("opened_by"), "status": doc.get("status"), "waiting_on": doc.get("waiting_on"), "asker": doc.get("asker"),
             "rounds": _rounds(doc), "messages": messages, "error": doc.get("error") or ""}
@@ -350,6 +353,20 @@ def open_from_home(db: Any, key: Dict[str, Any], text: Any, now: Optional[dateti
     if db[THREADS].count_documents({"username": username, "opened_by": SONNET, "created_at": {"$gte": now - timedelta(hours=24)}}) >= SONNET_OPENED_PER_DAY:
         raise Refused("daily_cap", f"That is {SONNET_OPENED_PER_DAY} conversations opened from home in a day, which is the limit.")
     return {"thread_id": _insert(db, username, "talk", SONNET, _message(1, SONNET, QUESTION, words, now), JACK, SONNET, now)}
+
+
+def add_report(db: Any, username: str, text: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Keeps a cloud task's report where the person's inbox shows it, until they press Done. It is finished when it arrives: nobody is asked to answer it, and Sonic's tools do not read it. Words over the
+    limit are cut, saying so. At most REPORTS_PER_DAY a day. Returns {"thread_id"}. Raises Refused. Blocking."""
+    now = now or _now()
+    words = clean_text(text, TEXT_CHARS, refuse=False)
+    if db[THREADS].count_documents({"username": username, "purpose": REPORT, "created_at": {"$gte": now - timedelta(hours=24)}}) >= REPORTS_PER_DAY:
+        raise Refused("daily_cap", f"That is {REPORTS_PER_DAY} reports in a day, which is the limit.")
+    ensure_indexes(db)
+    thread_id = "st" + uuid.uuid4().hex[:20]
+    db[THREADS].insert_one({"_id": thread_id, "username": username, "purpose": REPORT, "opened_by": CLOUD, "status": DONE, "waiting_on": None, "asker": None, "messages": [_message(1, CLOUD, NOTE, words, now)],
+                            "rev": 0, "claims": 0, "unread": True, "created_at": now, "updated_at": now, "delete_at": now + timedelta(days=RESULT_DAYS)})
+    return {"thread_id": thread_id}
 
 
 def _push(db: Any, doc: Dict[str, Any], message: Dict[str, Any], now: datetime, status: str, waiting_on: Optional[str], where: Optional[Dict[str, Any]] = None, **fields: Any) -> Optional[Dict[str, Any]]:
@@ -471,7 +488,7 @@ def list_threads(db: Any, username: str, limit: int = 20, now: Optional[datetime
     rows = sorted(db[THREADS].find({"username": username}), key=lambda doc: _aware(doc.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)[:max(1, min(int(limit), 50))]
     return [{"thread_id": doc["_id"], "purpose": doc.get("purpose"), "opened_by": doc.get("opened_by"), "status": doc.get("status"), "waiting_on": doc.get("waiting_on"),
              "at": (_aware(doc.get("updated_at")) or _now()).isoformat(), "preview": " ".join(str(((doc.get("messages") or [{}])[0]).get("text") or "").split())[:PREVIEW_CHARS],
-             "untrusted": ((doc.get("messages") or [{}])[0]).get("from") == SONNET} for doc in rows]
+             "untrusted": ((doc.get("messages") or [{}])[0]).get("from") in (SONNET, CLOUD)} for doc in rows]
 
 
 def inbox(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict[str, Any]]:

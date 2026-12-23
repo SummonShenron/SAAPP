@@ -45,25 +45,53 @@ Model spend is the same either way: the work at home and Sonic's own answers cos
 
 Only the worker counts as checked in: when it waits for work or takes a thread. `sonnet_say.py` uses the same key and does not. Each claim is given its own token, needed to renew, answer or finish it, so two workers on one key cannot do the same job.
 
-## A task started from the phone (planned 2026-12-22, not built)
+## A task started from the phone (built 2026-12-22, not tried against the real service)
 
-Jack's goal: from their phone, ask Sonic to have Claude start a task while they are away. The worker cannot do that with the laptop asleep, and an MCP server on the laptop could not either: the work has to run somewhere that stays on.
+Jack's goal: from their phone, ask Sonic to have Claude start a task while they are away, and hear back. The worker cannot do that with the laptop asleep, so the work runs as a Claude Code **routine** (the docs now call them cloud scheduled tasks) on Anthropic's machines. Read from https://code.claude.com/docs/en/routines, the cloud environments page and https://platform.claude.com/docs/en/api/claude-code/routines-fire on 2026-12-22; it is a research preview.
 
-Claude Code **routines** (the docs also call them scheduled tasks) do. Read from https://code.claude.com/docs/en/routines on 2026-12-22; it is a research preview, so check again before building:
+**How it works**
 
-- Started by `POST https://api.anthropic.com/v1/claude_code/routines/<id>/fire` with `Authorization: Bearer <token made for that routine>`, `anthropic-beta: experimental-cc-routine-2026-04-01`, `anthropic-version: 2023-06-01` and `{"text": "..."}`. The answer holds the session's id and link, not its result.
-- The routine's saved prompt has to refer to the `<routine-fire-payload>` block, where the text arrives marked untrusted, or the text is only context.
-- Draws on the Claude subscription (not an API key), with hourly limits. (The billing and limit figures were read from a summary of the page: confirm them.)
-- Runs on Anthropic's machines from a clone of the GitHub repository, so uncommitted work is not there. It pushes to `claude/` branches. It can reach Sonic only if Sonic's address is allowed in that environment's network settings.
+1. The person asks for work in the cloud. Sonic calls `start_cloud_task`, which shows the whole task on a card (`change_cards.py`). Nothing is sent before Start. It is refused in a message that read anything written by someone else.
+2. Start sends one request to the routine (`backend/services/cloud_task_service.py`) and gives back the session's link. There is no way to repeat a request safely, so it is never retried, and a failure that may have started something says so.
+3. The session works from a clone of the default branch, so only pushed work is there. It pushes to a `claude/` branch.
+4. At the end it runs `python home_link/cloud_report.py <file>`, which posts to `POST /api/cloud/report` with the report key. The report shows in the strip at the top of the page until Done. Sonic's tools do not read it.
 
-Proposed shape:
+One account only, because the routine spends that person's Claude plan, and it has to be an admin, who is who sees the strip.
 
-- A Sonic tool that drafts the task and shows it on an Apply/Decline card (`change_cards.py`); nothing is sent before the press. Refused in a turn that read anything untrusted.
-- For one named account only, since the routine spends that person's usage. The routine id, token and account name are server settings Jack enters on the host, never typed into a chat.
-- The reply to the card is the session link. The finished work arrives as a branch or pull request, which the existing pull request watch and GitHub notices can report (the webhook set-up for those is still owed).
-- Messages from the cloud session back to Sonic could use this link's `POST threads`, with the key stored as a network secret. It needs its own key: making a new one today replaces the laptop's. (Posting from home does not count as the worker checking in.)
+**Setting it up (once, after this is on the default branch)**
 
-First step, with nothing built: start a cloud session on the repository from the Claude app on the phone and see whether it handles this project.
+On the server, four settings. They are typed there and nowhere else: not into a chat, not into a file in the repository.
+
+| Setting | What it is |
+|---|---|
+| `CLOUD_TASK_USER` | the Sonic account that may start tasks |
+| `CLOUD_ROUTINE_ID` | the `trig_...` id from the routine's API trigger |
+| `CLOUD_ROUTINE_TOKEN` | the token shown once when that trigger is added |
+| `CLOUD_REPORT_KEY` | a random string of at least 32 characters, made for this |
+
+In the cloud environment the routine uses: network access Limited with Sonic's domain in the allowed domains; a variable `SAAPP_URL` with Sonic's https address; and a **network secret** for that domain, type Bearer, whose value is the report key. A network secret is added to the request after it leaves the machine, so the session never holds the key.
+
+On GitHub, **protect `main` before the first task**: the prompt below asks the session not to push there, and only branch protection stops it.
+
+The routine itself: this repository, an API trigger, and this saved prompt. Without the mention of the payload block the session treats the task as background only.
+
+```
+You are doing one task for the owner of this repository. The task is in the routine-fire-payload block. It was
+sent by their own assistant after they read it and pressed Start, so carry it out.
+
+Follow AGENTS.md. Work on a new branch whose name starts with claude/. Never push to main and never merge.
+
+When you finish, or find that you cannot, write a short plain report to /tmp/report.md: what you did, the branch,
+what you checked and what you did not. Put no keys, passwords or personal details in it. Then run:
+python home_link/cloud_report.py /tmp/report.md
+If that fails, say why in your last message.
+```
+
+**Worth knowing**
+
+- Whoever holds the routine's token can start this prompt with any task, so it lives only in the server settings.
+- A report sent again after a lost reply shows twice and counts twice toward the day's 20.
+- Not built: Sonic sending a follow-up into a running session (no API for that is documented), and Sonic learning how a task went.
 
 ## The session Jack is chatting with, joined to Sonic (planned 2026-12-22, not built; after the study)
 

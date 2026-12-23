@@ -1,6 +1,9 @@
 """A small in-memory stand-in for the database, with just the operations the runner's job queue uses (backend/utils/runner_jobs.py): equality and a few comparison filters, $set and $unset, upsert,
-and an atomic find-one-and-update with a sort. Shared by the queue's tests and the end-to-end test."""
+and an atomic find-one-and-update with a sort. Shared by the queue's tests and the end-to-end test.
+One lock for each collection makes every operation one step, as in Mongo: some tests press and report from a second thread."""
 import copy
+import functools
+import threading
 from typing import Any, Dict, List, Optional
 
 
@@ -55,17 +58,28 @@ class FakeCursor(list):
         return FakeCursor(self[:n])
 
 
+def _one_step(method):
+    @functools.wraps(method)
+    def held(self, *args: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return held
+
+
 class FakeCollection:
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self.docs: Dict[Any, Dict[str, Any]] = {}
         self._inserted = 0
 
+    @_one_step
     def insert_one(self, doc: Dict[str, Any]) -> None:
         doc = copy.deepcopy(doc)
         self._inserted += 1
         doc.setdefault("_id", f"inserted-{self._inserted}")             # as Mongo does when none is given: never an id that a deleted document had or that is held now
         self.docs[doc["_id"]] = doc
 
+    @_one_step
     def find(self, flt: Optional[Dict[str, Any]] = None, projection: Any = None) -> List[Dict[str, Any]]:
         return FakeCursor(copy.deepcopy(d) for d in list(self.docs.values()) if _matches(d, flt))
 
@@ -82,6 +96,7 @@ class FakeCollection:
             live.sort(key=lambda d: (d.get(field) is None, d.get(field)), reverse=direction < 0)
         return live[0] if live else None
 
+    @_one_step
     def update_one(self, flt: Dict[str, Any], update: Dict[str, Any], upsert: bool = False) -> Any:
         doc = self._first(flt, None)
         inserted = False
@@ -100,6 +115,7 @@ class FakeCollection:
         _apply(doc, update)
         return type("R", (), {"matched_count": 1, "modified_count": 1})()
 
+    @_one_step
     def update_many(self, flt: Dict[str, Any], update: Dict[str, Any]) -> Any:
         found = [d for d in list(self.docs.values()) if _matches(d, flt)]
         for doc in found:
@@ -110,6 +126,7 @@ class FakeCollection:
         for doc in docs:
             self.insert_one(doc)
 
+    @_one_step
     def find_one_and_update(self, flt: Dict[str, Any], update: Dict[str, Any], sort: Any = None, return_document: Any = False) -> Optional[Dict[str, Any]]:
         doc = self._first(flt, sort)
         if doc is None:
@@ -118,12 +135,14 @@ class FakeCollection:
         _apply(doc, update)
         return copy.deepcopy(doc) if return_document else before
 
+    @_one_step
     def delete_one(self, flt: Optional[Dict[str, Any]] = None) -> Any:
         for key in [k for k, d in self.docs.items() if _matches(d, flt)][:1]:
             del self.docs[key]
             return type("R", (), {"deleted_count": 1})()
         return type("R", (), {"deleted_count": 0})()
 
+    @_one_step
     def delete_many(self, flt: Optional[Dict[str, Any]] = None) -> None:
         for key in [k for k, d in self.docs.items() if _matches(d, flt)]:
             del self.docs[key]
