@@ -3391,6 +3391,17 @@ async def checkins_switch(body: Dict[str, Any] = Body(...), current_user = Depen
     return await checkin_service.switch(sonnet_gate.db_or_503(), username, body.get("on") is True, body.get("tz"))
 
 
+@app.post("/api/checkins/run")
+async def checkins_run(current_user = Depends(get_member_user)):
+    """Starts one check-in now, marked as started by hand. The check-in schedule runs it."""
+    username = await sonnet_gate.person(current_user)
+    db = sonnet_gate.db_or_503()
+    refused = await checkin_service.ask_run(db, username)
+    if refused:
+        raise HTTPException(status_code=409, detail=refused)
+    return await asyncio.to_thread(checkin_service.page, db, username)
+
+
 @app.get("/api/checkins/export")
 async def checkins_export(current_user = Depends(get_member_user)):
     """Everything recorded for the study, as data."""
@@ -3406,7 +3417,7 @@ async def checkins_delete_all(current_user = Depends(get_member_user)):
 
 @app.delete("/api/checkins/{day}")
 async def checkins_delete_one(day: str, current_user = Depends(get_member_user)):
-    """Deletes one day's exchange."""
+    """Deletes one exchange: a day, or a day with its number for one started by hand."""
     return {"deleted": await checkin_service.remove(sonnet_gate.db_or_503(), current_user.get("sub"), day)}
 
 

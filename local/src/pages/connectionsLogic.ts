@@ -1,7 +1,7 @@
 /** What the Connections page says about each day's check-in (backend/utils/checkins.py holds the statuses and reasons). */
 export interface CheckinMessage { n: number; from: string; text: string; at: string }
-export interface CheckinItem { id: string; day: string; status: string; end_reason: string; decision: string; pass_reason: string; messages: CheckinMessage[] }
-export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; items?: CheckinItem[] }
+export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; messages: CheckinMessage[] }
+export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; run_asked?: boolean; items?: CheckinItem[] }
 
 export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply'];
 
@@ -25,6 +25,12 @@ export function latestOnly() {
     }
   };
 }
+
+/** Whether the page should keep looking: an exchange is going, or one was asked for and has not appeared yet. */
+export const stillMoving = (page: CheckinPage | null): boolean => !!page?.run_asked || !!page?.items?.some(item => OPEN_STATUSES.includes(item.status));
+
+/** Run now is offered only when one could start; the server checks again. */
+export const canRunNow = (page: CheckinPage): boolean => !!page.on && !!page.peer_ready && !stillMoving(page);
 
 export const speaker = (from: string): string => (from === 'sonic' ? 'Sonic' : 'Home Sonnet');
 

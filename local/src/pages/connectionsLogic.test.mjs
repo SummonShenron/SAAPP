@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OPEN_STATUSES, outcomeLine, reasonLine, speaker, deletePath, latestOnly } from './connectionsLogic.ts';
+import { OPEN_STATUSES, outcomeLine, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving } from './connectionsLogic.ts';
 
 const item = (status, end_reason = '', extra = {}) => ({ id: 'i', day: '2030-01-02', status, end_reason, decision: '', pass_reason: '', messages: [], ...extra });
 
@@ -65,4 +65,17 @@ test('an older answer that arrives late is thrown away, and so is its error', as
   assert.deepEqual(taken, ['after the delete', 'newest']);
   assert.deepEqual(failed, ['now']);
   assert.match(readFileSync(new URL('./Connections.tsx', import.meta.url), 'utf8'), /latest\.current\(getCheckins,/);
+});
+
+test('Run now is offered only when one could start, and the page keeps looking until it appears', () => {
+  const page = { available: true, on: true, peer_ready: true, items: [{ status: 'completed' }] };
+  assert.equal(canRunNow(page), true);
+  assert.equal(stillMoving(page), false);
+  assert.equal(canRunNow({ ...page, on: false }), false);
+  assert.equal(canRunNow({ ...page, peer_ready: false }), false);
+  assert.equal(canRunNow({ ...page, run_asked: true }), false);
+  assert.equal(stillMoving({ ...page, run_asked: true }), true);
+  assert.equal(canRunNow({ ...page, items: [{ status: 'awaiting_reply' }] }), false);
+  assert.equal(stillMoving({ ...page, items: [{ status: 'queued' }] }), true);
+  assert.equal(stillMoving(null), false);
 });

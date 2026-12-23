@@ -54,7 +54,7 @@ SONIC_WAIT_MINUTES = 60                                # how long a thread waits
 RESULT_DAYS = 7                                        # a finished thread is kept this long, anything else a day
 MAX_MESSAGES = {"advisor": 2, "talk": 14, "look": 2, "checkin": 6}      # Sonic's and home-Sonnet's messages in one thread
 MAX_NOTES = 5                                          # Jack's notes in one thread
-DAILY_THREADS = {"advisor": 100, "talk": 30, "look": 40, "checkin": 3}   # threads opened in any 24 hours, for each person
+DAILY_THREADS = {"advisor": 100, "talk": 30, "look": 40, "checkin": 10}   # threads opened in any 24 hours, for each person
 SONNET_OPENED_PER_DAY = 10                             # of the talk threads, how many home-Sonnet may open itself
 TEXT_CHARS = 4000                                      # one message (a brief for the advisor is at most 3,500)
 LOOK_CHARS = 24000                                     # the one message of a second look holds the request and the diff
@@ -328,9 +328,13 @@ def ensure_room(db: Any, username: str, purpose: str, now: Optional[datetime] = 
         raise Refused("daily_cap", f"That is {DAILY_THREADS[purpose]} threads of that kind in a day, which is the limit. Try again later.")
 
 
-def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Dict[str, Any], waiting_on: str, asker: Optional[str], now: datetime, **kept: Any) -> str:
+def new_thread_id() -> str:
+    return uuid.uuid4().hex[:16]
+
+
+def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Dict[str, Any], waiting_on: str, asker: Optional[str], now: datetime, thread_id: str = "", **kept: Any) -> str:
     ensure_indexes(db)
-    thread_id = uuid.uuid4().hex[:16]
+    thread_id = thread_id or new_thread_id()
     expires = _expiry(purpose, waiting_on, now)
     try:
         db[THREADS].insert_one({"_id": thread_id, "username": username, "purpose": purpose, "opened_by": opened_by, "status": WAITING, "waiting_on": waiting_on, "asker": asker, "messages": [first], "rev": 0, "claims": 0,
@@ -342,10 +346,10 @@ def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Dict[st
     return thread_id
 
 
-def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "") -> Dict[str, Any]:
+def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "") -> Dict[str, Any]:
     """SONIC opens a thread: an `advice` brief for the advisor, or a `question` for a conversation. It waits for home-Sonnet and wakes a held `next`. Returns {"thread_id"}. Raises Refused: a purpose or
     kind off the list, words that are empty or too long, no home poller that checked in lately, one already open, or the day's limit reached. A check-in may carry `earlier`, the record of earlier exchanges that both
-    sides are shown in the study's condition B. Blocking."""
+    sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. Blocking."""
     now = now or _now()
     if purpose not in PURPOSES:
         raise Refused("bad_purpose", "a thread is for the advisor, a conversation or a second look")
@@ -357,7 +361,7 @@ def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now:
     if purpose == "talk":
         _close_answered_talk(db, username, now)
     ensure_room(db, username, purpose, now)
-    return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now,
+    return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now, thread_id,
                                   **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier and purpose == CHECKIN else {}))}
 
 

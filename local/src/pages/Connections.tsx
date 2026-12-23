@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { deleteCheckins, exportCheckins, getCheckins, setCheckins } from '../api';
-import { latestOnly, OPEN_STATUSES, outcomeLine, reasonLine, speaker, type CheckinPage } from './connectionsLogic';
+import { deleteCheckins, exportCheckins, getCheckins, runCheckin, setCheckins } from '../api';
+import { canRunNow, latestOnly, outcomeLine, reasonLine, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
 import './__styles__/SelfService.css';
 import './__styles__/Reading.css';
 
-const REFRESH_MS = 15000;
+const REFRESH_MS = 5000;
 const failed = (err: unknown): string => (err instanceof Error ? err.message : 'That did not work.');
 
 /**
- * Sonic's check-ins with home Sonnet (docs/check-ins-study.md): the switch, and every day's chance with what was said. Read-only apart from the switch and
+ * Sonic's check-ins with home Sonnet (docs/check-ins-study.md): the switch, Run now, and every chance with what was said. Read-only apart from those and
  * Delete. It does not show which study condition a day was in: the person codes these by hand, and knowing would colour it.
  */
 export const ConnectionsPage: React.FC = () => {
@@ -22,12 +22,12 @@ export const ConnectionsPage: React.FC = () => {
 
   useEffect(() => { void load(); }, [load]);
 
-  const open = !!page?.items?.some(item => OPEN_STATUSES.includes(item.status));
+  const moving = stillMoving(page);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!moving) return undefined;
     const timer = window.setInterval(() => { void load(); }, REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [open, load]);
+  }, [moving, load]);
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -65,6 +65,11 @@ export const ConnectionsPage: React.FC = () => {
           <p className="card-description">
             {page.peer_ready ? 'Home Sonnet is there now.' : 'Home Sonnet is not there now: start the home worker on your computer. A day it is never there is recorded as missed.'}
           </p>
+          <p>
+            <button type="button" className="reading-topic-btn" disabled={busy || !canRunNow(page)} onClick={() => void act(runCheckin)}>Run now</button>
+            {page.run_asked && ' Starting one...'}
+          </p>
+          <p className="card-description">Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.</p>
           <p className="card-description">Nothing about you is put into these conversations, and neither side has any tools. Sonic does not read them back in your chats. Sonic&apos;s side is written by Google&apos;s Gemini until the two have met once, then by
             Anthropic&apos;s Claude, whatever your model settings are.</p>
         </section>
@@ -77,7 +82,7 @@ export const ConnectionsPage: React.FC = () => {
             return (
               <article key={item.id} className="reading-item">
                 <button type="button" className="reading-row" aria-expanded={isOpen} onClick={() => setExpanded(prev => ({ ...prev, [item.id]: !prev[item.id] }))}>
-                  <span className="reading-title">{outcomeLine(item)}</span>
+                  <span className="reading-title">{outcomeLine(item)}{item.manual && ' (started by you)'}</span>
                   <span className="reading-date">{item.day}</span>
                 </button>
                 {isOpen && (
@@ -87,7 +92,7 @@ export const ConnectionsPage: React.FC = () => {
                     ))}
                     {reasonLine(item) && <p className="reading-takeaway">{reasonLine(item)}</p>}
                     <button type="button" className="reading-topic-btn" disabled={busy}
-                      onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => deleteCheckins(item.day)); }}>Delete</button>
+                      onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => deleteCheckins(item.key)); }}>Delete</button>
                   </div>
                 )}
               </article>

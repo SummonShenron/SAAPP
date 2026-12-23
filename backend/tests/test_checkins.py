@@ -753,6 +753,128 @@ def test_after_a_goodbye_home_sonnet_may_answer_once_and_sonic_takes_no_more_tur
     assert len(sonic.asked) == (1 if opening else 2) and [d["status"] for d in db[sl.THREADS].docs.values()] == [sl.DONE]
 
 
+# ---- Muse's findings of 2026-12-23 -----------------------------------------------------------------------------------------------------------------
+
+def test_a_check_in_leaves_out_what_is_only_true_in_chat():
+    from backend.components import sonic_profile as sp
+
+    for system in (ck.system_prompt(), ck.system_prompt(shared=True)):
+        assert sp.SONIC_PROFILE["tagline"] in system and "You don't claim feelings" in system and "following a thread you opened" in system
+        assert "TRUE ABOUT YOU" not in system and "CARE:" not in system and "search the web" not in system and "reading shelf" not in system
+    assert sp.profile_prompt_block().endswith(sp.CARE_AND_CONCERN + sp.SELF_TRUTHS)       # chat is as it was
+
+
+@pytest.mark.parametrize("why", [ck.NO_PEER, ck.BUDGET])
+def test_a_day_sonic_was_not_asked_still_says_where_and_what_ran(db, monkeypatch, why):
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "abcdef0123456789")
+    on(db)
+    now = at(23, 0, 5) if why == ck.NO_PEER else at(22, 0, 30)
+    if why == ck.BUDGET:
+        home(db, now)
+    assert tick(db, now, Sonic(), spend=lambda username: False) == why
+    record = today(db, now)
+    assert (record["tz"], record["code_version"], record["invited"]) == (TZ, "abcdef012345", False) and "condition" not in record
+
+
+def test_the_download_does_not_give_away_the_days_to_come(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    tick(db, now, Sonic("PASS"))
+    (row,) = ck.export(db, USER)
+    assert "seed" not in row and row["condition"] in ("A", "B") and today(db, now)["seed"]
+
+
+class Restart(Exception):
+    """The server stopping part way."""
+
+
+def stop_at(monkeypatch, name, after):
+    real = getattr(sl, name)
+
+    def stops(*args, **kwargs):
+        if after:
+            real(*args, **kwargs)
+        monkeypatch.setattr(sl, name, real)            # it stops once; the restarted server works
+        raise Restart()
+
+    monkeypatch.setattr(sl, name, stops)
+
+
+def test_a_restart_just_after_sending_keeps_the_exchange(db, monkeypatch):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.", "PASS")
+    stop_at(monkeypatch, "open_thread", after=True)
+    with pytest.raises(Restart):
+        tick(db, now, sonic)
+    record = today(db, now)
+    assert (record["decision"], record["status"], [m["text"] for m in record["messages"]], len(record["sonic_calls"])) == ("send", ck.QUEUED, ["Hello."], 1)
+    sonnet_says(db, now, "Hello yourself.")
+    tick(db, now, sonic)
+    record = today(db, now)
+    assert record["status"] == ck.COMPLETED and [m["text"] for m in record["messages"]] == ["Hello.", "Hello yourself."]
+
+
+def test_a_restart_just_before_sending_fails_the_day_with_the_decision_kept(db, monkeypatch):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    stop_at(monkeypatch, "open_thread", after=False)
+    with pytest.raises(Restart):
+        tick(db, now, Sonic("Hello."))
+    tick(db, now, Sonic())
+    record = today(db, now)
+    assert (record["status"], record["decision"], record["delivered"] if "delivered" in record else False) == (ck.FAILED, "send", False) and db[sl.THREADS].docs == {}
+
+
+@pytest.mark.parametrize("name,after,reply,texts", [("post_checkin", True, "Why those?", ["Hello.", "The names.", "Why those?"]), ("end_checkin", False, "PASS: enough", ["Hello.", "The names."])])
+def test_a_restart_on_a_later_turn_keeps_what_sonic_decided(db, monkeypatch, name, after, reply, texts):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.", reply)
+    tick(db, now, sonic)
+    sonnet_says(db, now, "The names.")
+    stop_at(monkeypatch, name, after)
+    with pytest.raises(Restart):
+        tick(db, now, sonic)
+    assert len(today(db, now)["sonic_calls"]) == 2
+    if reply == "Why those?":
+        sonnet_says(db, now, "Because.", end=True)
+        texts = texts + ["Because."]
+    tick(db, now, sonic)
+    record = today(db, now)
+    assert record["status"] == ck.COMPLETED and [m["text"] for m in record["messages"]] == texts and record["ended_by"] == ("peer" if reply == "Why those?" else "sonic")
+    assert record.get("pass_reason", "") == ("" if reply == "Why those?" else "enough") and len(sonic.asked) == 2
+
+
+def test_stopped_between_saving_and_sending_leaves_nothing_waiting(db, monkeypatch):
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    real = sl.open_thread
+
+    def switched_off_first(*args, **kwargs):
+        asyncio.run(service.switch(db, USER, False, TZ))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sl, "open_thread", switched_off_first)
+    assert tick(db, now, Sonic("Hello.")) == ck.STOPPED
+    assert sl.next_thread(db, key, now, checkins=True) is None and today(db, now)["status"] == ck.CANCELLED
+
+
+def test_a_send_the_link_refuses_records_no_message(db, monkeypatch):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    monkeypatch.setattr(sl, "open_thread", lambda *a, **k: (_ for _ in ()).throw(sl.Refused("daily_cap", "enough")))
+    assert tick(db, now, Sonic("Hello.")) == ck.NO_PEER
+    record = today(db, now)
+    assert (record["status"], record["decision"], record["messages"]) == (ck.FAILED, "send", [])
+
+
 def test_a_message_over_the_links_limit_is_cut(db):
     assert ck.read_reply("x" * (sl.TEXT_CHARS + 500)) == ("send", "x" * sl.TEXT_CHARS)
 
@@ -876,7 +998,7 @@ def server(monkeypatch, db):
 
 
 def test_the_page_switches_it_lists_without_the_condition_and_exports_with_it(server, db):
-    assert server.get("/api/checkins").json() == {"available": True, "on": False, "peer_ready": False, "items": []}
+    assert server.get("/api/checkins").json() == {"available": True, "on": False, "peer_ready": False, "run_asked": False, "items": []}
     assert server.post("/api/checkins/settings", json={"on": "yes", "tz": TZ}).json()["on"] is False       # only a real true switches it on
     assert server.post("/api/checkins/settings", json={"on": True, "tz": TZ}).json()["on"] is True
     now = at(22, 0, 30)
@@ -914,3 +1036,168 @@ def test_the_workers_calls_say_whether_it_can_take_check_ins(server, db):
 def test_the_schedule_is_started_with_the_server_and_stopped_with_it():
     source = inspect.getsource(app_module.lifespan)
     assert "checkin_service.run_schedule(get_db" in source and "checkin_task.cancel()" in source
+
+
+# ---- Run now ----------------------------------------------------------------------------------------------------------------------------------------
+
+def press(db, now, spend=lambda username: True):
+    return asyncio.run(service.ask_run(db, USER, now, spend))
+
+
+def ready(db, now):
+    on(db, now - timedelta(hours=1))
+    home(db, now)
+
+
+def by_hand(db, now):
+    return [doc for doc in ck._records(db, USER) if doc["trigger"] == ck.MANUAL]
+
+
+def test_a_run_started_by_hand_is_marked_and_leaves_the_daily_chance(db, fixed_models_and_counts):
+    now = at(0, minute=1)                              # before any moment of the day
+    ready(db, now)
+    assert press(db, now) == "" and ck.run_asked(ck.settings(db, USER), now)
+    assert tick(db, now, Sonic("Hello by hand.")) == "sent"
+    record = by_hand(db, now)[0]
+    day = local_now(TZ, now).date().isoformat()
+    assert record["_id"] == ck.record_id(USER, f"{day}.2") and record["day"] == day and record["invited"] is True and record["condition"] in ("A", "B")
+    assert record["messages"][0]["text"] == "Hello by hand." and today(db, now) is None and not ck.run_asked(ck.settings(db, USER), now)
+    sonnet_says(db, now, "Hi.", end=True)
+    assert tick(db, now, Sonic()) == ck.CONCLUDED
+    later = at(22, minute=30)                          # one press was one run, and the daily chance still comes
+    home(db, later)
+    assert tick(db, later, Sonic("The daily one.")) == "sent" and today(db, now)["trigger"] == ck.SCHEDULED and today(db, now)["index"] == 1
+    assert len(by_hand(db, later)) == 1
+
+
+def test_runs_by_hand_are_numbered_and_a_deleted_number_is_not_used_again(db):
+    now = at(0, minute=1)
+    ready(db, now)
+    for _ in range(2):
+        assert press(db, now) == "" and tick(db, now, Sonic("PASS")) == ck.DECLINED
+    day = local_now(TZ, now).date().isoformat()
+    assert [ck.key_of(doc["_id"]) for doc in by_hand(db, now)] == [f"{day}.2", f"{day}.3"]
+    assert asyncio.run(service.remove(db, USER, f"{day}.3")) == 1 and [ck.key_of(doc["_id"]) for doc in by_hand(db, now)] == [f"{day}.2"]
+    assert press(db, now) == "" and tick(db, now, Sonic("PASS")) == ck.DECLINED
+    assert [ck.key_of(doc["_id"]) for doc in by_hand(db, now)] == [f"{day}.2", f"{day}.4"]
+
+
+@pytest.mark.parametrize("why", ["off", "open", "no_worker", "low_power"])
+def test_a_press_that_cannot_start_says_why_and_records_nothing(db, why):
+    now = at(0, minute=1)
+    spend = lambda username: why != "low_power"
+    if why != "off":
+        on(db, now - timedelta(hours=1))
+    if why != "no_worker":
+        home(db, now)
+    if why == "open":
+        assert press(db, now) == "" and tick(db, now, Sonic("Hello.")) == "sent"
+    before = len(ck._records(db, USER))
+    assert press(db, now, spend) == {"off": service.NOT_ON, "open": service.STILL_GOING, "no_worker": service.NO_WORKER, "low_power": service.LOW_POWER}[why]
+    assert len(ck._records(db, USER)) == before and not ck.run_asked(ck.settings(db, USER), now)
+
+
+def test_the_limit_on_runs_by_hand_holds_even_after_deleting_them_and_leaves_room_for_the_daily_one(db):
+    assert ck.MANUAL_PER_DAY < sl.DAILY_THREADS[sl.CHECKIN] - 1
+    now = at(0, minute=1)
+    ready(db, now)
+    for _ in range(ck.MANUAL_PER_DAY):
+        assert press(db, now) == "" and tick(db, now, Sonic("Hello.")) == "sent"
+        sonnet_says(db, now, "Hi.", end=True)
+        assert tick(db, now, Sonic()) == ck.CONCLUDED
+    asyncio.run(service.remove(db, USER, None))
+    assert press(db, now) == service.ENOUGH
+    a_day_on = now + timedelta(hours=25)
+    home(db, a_day_on)
+    assert press(db, a_day_on) == ""
+
+
+def test_a_full_day_of_threads_refuses_in_the_links_own_words(db, monkeypatch):
+    monkeypatch.setitem(sl.DAILY_THREADS, sl.CHECKIN, 0)
+    now = at(0, minute=1)
+    ready(db, now)
+    assert "limit" in press(db, now)
+
+
+@pytest.mark.parametrize("gone", ["worker", "power", "time"])
+def test_a_press_is_checked_again_when_it_is_run(db, gone):
+    now = at(0, minute=1)
+    ready(db, now)
+    assert press(db, now) == ""
+    later = now + timedelta(minutes=ck.RUN_ASKED_MINUTES + 1 if gone == "time" else 5 if gone == "worker" else 1)
+    if gone != "worker":
+        home(db, later)
+    assert tick(db, later, Sonic(), spend=lambda username: gone != "power") == "early"
+    assert ck._records(db, USER) == []
+
+
+def test_switching_off_forgets_a_press(db):
+    now = at(0, minute=1)
+    ready(db, now)
+    assert press(db, now) == ""
+    ck.set_on(db, USER, False, TZ, now)
+    ck.set_on(db, USER, True, TZ, now)
+    assert not ck.run_asked(ck.settings(db, USER), now) and tick(db, now, Sonic()) == "early"
+
+
+def test_words_deleted_while_sonic_writes_a_run_by_hand_are_not_written_back(db, monkeypatch):
+    as_condition(monkeypatch, "B")
+    now = at(0, minute=1)
+    ready(db, now)
+    old = a_past(db, now)
+
+    async def write(model, system, prompt):
+        ck.delete(db, USER, old)
+        return "Hello.", dict(USED)
+
+    assert press(db, now) == "" and tick(db, now, write) == "sent"
+    record = by_hand(db, now)[0]
+    assert record["history_removed"] is True and "The old names." not in str(record) and "The old names." not in str(list(db[sl.THREADS].docs.values()))
+
+
+def test_a_press_wakes_the_schedule_out_of_its_pause(monkeypatch):
+    async def go():
+        wake = asyncio.Event()
+        monkeypatch.setattr(service, "_wake", wake)
+        pause = asyncio.create_task(service._pause(wake, 30))
+        await asyncio.sleep(0)
+        service.nudge()
+        await asyncio.wait_for(pause, 1)
+        assert not wake.is_set()
+        service.nudge()                                # a press during a pass is kept for the next pause
+        await asyncio.wait_for(service._pause(wake, 30), 1)
+        await service._pause(wake, 0.01)
+
+    asyncio.run(go())
+
+
+def test_the_schedule_pauses_on_the_event_a_press_sets():
+    source = inspect.getsource(service.run_schedule)
+    assert "_wake = asyncio.Event()" in source and "await _pause(_wake," in source and "nudge()" in inspect.getsource(service.ask_run)
+
+
+def test_run_now_from_the_page(server, db, monkeypatch):
+    monkeypatch.setattr(service, "may_spend", lambda username: True)
+    refused = server.post("/api/checkins/run")
+    assert refused.status_code == 409 and refused.json()["detail"] == service.NOT_ON
+    server.post("/api/checkins/settings", json={"on": True, "tz": TZ})
+    home(db, datetime.now(timezone.utc))
+    assert server.post("/api/checkins/run").json()["run_asked"] is True
+    app_module.app.dependency_overrides[ia.get_member_user] = lambda: {"sub": "sam"}
+    assert server.post("/api/checkins/run").status_code == 403
+
+
+def test_an_old_press_is_no_longer_shown_as_waiting(db):
+    now = at(0, minute=1)
+    ready(db, now)
+    assert press(db, now) == ""
+    assert not ck.run_asked(ck.settings(db, USER), now + timedelta(minutes=ck.RUN_ASKED_MINUTES + 1))
+
+
+@pytest.mark.parametrize("why", [ck.NO_PEER, ck.BUDGET])
+def test_a_day_sonic_was_not_asked_is_still_marked_as_scheduled(db, why):
+    on(db)
+    now = at(23, minute=30) if why == ck.NO_PEER else at(22, minute=30)
+    if why == ck.BUDGET:
+        home(db, now)
+    assert tick(db, now, Sonic(), spend=lambda username: False) == why and today(db, now)["trigger"] == ck.SCHEDULED

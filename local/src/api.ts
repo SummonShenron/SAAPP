@@ -2992,6 +2992,7 @@ export const stopSonnetThread = (id: string): Promise<{ stopped: boolean }> => t
 /** Sonic's check-ins with home Sonnet (backend/utils/checkins.py): the switch, the past ones, the study data and Delete. Admins only; the server checks. */
 export const getCheckins = (): Promise<CheckinPage> => taskRequest('/api/checkins', {}, 'Could not load the check-ins.');
 export const setCheckins = (on: boolean, tz: string): Promise<CheckinPage> => taskRequest('/api/checkins/settings', { method: 'POST', body: JSON.stringify({ on, tz }) }, 'Could not change that.');
+export const runCheckin = (): Promise<CheckinPage> => taskRequest('/api/checkins/run', { method: 'POST' }, 'Could not start one.');
 export const exportCheckins = (): Promise<{ records: unknown[] }> => taskRequest('/api/checkins/export', {}, 'Could not gather the study data.');
 export const deleteCheckins = (day?: string): Promise<{ deleted: number }> =>
   taskRequest(deletePath(day), { method: 'DELETE' }, 'Could not delete that.');

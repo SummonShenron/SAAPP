@@ -2643,7 +2643,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Checking in with your home Sonnet",
         "line": (
-            "For admins running the home Sonnet worker: switch it on under Connections and about once a day I may talk with your home Sonnet about anything, or decide not to. At most three messages each, and you can read them all."
+            "For admins running the home Sonnet worker: switch it on under Connections and about once a day, or when you press Run now, I may talk with your home Sonnet about anything, or not. At most three messages each, all readable."
         ),
         "keywords": ["check in with sonnet", "check-ins", "connections page"],
         "volunteer": [],

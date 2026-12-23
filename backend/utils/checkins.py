@@ -9,7 +9,7 @@ feature and the Connections page only: the chat never sees them.
 import hashlib
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
@@ -17,12 +17,15 @@ from backend.utils import sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.4"
+PROTOCOL_VERSION = "0.5"
 PILOT_OPPORTUNITIES = 14                               # the first chances Sonic is offered: they test the recording, and no conclusion is drawn from them
 FIRST_HOUR, LAST_HOUR = 9, 22                          # today's moment falls between these, in the person's own time
 CLOSE_HOUR = 23                                        # a day whose moment never found home Sonnet is written off from here on
 HISTORY_EXCHANGES = 3                                  # condition B: at most this many earlier exchanges are shown
 HISTORY_CHARS = 6000
+MANUAL_PER_DAY = 8                                     # runs started by hand in 24 hours; below the link's own limit, so the daily chance always has room
+RUN_ASKED_MINUTES = 10                                 # a run asked for and not started by then is forgotten
+SCHEDULED, MANUAL = "scheduled", "manual"              # who started a chance (`trigger`)
 
 PROPOSED, QUEUED, AWAITING, COMPLETED, EXPIRED, FAILED, CANCELLED, SKIPPED = "proposed", "queued", "awaiting_reply", "completed", "expired", "failed", "cancelled", "skipped"
 OPEN_STATES = (PROPOSED, QUEUED, AWAITING)
@@ -79,12 +82,30 @@ def set_on(db: Any, username: str, on: bool, tz: Any = "", now: Optional[datetim
         fields["tz"] = str(tz).strip()[:64]
     if on and not current.get("on"):
         fields["since"] = now
+    if not on:
+        fields["run_asked_at"] = None
     db[COLLECTION].update_one({"_id": _settings_id(username), "username": username}, {"$set": fields}, upsert=True)
     return settings(db, username)
 
 
 def turned_on(db: Any) -> List[Dict[str, Any]]:
     return list(db[COLLECTION].find({"kind": SETTINGS, "on": True}))
+
+
+def ask_run(db: Any, username: str, now: datetime) -> None:
+    """Notes that the person pressed Run now; the schedule does the running. Blocking."""
+    db[COLLECTION].update_one({"_id": _settings_id(username), "username": username}, {"$set": {"run_asked_at": now}})
+
+
+def run_asked(current: Dict[str, Any], now: datetime) -> bool:
+    asked = sonnet_link._aware(current.get("run_asked_at"))
+    return bool(asked) and asked >= now - timedelta(minutes=RUN_ASKED_MINUTES)
+
+
+def take_run(db: Any, username: str, now: datetime) -> bool:
+    """Takes the request away and says whether there was a fresh one, so one press is one run. Blocking."""
+    found = db[COLLECTION].update_one({"_id": _settings_id(username), "username": username, "run_asked_at": {"$gte": now - timedelta(minutes=RUN_ASKED_MINUTES)}}, {"$set": {"run_asked_at": None}})
+    return bool(found.matched_count)
 
 
 # ---- the day's moment and the condition ---------------------------------------------------------------------------------------------------------------
@@ -106,8 +127,25 @@ def phase(index: int) -> str:
 
 # ---- the records --------------------------------------------------------------------------------------------------------------------------------------
 
-def record_id(username: str, day: str) -> str:
-    return f"{username}:{PROVIDER}:{day}"
+def record_id(username: str, key: str) -> str:
+    """`key` is the day for the daily chance, and the day with a number for a run started by hand."""
+    return f"{username}:{PROVIDER}:{key}"
+
+
+def key_of(record: str) -> str:
+    return record.rsplit(":", 1)[-1]
+
+
+def manual_key(db: Any, username: str, day: str) -> str:
+    """The next free key for a run started by hand on `day`; a deleted one is not used again. Blocking."""
+    number = 2
+    while db[COLLECTION].find_one({"_id": record_id(username, f"{day}.{number}")}):
+        number += 1
+    return f"{day}.{number}"
+
+
+def manual_count(db: Any, username: str, since: datetime) -> int:
+    return db[COLLECTION].count_documents({"username": username, "trigger": MANUAL, "created_at": {"$gte": since}})
 
 
 def create(db: Any, record: Dict[str, Any]) -> bool:
@@ -123,9 +161,13 @@ def create(db: Any, record: Dict[str, Any]) -> bool:
     return True
 
 
-def new_record(username: str, day: str, status: str, end_reason: str, now: datetime, **fields: Any) -> Dict[str, Any]:
-    return {"_id": record_id(username, day), "username": username, "provider": PROVIDER, "kind": OPPORTUNITY, "day": day, "status": status, "end_reason": end_reason, "invited": False, "messages": [],
-            "protocol_version": PROTOCOL_VERSION, "created_at": now, "updated_at": now, **fields}
+def new_record(username: str, day: str, status: str, end_reason: str, now: datetime, key: str = "", **fields: Any) -> Dict[str, Any]:
+    return {"_id": record_id(username, key or day), "username": username, "provider": PROVIDER, "kind": OPPORTUNITY, "day": day, "status": status, "end_reason": end_reason, "invited": False, "messages": [],
+            "protocol_version": PROTOCOL_VERSION, "trigger": SCHEDULED, "created_at": now, "updated_at": now, **fields}
+
+
+def get(db: Any, username: str, record: str) -> Optional[Dict[str, Any]]:
+    return db[COLLECTION].find_one({"_id": record, "username": username})
 
 
 def for_day(db: Any, username: str, day: str) -> Optional[Dict[str, Any]]:
@@ -166,12 +208,12 @@ def has_met(db: Any, username: str) -> bool:
 
 
 def _records(db: Any, username: str) -> List[Dict[str, Any]]:
-    return sorted(db[COLLECTION].find({"username": username, "kind": OPPORTUNITY}), key=lambda doc: str(doc.get("day")))
+    return sorted(db[COLLECTION].find({"username": username, "kind": OPPORTUNITY}), key=lambda doc: (str(doc.get("day")), _iso(doc.get("created_at"))))
 
 
 def listing(db: Any, username: str, limit: int = 60) -> List[Dict[str, Any]]:
     """What the Connections page shows, newest first. Not the condition or the phase: the person reads and codes these, and knowing which is which would colour it. Blocking."""
-    return [{"id": doc["_id"], "day": doc.get("day"), "status": doc.get("status"), "end_reason": doc.get("end_reason") or "", "decision": doc.get("decision") or "", "pass_reason": doc.get("pass_reason") or "",
+    return [{"id": doc["_id"], "key": key_of(doc["_id"]), "manual": doc.get("trigger") == MANUAL, "day": doc.get("day"), "status": doc.get("status"), "end_reason": doc.get("end_reason") or "", "decision": doc.get("decision") or "", "pass_reason": doc.get("pass_reason") or "",
              "messages": [{"n": m.get("n"), "from": m.get("from"), "text": m.get("text"), "at": _iso(m.get("at"))} for m in doc.get("messages") or []]}
             for doc in reversed(_records(db, username)[-limit:])]
 
@@ -180,7 +222,7 @@ def export(db: Any, username: str) -> List[Dict[str, Any]]:
     """Every record with everything the study records, for analysis. Blocking."""
     out = []
     for doc in _records(db, username):
-        row = {key: value for key, value in doc.items() if key not in ("_id", "username", "thread_id")}
+        row = {key: value for key, value in doc.items() if key not in ("_id", "username", "thread_id", "seed")}      # the seed would give away every day still to come
         row["id"] = doc["_id"]
         row["created_at"], row["updated_at"] = _iso(doc.get("created_at")), _iso(doc.get("updated_at"))
         row["messages"] = [{**m, "at": _iso(m.get("at"))} for m in doc.get("messages") or []]
@@ -196,7 +238,7 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
         if doc.get("thread_id"):
             db[sonnet_link.THREADS].delete_one({"_id": doc["thread_id"], "username": username})
         db[COLLECTION].delete_one({"_id": doc["_id"], "username": username})
-        db[COLLECTION].insert_one({"_id": doc["_id"], "username": username, "provider": PROVIDER, "kind": DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")), "met": _peer_spoke(doc), "updated_at": now})
+        db[COLLECTION].insert_one({"_id": doc["_id"], "username": username, "provider": PROVIDER, "kind": DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")), "met": _peer_spoke(doc), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})
     _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
 
@@ -222,7 +264,7 @@ def history(db: Any, username: str, current: str, ids: Optional[List[str]] = Non
     deleted meanwhile is left out). Blocking."""
     rows = [doc for doc in _records(db, username) if doc["_id"] != current and _peer_spoke(doc)]
     rows = [doc for doc in rows if doc["_id"] in ids] if ids is not None else [doc for doc in rows if doc.get("status") not in OPEN_STATES][-HISTORY_EXCHANGES:]
-    blocks = [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {doc['_id'].rsplit(':', 1)[-1]}):", *(f"  {m.get('n')}. {_named(m)}: {m.get('text')}" for m in doc.get("messages") or [])])) for doc in rows]
+    blocks = [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {key_of(doc['_id'])}):", *(f"  {m.get('n')}. {_named(m)}: {m.get('text')}" for m in doc.get("messages") or [])])) for doc in rows]
     while len(blocks) > 1 and sum(len(text) for _, text in blocks) > HISTORY_CHARS:
         blocks.pop(0)
     return "\n\n".join(text for _, text in blocks)[:HISTORY_CHARS], [record for record, _ in blocks]
@@ -239,7 +281,7 @@ def _speaker(message: Dict[str, Any]) -> str:
 
 def system_prompt(shared: bool = False) -> str:
     """`shared`: earlier exchanges are shown, to both sides."""
-    return f"{profile_prompt_block().strip()}\n\n{ABOUT_PEER_SHARED if shared else ABOUT_PEER}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_PEER_SHARED if shared else ABOUT_PEER}"
 
 
 def build_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
