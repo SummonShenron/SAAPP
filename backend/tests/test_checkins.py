@@ -1342,7 +1342,7 @@ def test_a_refusal_on_the_opening_chance_is_never_sent(db, reply, reason):
     assert (record["decision"], record["pass_reason"], record["messages"], record["sonic_calls"][0]["reply"]) == ("pass", reason, [], reply) and db[sl.THREADS].docs == {}
 
 
-@pytest.mark.parametrize("reply", ["I would PASS on that, would you?", "What is your first move with the ball?\nPass.", "Do you ever\npass the salt?", "Pick one for the trip, a map or a COMPASS", "How do you decide to pass?"])
+@pytest.mark.parametrize("reply", ["I would PASS on that, would you?", "What is your first move with the ball?\nPass.", "Do you ever\npass the salt?", "Pick one for the trip, a map or a COMPASS", "Good luck with the exam, you will PASS!", "Would you mark that one PASS: or FAIL?", "A riddle for you. PASS is hidden in it, can you find it?", "How do you decide to pass?"])
 def test_an_ordinary_opening_message_is_still_sent(db, reply):
     on(db)
     now = at(22, minute=30)
@@ -1359,7 +1359,9 @@ def test_a_thread_not_there_yet_is_waited_for_before_it_is_a_failure(db):
 
 
 @pytest.mark.parametrize("env,runs", [({}, False), ({"RENDER": "true"}, True), ({"RENDER_GIT_COMMIT": "abc"}, True), ({"CHECKINS_SCHEDULE": "true"}, True),
-                                      ({"CHECKINS_SCHEDULE": "false", "RENDER": "true"}, False)])
+                                      ({"CHECKINS_SCHEDULE": "false", "RENDER": "true"}, False),
+                                      ({"CHECKINS_SCHEDULE": "1"}, True), ({"CHECKINS_SCHEDULE": " Yes "}, True), ({"CHECKINS_SCHEDULE": "off", "RENDER": "true"}, False),
+                                      ({"CHECKINS_SCHEDULE": "ture", "RENDER": "true"}, True), ({"CHECKINS_SCHEDULE": "ture"}, False)])
 def test_only_the_deployed_server_takes_the_check_ins(monkeypatch, env, runs):
     for name in ("RENDER", "RENDER_GIT_COMMIT", "CHECKINS_SCHEDULE"):
         monkeypatch.delenv(name, raising=False)

@@ -50,8 +50,8 @@ _MARKS = r"[*_`\"']*"                                   # a model may set the wo
 _PASS_ALONE = re.compile(rf"\s*{_MARKS}pass{_MARKS}\s*[.!…]*{_MARKS}\s*", re.IGNORECASE)
 # in capitals, then punctuation, a spaced dash, a bracket or a new line: "Pass the salt" and "PASSING" are messages
 _PASS_REASON = re.compile(rf"\s*{_MARKS}PASS{_MARKS}(?:\s*[:.,;!…—–]|\s+-|\s+(?=\()|[^\S\n]*\n){_MARKS}(.*)", re.DOTALL)      # capitals only, so a message that merely starts with the word is still sent
-# further in: the word in capitals with a colon and its reason, or as the very last word
-_PASS_WITHIN = re.compile(rf"(?<![A-Za-z])PASS{_MARKS}(?::{_MARKS}(.*)|\s*[.!]?{_MARKS}\s*$)", re.DOTALL)
+# further in: the word in capitals starting a sentence or a line, with a colon and its reason, or as the very last word ("you will PASS!" is neither)
+_PASS_WITHIN = re.compile(rf"(?:^|\n|[.!?…—–])[\s*_`\"'()]*PASS{_MARKS}(?::{_MARKS}(.*)|\s*[.!]?{_MARKS}\s*$)", re.DOTALL)
 
 
 def _now() -> datetime:

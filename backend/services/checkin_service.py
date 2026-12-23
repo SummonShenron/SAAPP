@@ -53,9 +53,13 @@ def model_for(arm: str) -> str:
 
 
 def runs_here() -> bool:
-    """Whether this server takes the check-ins: the deployed one does. CHECKINS_SCHEDULE=true or false says otherwise (a deployment elsewhere, or trying it on a local server)."""
+    """Whether this server takes the check-ins: the deployed one does. CHECKINS_SCHEDULE=true or false says otherwise (a deployment elsewhere, or trying it on a local server); a value that is neither changes nothing."""
     chosen = os.getenv("CHECKINS_SCHEDULE", "").strip().lower()
-    return chosen == "true" if chosen else bool(os.getenv("RENDER") or os.getenv("RENDER_GIT_COMMIT"))
+    if chosen in ("true", "1", "yes", "on"):
+        return True
+    if chosen in ("false", "0", "no", "off"):
+        return False
+    return bool(os.getenv("RENDER") or os.getenv("RENDER_GIT_COMMIT"))
 
 
 def _make(name: str) -> Any:
