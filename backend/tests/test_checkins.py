@@ -3,6 +3,8 @@ Sonic's words are scripted and home Sonnet posts through the link's own function
 import asyncio
 import inspect
 import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1128,6 +1130,7 @@ def test_a_press_is_checked_again_when_it_is_run(db, gone):
     if gone != "worker":
         home(db, later)
     assert tick(db, later, Sonic(), spend=lambda username: gone != "power") == "early"
+    assert gone == "time" or ck.settings(db, USER)["run_asked_at"] is None      # a press that cannot run is dropped, not kept for later
     assert ck._records(db, USER) == []
 
 
@@ -1201,3 +1204,77 @@ def test_a_day_sonic_was_not_asked_is_still_marked_as_scheduled(db, why):
     if why == ck.BUDGET:
         home(db, now)
     assert tick(db, now, Sonic(), spend=lambda username: False) == why and today(db, now)["trigger"] == ck.SCHEDULED
+
+
+def test_a_run_asked_for_stays_noted_until_its_record_is_there(db, monkeypatch):
+    now = at(0, minute=1)
+    ready(db, now)
+    seen = []
+    real = ck.invited_count
+
+    def meanwhile(db_, username):
+        monkeypatch.setattr(ck, "invited_count", real)
+        seen.append((service.page(db_, username)["run_asked"], press(db_, now)))
+        return real(db_, username)
+
+    async def write(model, system, prompt):
+        seen.append((service.page(db, USER)["run_asked"], await service.ask_run(db, USER, now, lambda username: True)))
+        return "Hello.", dict(USED)
+
+    monkeypatch.setattr(ck, "run_asked", lambda current, when: bool(current.get("run_asked_at")))      # the page reads the real clock
+    assert press(db, now) == ""
+    monkeypatch.setattr(ck, "invited_count", meanwhile)
+    assert tick(db, now, write) == "sent"
+    assert seen == [(True, ""), (False, service.STILL_GOING)]
+    sonnet_says(db, now, "Hi.", end=True)
+    assert tick(db, now, Sonic()) == ck.CONCLUDED and tick(db, now, Sonic()) == "early" and len(by_hand(db, now)) == 1
+
+
+def test_a_press_cannot_land_behind_the_run_that_was_being_started(db, monkeypatch):
+    now = at(0, minute=1)
+    ready(db, now)
+    assert press(db, now) == ""
+    checked, real = threading.Event(), ck.ask_run
+
+    def slow(*args):                                   # a second press that has passed its checks and not yet written
+        checked.set()
+        time.sleep(1.0)
+        real(*args)
+
+    monkeypatch.setattr(ck, "ask_run", slow)
+    second = threading.Thread(target=press, args=(db, now))
+    second.start()
+    assert checked.wait(5)
+    assert tick(db, now, Sonic("Hello.")) == "sent"
+    second.join(5)
+    assert ck.settings(db, USER)["run_asked_at"] is None
+
+
+@pytest.mark.parametrize("reply,reason", [("Pass.\n\nPASS", ""), ("pass\nPASS: done for now", "done for now"), ("**Pass**\n\nPASS: not today", "not today")])
+def test_declining_twice_in_one_reply_is_one_pass(db, reply, reason):
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    assert tick(db, now, Sonic(reply)) == ck.DECLINED
+    record = today(db, now)
+    assert (record["status"], record["pass_reason"], record["messages"], record["decision"]) == (ck.SKIPPED, reason, [], "pass") and db[sl.THREADS].docs == {}
+
+
+def test_declining_twice_on_a_later_turn_ends_it(db):
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("Hello.", "Pass.\n\nPASS")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "Hello yourself.")
+    assert tick(db, now, sonic) == ck.CONCLUDED
+    record = today(db, now)
+    assert (record["status"], record["ended_by"], len(record["messages"])) == (ck.COMPLETED, "sonic", 2)
+
+
+def test_the_daily_chance_does_not_use_up_a_press(db):
+    now = at(22, minute=30)
+    ready(db, now)
+    assert press(db, now) == ""
+    assert asyncio.run(service.offer(db, ck.settings(db, USER), now, lambda username: True, Sonic("The daily one."))) == "sent"
+    assert ck.settings(db, USER)["run_asked_at"] is not None

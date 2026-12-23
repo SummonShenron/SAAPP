@@ -9,6 +9,7 @@ that. Each record names the one that spoke, and one exchange keeps one model fro
 import asyncio
 import logging
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -36,6 +37,7 @@ MaySpend = Callable[[str], bool]
 
 _models: Dict[str, Any] = {}
 _wake: Optional[asyncio.Event] = None                   # set while the schedule runs, so a press does not wait out its pause
+_press = threading.Lock()                              # a press is checked and noted, and a chance's record made, one at a time
 
 
 def first_model() -> str:
@@ -153,11 +155,27 @@ def nudge() -> None:
 async def ask_run(db: Any, username: str, now: Optional[datetime] = None, spend: MaySpend = may_spend) -> str:
     """Run now was pressed: "" when the schedule will run one, or why not."""
     now = now or datetime.now(timezone.utc)
-    refused = await asyncio.to_thread(run_refusal, db, username, now, spend)
+    refused = await asyncio.to_thread(_note_press, db, username, now, spend)
     if not refused:
-        await asyncio.to_thread(checkins.ask_run, db, username, now)
         nudge()
     return refused
+
+
+def _note_press(db: Any, username: str, now: datetime, spend: MaySpend) -> str:
+    with _press:
+        refused = run_refusal(db, username, now, spend)
+        if not refused:
+            checkins.ask_run(db, username, now)
+    return refused
+
+
+def _make_record(db: Any, record: Dict[str, Any]) -> bool:
+    """Makes the chance's record. A press stays noted until its record is there, so the page never sees neither, and a second press cannot slip between them. Blocking."""
+    with _press:
+        made = checkins.create(db, record)
+        if made and record.get("trigger") == checkins.MANUAL:
+            checkins.clear_run(db, record["username"])
+    return made
 
 
 async def switch(db: Any, username: str, on: bool, tz: Any) -> Dict[str, Any]:
@@ -241,7 +259,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
                                  sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, **_made_by(settings))
     if condition == "B":
         _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"])
-    if not await asyncio.to_thread(checkins.create, db, record):
+    if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"
     current = await asyncio.to_thread(checkins.settings, db, username)          # the switch, read again: a switch-off before the record was there found nothing to stop
     if not current:                                    # cleared altogether
@@ -341,9 +359,10 @@ async def tick(db: Any, settings: Dict[str, Any], now: Optional[datetime] = None
     record = await asyncio.to_thread(checkins.open_record, db, settings["username"])
     if record:
         return await advance(db, record, now, spend, write)
-    if settings.get("run_asked_at"):                   # looked at again: the worker or the budget may have gone since the press
-        if await asyncio.to_thread(checkins.take_run, db, settings["username"], now) and not await asyncio.to_thread(run_refusal, db, settings["username"], now, spend):
+    if settings.get("run_asked_at") and checkins.run_asked(await asyncio.to_thread(checkins.settings, db, settings["username"]), now):
+        if not await asyncio.to_thread(run_refusal, db, settings["username"], now, spend):      # looked at again: the worker or the budget may have gone since the press
             return await run_by_hand(db, settings, now, write)
+        await asyncio.to_thread(checkins.clear_run, db, settings["username"])
     return await offer(db, settings, now, spend, write)
 
 

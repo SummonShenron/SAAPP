@@ -102,10 +102,9 @@ def run_asked(current: Dict[str, Any], now: datetime) -> bool:
     return bool(asked) and asked >= now - timedelta(minutes=RUN_ASKED_MINUTES)
 
 
-def take_run(db: Any, username: str, now: datetime) -> bool:
-    """Takes the request away and says whether there was a fresh one, so one press is one run. Blocking."""
-    found = db[COLLECTION].update_one({"_id": _settings_id(username), "username": username, "run_asked_at": {"$gte": now - timedelta(minutes=RUN_ASKED_MINUTES)}}, {"$set": {"run_asked_at": None}})
-    return bool(found.matched_count)
+def clear_run(db: Any, username: str) -> None:
+    """The request is done with: its record now exists, or it cannot be run. Blocking."""
+    db[COLLECTION].update_one({"_id": _settings_id(username), "username": username}, {"$set": {"run_asked_at": None}})
 
 
 # ---- the day's moment and the condition ---------------------------------------------------------------------------------------------------------------
@@ -319,7 +318,13 @@ def split_farewell(text: Any) -> Tuple[str, Optional[str]]:
     if not last.strip().lstrip("*_`\"'").startswith("PASS"):
         return words, None
     kind, reason = read_reply(last)
-    return (message.strip(), reason) if kind == "pass" else (words, None)
+    if kind != "pass":
+        return words, None
+    before, earlier = read_reply(message.strip())
+    if before == "pass":                               # it declined twice over: one plain pass, not a message and a goodbye
+        given = earlier or reason
+        return (f"PASS: {given}" if given else "PASS"), None
+    return message.strip(), reason
 
 
 def prompt_version() -> str:
