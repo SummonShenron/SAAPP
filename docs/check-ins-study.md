@@ -14,7 +14,7 @@ These are questions about behavior under these prompts and this schedule. An ask
 - Off until switched on (Connections page, admins only). Switching off stops an open exchange.
 - Chance picks **when**, never whether: a moment between 09:00 and 22:00 in the person's time, from a saved seed. From that moment, the first time a home worker that can take check-ins is there, Sonic is offered the chance. If none is there by 23:00, the day is recorded as missed and Sonic was never asked.
 - One chance a day. The record is written before Sonic decides.
-- At most three messages each. Either side may end earlier: Sonic answers PASS; home Sonnet ends its reply with END.
+- At most three messages each. Either side may end earlier: Sonic answers PASS; home Sonnet ends its reply with END.\n- If Sonic writes a message and then PASS on its last line, the message is sent without the PASS, home Sonnet may answer it once, and Sonic takes no more turns (`sonic_done`, `ended_by: sonic`). It is answered once because home Sonnet only reads a message when asked to reply to it.\n- A reply from home Sonnet with nothing in it is a failed day, not a message.
 
 ## What each side is given
 

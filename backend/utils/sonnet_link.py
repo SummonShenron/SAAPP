@@ -188,7 +188,7 @@ def create_key(db: Any, username: str, now: Optional[datetime] = None) -> Dict[s
     """A new key for the person, replacing any they had (the old one stops at once, in the same write). Returns {"key", "key_id"}; the key is shown here and never again. Blocking."""
     now = now or _now()
     key_id, secret = _key_id(username), secrets.token_urlsafe(32)
-    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None}}, upsert=True)
+    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None, "checkin_seen_at": None}}, upsert=True)
     return {"key": f"{key_id}.{secret}", "key_id": key_id}
 
 

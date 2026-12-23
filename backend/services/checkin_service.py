@@ -142,11 +142,13 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     except Exception as problem:
         logger.warning("[checkins] Sonic's turn failed (%s).", type(problem).__name__)
         return "none", "", {"usage": _add_usage(record.get("usage") or {}, {}), "sonic_calls": calls}
+    words, leaving = checkins.split_farewell(words)
     kind, text = checkins.read_reply(words)
+    parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
     latest = await asyncio.to_thread(checkins.for_day, db, record["username"], record["day"])
     if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
         calls = checkins.without_prompts(calls)
-    return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
+    return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 
 
 async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
@@ -182,6 +184,12 @@ async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: MaySpen
         _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"])
     if not await asyncio.to_thread(checkins.create, db, record):
         return "done_today"
+    current = await asyncio.to_thread(checkins.settings, db, username)          # the switch, read again: a switch-off before the record was there found nothing to stop
+    if not current:                                    # cleared altogether
+        await asyncio.to_thread(checkins.drop, db, username, record["_id"])
+        return checkins.STOPPED
+    if not current.get("on"):
+        return await cancel(db, record, now)
     await asyncio.to_thread(_count, "checkin_offered")
     kind, words, asked = await _ask(db, record, [], write, now)
     if kind == "none":
@@ -224,7 +232,7 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
     state = thread.get("status")
     if state not in sonnet_link.OPEN_STATES:
         if state == sonnet_link.DONE:
-            return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="peer", **kept)
+            return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic" if record.get("sonic_done") else "peer", **kept)
         if state == sonnet_link.CAPPED:
             return await _finish(db, record, checkins.COMPLETED, checkins.CAP, now, **kept)
         if state == sonnet_link.EXPIRED:
@@ -237,6 +245,9 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
         await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=status, **kept)
         return "waiting"
     await asyncio.to_thread(checkins.update, db, username, record["_id"], now, **kept)        # their words are kept before Sonic's turn, whatever happens in it
+    if record.get("sonic_done"):                       # home Sonnet has answered the goodbye
+        await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
+        return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic")
     if not await asyncio.to_thread(spend, username):
         await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
         await asyncio.to_thread(_count, "checkin_budget")
@@ -281,6 +292,12 @@ async def pass_once(db: Any, allowed: Callable[[str], bool], now: Optional[datet
             open_somewhere = bool(await asyncio.to_thread(checkins.open_record, db, username)) or open_somewhere
         except Exception as problem:
             logger.warning("[checkins] a pass failed (%s).", type(problem).__name__)
+    try:                                               # an exchange left open for someone who has it off is closed, not left waiting for good
+        for record in await asyncio.to_thread(checkins.all_open, db):
+            if not (await asyncio.to_thread(checkins.settings, db, record.get("username"))).get("on"):
+                await cancel(db, record, now or datetime.now(timezone.utc))
+    except Exception as problem:
+        logger.warning("[checkins] closing what was left open failed (%s).", type(problem).__name__)
     return open_somewhere
 
 

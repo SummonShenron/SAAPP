@@ -672,6 +672,87 @@ def test_nothing_is_counted_for_an_outcome_that_was_never_recorded(db, fixed_mod
     assert not [c for c in fixed_models_and_counts if set(c) & {"checkin_passed", "checkin_completed", "checkin_failed", "checkin_sent"}], fixed_models_and_counts
 
 
+# ---- Opus's findings of 2026-12-23 -----------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("how", ["off", "cleared"])
+def test_switching_off_before_the_record_exists_sends_nothing(db, how):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.")
+
+    def spend(username):
+        if how == "off":
+            ck.set_on(db, USER, False, TZ)
+        else:
+            db[ck.COLLECTION].delete_many({"username": USER})
+        return True
+
+    assert asyncio.run(service.offer(db, on(db), now, spend, sonic)) == ck.STOPPED
+    assert sonic.asked == [] and db[sl.THREADS].docs == {} and ck.open_record(db, USER) is None
+    assert (today(db, now) or {}).get("status") == (ck.CANCELLED if how == "off" else None)
+
+
+def test_the_schedule_closes_what_is_left_open_for_someone_who_has_it_off(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    tick(db, now, Sonic("Hello."))
+    ck.set_on(db, USER, False, TZ)                     # switched off by a path that did not stop the exchange
+    asyncio.run(service.pass_once(db, lambda username: True, now, lambda username: True, Sonic()))
+    assert today(db, now)["status"] == ck.CANCELLED and [d["status"] for d in db[sl.THREADS].docs.values()] == [sl.CANCELLED]
+
+
+def test_the_schedule_leaves_an_open_exchange_alone_while_it_is_on(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    assert asyncio.run(service.pass_once(db, lambda username: True, now, lambda username: True, sonic)) is True
+    assert today(db, now)["status"] == ck.QUEUED
+
+
+def test_a_new_key_has_no_worker_that_can_take_a_check_in(db):
+    now = at(12)
+    home(db, now)
+    assert sl.checkin_ready(db, USER, now)
+    sl.create_key(db, USER, now)
+    assert not sl.checkin_ready(db, USER, now) and not sl.is_connected(db, USER, now)
+
+
+@pytest.mark.parametrize("text,message,reason", [("Thanks, good talking.\n\nPASS", "Thanks, good talking.", ""), ("Bye.\nPASS: that is enough", "Bye.", "that is enough"),
+                                                 ("Bye.\n**PASS**", "Bye.", ""), ("Line one.\nLine two.\nPASS.", "Line one.\nLine two.", "")])
+def test_a_goodbye_with_pass_on_the_last_line_is_split(text, message, reason):
+    assert ck.split_farewell(text) == (message, reason)
+
+
+@pytest.mark.parametrize("text", ["PASS", "PASS: quiet day", "PASS\nquiet day", "Do you ever\npass the salt?", "Think about it.\nPass, then fail: which teaches more?", "I would PASS on that.",
+                                  "Bye.\nPASSING by", "PASS: no\nPASS", "What is your first move with the ball?\nPass.", "Bye.\npass"])
+def test_anything_else_is_not_taken_for_a_goodbye(text):
+    assert ck.split_farewell(text) == (text, None)
+
+
+@pytest.mark.parametrize("opening", [True, False])
+@pytest.mark.parametrize("peer_ends", [False, True])
+def test_after_a_goodbye_home_sonnet_may_answer_once_and_sonic_takes_no_more_turns(db, opening, peer_ends):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    goodbye = "Good talking.\n\nPASS: enough"
+    sonic = Sonic(goodbye) if opening else Sonic("Hello.", goodbye)
+    tick(db, now, sonic)
+    if not opening:
+        sonnet_says(db, now, "Hello yourself.")
+        tick(db, now, sonic)
+    sonnet_says(db, now, "And you.", **({"end": True} if peer_ends else {}))
+    tick(db, now, sonic)
+    record = today(db, now)
+    assert (record["status"], record["end_reason"], record["ended_by"], record["pass_reason"]) == (ck.COMPLETED, ck.CONCLUDED, "sonic", "enough")
+    assert [m["text"] for m in record["messages"]][-2:] == ["Good talking.", "And you."] and "PASS" not in str(record["messages"])
+    assert len(sonic.asked) == (1 if opening else 2) and [d["status"] for d in db[sl.THREADS].docs.values()] == [sl.DONE]
+
+
 def test_a_message_over_the_links_limit_is_cut(db):
     assert ck.read_reply("x" * (sl.TEXT_CHARS + 500)) == ("send", "x" * sl.TEXT_CHARS)
 

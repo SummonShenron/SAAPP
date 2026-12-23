@@ -132,6 +132,16 @@ def for_day(db: Any, username: str, day: str) -> Optional[Dict[str, Any]]:
     return db[COLLECTION].find_one({"_id": record_id(username, day), "username": username})
 
 
+def drop(db: Any, username: str, record: str) -> None:
+    """Takes away a record made a moment ago for someone whose check-ins had just been cleared. Blocking."""
+    db[COLLECTION].delete_one({"_id": record, "username": username})
+
+
+def all_open(db: Any) -> List[Dict[str, Any]]:
+    """Everyone's open records, whether or not they still have it on. Blocking."""
+    return list(db[COLLECTION].find({"kind": OPPORTUNITY, "status": {"$in": list(OPEN_STATES)}}))
+
+
 def open_record(db: Any, username: str) -> Optional[Dict[str, Any]]:
     return db[COLLECTION].find_one({"username": username, "kind": OPPORTUNITY, "status": {"$in": list(OPEN_STATES)}})
 
@@ -256,6 +266,18 @@ def read_reply(text: Any) -> Tuple[str, str]:
     if reason:
         return "pass", " ".join(reason.group(1).split())[:500]
     return "send", words[:sonnet_link.TEXT_CHARS]
+
+
+def split_farewell(text: Any) -> Tuple[str, Optional[str]]:
+    """(the message, the reason) when Sonic wrote something and then PASS on a last line of its own, its way of saying goodbye; (the text as it was, None) otherwise. The reason may be ""."""
+    words = str(text or "").strip()
+    message, _, last = words.rpartition("\n")
+    if not message.strip() or read_reply(words)[0] != "send":
+        return words, None
+    if not last.strip().lstrip("*_`\"'").startswith("PASS"):
+        return words, None
+    kind, reason = read_reply(last)
+    return (message.strip(), reason) if kind == "pass" else (words, None)
 
 
 def prompt_version() -> str:

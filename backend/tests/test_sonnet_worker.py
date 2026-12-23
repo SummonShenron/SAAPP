@@ -85,7 +85,8 @@ class FakeSDK:
                     await asyncio.sleep(60)
                 if isinstance(reply, Exception):
                     raise reply
-                yield AssistantMessage([TextBlock("Let me look.")])
+                if not getattr(reply, "silent", False):
+                    yield AssistantMessage([TextBlock("Let me look.")])
                 yield reply
 
         self.ClaudeSDKClient = Client
@@ -95,6 +96,13 @@ class FakeSDK:
 
 def said(text, total=0.02, **kw):
     return ResultMessage(text, total, **kw)
+
+
+def silence():
+    """A session that finishes having said nothing at all."""
+    reply = said("")
+    reply.silent = True
+    return reply
 
 
 # ---- fixtures -------------------------------------------------------------------------------------------------------------------------------------------
@@ -658,7 +666,7 @@ def test_ending_a_check_in_without_a_word_closes_it(db, home):
     assert view["status"] == sl.DONE and [m["from"] for m in view["messages"]] == ["sonic"]
 
 
-@pytest.mark.parametrize("reply,daily", [(said("", is_error=True), 2.0), (RuntimeError("boom"), 2.0), (said("unused"), 0.0)])
+@pytest.mark.parametrize("reply,daily", [(silence(), 2.0), (said("  \n "), 2.0), (said("", is_error=True), 2.0), (RuntimeError("boom"), 2.0), (said("unused"), 0.0)])
 def test_a_check_in_home_could_not_answer_is_failed_with_nothing_put_in_sonnets_mouth(db, home, reply, daily):
     worker = home(FakeSDK(reply), daily=daily)
     thread_id = checkin(db)
@@ -668,6 +676,7 @@ def test_a_check_in_home_could_not_answer_is_failed_with_nothing_put_in_sonnets_
 
 
 @pytest.mark.parametrize("text,words,ended", [("Hello.", "Hello.", False), ("Bye.\nEND", "Bye.", True), ("Bye.\nEND.", "Bye.", True), ("END", "", True), ("The END is near", "The END is near", False),
-                                              ("end", "end", False), ("", "I have no answer to give.", False)])
+                                              ("end", "end", False), ("", "", False), ("bye\n**END**", "bye", True), ("bye\n`END`.", "bye", True), ('bye\n"END"', "bye", True),
+                                              ("**END**", "", True), ("bye\n_END!_", "bye", True), ("bye\n**ENDING**", "bye\n**ENDING**", False)])
 def test_how_home_sonnet_ends_a_check_in(text, words, ended):
     assert w.parse_checkin(text) == (words, ended)

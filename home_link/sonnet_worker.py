@@ -254,12 +254,11 @@ def build_prompt(view: Dict[str, Any], project: str, seen: int = 0) -> str:
 
 
 def parse_checkin(text: str) -> Tuple[str, bool]:
-    """(words, whether home Sonnet ends the exchange) for a reply in a check-in. No words and True: it ends without saying more."""
+    """(words, whether home Sonnet ends the exchange) for a reply in a check-in. No words and True: it ends without saying more. No words and False: the session gave nothing."""
     lines = str(text or "").strip().split("\n")
-    if lines and lines[-1].strip().strip(".") == "END":
+    if lines and lines[-1].strip().strip("*_`\"' .!…") == "END":          # END may be set in bold, code or quotes
         return "\n".join(lines[:-1]).strip(), True
-    words = "\n".join(lines).strip()
-    return words or "I have no answer to give.", False
+    return "\n".join(lines).strip(), False
 
 
 def parse_reply(text: str, purpose: str) -> Tuple[str, str, str]:
@@ -450,6 +449,9 @@ class Worker:
             else:
                 words, ended = parse_checkin(reply)
                 extra = {"end": ended}
+                if not words and not ended:           # nothing came back: a failed day, with no words of ours put in home Sonnet's mouth
+                    self.out("  the session returned nothing.")
+                    failure, words, extra = BROKEN, BROKEN, {"failed": True}
             if sent:
                 extra.update(model=self.model, sent=sent)
         outcome = await self._post(thread_id, token, kind, to, words, extra)
