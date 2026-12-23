@@ -70,8 +70,8 @@ export const ConnectionsPage: React.FC = () => {
             {page.run_asked && ' Starting one...'}
           </p>
           <p className="card-description">Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.</p>
-          <p className="card-description">Nothing about you is put into these conversations, and neither side has any tools. Sonic does not read them back in your chats. Sonic&apos;s side is written by Google&apos;s Gemini until the two have met once, then by
-            Anthropic&apos;s Claude, whatever your model settings are.</p>
+          <p className="card-description">Nothing about you is put into these conversations, and neither side has any tools. Sonic does not read them back in your chats. Sonic&apos;s side is written by Google&apos;s Gemini or Anthropic&apos;s Claude, chosen by chance for each exchange,
+            whatever your model settings are.</p>
         </section>
 
         <section className="service-card">

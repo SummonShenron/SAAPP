@@ -89,3 +89,5 @@ settings.toml
 
 # Mined corrections for review: the person's own words, never committed (backend/evals/mine_corrections.py)
 training_review/
+# private study notes (the repository is public)
+research/

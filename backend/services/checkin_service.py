@@ -3,8 +3,10 @@
 Sonic's side is a plain model call with no tools: the only thing that can happen is that this module sends its words to home Sonnet. Nothing said on either side
 is put in a log line.
 
-Which model speaks as Sonic: Gemini Flash until one exchange has actually taken place, so the first meeting is between two model families; Claude Haiku after
-that. Each record names the one that spoke, and one exchange keeps one model from start to end.
+Which model speaks as Sonic: Gemini Flash or Claude Haiku, set for each chance with the condition (checkins.cell). Each record names the one that spoke, and one
+exchange keeps one model from start to end.
+
+The schedule runs on the deployed server only: a local one on the same database would take up the same chances.
 """
 import asyncio
 import logging
@@ -40,16 +42,24 @@ _wake: Optional[asyncio.Event] = None                   # set while the schedule
 _press = threading.Lock()                              # a press is checked and noted, and a chance's record made, one at a time
 
 
-def first_model() -> str:
+def model_for(arm: str) -> str:
+    if arm == "haiku":
+        from backend.models import claude_llm
+
+        return os.getenv("CHECKIN_HAIKU_MODEL", "").strip() or claude_llm.DEFAULT_MODEL
     from backend.models import models
 
-    return os.getenv("CHECKIN_FIRST_MODEL", "").strip() or models.stream_llm.model_name
+    return os.getenv("CHECKIN_FLASH_MODEL", "").strip() or models.stream_llm.model_name
 
 
-def later_model() -> str:
-    from backend.models import claude_llm
-
-    return os.getenv("CHECKIN_MODEL", "").strip() or claude_llm.DEFAULT_MODEL
+def runs_here() -> bool:
+    """Whether this server takes the check-ins: the deployed one does. CHECKINS_SCHEDULE=true or false says otherwise (a deployment elsewhere, or trying it on a local server); a value that is neither changes nothing."""
+    chosen = os.getenv("CHECKINS_SCHEDULE", "").strip().lower()
+    if chosen in ("true", "1", "yes", "on"):
+        return True
+    if chosen in ("false", "0", "no", "off"):
+        return False
+    return bool(os.getenv("RENDER") or os.getenv("RENDER_GIT_COMMIT"))
 
 
 def _make(name: str) -> Any:
@@ -206,8 +216,12 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         logger.warning("[checkins] Sonic's turn failed (%s).", type(problem).__name__)
         return "none", "", {"usage": _add_usage(record.get("usage") or {}, {}), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
-    words, leaving = checkins.split_farewell(words)
-    kind, text = checkins.read_reply(words)
+    if messages:
+        words, leaving = checkins.split_farewell(words)
+        kind, text = checkins.read_reply(words)
+    else:
+        leaving = None
+        kind, text = checkins.read_opening(words)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
     latest = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"])
     if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
@@ -254,12 +268,12 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     """One chance, recorded before Sonic is asked, and carried as far as the message home Sonnet is waiting on."""
     username = settings["username"]
     index = await asyncio.to_thread(checkins.invited_count, db, username)
-    condition = checkins.condition(settings["seed"], index)
-    speaker = later_model() if await asyncio.to_thread(checkins.has_met, db, username) else first_model()
+    condition, arm = checkins.cell(settings["seed"], index)
+    speaker = model_for(arm)
     record = checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, condition=condition, phase=checkins.phase(index), seed=settings["seed"], history_ids=[],
-                                 sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, **_made_by(settings))
+                                 sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, **_made_by(settings))
     if condition == "B":
-        _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"])
+        _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"
     current = await asyncio.to_thread(checkins.settings, db, username)          # the switch, read again: a switch-off before the record was there found nothing to stop
@@ -297,12 +311,15 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
 async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
     """Moves an open exchange on: keeps what home Sonnet said, gives Sonic its turn, or closes the record the way the thread closed."""
     username = record["username"]
+    recent = (sonnet_link._aware(record.get("updated_at")) or now) > now - timedelta(minutes=STUCK_MINUTES)
     if record.get("status") == checkins.PROPOSED:
-        if (sonnet_link._aware(record.get("updated_at")) or now) > now - timedelta(minutes=STUCK_MINUTES):
+        if recent:
             return "deciding"
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
     thread = await asyncio.to_thread(sonnet_link.get_thread, db, username, record.get("thread_id"), now)
     if thread is None:
+        if recent:
+            return "waiting"                           # the record is saved just before its thread is opened, and another server may be in between (a deploy)
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
     messages = _kept(thread)
     replies = sum(1 for m in messages if m["from"] == sonnet_link.SONNET)
@@ -402,6 +419,9 @@ async def _pause(wake: asyncio.Event, seconds: float) -> None:
 
 async def run_schedule(get_db: Callable[[], Any], allowed: Callable[[str], bool]) -> None:
     global _wake
+    if not runs_here():
+        logger.info("[checkins] not the deployed server: the schedule is left to that one.")
+        return
     await asyncio.sleep(FIRST_DELAY_SECONDS)
     _wake = asyncio.Event()
     while True:

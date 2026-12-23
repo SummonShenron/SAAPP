@@ -17,8 +17,10 @@ from backend.utils import sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.5"
-PILOT_OPPORTUNITIES = 14                               # the first chances Sonic is offered: they test the recording, and no conclusion is drawn from them
+PROTOCOL_VERSION = "0.6"
+PILOT_OPPORTUNITIES = 4                                # the first block of this protocol, each of the four once: it shows each one runs, and no conclusion is drawn from it
+ARMS = ("flash", "haiku")                              # which model speaks as Sonic (`sonic_arm`); each is shown only its own earlier exchanges
+CELLS = tuple((letter, arm) for letter in "AB" for arm in ARMS)
 FIRST_HOUR, LAST_HOUR = 9, 22                          # today's moment falls between these, in the person's own time
 CLOSE_HOUR = 23                                        # a day whose moment never found home Sonnet is written off from here on
 HISTORY_EXCHANGES = 3                                  # condition B: at most this many earlier exchanges are shown
@@ -48,6 +50,9 @@ _MARKS = r"[*_`\"']*"                                   # a model may set the wo
 _PASS_ALONE = re.compile(rf"\s*{_MARKS}pass{_MARKS}\s*[.!…]*{_MARKS}\s*", re.IGNORECASE)
 # in capitals, then punctuation, a spaced dash, a bracket or a new line: "Pass the salt" and "PASSING" are messages
 _PASS_REASON = re.compile(rf"\s*{_MARKS}PASS{_MARKS}(?:\s*[:.,;!…—–]|\s+-|\s+(?=\()|[^\S\n]*\n){_MARKS}(.*)", re.DOTALL)      # capitals only, so a message that merely starts with the word is still sent
+# further in: the start of a sentence or a line, where the word in capitals follows
+_PASS_STARTS = re.compile(r"(?:^|\n|[.!?…—–])[\s*_`\"'(\[]*(?=PASS)")
+_PASS_CLOSED = re.compile(rf"PASS{_MARKS}[)\]]")                  # "(PASS)": the bracket is read as a full stop
 
 
 def _now() -> datetime:
@@ -114,10 +119,11 @@ def moment(seed: str, day: str) -> Tuple[int, int]:
     return divmod(FIRST_HOUR * 60 + _number(seed, "when", day) % ((LAST_HOUR - FIRST_HOUR) * 60), 60)
 
 
-def condition(seed: str, index: int) -> str:
-    """"A" (no history shown) or "B" (verified earlier exchanges shown) for the chance numbered `index`. Each pair of chances holds one of each, in an order the seed decides."""
-    first = _number(seed, "condition", index // 2) % 2
-    return "AB"[(first + index % 2) % 2]
+def cell(seed: str, index: int) -> Tuple[str, str]:
+    """(condition, arm) for the chance numbered `index`: "A" (no history shown) or "B" (verified earlier exchanges shown), and the model that speaks as Sonic. Each block of four chances holds each pair once, in an
+    order the seed decides."""
+    order = sorted(CELLS, key=lambda pair: _number(seed, "cell", index // len(CELLS), *pair))
+    return order[index % len(CELLS)]
 
 
 def phase(index: int) -> str:
@@ -194,16 +200,12 @@ def update(db: Any, username: str, record: str, now: datetime, **fields: Any) ->
 
 
 def invited_count(db: Any, username: str) -> int:
-    return db[COLLECTION].count_documents({"username": username, "invited": True})
+    """The chances Sonic has been offered under this protocol: what numbers the next one. Blocking."""
+    return db[COLLECTION].count_documents({"username": username, "invited": True, "protocol_version": PROTOCOL_VERSION})
 
 
 def _peer_spoke(doc: Dict[str, Any]) -> bool:
     return any(m.get("from") == sonnet_link.SONNET for m in doc.get("messages") or [])
-
-
-def has_met(db: Any, username: str) -> bool:
-    """Whether home Sonnet has ever answered Sonic in a check-in (a deleted exchange still counts). Blocking."""
-    return any(doc.get("met") or _peer_spoke(doc) for doc in db[COLLECTION].find({"username": username}))
 
 
 def _records(db: Any, username: str) -> List[Dict[str, Any]]:
@@ -239,7 +241,7 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
         if doc.get("thread_id"):
             db[sonnet_link.THREADS].delete_one({"_id": doc["thread_id"], "username": username})
         db[COLLECTION].delete_one({"_id": doc["_id"], "username": username})
-        db[COLLECTION].insert_one({"_id": doc["_id"], "username": username, "provider": PROVIDER, "kind": DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")), "met": _peer_spoke(doc), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})
+        db[COLLECTION].insert_one({"_id": doc["_id"], "username": username, "provider": PROVIDER, "kind": DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")), "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})
     _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
 
@@ -260,11 +262,11 @@ def _forget_copies(db: Any, username: str, removed: set) -> None:
 
 # ---- what Sonic is told, and its answer ---------------------------------------------------------------------------------------------------------------
 
-def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None) -> Tuple[str, List[str]]:
-    """(the earlier exchanges as text, the record ids in it) for condition B: the latest finished ones that home Sonnet actually answered, oldest first, within HISTORY_CHARS. With `ids`, those records again (one
-    deleted meanwhile is left out). Blocking."""
+def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None, arm: str = "") -> Tuple[str, List[str]]:
+    """(the earlier exchanges as text, the record ids in it) for condition B: the latest finished ones of this `arm` that home Sonnet actually answered, oldest first, within HISTORY_CHARS, so a model is never shown
+    another's words as its own. With `ids`, those records again (one deleted meanwhile is left out). Blocking."""
     rows = [doc for doc in _records(db, username) if doc["_id"] != current and _peer_spoke(doc)]
-    rows = [doc for doc in rows if doc["_id"] in ids] if ids is not None else [doc for doc in rows if doc.get("status") not in OPEN_STATES][-HISTORY_EXCHANGES:]
+    rows = [doc for doc in rows if doc["_id"] in ids] if ids is not None else [doc for doc in rows if doc.get("status") not in OPEN_STATES and str(doc.get("sonic_arm") or "") == arm][-HISTORY_EXCHANGES:]
     blocks = [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {key_of(doc['_id'])}):", *(f"  {m.get('n')}. {_named(m)}: {m.get('text')}" for m in doc.get("messages") or [])])) for doc in rows]
     while len(blocks) > 1 and sum(len(text) for _, text in blocks) > HISTORY_CHARS:
         blocks.pop(0)
@@ -327,6 +329,21 @@ def split_farewell(text: Any) -> Tuple[str, Optional[str]]:
         given = earlier or reason
         return (f"PASS: {given}" if given else "PASS"), None
     return message.strip(), reason
+
+
+def read_opening(text: Any) -> Tuple[str, str]:
+    """The opening chance, read like any reply except that words with a PASS among them are a refusal: there is nobody to say goodbye to yet, so nothing is sent. Seen in the pilot, where a model explained why it
+    would rather not and then wrote PASS."""
+    words, reason = split_farewell(text)
+    if reason is not None:
+        return "pass", reason
+    kind, value = read_reply(words)
+    if kind == "send":
+        for start in _PASS_STARTS.finditer(words):     # from there on it is read exactly as a whole reply would be, so "PASS the salt" and "you will PASS!" stay messages
+            declined, given = read_reply(_PASS_CLOSED.sub("PASS.", words[start.end():], count=1))
+            if declined == "pass":
+                return declined, given
+    return kind, value
 
 
 def prompt_version() -> str:

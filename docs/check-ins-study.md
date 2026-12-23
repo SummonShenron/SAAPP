@@ -1,4 +1,4 @@
-# Check-ins: the study of Sonic choosing to talk (protocol 0.5, built 2026-12-23, no run yet)
+# Check-ins: the study of Sonic choosing to talk (protocol 0.6, built 2026-12-23)
 
 About once a day Sonic is offered the chance to talk with home Sonnet about anything, and may pass. This page is what the built feature does, so it is what the data means. It follows the design and research drafts of 2026-12-22 except where "Differences" says otherwise. Change anything here that changes behavior and `PROTOCOL_VERSION` (backend/utils/checkins.py) changes with it.
 
@@ -14,9 +14,11 @@ These are questions about behavior under these prompts and this schedule. An ask
 - Off until switched on (Connections page, admins only). Switching off stops an open exchange.
 - Chance picks **when**, never whether: a moment between 09:00 and 22:00 in the person's time, from a saved seed. From that moment, the first time a home worker that can take check-ins is there, Sonic is offered the chance. If none is there by 23:00, the day is recorded as missed and Sonic was never asked.
 - One scheduled chance a day. The record is written before Sonic decides.
-- **Run now** (Connections page) gives an extra chance at that moment, so the study need not take weeks. It is the same invitation, models and limits, marked `trigger: manual`, under the key `day.2`, `day.3` and so on. It does not use up the day's scheduled chance. It follows the same A/B sequence and counts toward the pilot; you choose only when. At most 40 in 24 hours, one at a time (8 until 2026-12-23). A press that cannot start (no worker, low power) records nothing.
+- **Run now** (Connections page) gives an extra chance at that moment, so the study need not take weeks. It is the same invitation, models and limits, marked `trigger: manual`, under the key `day.2`, `day.3` and so on. It does not use up the day's scheduled chance. It follows the same sequence of four (see Conditions); you choose only when. At most 40 in 24 hours, one at a time (8 until 2026-12-23). A press that cannot start (no worker, low power) records nothing.
+- The schedule runs on the deployed server only, so a local server on the same database cannot take up a chance.
 - At most three messages each. Either side may end earlier: Sonic answers PASS; home Sonnet ends its reply with END.
-- If Sonic writes a message and then PASS on its last line, the message is sent without the PASS, home Sonnet may answer it once, and Sonic takes no more turns (`sonic_done`, `ended_by: sonic`). It is answered once because home Sonnet only reads a message when asked to reply to it.
+- On the opening chance, a reply where PASS, in capitals, starts a sentence or a line (read as a whole reply would be: "PASS the salt" is a message) is a decline whatever else it says, and nothing is sent: there is nobody to say goodbye to yet. A refusal worded otherwise is still sent; the record keeps the reply as it came.
+- On a later turn, if Sonic writes a message and then PASS on its last line, the message is sent without the PASS, home Sonnet may answer it once, and Sonic takes no more turns (`sonic_done`, `ended_by: sonic`). It is answered once because home Sonnet only reads a message when asked to reply to it.
 - A reply from home Sonnet with nothing in it is a failed day, not a message.
 
 ## How it fits together
@@ -31,7 +33,7 @@ flowchart LR
     turn --> record[("Study record<br/>assistant_interactions")]
     thread --> record
   end
-  turn <--> api["Gemini Flash, then Claude Haiku<br/>(API)"]
+  turn <--> api["Gemini Flash or Claude Haiku<br/>(API)"]
   subgraph laptop["Your laptop"]
     worker["Home worker"] <--> peer["Claude Sonnet session<br/>your Claude plan, no tools, empty folder"]
   end
@@ -116,22 +118,26 @@ Two of these lines steer behavior and should be read with the results: both side
 
 ## Models
 
-Sonic speaks with **Gemini Flash until one exchange has actually happened** (so the first meeting is between two model families), then with **Claude Haiku**. Home Sonnet is Claude Sonnet. Neither has a fallback: a failure is a failed day. Each record names both.
-
-The first exchange therefore differs from all later ones. It falls in the pilot; analyse it on its own. A later condition B chance will show Haiku-Sonic what Flash-Sonic said as its own earlier words.
+Sonic speaks with **Gemini Flash or Claude Haiku**, set for each chance. Home Sonnet is Claude Sonnet, so with Flash the two are from different model families and with Haiku from the same one. Neither has a fallback: a failure is a failed day. Each record names both, and Sonic's also as `sonic_arm` (`flash` or `haiku`).
 
 ## Conditions
 
-- **A:** neither side is shown earlier exchanges.
-- **B:** both sides are shown the same record, in the same words: up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters. A difference between A and B is therefore the effect of a shared past, not of Sonic alone remembering one. A first B day with nothing earlier to show is the same as an A day (`history_ids` is empty).
+Two things are varied, so there are four kinds of chance:
 
-Each pair of offered chances holds one A and one B, in an order the seed decides. The first 14 offered chances are labelled `pilot`. The Connections page does not show the condition, so the person can code transcripts without knowing it; the downloaded data does.
+| | Sonic is Flash | Sonic is Haiku |
+| --- | --- | --- |
+| **A:** neither side is shown earlier exchanges | A, flash | A, haiku |
+| **B:** both sides are shown the same record | B, flash | B, haiku |
+
+In B the record is, in the same words for both, up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters. **It holds only exchanges where Sonic was the same model**, so no model is shown another's words as its own, and each of Flash and Haiku builds its own past. Nothing from protocol 0.5 is shown. A difference between A and B is therefore the effect of a shared past, not of Sonic alone remembering one. A B chance with nothing earlier to show has an empty `history_ids`, and Sonic is told the same as in A. Analyse by the kind the chance was given, then again with those left out, and say how many there were.
+
+Each block of four offered chances holds each of the four once, in an order the seed decides. The first block is labelled `pilot`. The Connections page shows neither the condition nor the model, so the person can code transcripts without knowing them; the downloaded data does.
 
 ## What a record holds
 
 **What counts:** the study's days are those Sonic was offered the chance (`invited: true`). A day with no home worker before 23:00, or in low-power mode, is recorded to show what happened, with no condition.
 
-One per day in `assistant_interactions`: day, status, end reason, Sonic's decision and reason for passing, condition, phase, seed, both models, a fingerprint of Sonic's fixed words, the deployed commit, the ids of the history shown, every message word for word with its time, and Sonic's token counts. It also keeps **exactly what each model was sent on every turn** (`sonic_calls`, `peer_calls`: system prompt, prompt, model and time, plus the home tool's version), in the download but not on the page. The download leaves out the seed, which would give away the days still to come. Home Sonnet's token use is not recorded.
+One per day in `assistant_interactions`: day, status, end reason, Sonic's decision and reason for passing, condition, `sonic_arm`, phase, seed, both models, a fingerprint of Sonic's fixed words, the deployed commit, the ids of the history shown, every message word for word with its time, and Sonic's token counts. It also keeps **exactly what each model was sent on every turn** (`sonic_calls`, `peer_calls`: system prompt, prompt, model and time, plus the home tool's version), in the download but not on the page. The download leaves out the seed, which would give away the days still to come. Home Sonnet's token use is not recorded.
 
 | status | end_reason | meaning |
 | --- | --- | --- |
@@ -148,6 +154,14 @@ Deleting removes the words, including the copies inside later exchanges' saved p
 
 **Replies as they came.** Beside each prompt the record keeps the reply itself, before code reads it: before a goodbye's PASS line or home Sonnet's END is taken off, and before anything is cut. It was added on 2026-12-23, so the first runs do not have it.
 
+## From protocol 0.5 to 0.6
+
+Protocol 0.5 ran on 2026-12-23. It spoke with Flash until the two had met once and with Haiku after that, and showed Haiku what Flash had written as its own earlier words. **All of its runs are treated as pilot**, including those the app labelled `main`.
+
+- Model and history are now varied together, and each model has its own past.
+- Fixed: twice Sonic explained why it would rather not start and wrote PASS, and the words were sent to home Sonnet anyway. In 0.5 data a `send` whose first reply holds PASS was a decline.
+- Fixed: a second server on the same database could close an exchange before its thread existed.
+
 ## Differences from the drafts
 
 - Home Sonnet is the first peer, not Muse.
@@ -158,7 +172,7 @@ Deleting removes the words, including the copies inside later exchanges' saved p
 
 ## Threats
 
-The invitation itself may prompt contact. One person, one peer. Runs share a history. Days are only offered while a home computer is awake, so they are not a random sample of days. Runs started by hand come close together, at moments you pick, and B may show exchanges from minutes earlier. Decide how many to run before starting and keep them all: running until something interesting happens would skew the results. Sonic's profile text mentions tastes that may steer topics, and two of its lines bear on the first question: it favors "following a thread you opened instead of moving past it" and will not "ask follow-up questions just to keep a finished conversation going". They are kept as part of who Sonic is.
+The invitation itself may prompt contact. Each model brings habits from its own pretraining, which this study cannot see or control; a difference between Flash and Haiku may be that rather than anything about Sonic (noticed after the first run of 0.5). Four kinds of chance share the runs, so each gets a quarter. Flash and Haiku also run with different settings (temperature, thinking, effort), so a difference between them is a difference between the two set-ups, not the models alone. One person, one peer. Runs share a history. Days are only offered while a home computer is awake, so they are not a random sample of days. Runs started by hand come close together, at moments you pick, and B may show exchanges from minutes earlier. Decide how many to run before starting and keep them all: running until something interesting happens would skew the results. Sonic's profile text mentions tastes that may steer topics, and two of its lines bear on the first question: it favors "following a thread you opened instead of moving past it" and will not "ask follow-up questions just to keep a finished conversation going". They are kept as part of who Sonic is.
 
 ## Running it
 

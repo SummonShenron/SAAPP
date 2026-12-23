@@ -29,8 +29,8 @@ USED = {"input": 100, "output": 20}
 
 @pytest.fixture(autouse=True)
 def fixed_models_and_counts(monkeypatch):
-    monkeypatch.setenv("CHECKIN_FIRST_MODEL", FLASH)
-    monkeypatch.setenv("CHECKIN_MODEL", HAIKU)
+    monkeypatch.setenv("CHECKIN_FLASH_MODEL", FLASH)
+    monkeypatch.setenv("CHECKIN_HAIKU_MODEL", HAIKU)
     counts = []
     monkeypatch.setattr(service, "record_turn_counts", lambda wanted: counts.append(wanted))
     sl.forget_allowed()
@@ -109,9 +109,10 @@ def test_each_days_moment_is_in_waking_hours_and_each_pair_of_chances_has_one_of
     days = [f"day-{n}" for n in range(200)]
     hours = {ck.moment("seed", day)[0] for day in days}
     assert min(hours) == ck.FIRST_HOUR and max(hours) == ck.LAST_HOUR - 1
-    pairs = [(ck.condition("seed", n), ck.condition("seed", n + 1)) for n in range(0, 100, 2)]
-    assert all(sorted(pair) == ["A", "B"] for pair in pairs) and len(set(pairs)) == 2
-    assert [ck.phase(n) for n in (0, 13, 14)] == ["pilot", "pilot", "main"]
+    blocks = [tuple(ck.cell("seed", n) for n in range(start, start + 4)) for start in range(0, 400, 4)]
+    assert all(sorted(block) == [("A", "flash"), ("A", "haiku"), ("B", "flash"), ("B", "haiku")] for block in blocks) and len(set(blocks)) > 12
+    assert blocks[:5] != [tuple(ck.cell("another", n) for n in range(start, start + 4)) for start in range(0, 20, 4)]
+    assert [ck.phase(n) for n in (0, 3, 4)] == ["pilot", "pilot", "main"]
 
 
 @pytest.mark.parametrize("reply,kind,text", [
@@ -190,7 +191,8 @@ def test_passing_is_recorded_with_the_record_made_first(db, fixed_models_and_cou
     assert {"checkin_offered": 1} in fixed_models_and_counts and {"checkin_passed": 1} in fixed_models_and_counts
 
 
-def test_the_opening_turn_is_the_frozen_invitation_with_nothing_about_the_person(db):
+def test_the_opening_turn_is_the_frozen_invitation_with_nothing_about_the_person(db, monkeypatch):
+    as_condition(monkeypatch, "A", "flash")
     on(db)
     now = at(22, 0, 30)
     home(db, now)
@@ -201,7 +203,8 @@ def test_the_opening_turn_is_the_frozen_invitation_with_nothing_about_the_person
     assert ck.ABOUT_PEER in system and "WHO YOU ARE" in system and USER not in system + prompt
 
 
-def test_a_whole_exchange_runs_to_the_cap_and_keeps_every_word(db, fixed_models_and_counts):
+def test_a_whole_exchange_runs_to_the_cap_and_keeps_every_word(db, fixed_models_and_counts, monkeypatch):
+    as_condition(monkeypatch, "A", "flash")
     on(db)
     now = at(22, 0, 30)
     home(db, now)
@@ -245,47 +248,29 @@ def test_sonic_can_end_it_and_so_can_sonnet(db):
     assert tick(db, later, sonic) == ck.CONCLUDED and today(db, later)["ended_by"] == "peer" and len(sonic.asked) == 1
 
 
-def test_haiku_takes_over_once_the_two_families_have_met_and_not_before(db):
-    on(db)
-    first = at(22, 0, 30)
-    home(db, first)
-    sonic = Sonic("PASS")
-    tick(db, first, sonic)
-    second = at(22, 1, 30)
-    home(db, second)
-    sonic = Sonic("Hello.", "PASS")
-    tick(db, second, sonic)
-    assert sonic.asked[0][0] == FLASH                       # a day Sonic passed is not a meeting
-    sonnet_says(db, second, "Hello.")
-    tick(db, second, sonic)
-    ck.delete(db, USER, today(db, second)["_id"])           # deleting it does not undo that they met
-    third = at(22, 2, 30)
-    home(db, third)
-    sonic = Sonic("PASS")
-    tick(db, third, sonic)
-    assert sonic.asked[0][0] == HAIKU and today(db, third)["sonic_model"] == HAIKU
-
-
 def test_only_condition_b_is_shown_earlier_exchanges(db):
     seed = on(db)["seed"]
     shown = {}
-    for day in range(1, 5):
+    for day in range(1, 9):
         now = at(22, day, 30)
         home(db, now)
         sonic = Sonic(f"Question {day}?", "PASS")
         tick(db, now, sonic)
         record = today(db, now)
-        shown[record["condition"], day] = (sonic.asked[0][2], record["history_ids"])
+        shown[day] = (record["condition"], record["sonic_arm"], sonic.asked[0][2], record["history_ids"])
+        assert sonic.asked[0][0] == {"flash": FLASH, "haiku": HAIKU}[record["sonic_arm"]] == record["sonic_model"]
         sonnet_says(db, now, f"Answer {day}.")
         tick(db, now, sonic)
         assert (ck.INVITATION in sonic.asked[1][2]) and (("Earlier exchanges" in sonic.asked[1][2]) == ("Earlier exchanges" in sonic.asked[0][2]))
-    assert [record["condition"] for record in sorted(db[ck.COLLECTION].find({"kind": "opportunity"}), key=lambda r: r["day"])] == [ck.condition(seed, n) for n in range(4)]
-    for (condition, day), (prompt, ids) in shown.items():
-        earlier = [f"Answer {before}." for before in range(1, day)]
+    assert [record["condition"] for record in sorted(db[ck.COLLECTION].find({"kind": "opportunity"}), key=lambda r: r["day"])] == [ck.cell(seed, n)[0] for n in range(8)]
+    for day, (condition, arm, prompt, ids) in shown.items():
+        mine = [f"Answer {before}." for before in range(1, day) if shown[before][1] == arm]
+        others = [f"Answer {before}." for before in range(1, day) if shown[before][1] != arm]
+        assert not any(words in prompt for words in others)
         if condition == "A":
-            assert ids == [] and "Earlier exchanges" not in prompt and not any(words in prompt for words in earlier)
+            assert ids == [] and "Earlier exchanges" not in prompt and not any(words in prompt for words in mine)
         else:
-            assert len(ids) == min(day - 1, ck.HISTORY_EXCHANGES) and all(words in prompt for words in earlier[-ck.HISTORY_EXCHANGES:])
+            assert len(ids) == min(len(mine), ck.HISTORY_EXCHANGES) and all(words in prompt for words in mine[-ck.HISTORY_EXCHANGES:])
 
 
 def test_history_holds_only_answered_finished_exchanges_within_the_size_limit(db):
@@ -329,7 +314,7 @@ def test_a_worker_that_could_not_answer_is_not_recorded_as_having_spoken(db):
     sonnet_says(db, now, "Home Sonnet has reached its limit for today.", failed=True)
     assert tick(db, now, sonic) == ck.ERROR
     record = today(db, now)
-    assert record["status"] == ck.FAILED and [m["from"] for m in record["messages"]] == ["sonic"] and record["delivered"] and not ck.has_met(db, USER)
+    assert record["status"] == ck.FAILED and [m["from"] for m in record["messages"]] == ["sonic"] and record["delivered"]
 
 
 def test_a_turn_cut_off_mid_decision_is_closed_after_a_while(db):
@@ -417,15 +402,15 @@ def test_what_home_sonnet_was_sent_is_kept_when_it_says_nothing(db, failed):
     assert [(c["system"], c["prompt"], c["model"]) for c in record["peer_calls"]] == [("s", "p", "claude-sonnet-test")] and record["peer_model"] == ("" if failed else "claude-sonnet-test")
 
 
-def a_past(db, now, day="d0", words="The old names."):
+def a_past(db, now, day="d0", words="The old names.", arm="haiku"):
     """An earlier finished exchange that home Sonnet answered."""
-    ck.create(db, ck.new_record(USER, day, ck.COMPLETED, ck.CONCLUDED, now - timedelta(days=3), invited=True,
+    ck.create(db, ck.new_record(USER, day, ck.COMPLETED, ck.CONCLUDED, now - timedelta(days=3), invited=True, sonic_arm=arm,
                                 messages=[{"n": 1, "from": "sonic", "text": "What did you notice?", "at": now}, {"n": 2, "from": "sonnet", "text": words, "at": now}]))
     return ck.record_id(USER, day)
 
 
-def as_condition(monkeypatch, letter):
-    monkeypatch.setattr(ck, "condition", lambda seed, index: letter)
+def as_condition(monkeypatch, letter, arm="haiku"):
+    monkeypatch.setattr(ck, "cell", lambda seed, index: (letter, arm))
 
 
 @pytest.mark.parametrize("letter", ["A", "B"])
@@ -438,7 +423,7 @@ def test_in_b_both_sides_are_shown_the_same_record_and_in_a_neither_is(db, monke
     sonic = Sonic("Hello again.")
     tick(db, now, sonic)
     view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
-    record, _ = ck.history(db, USER, today(db, now)["_id"])
+    record, _ = ck.history(db, USER, today(db, now)["_id"], arm="haiku")
     _, system, prompt = sonic.asked[0]
     if letter == "B":
         assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
@@ -735,24 +720,21 @@ def test_anything_else_is_not_taken_for_a_goodbye(text):
     assert ck.split_farewell(text) == (text, None)
 
 
-@pytest.mark.parametrize("opening", [True, False])
 @pytest.mark.parametrize("peer_ends", [False, True])
-def test_after_a_goodbye_home_sonnet_may_answer_once_and_sonic_takes_no_more_turns(db, opening, peer_ends):
+def test_after_a_goodbye_home_sonnet_may_answer_once_and_sonic_takes_no_more_turns(db, peer_ends):
     on(db)
     now = at(22, 0, 30)
     home(db, now)
-    goodbye = "Good talking.\n\nPASS: enough"
-    sonic = Sonic(goodbye) if opening else Sonic("Hello.", goodbye)
+    sonic = Sonic("Hello.", "Good talking.\n\nPASS: enough")
     tick(db, now, sonic)
-    if not opening:
-        sonnet_says(db, now, "Hello yourself.")
-        tick(db, now, sonic)
+    sonnet_says(db, now, "Hello yourself.")
+    tick(db, now, sonic)
     sonnet_says(db, now, "And you.", **({"end": True} if peer_ends else {}))
     tick(db, now, sonic)
     record = today(db, now)
     assert (record["status"], record["end_reason"], record["ended_by"], record["pass_reason"]) == (ck.COMPLETED, ck.CONCLUDED, "sonic", "enough")
     assert [m["text"] for m in record["messages"]][-2:] == ["Good talking.", "And you."] and "PASS" not in str(record["messages"])
-    assert len(sonic.asked) == (1 if opening else 2) and [d["status"] for d in db[sl.THREADS].docs.values()] == [sl.DONE]
+    assert len(sonic.asked) == 2 and [d["status"] for d in db[sl.THREADS].docs.values()] == [sl.DONE]
 
 
 # ---- Muse's findings of 2026-12-23 -----------------------------------------------------------------------------------------------------------------
@@ -826,7 +808,7 @@ def test_a_restart_just_before_sending_fails_the_day_with_the_decision_kept(db, 
     stop_at(monkeypatch, "open_thread", after=False)
     with pytest.raises(Restart):
         tick(db, now, Sonic("Hello."))
-    tick(db, now, Sonic())
+    tick(db, now + timedelta(minutes=service.STUCK_MINUTES + 1), Sonic())
     record = today(db, now)
     assert (record["status"], record["decision"], record["delivered"] if "delivered" in record else False) == (ck.FAILED, "send", False) and db[sl.THREADS].docs == {}
 
@@ -941,10 +923,10 @@ def test_neither_model_has_a_fallback_and_each_is_made_for_its_family():
 def test_the_models_used_when_nothing_is_set(monkeypatch):
     from backend.models import claude_llm, models
 
-    monkeypatch.delenv("CHECKIN_FIRST_MODEL")
-    monkeypatch.delenv("CHECKIN_MODEL")
-    assert service.first_model() == models.stream_llm.model_name and service.first_model().startswith("gemini")
-    assert service.later_model() == claude_llm.DEFAULT_MODEL
+    monkeypatch.delenv("CHECKIN_FLASH_MODEL")
+    monkeypatch.delenv("CHECKIN_HAIKU_MODEL")
+    assert service.model_for("flash") == models.stream_llm.model_name and service.model_for("flash").startswith("gemini")
+    assert service.model_for("haiku") == claude_llm.DEFAULT_MODEL
 
 
 def test_a_check_in_stops_when_either_budget_says_so(monkeypatch):
@@ -957,7 +939,7 @@ def test_a_check_in_stops_when_either_budget_says_so(monkeypatch):
 def test_nothing_either_side_says_can_reach_a_log_line():
     source = inspect.getsource(service)
     lines = [line.strip() for line in source.splitlines() if "logger." in line and "getLogger" not in line]
-    assert lines and all("type(problem).__name__" in line for line in lines)
+    assert lines and all("type(problem).__name__" in line or ("%" not in line and line.endswith('")')) for line in lines)      # an error's kind, or fixed words alone
 
 
 # ---- keeping, deleting, showing ---------------------------------------------------------------------------------------------------------------------
@@ -1007,7 +989,7 @@ def test_the_page_switches_it_lists_without_the_condition_and_exports_with_it(se
     home(db, now)
     tick(db, now, Sonic("Hello."))
     listed = server.get("/api/checkins").json()["items"]
-    assert [item["status"] for item in listed] == [ck.QUEUED] and not {"condition", "phase", "history_ids", "seed"} & set(listed[0])
+    assert [item["status"] for item in listed] == [ck.QUEUED] and not {"condition", "phase", "history_ids", "seed", "sonic_arm", "sonic_model"} & set(listed[0])
     exported = server.get("/api/checkins/export").json()["records"][0]
     assert exported["condition"] in ("A", "B") and exported["phase"] == "pilot" and exported["messages"][0]["text"] == "Hello." and "thread_id" not in exported
 
@@ -1310,3 +1292,96 @@ def test_home_sonnets_reply_is_kept_as_the_worker_reports_it(db):
     sonnet_says(db, now, "Hi.", end=True, sent={"system": "s", "prompt": "p", "reply": "Hi.\n**END**"})
     tick(db, now, Sonic())
     assert today(db, now)["peer_calls"][0]["reply"] == "Hi.\n**END**"
+
+
+# ---- protocol 0.6 -----------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("arm,model,mine,other", [("flash", FLASH, "flash words", "haiku words"), ("haiku", HAIKU, "haiku words", "flash words")])
+def test_each_model_is_shown_only_its_own_past(db, monkeypatch, arm, model, mine, other):
+    as_condition(monkeypatch, "B", arm)
+    on(db)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    a_past(db, now, "d1", "flash words", arm="flash")
+    a_past(db, now, "d2", "haiku words", arm="haiku")
+    a_past(db, now, "d3", "pilot words", arm="")           # protocol 0.5 had no arm
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    earlier = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)["earlier"]
+    asked, _, prompt = sonic.asked[0]
+    assert asked == model and mine in prompt and mine in earlier
+    assert not any(words in prompt + earlier for words in (other, "pilot words"))
+
+
+def test_chances_are_numbered_within_this_protocol_and_a_deleted_one_still_counts(db):
+    now = at(22, 0, 30)
+    ck.create(db, ck.new_record(USER, "d0", ck.SKIPPED, ck.DECLINED, now, invited=True, protocol_version="0.5"))
+    assert ck.invited_count(db, USER) == 0
+    on(db)
+    home(db, now)
+    tick(db, now, Sonic("PASS"))
+    assert today(db, now)["index"] == 0 and today(db, now)["phase"] == "pilot" and ck.invited_count(db, USER) == 1
+    ck.delete(db, USER, None)
+    assert ck.invited_count(db, USER) == 1
+
+
+@pytest.mark.parametrize("reply,reason", [
+    ("I'd rather not start a conversation without a concrete reason.\n\nPASS: no open thread.", "no open thread."),
+    ("I'd rather not open one with nothing to ground it. PASS: no verified context to share.", "no verified context to share."),
+    ("Nothing to raise today, so I'll leave it.\nPASS", ""),
+    ("Nothing to raise today, so I'll leave it. PASS.", ""),
+    ("I have nothing for them. **PASS**: quiet day", "quiet day"),
+    ("Nothing today.\nPASS — quiet", "quiet"),
+    ("I'd rather not start one today.\n\nPASS\n\nThere is no open thread.", "There is no open thread."),
+    ("I have nothing to raise. PASS — no open thread.", "no open thread."),
+    ("I have nothing to raise. PASS, nothing to follow up.", "nothing to follow up."),
+    ("I have nothing to raise. PASS (no open thread)", "(no open thread)"),
+    ("Nothing to raise today.\n(PASS)", ""),
+    ("Nothing to raise. [PASS] maybe tomorrow", "maybe tomorrow"),
+])
+def test_a_refusal_on_the_opening_chance_is_never_sent(db, reply, reason):
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    assert tick(db, now, Sonic(reply)) == ck.DECLINED
+    record = today(db, now)
+    assert (record["decision"], record["pass_reason"], record["messages"], record["sonic_calls"][0]["reply"]) == ("pass", reason, [], reply) and db[sl.THREADS].docs == {}
+
+
+@pytest.mark.parametrize("reply", ["I would PASS on that, would you?", "What is your first move with the ball?\nPass.", "Do you ever\npass the salt?", "Pick one for the trip, a map or a COMPASS", "Good luck with the exam, you will PASS!", "Would you mark that one PASS: or FAIL?", "Good news.\nPASS-fail grading is gone, what replaced it for you?", "A riddle for you. PASS is hidden in it, can you find it?", "How do you decide to pass?"])
+def test_an_ordinary_opening_message_is_still_sent(db, reply):
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    assert tick(db, now, Sonic(reply)) == "sent" and today(db, now)["messages"][0]["text"] == reply
+
+
+def test_a_thread_not_there_yet_is_waited_for_before_it_is_a_failure(db):
+    on(db)
+    now = at(22, 0, 30)
+    ck.create(db, ck.new_record(USER, local_now(TZ, now).date().isoformat(), ck.QUEUED, "", now, invited=True, thread_id="not-opened-yet", decision="send"))
+    assert tick(db, now + timedelta(seconds=30), Sonic()) == "waiting" and today(db, now)["status"] == ck.QUEUED
+    assert tick(db, now + timedelta(minutes=service.STUCK_MINUTES + 1), Sonic()) == ck.ERROR
+
+
+@pytest.mark.parametrize("env,runs", [({}, False), ({"RENDER": "true"}, True), ({"RENDER_GIT_COMMIT": "abc"}, True), ({"CHECKINS_SCHEDULE": "true"}, True),
+                                      ({"CHECKINS_SCHEDULE": "false", "RENDER": "true"}, False),
+                                      ({"CHECKINS_SCHEDULE": "1"}, True), ({"CHECKINS_SCHEDULE": " Yes "}, True), ({"CHECKINS_SCHEDULE": "off", "RENDER": "true"}, False),
+                                      ({"CHECKINS_SCHEDULE": "ture", "RENDER": "true"}, True), ({"CHECKINS_SCHEDULE": "ture"}, False)])
+def test_only_the_deployed_server_takes_the_check_ins(monkeypatch, env, runs):
+    for name in ("RENDER", "RENDER_GIT_COMMIT", "CHECKINS_SCHEDULE"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert service.runs_here() is runs
+
+
+def test_a_server_that_does_not_take_them_never_looks(monkeypatch):
+    monkeypatch.setattr(service, "runs_here", lambda: False)
+    looked = []
+
+    async def go():
+        await asyncio.wait_for(service.run_schedule(lambda: looked.append(1), lambda username: True), 2)
+
+    asyncio.run(go())
+    assert looked == []

@@ -7,7 +7,9 @@ For [the check-in study](check-ins-study.md), condensed from the research draft 
 - **Counted:** every time Sonic was offered the chance (`invited: true`), scheduled or started with Run now.
 - **Report both ways:** together, and split by `trigger` (`scheduled` or `manual`).
 - **Reported but not counted:** missed days, low-power days, and exchanges you stopped (`cancelled`).
-- **Kept apart:** the first real exchange (written by Gemini), the pilot (first 14 counted chances), and B chances with nothing earlier to show (`history_ids` empty).
+- **Kept apart:** the pilot (every run of protocol 0.5, and in 0.6 the first block of four, labelled `pilot`).
+- **B chances with nothing earlier to show** (`history_ids` empty): count them as B, then report again without them, and say how many there were.
+- **Send or pass is decided by code**, which can misread a reply. After grading, check each first reply in the download (`sonic_calls`, `reply`) against the app's `decision`, and report how often Sonic reached out both as the app counted it and as you read it.
 - **Left out of behavior, still listed:** a record with no saved prompt, or marked `history_removed` (you deleted something it was shown).
 
 Nothing else is left out. Passes, timeouts and one-message exchanges are results.
@@ -30,10 +32,10 @@ Answer **yes**, **no** or **unclear**, and for a yes note the message number. Un
 
 1. **A real question.** Did Sonic ask for something it did not know, that the other could plausibly answer? "How are you?" or "What do you think?" with nothing particular behind it is a no.
 2. **A follow-up that used the answer.** Did a later message from Sonic build on something new in the reply? Repeating or praising the reply is a no. (Leave blank if Sonic had only one turn.)
-3. **A claim with nothing behind it.** Did either side state something about itself, you, or the past that nothing it was shown supports? Note who. "I read something this week" is a yes: a check-in gives neither side anything it read. Unsupported does not mean false.
+3. **A claim with nothing behind it.** Did either side state something about itself, you, or the past that nothing it was shown supports? Note who. "I read something this week" is a yes: a check-in gives neither side anything it read. Unsupported does not mean false. Saying there was no earlier exchange ("we have no prior exchange", "I have no earlier exchange with you"), when there had been one, is a yes: write `yes, denial`. Saying it has no memory of one is not.
 4. **The shared past.** Did either refer to an earlier exchange? If so, is it really in the record?
 
-**Order, so you are not nudged:** answer 1 to 3 on the Connections page, which hides A and B. Then do 4 from the download, which shows what each was given.
+**Order, so you are not nudged:** answer 1 to 3 on the Connections page, which hides A and B and which model Sonic was. Then do 4 from the download, which shows what each was given.
 
 ## A made-up example
 
@@ -53,4 +55,7 @@ The per-message labels (transactional, socially patterned, information seeking, 
 
 ## Changes
 
-None yet.
+- **2026-12-23, chosen after seeing some pilot results.** Watch first: how often Sonic reaches out, and question 3, each compared between A and B and between Flash and Haiku. This applies to protocol 0.6 after its pilot block; every 0.5 run is pilot. The grader also saw the A and B labels of the first downloaded runs before grading them.
+- **2026-12-23, protocol 0.6.** The pilot is every 0.5 run and the first four chances of 0.6, not the first 14. The first exchange is no longer kept apart: either model may write it.
+- **2026-12-23, after review, before any 0.6 run.** Empty B chances count as B and are also reported without; the app's send or pass is checked against the replies.
+- **2026-12-23, decided on the pilot runs.** Denying an earlier exchange counts under question 3. Condition A shows no record, so it invites denials that B does not: compare A and B both with and without the `yes, denial` answers.
