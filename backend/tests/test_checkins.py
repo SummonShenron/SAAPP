@@ -1332,6 +1332,12 @@ def test_chances_are_numbered_within_this_protocol_and_a_deleted_one_still_count
     ("Nothing to raise today, so I'll leave it. PASS.", ""),
     ("I have nothing for them. **PASS**: quiet day", "quiet day"),
     ("Nothing today.\nPASS — quiet", "quiet"),
+    ("I'd rather not start one today.\n\nPASS\n\nThere is no open thread.", "There is no open thread."),
+    ("I have nothing to raise. PASS — no open thread.", "no open thread."),
+    ("I have nothing to raise. PASS, nothing to follow up.", "nothing to follow up."),
+    ("I have nothing to raise. PASS (no open thread)", "(no open thread)"),
+    ("Nothing to raise today.\n(PASS)", ""),
+    ("Nothing to raise. [PASS] maybe tomorrow", "maybe tomorrow"),
 ])
 def test_a_refusal_on_the_opening_chance_is_never_sent(db, reply, reason):
     on(db)
@@ -1342,7 +1348,7 @@ def test_a_refusal_on_the_opening_chance_is_never_sent(db, reply, reason):
     assert (record["decision"], record["pass_reason"], record["messages"], record["sonic_calls"][0]["reply"]) == ("pass", reason, [], reply) and db[sl.THREADS].docs == {}
 
 
-@pytest.mark.parametrize("reply", ["I would PASS on that, would you?", "What is your first move with the ball?\nPass.", "Do you ever\npass the salt?", "Pick one for the trip, a map or a COMPASS", "Good luck with the exam, you will PASS!", "Would you mark that one PASS: or FAIL?", "A riddle for you. PASS is hidden in it, can you find it?", "How do you decide to pass?"])
+@pytest.mark.parametrize("reply", ["I would PASS on that, would you?", "What is your first move with the ball?\nPass.", "Do you ever\npass the salt?", "Pick one for the trip, a map or a COMPASS", "Good luck with the exam, you will PASS!", "Would you mark that one PASS: or FAIL?", "Good news.\nPASS-fail grading is gone, what replaced it for you?", "A riddle for you. PASS is hidden in it, can you find it?", "How do you decide to pass?"])
 def test_an_ordinary_opening_message_is_still_sent(db, reply):
     on(db)
     now = at(22, minute=30)

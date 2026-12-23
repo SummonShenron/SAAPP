@@ -50,8 +50,9 @@ _MARKS = r"[*_`\"']*"                                   # a model may set the wo
 _PASS_ALONE = re.compile(rf"\s*{_MARKS}pass{_MARKS}\s*[.!…]*{_MARKS}\s*", re.IGNORECASE)
 # in capitals, then punctuation, a spaced dash, a bracket or a new line: "Pass the salt" and "PASSING" are messages
 _PASS_REASON = re.compile(rf"\s*{_MARKS}PASS{_MARKS}(?:\s*[:.,;!…—–]|\s+-|\s+(?=\()|[^\S\n]*\n){_MARKS}(.*)", re.DOTALL)      # capitals only, so a message that merely starts with the word is still sent
-# further in: the word in capitals starting a sentence or a line, with a colon and its reason, or as the very last word ("you will PASS!" is neither)
-_PASS_WITHIN = re.compile(rf"(?:^|\n|[.!?…—–])[\s*_`\"'()]*PASS{_MARKS}(?::{_MARKS}(.*)|\s*[.!]?{_MARKS}\s*$)", re.DOTALL)
+# further in: the start of a sentence or a line, where the word in capitals follows
+_PASS_STARTS = re.compile(r"(?:^|\n|[.!?…—–])[\s*_`\"'(\[]*(?=PASS)")
+_PASS_CLOSED = re.compile(rf"PASS{_MARKS}[)\]]")                  # "(PASS)": the bracket is read as a full stop
 
 
 def _now() -> datetime:
@@ -337,8 +338,12 @@ def read_opening(text: Any) -> Tuple[str, str]:
     if reason is not None:
         return "pass", reason
     kind, value = read_reply(words)
-    found = _PASS_WITHIN.search(words) if kind == "send" else None
-    return ("pass", " ".join((found.group(1) or "").split())[:500]) if found else (kind, value)
+    if kind == "send":
+        for start in _PASS_STARTS.finditer(words):     # from there on it is read exactly as a whole reply would be, so "PASS the salt" and "you will PASS!" stay messages
+            declined, given = read_reply(_PASS_CLOSED.sub("PASS.", words[start.end():], count=1))
+            if declined == "pass":
+                return declined, given
+    return kind, value
 
 
 def prompt_version() -> str:

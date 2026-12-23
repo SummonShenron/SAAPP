@@ -17,7 +17,7 @@ These are questions about behavior under these prompts and this schedule. An ask
 - **Run now** (Connections page) gives an extra chance at that moment, so the study need not take weeks. It is the same invitation, models and limits, marked `trigger: manual`, under the key `day.2`, `day.3` and so on. It does not use up the day's scheduled chance. It follows the same sequence of four (see Conditions); you choose only when. At most 40 in 24 hours, one at a time (8 until 2026-12-23). A press that cannot start (no worker, low power) records nothing.
 - The schedule runs on the deployed server only, so a local server on the same database cannot take up a chance.
 - At most three messages each. Either side may end earlier: Sonic answers PASS; home Sonnet ends its reply with END.
-- On the opening chance, a reply with PASS in it is a decline whatever else it says, and nothing is sent: there is nobody to say goodbye to yet.
+- On the opening chance, a reply where PASS, in capitals, starts a sentence or a line (read as a whole reply would be: "PASS the salt" is a message) is a decline whatever else it says, and nothing is sent: there is nobody to say goodbye to yet. A refusal worded otherwise is still sent; the record keeps the reply as it came.
 - On a later turn, if Sonic writes a message and then PASS on its last line, the message is sent without the PASS, home Sonnet may answer it once, and Sonic takes no more turns (`sonic_done`, `ended_by: sonic`). It is answered once because home Sonnet only reads a message when asked to reply to it.
 - A reply from home Sonnet with nothing in it is a failed day, not a message.
 
