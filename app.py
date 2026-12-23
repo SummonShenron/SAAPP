@@ -80,7 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import muse_link, muse_reading, sonnet_access, sonnet_link
+from backend.utils import cloud_tasks, muse_link, muse_reading, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
@@ -1106,6 +1106,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):
         initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
+    if not is_guest_username(username) and cloud_tasks.can_start(username):
+        initial_state["cloud_task_ready"] = True
 
     initial_state["attachment_summaries"] = attachment_summaries
     initial_state["image_refs"] = attachment_refs      # the photos attached to THIS message, for putting words on one (backend/services/photo_cards.py)
@@ -3223,6 +3225,27 @@ async def muse_result(request_id: str, body: Dict[str, Any] = Body(...), key = D
 # The checks behind the routes below (backend/utils/sonnet_access.py). The lambdas look these names up when a request comes in.
 sonnet_gate = sonnet_access.Gate(lambda: get_db(), lambda username: is_global_admin(load_directory(), username), lambda username: is_guest_username(username))
 get_sonnet_key = sonnet_gate.key
+
+
+def get_cloud_report_key(request: Request) -> None:
+    """Dependency for a cloud task's report: the report key from the server settings, sent as a Bearer token. No other key is one."""
+    if not cloud_tasks.report_key_ok((request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()):
+        raise HTTPException(status_code=401, detail="That report key is not valid.")
+
+
+@app.post("/api/cloud/report")
+async def cloud_report(body: Dict[str, Any] = Body(...), _key = Depends(get_cloud_report_key)):
+    """What a cloud task sends back: {"text": "..."}, kept for the one account that starts tasks and shown in their inbox."""
+    username = cloud_tasks.owner()
+    if not username or not await asyncio.to_thread(sonnet_gate.allowed, username):
+        raise HTTPException(status_code=403, detail="Reports are not set up on this server.")
+    try:
+        made = await asyncio.to_thread(sonnet_link.add_report, sonnet_gate.db_or_503(), username, body.get("text"))
+    except sonnet_link.Refused as refused:
+        await asyncio.to_thread(record_turn_counts, {"cloud_report_refused": 1})
+        raise sonnet_access.http_error(refused)
+    await asyncio.to_thread(record_turn_counts, {"cloud_report_received": 1})
+    return {"ok": True, **made}
 
 
 @app.get("/api/sonnet")

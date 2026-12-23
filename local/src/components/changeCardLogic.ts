@@ -67,10 +67,20 @@ export function parseChangeCard(payload: unknown): ChangeCardData | null {
 /** The line shown on the card once the press is answered. `message` is the server's own sentence (what happened, or why nothing did). */
 export function outcomeLine(status: ChangeStatus, message: string, action?: string): string {
   if (action === 'send_request') return requestOutcomeLine(status, message);
+  if (action === 'start_cloud_task') return cloudOutcomeLine(status, message);
   if (status === 'applied') return message ? `Done. ${message}` : 'Done.';
   if (status === 'declined') return action === 'watch_pr' ? "Okay, I won't watch it." : 'Declined. Nothing was changed.';
   if (status === 'failed') return message ? `Nothing was changed. ${message}` : 'Nothing was changed.';
   if (status === 'expired') return 'Sonic is no longer waiting for this, so nothing was changed. Ask again if you still want it.';
+  return 'That could not be sent.';
+}
+
+/** The same for starting a cloud task: a failed start may still have started, so the line says only what the server said. */
+function cloudOutcomeLine(status: ChangeStatus, message: string): string {
+  if (status === 'applied') return message || 'Started.';
+  if (status === 'declined') return 'Declined. No task was started.';
+  if (status === 'failed') return message || 'The task could not be started.';
+  if (status === 'expired') return 'Sonic is no longer waiting for this, so no task was started. Ask again if you still want it.';
   return 'That could not be sent.';
 }
 

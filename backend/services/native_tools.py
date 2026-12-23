@@ -430,6 +430,10 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
         "answers_their_question": {"type": "boolean", "description": "true only when this message is THEIR answer to a question home Sonnet asked them, because they just asked you to send it"},
         "new_conversation": {"type": "boolean", "description": "true when this message is about a different subject from the conversation so far, so home Sonnet starts fresh instead of carrying on"},
     }, []),
+    # a task started on Anthropic's machines (backend/services/cloud_task_service.py): shown on a card and started only when the person presses Start.
+    "start_cloud_task": _object({
+        "task": {"type": "string", "description": "the whole task in plain words, as the cloud session will read it: it sees the repository but not this conversation, so say what to change or read, where, and what done looks like. No passwords, keys or personal matters"},
+    }, ["task"]),
     "browser_pane_go": _object({"url": {"type": "string", "description": "a public web address, such as reddit.com/r/python"}}, ["url"]),
     # Sonic looking at the page it wrote, sealed off from the internet (backend/services/page_look.py). No arguments: the server takes the page from the conversation.
     "check_my_page": _object({}),

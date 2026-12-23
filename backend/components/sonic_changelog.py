@@ -2621,6 +2621,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "cloud_task",
+        "requires": [
+            "backend/services/cloud_task_service.py::def apply",
+            "home_link/cloud_report.py",
+        ],
+        "month": "2026-12",
+        "title": "Starting a task in the cloud",
+        "line": (
+            "Where a cloud routine is set up for your account, I can now start a task there: you read the exact instructions on a card and press Start. It runs while your computer is off, and its report shows at the top of the page."
+        ),
+        "keywords": ["cloud task", "cloud session", "while my computer is off"],
+        "volunteer": [],
+    },
+    {
         "id": "reply_cut_note",
         "requires": [
             "backend/utils/reply_cut.py::def with_note",

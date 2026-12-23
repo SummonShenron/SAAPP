@@ -131,6 +131,8 @@ def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> 
         return _request_result_text(proposal, outcome)
     if proposal.get("subject") == "muse":
         return _muse_result_text(outcome)
+    if proposal.get("subject") == "cloud task":
+        return _cloud_result_text(outcome)
     if outcome is None:
         minutes = max(int(WAIT_SECONDS // 60), 1)
         return (f"NO DECISION: nothing was pressed within {minutes} minutes, so nothing in their {proposal.get('subject', 'calendar')} was changed, and the card no longer works. Say that plainly in your final answer and stop; "
@@ -143,6 +145,20 @@ def result_text(proposal: Dict[str, Any], outcome: Optional[Dict[str, Any]]) -> 
     if outcome["kind"] == "declined":
         return "DECLINED: the person pressed Decline, so nothing was changed. Do not propose the same change again. Ask what they would like instead, or stop."
     return f"FAILED: nothing was changed. {outcome['message']} Tell the person exactly that, and what they can do about it; do not claim it was done."
+
+
+def _cloud_result_text(outcome: Optional[Dict[str, Any]]) -> str:
+    """The same, for starting a cloud task (backend/services/cloud_task_service.py): a failed start may still have started, so the words do not claim otherwise."""
+    if outcome is None:
+        minutes = max(int(WAIT_SECONDS // 60), 1)
+        return f"NO DECISION: nothing was pressed within {minutes} minutes, so no cloud task was started, and the card no longer works. Say that plainly; they can ask again."
+    if outcome["kind"] == "typed":
+        return "NOT DECIDED: they sent a message instead of pressing, so no cloud task was started, and the card no longer works. Their message follows: act on it. If it asks for a different task, propose that one."
+    if outcome["kind"] == "applied":
+        return f"STARTED: {outcome['message']} Tell them that in one or two short sentences, with the link exactly as given. Do not start it again. You will not see the result: it goes to them, not to you."
+    if outcome["kind"] == "declined":
+        return "DECLINED: the person pressed Decline, so no cloud task was started. Do not propose the same task again. Ask what they would like instead, or stop."
+    return f"FAILED: {outcome['message']} Tell the person exactly that; do not claim it started, and do not propose it again unless they ask."
 
 
 def _muse_result_text(outcome: Optional[Dict[str, Any]]) -> str:
