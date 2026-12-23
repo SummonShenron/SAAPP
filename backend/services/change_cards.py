@@ -151,7 +151,7 @@ def _cloud_result_text(outcome: Optional[Dict[str, Any]]) -> str:
     """The same, for starting a cloud task (backend/services/cloud_task_service.py): a failed start may still have started, so the words do not claim otherwise."""
     if outcome is None:
         minutes = max(int(WAIT_SECONDS // 60), 1)
-        return f"NO DECISION: nothing was pressed within {minutes} minutes, so no cloud task was started, and the card no longer works. Say that plainly; they can ask again."
+        return f"NO DECISION: the card was not answered (they stopped the turn, or nothing was pressed within {minutes} minutes), so no cloud task was started, and it no longer works. Say that plainly; they can ask again."
     if outcome["kind"] == "typed":
         return "NOT DECIDED: they sent a message instead of pressing, so no cloud task was started, and the card no longer works. Their message follows: act on it. If it asks for a different task, propose that one."
     if outcome["kind"] == "applied":

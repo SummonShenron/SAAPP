@@ -2,6 +2,7 @@
 that starts a task is faked, and its replies are the shapes its API reference gives (platform.claude.com, "routines-fire", read 2026-12-22)."""
 import asyncio
 import importlib.util
+import io
 import json
 import sys
 from datetime import timedelta
@@ -13,6 +14,7 @@ import requests
 
 from backend.services import agent_workflow as aw
 from backend.services import change_cards as cards
+from backend.services import native_tools
 from backend.services import cloud_task_service as service
 from backend.state.graph_state import GraphState
 from backend.tests.fake_runner_db import FakeDB
@@ -110,6 +112,11 @@ def test_no_card_for_no_task_a_task_too_long_or_another_account():
     assert service.prepare(USER, {"task": "x" * cloud_tasks.TASK_CHARS})
     with pytest.raises(ChangeError):
         service.prepare("sam", {"task": TASK})
+
+
+def test_the_model_is_told_the_one_thing_to_give():
+    declared = native_tools.REGISTRY["start_cloud_task"]
+    assert declared["required"] == ["task"] and list(declared["properties"]) == ["task"]
 
 
 # ---- starting it ------------------------------------------------------------------------------------------------------------------------------------------
@@ -421,6 +428,13 @@ def test_the_script_sends_nothing_to_an_unsafe_address_or_with_a_broken_key(env,
     report.write_text("done", encoding="utf-8")
     assert script.main([str(report)], env, lambda *a: sent.append(a)) == 1
     assert sent == [] and "two words" not in capsys.readouterr().out
+
+
+def test_a_report_piped_in_with_a_stray_byte_is_still_sent(monkeypatch, capsys):
+    script, sent = _script(), []
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"done \xff here"), encoding="utf-8"))
+    assert script.main(["-"], {"SAAPP_URL": "https://sonic.example.com"}, lambda method, url, headers, body: sent.append(json.loads(body)) or (200, b"{}")) == 0
+    assert sent == [{"text": "done \ufffd here"}]
 
 
 def test_the_script_says_when_sonic_refused_it_and_when_there_is_nothing_to_send(tmp_path, capsys):

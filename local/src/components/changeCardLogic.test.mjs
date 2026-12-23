@@ -103,6 +103,7 @@ test('a cloud task card is drawn, and a failed start never claims nothing happen
   assert.equal(card?.rows[0].value, 'Do step 1.\n  Then test it.');
   const unsure = 'I could not tell whether it started.';
   assert.equal(outcomeLine('failed', unsure, 'start_cloud_task'), unsure);
+  assert.match(outcomeLine('failed', '', 'start_cloud_task'), /could not tell whether it started/);
   assert.equal(outcomeLine('applied', 'The cloud task has started.', 'start_cloud_task'), 'The cloud task has started.');
   for (const status of ['declined', 'expired']) assert.match(outcomeLine(status, '', 'start_cloud_task'), /[Nn]o task was started/);
 });

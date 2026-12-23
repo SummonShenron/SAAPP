@@ -79,7 +79,7 @@ export function outcomeLine(status: ChangeStatus, message: string, action?: stri
 function cloudOutcomeLine(status: ChangeStatus, message: string): string {
   if (status === 'applied') return message || 'Started.';
   if (status === 'declined') return 'Declined. No task was started.';
-  if (status === 'failed') return message || 'The task could not be started.';
+  if (status === 'failed') return message || 'I could not tell whether it started. Look at claude.ai/code before asking again.';
   if (status === 'expired') return 'Sonic is no longer waiting for this, so no task was started. Ask again if you still want it.';
   return 'That could not be sent.';
 }

@@ -46,7 +46,7 @@ def main(argv: List[str], env: Mapping[str, str], sender: Optional[Sender] = Non
         return 2
     try:
         if argv[0] == "-":
-            text = sys.stdin.read(MAX_READ_CHARS)
+            text = sys.stdin.buffer.read(MAX_READ_CHARS).decode("utf-8", "replace")      # as the file is read: a stray byte from a tool's output must not lose the report
         else:
             with open(argv[0], "r", encoding="utf-8", errors="replace") as handle:
                 text = handle.read(MAX_READ_CHARS)
