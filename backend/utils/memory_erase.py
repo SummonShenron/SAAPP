@@ -19,7 +19,7 @@ this is the one place that knows all of them, and a test pins the list:
 - the open notices about their repositories' runs and reviews (`github_notices`, backend/utils/github_watch.py), the pull requests they asked Sonic to watch (`github_watches`) and their daily investigation count (`github_investigations`, backend/utils/pr_watches.py)
 - the lookups Sonic asked their Muse for and what came back (`saapp_muse_requests`, backend/utils/muse_link.py); their Muse key is not one of these, so Clear All does not disconnect it
 - the threads between Sonic and their home Sonnet (`saapp_sonnet_threads`, backend/utils/sonnet_link.py); that key is not one of these either
-- the record of Sonic's check-ins with home Sonnet and whether they are switched on (`assistant_interactions`, backend/utils/checkins.py)
+- the record of Sonic's check-ins with home Sonnet and whether they are switched on (`assistant_interactions`, backend/utils/checkins.py), and the same for check-ins with their Muse (`muse_checkin_interactions`, backend/utils/muse_checkins.py)
 
 Upcoming-item reminders (open loops) are forgotten by their own module, called next to this by the endpoint. Not touched, on purpose: the
 user's conversations (deleted from the chat list) and the feedback they rated.
@@ -48,6 +48,7 @@ from backend.utils.pr_review_store import COLLECTION as PR_REVIEWS_COLLECTION
 from backend.utils.muse_link import REQUESTS as MUSE_REQUESTS_COLLECTION
 from backend.utils.sonnet_link import THREADS as SONNET_THREADS_COLLECTION
 from backend.utils.checkins import COLLECTION as CHECKINS_COLLECTION
+from backend.utils.muse_checkins import COLLECTION as MUSE_CHECKINS_COLLECTION
 
 logger = logging.getLogger("SASS Logger")
 
@@ -55,7 +56,7 @@ COMPACTION_EVENTS_COLLECTION = "memory_compaction_events"
 # Every collection erased by username, in the order they are emptied: the live notes first, then the copies kept of them.
 ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, COMPACTION_EVENTS_COLLECTION, DOMAIN_BACKUP_COLLECTION, STRUGGLES_COLLECTION, MOMENTS_COLLECTION, LETTERS_COLLECTION, OWN_VIEWS_COLLECTION, WHAT_LANDS_COLLECTION,
                       SONIC_FOLDER_COLLECTION, ANSWER_LENGTHS_COLLECTION, EDIT_LANDING_COLLECTION, TRAINING_PAIRS_COLLECTION,
-                      GITHUB_NOTICES_COLLECTION, GITHUB_WATCHES_COLLECTION, GITHUB_INVESTIGATIONS_COLLECTION, PR_REVIEWS_COLLECTION, MUSE_REQUESTS_COLLECTION, SONNET_THREADS_COLLECTION, CHECKINS_COLLECTION, AB_PICK_USAGE_COLLECTION, TRAINING_SNAPSHOTS_COLLECTION, TRAINING_RATINGS_COLLECTION)
+                      GITHUB_NOTICES_COLLECTION, GITHUB_WATCHES_COLLECTION, GITHUB_INVESTIGATIONS_COLLECTION, PR_REVIEWS_COLLECTION, MUSE_REQUESTS_COLLECTION, SONNET_THREADS_COLLECTION, CHECKINS_COLLECTION, MUSE_CHECKINS_COLLECTION, AB_PICK_USAGE_COLLECTION, TRAINING_SNAPSHOTS_COLLECTION, TRAINING_RATINGS_COLLECTION)
 
 
 def stored_counts(db: Any, username: str) -> Dict[str, int]:

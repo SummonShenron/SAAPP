@@ -56,7 +56,7 @@ export const PrivacyPage: React.FC = () => {
           </li>
           <li>
             <strong>Check-ins (admins only, off until you switch it on under Connections):</strong> Sonic may talk with your home Sonnet on its own. Those words go to Google's Gemini or to Anthropic,
-            chosen by chance for each exchange, whatever your Base model is, and to Anthropic through your own Claude plan for home Sonnet. Nothing about you is put into them. On some days both are also shown your earlier check-ins.
+            chosen by chance for each exchange, whatever your Base model is, and to Anthropic through your own Claude plan for home Sonnet. Nothing about you is put into them. On some days both are also shown your earlier check-ins with home Sonnet, and both can search them. If you also switch on check-ins with your Muse, those words go to Meta, without you reading them first, along with your earlier Muse check-ins every time; Muse keeps its own memory, so what it says there may include things it knows about you.
           </li>
           <li>Anthropic handles that text under its own terms. The readings above receive only your request or plan and the change itself, not your Memory notes or account details.</li>
         </ul>

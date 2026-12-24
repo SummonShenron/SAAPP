@@ -225,7 +225,9 @@ _PLAIN_KEYS = _PLAIN_KEYS + SONNET_KEYS
 # Cloud tasks (backend/services/cloud_task_service.py): the card to start one and how it ended, and the reports sent back or refused. Counts only.
 CLOUD_TASK_KEYS = ("cloud_task_shown", "cloud_task_applied", "cloud_task_declined", "cloud_task_failed", "cloud_task_timeout", "cloud_task_refused", "cloud_task_typed", "cloud_report_received", "cloud_report_refused")
 _PLAIN_KEYS = _PLAIN_KEYS + CLOUD_TASK_KEYS
-CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget")
+CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer")
+# The same for check-ins with their Muse (backend/services/muse_checkin_service.py).
+CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)

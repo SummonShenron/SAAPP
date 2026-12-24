@@ -1,15 +1,15 @@
 /** What the Connections page says about each day's check-in (backend/utils/checkins.py holds the statuses and reasons). */
 export interface CheckinMessage { n: number; from: string; text: string; at: string }
-export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; messages: CheckinMessage[] }
+export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; peer_pass_reason?: string; messages: CheckinMessage[] }
 export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; run_asked?: boolean; items?: CheckinItem[] }
 
 export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply'];
 
 /** Where a delete goes. No day means every check-in, so an empty one is refused: it must never turn into that. */
-export function deletePath(day?: string): string {
-  if (day === undefined) return '/api/checkins';
+export function deletePath(day?: string, base = '/api/checkins'): string {
+  if (day === undefined) return base;
   if (!day.trim()) throw new Error('That check-in has no date, so nothing was deleted.');
-  return `/api/checkins/${encodeURIComponent(day)}`;
+  return `${base}/${encodeURIComponent(day)}`;
 }
 
 /** Only the answer to the newest request is used, so a slow refresh cannot put back what was deleted after it was asked. */
@@ -32,26 +32,28 @@ export const stillMoving = (page: CheckinPage | null): boolean => !!page?.run_as
 /** Run now is offered only when one could start; the server checks again. */
 export const canRunNow = (page: CheckinPage): boolean => !!page.on && !!page.peer_ready && !stillMoving(page);
 
-export const speaker = (from: string): string => (from === 'sonic' ? 'Sonic' : 'Home Sonnet');
+export const speaker = (from: string): string => (from === 'sonic' ? 'Sonic' : from === 'muse' ? 'Muse' : 'Home Sonnet');
 
-export function outcomeLine(item: CheckinItem): string {
+export function outcomeLine(item: CheckinItem, peer = 'home Sonnet'): string {
+  const Peer = peer.charAt(0).toUpperCase() + peer.slice(1);
   if (item.status === 'proposed') return 'Sonic is deciding.';
-  if (item.status === 'queued') return 'Waiting for home Sonnet.';
-  if (item.status === 'awaiting_reply') return 'Home Sonnet is replying.';
+  if (item.status === 'queued') return `Waiting for ${peer}.`;
+  if (item.status === 'awaiting_reply') return `${Peer} is replying.`;
   if (item.status === 'skipped') {
     if (item.end_reason === 'declined') return 'Sonic chose not to.';
     if (item.end_reason === 'budget') return 'Skipped: Sonic was in low-power mode.';
-    return 'Home Sonnet was not there, so Sonic was not asked.';
+    return `${Peer} was not there, so Sonic was not asked.`;
   }
   if (item.status === 'completed') {
     const count = item.messages.length;
     const tail = item.end_reason === 'cap' ? ', the most allowed' : item.end_reason === 'budget' ? ', cut short by low-power mode' : '';
     return `${count} ${count === 1 ? 'message' : 'messages'}${tail}.`;
   }
-  if (item.status === 'expired') return item.end_reason === 'provider_unavailable' ? 'Home Sonnet never picked it up.' : 'No reply came in time.';
+  if (item.status === 'expired') return item.end_reason === 'provider_unavailable' ? `${Peer} never picked it up.` : 'No reply came in time.';
   if (item.status === 'cancelled') return 'Stopped.';
   return 'It did not work: something failed.';
 }
 
-/** Sonic's own reason for stopping or passing, when it gave one. */
-export const reasonLine = (item: CheckinItem): string => (item.pass_reason ? `Sonic's reason: ${item.pass_reason}` : '');
+/** The reason either side gave for stopping or passing, when it gave one. */
+export const reasonLine = (item: CheckinItem): string =>
+  [item.pass_reason ? `Sonic's reason: ${item.pass_reason}` : '', item.peer_pass_reason ? `Muse's reason: ${item.peer_pass_reason}` : ''].filter(Boolean).join(' ');

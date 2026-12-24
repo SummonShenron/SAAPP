@@ -115,7 +115,7 @@ const Rail: React.FC<RailProps> = (props) => {
     { path: '/tidy', label: 'Tidy up', icon: 'tidy', show: !isGuest },
     { path: '/memory', label: 'Memory', icon: 'memory', show: !isGuest },
     { path: '/reading', label: 'Reading', icon: 'book', show: !isGuest },
-    { path: '/connections', label: 'Connections', icon: 'link', show: isAdmin },
+    { path: '/connections', label: 'Connections', icon: 'patchyPair', show: isAdmin },
     { path: '/tasks', label: 'Activities', icon: 'tasks', show: !isGuest },
     { path: '/meetings', label: 'Office Hours', icon: 'meeting', show: !isGuest },
     { path: '/integrations', label: 'Integrations', icon: 'link', show: !isGuest },

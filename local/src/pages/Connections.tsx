@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { deleteCheckins, exportCheckins, getCheckins, runCheckin, setCheckins } from '../api';
+import { deleteCheckins, deleteMuseCheckins, exportCheckins, exportMuseCheckins, getCheckins, getMuseCheckins, runCheckin, runMuseCheckin, setCheckins, setMuseCheckins } from '../api';
 import { canRunNow, latestOnly, outcomeLine, reasonLine, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
 import './__styles__/SelfService.css';
 import './__styles__/Reading.css';
@@ -7,18 +7,34 @@ import './__styles__/Reading.css';
 const REFRESH_MS = 5000;
 const failed = (err: unknown): string => (err instanceof Error ? err.message : 'That did not work.');
 
-/**
- * Sonic's check-ins with home Sonnet (docs/check-ins-study.md): the switch, Run now, and every chance with what was said. Read-only apart from those and
- * Delete. It does not show which study condition a day was in: the person codes these by hand, and knowing would colour it.
- */
-export const ConnectionsPage: React.FC = () => {
+/** One partner's check-ins: home Sonnet and Muse are separate groups, each with its own switch, list and data. */
+const SOURCES = {
+  sonnet: {
+    title: 'Home Sonnet', peer: 'home Sonnet', get: getCheckins, set: setCheckins, run: runCheckin, exportData: exportCheckins, remove: deleteCheckins, file: 'check-ins.json',
+    switchLabel: 'Let Sonic check in with home Sonnet',
+    there: 'Home Sonnet is there now.',
+    away: 'Home Sonnet is not there now: start the home worker on your computer. A day it is never there is recorded as missed.',
+    about: "Nothing about you is put into these conversations. The one tool either side has is a search of earlier check-ins. Sonic does not read them back in your chats. Sonic's side is written by Google's Gemini or Anthropic's Claude, chosen by chance for each exchange, whatever your model settings are.",
+  },
+  muse: {
+    title: 'Muse', peer: 'Muse', get: getMuseCheckins, set: setMuseCheckins, run: runMuseCheckin, exportData: exportMuseCheckins, remove: deleteMuseCheckins, file: 'muse-check-ins.json',
+    switchLabel: 'Let Sonic check in with your Muse',
+    there: 'Your Muse has checked in lately.',
+    away: 'Your Muse has not checked in lately: check that its hook is running. A day it is never there is recorded as missed.',
+    about: "Sonic's messages go to your Muse without you reading them first. Muse keeps its own memory and may mention you, so read the download before sharing it. It is asked to answer in words only, but what it does is up to Muse. A Muse set up before check-ins needs the message from Settings pasted again.",
+  },
+};
+
+/** The switch, Run now, and every chance with what was said. It does not show which study condition or model a day had: the person codes these by hand, and knowing would colour it. */
+const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) => {
+  const from = SOURCES[source];
   const [page, setPage] = useState<CheckinPage | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const latest = useRef(latestOnly());
-  const load = useCallback(() => latest.current(getCheckins, value => { setPage(value); setError(''); }, err => setError(failed(err))), []);
+  const load = useCallback(() => latest.current(from.get, value => { setPage(value); setError(''); }, err => setError(failed(err))), [from]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -35,78 +51,83 @@ export const ConnectionsPage: React.FC = () => {
   };
 
   const download = () => act(async () => {
-    const data = await exportCheckins();
+    const data = await from.exportData();
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    link.download = 'check-ins.json';
+    link.download = from.file;
     link.click();
     URL.revokeObjectURL(link.href);
   });
 
-  if (!page) return error ? <div className="self-service-container"><div className="reading-notice" role="alert">{error}</div></div> : <div className="self-service-loading">Loading check-ins...</div>;
-  if (!page.available) return <div className="self-service-container"><div className="reading-notice">Check-ins are not available on this account.</div></div>;
+  if (!page) return error ? <div className="reading-notice" role="alert">{error}</div> : <div className="self-service-loading">Loading check-ins...</div>;
+  if (!page.available) return <div className="reading-notice">Check-ins with {from.peer} are not available on this account.</div>;
   const items = page.items ?? [];
 
   return (
-    <div className="self-service-container">
-      <header className="self-service-header">
-        <h1>Connections</h1>
-        <p>About once a day, at a moment picked by chance, Sonic may talk with your home Sonnet about anything it likes, or decide not to. At most three messages each.</p>
-      </header>
+    <>
+      {error && <div className="reading-notice" role="alert">{error}</div>}
+      <section className="service-card">
+        <h2>{from.title}</h2>
+        <label className="card-description">
+          <input type="checkbox" checked={!!page.on} disabled={busy} onChange={event => void act(() => from.set(event.target.checked, Intl.DateTimeFormat().resolvedOptions().timeZone))} />
+          {' '}{from.switchLabel}
+        </label>
+        <p className="card-description">{page.peer_ready ? from.there : from.away}</p>
+        <p>
+          <button type="button" className="reading-topic-btn" disabled={busy || !canRunNow(page)} onClick={() => void act(from.run)}>Run now</button>
+          {page.run_asked && ' Starting one...'}
+        </p>
+        <p className="card-description">Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.</p>
+        <p className="card-description">{from.about}</p>
+      </section>
 
-      <div className="vertical-card-stack">
-        {error && <div className="reading-notice" role="alert">{error}</div>}
-        <section className="service-card">
-          <h2>Check-ins</h2>
-          <label className="card-description">
-            <input type="checkbox" checked={!!page.on} disabled={busy} onChange={event => void act(() => setCheckins(event.target.checked, Intl.DateTimeFormat().resolvedOptions().timeZone))} />
-            {' '}Let Sonic check in with home Sonnet
-          </label>
-          <p className="card-description">
-            {page.peer_ready ? 'Home Sonnet is there now.' : 'Home Sonnet is not there now: start the home worker on your computer. A day it is never there is recorded as missed.'}
-          </p>
+      <section className="service-card">
+        <h2>Every chance so far: {from.title}</h2>
+        {items.length === 0 && <div className="reading-empty">Nothing yet.</div>}
+        {items.map(item => {
+          const isOpen = !!expanded[item.id];
+          return (
+            <article key={item.id} className="reading-item">
+              <button type="button" className="reading-row" aria-expanded={isOpen} onClick={() => setExpanded(prev => ({ ...prev, [item.id]: !prev[item.id] }))}>
+                <span className="reading-title">{outcomeLine(item, from.peer)}{item.manual && ' (started by you)'}</span>
+                <span className="reading-date">{item.day}</span>
+              </button>
+              {isOpen && (
+                <div className="reading-body">
+                  {item.messages.map(message => (
+                    <p key={message.n} className="reading-summary" style={{ whiteSpace: 'pre-wrap' }}><strong>{speaker(message.from)}:</strong> {message.text}</p>
+                  ))}
+                  {reasonLine(item) && <p className="reading-takeaway">{reasonLine(item)}</p>}
+                  <button type="button" className="reading-topic-btn" disabled={busy}
+                    onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => from.remove(item.key)); }}>Delete</button>
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {items.length > 0 && (
           <p>
-            <button type="button" className="reading-topic-btn" disabled={busy || !canRunNow(page)} onClick={() => void act(runCheckin)}>Run now</button>
-            {page.run_asked && ' Starting one...'}
+            <button type="button" className="reading-topic-btn" disabled={busy} onClick={() => void download()}>Download the study data</button>{' '}
+            <button type="button" className="reading-topic-btn" disabled={busy}
+              onClick={() => { if (window.confirm(`Delete every check-in with ${from.peer}? This cannot be undone.`)) void act(() => from.remove()); }}>Delete all</button>
           </p>
-          <p className="card-description">Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.</p>
-          <p className="card-description">Nothing about you is put into these conversations, and neither side has any tools. Sonic does not read them back in your chats. Sonic&apos;s side is written by Google&apos;s Gemini or Anthropic&apos;s Claude, chosen by chance for each exchange,
-            whatever your model settings are.</p>
-        </section>
-
-        <section className="service-card">
-          <h2>Every chance so far</h2>
-          {items.length === 0 && <div className="reading-empty">Nothing yet.</div>}
-          {items.map(item => {
-            const isOpen = !!expanded[item.id];
-            return (
-              <article key={item.id} className="reading-item">
-                <button type="button" className="reading-row" aria-expanded={isOpen} onClick={() => setExpanded(prev => ({ ...prev, [item.id]: !prev[item.id] }))}>
-                  <span className="reading-title">{outcomeLine(item)}{item.manual && ' (started by you)'}</span>
-                  <span className="reading-date">{item.day}</span>
-                </button>
-                {isOpen && (
-                  <div className="reading-body">
-                    {item.messages.map(message => (
-                      <p key={message.n} className="reading-summary" style={{ whiteSpace: 'pre-wrap' }}><strong>{speaker(message.from)}:</strong> {message.text}</p>
-                    ))}
-                    {reasonLine(item) && <p className="reading-takeaway">{reasonLine(item)}</p>}
-                    <button type="button" className="reading-topic-btn" disabled={busy}
-                      onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => deleteCheckins(item.key)); }}>Delete</button>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-          {items.length > 0 && (
-            <p>
-              <button type="button" className="reading-topic-btn" disabled={busy} onClick={() => void download()}>Download the study data</button>{' '}
-              <button type="button" className="reading-topic-btn" disabled={busy}
-                onClick={() => { if (window.confirm('Delete every check-in? This cannot be undone.')) void act(() => deleteCheckins()); }}>Delete all</button>
-            </p>
-          )}
-        </section>
-      </div>
-    </div>
+        )}
+      </section>
+    </>
   );
 };
+
+/** Sonic's check-ins with other assistants (docs/check-ins-study.md, docs/check-ins-muse-plan.md). */
+export const ConnectionsPage: React.FC = () => (
+  <div className="self-service-container">
+    <header className="self-service-header">
+      <h1>Connections</h1>
+      <p>About once a day, at a moment picked by chance, Sonic may talk with your home Sonnet or your Muse about anything it likes, or decide not to. At most three messages each.</p>
+    </header>
+
+    <div className="vertical-card-stack">
+      <CheckinSection source="sonnet" />
+      <CheckinSection source="muse" />
+    </div>
+  </div>
+);

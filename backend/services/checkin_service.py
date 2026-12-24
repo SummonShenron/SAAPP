@@ -15,7 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.utils import budget_guard, checkins, llm_usage, sonnet_link
+from backend.utils import budget_guard, checkin_tools, checkins, llm_usage, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -34,7 +34,7 @@ NO_WORKER = "Home Sonnet is not there. Start the home worker first."
 LOW_POWER = "Check-ins are paused while Sonic is in low-power mode."
 ENOUGH = f"That is {checkins.MANUAL_PER_DAY} runs in 24 hours, the most for now."
 
-Write = Callable[[str, str, str], Awaitable[Tuple[str, Dict[str, int]]]]     # (model, system, prompt) -> (words, tokens used)
+Write = Callable[..., Awaitable[Tuple[str, Dict[str, int]]]]     # (model, system, prompt, lookup=None) -> (words, tokens used)
 MaySpend = Callable[[str], bool]
 
 _models: Dict[str, Any] = {}
@@ -73,18 +73,43 @@ def _make(name: str) -> Any:
     return models.LazyLLM(model_name=name, fallback_model=None, temperature=0.7, thinking_level="minimal")
 
 
-async def write_as_sonic(name: str, system: str, prompt: str) -> Tuple[str, Dict[str, int]]:
-    """One plain call."""
+async def write_as_sonic(name: str, system: str, prompt: str, lookup: Optional[checkin_tools.Lookup] = None) -> Tuple[str, Dict[str, int]]:
+    """Sonic's words for one turn. Without `lookup` it is one plain call. With it the model may call the allowed tools first; each step is one more call."""
     from langchain_core.messages import HumanMessage, SystemMessage
 
     if name not in _models:
         _models[name] = _make(name)
-    reply = await _models[name].ainvoke([SystemMessage(content=system), HumanMessage(content=prompt)])
+    conversation: List[Any] = [SystemMessage(content=system), HumanMessage(content=prompt)]
+    used: Dict[str, int] = {}
+    try:
+        return await _converse(name, conversation, lookup, used)
+    except Exception as problem:
+        problem.used = used                              # type: ignore[attr-defined]  # what was spent before it failed still counts
+        raise
+
+
+async def _converse(name: str, conversation: List[Any], lookup: Optional[checkin_tools.Lookup], used: Dict[str, int]) -> Tuple[str, Dict[str, int]]:
+    from langchain_core.messages import ToolMessage
+
+    for _ in range(checkin_tools.MAX_LOOKUPS + 2 if lookup else 1):     # the lookups, one refused extra, then the words
+        reply = await (_models[name].ainvoke_tools(conversation, [checkin_tools.DECLARATION]) if lookup else _models[name].ainvoke(conversation))
+        for key, value in (llm_usage.usage_of(reply) or {}).items():
+            if isinstance(value, int):
+                used[key] = used.get(key, 0) + value
+        wanted = getattr(reply, "tool_calls", None) if lookup else None
+        if not wanted:
+            break
+        conversation.append(reply)
+        for call in wanted:
+            found = await lookup(str(call.get("name")), call.get("args"))
+            conversation.append(ToolMessage(content=found, tool_call_id=str(call.get("id") or ""), name=str(call.get("name"))))
+    else:                                                # out of steps and still asking: any words beside that are about looking, not the message
+        raise RuntimeError("still looking up")
     content = reply.content
     words = content if isinstance(content, str) else "".join(part if isinstance(part, str) else str(part.get("text", "")) for part in content if isinstance(part, str) or part.get("type") == "text")
     if words.lstrip().startswith(("[System Note:", "[DEV_MODE]")):      # the Gemini wrapper answers an overload with a note in place of a reply: those are not Sonic's words
         raise RuntimeError("no real reply")
-    return words, llm_usage.usage_of(reply)
+    return words, used
 
 
 def may_spend(username: str) -> bool:
@@ -210,11 +235,25 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
     system, prompt = checkins.system_prompt(bool(earlier)), checkins.build_prompt(earlier, messages)
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
+    lookup = None
+    if record.get("tools"):                            # an exchange begun before there was a tool has none
+        lookup = checkin_tools.Lookup(lambda query: checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query))
+    failed = False
     try:
-        words, used = await write(record["sonic_model"], system, prompt)
+        words, used = await (write(record["sonic_model"], system, prompt, lookup) if lookup else write(record["sonic_model"], system, prompt))
     except Exception as problem:
         logger.warning("[checkins] Sonic's turn failed (%s).", type(problem).__name__)
-        return "none", "", {"usage": _add_usage(record.get("usage") or {}, {}), "sonic_calls": calls}
+        failed, words, used = True, "", getattr(problem, "used", {})     # the lookup steps before it failed were still paid for
+    if lookup and lookup.made:
+        calls[-1]["lookups"] = lookup.made
+        await asyncio.to_thread(_count, "checkin_lookup_sonic", len(lookup.made))
+    # An exchange it was shown, up front or by looking, may have been deleted while it wrote: the copies are then not written back.
+    latest = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"])
+    deleted = bool(latest and latest.get("history_removed")) or bool(lookup and not await asyncio.to_thread(checkins.still_kept, db, record["username"], lookup.ids))
+    if deleted:
+        calls = checkins.without_prompts(calls)
+    if failed:
+        return "none", "", {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
     if messages:
         words, leaving = checkins.split_farewell(words)
@@ -223,10 +262,24 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         leaving = None
         kind, text = checkins.read_opening(words)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
-    latest = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"])
-    if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
-        calls = checkins.without_prompts(calls)
     return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
+
+
+def peer_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query: Any, now: Optional[datetime] = None) -> str:
+    """Home Sonnet's lookup during the turn it holds: the answer, which is also kept on the thread for the study. Raises sonnet_link.Refused. Blocking."""
+    now = now or datetime.now(timezone.utc)
+    thread = sonnet_link.claimed_checkin(db, key, thread_id, token, now)
+    record = db[checkins.COLLECTION].find_one({"username": key["username"], "thread_id": str(thread_id)}) if thread else None
+    if not record or checkin_tools.LOOK_UP not in (thread.get("tools") or []):
+        raise sonnet_link.Refused("not_claimable", "That thread is not there, or has no lookup.")
+    turn = len(thread.get("messages") or [])
+    if not sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, checkin_tools.MAX_LOOKUPS):
+        return checkin_tools.USED_UP
+    asked = str(query or "")[:checkin_tools.QUERY_CHARS]
+    text, ids = checkins.look_up(db, key["username"], record["_id"], str(record.get("sonic_arm") or ""), asked)
+    sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, "query": asked, "result": text, "ids": ids, "at": now.isoformat()})
+    _count("checkin_lookup_peer")
+    return text
 
 
 async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
@@ -271,7 +324,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     condition, arm = checkins.cell(settings["seed"], index)
     speaker = model_for(arm)
     record = checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, condition=condition, phase=checkins.phase(index), seed=settings["seed"], history_ids=[],
-                                 sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, **_made_by(settings))
+                                 sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **_made_by(settings))
     if condition == "B":
         _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):
@@ -297,7 +350,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, decision="send", thread_id=thread_id, messages=unsent, **asked):
         return checkins.STOPPED                        # switched off or deleted while Sonic was writing: nothing is sent
     try:
-        await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHECKIN, sonnet_link.MESSAGE, words, now, shared, thread_id)
+        await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHECKIN, sonnet_link.MESSAGE, words, now, shared, thread_id, record["tools"])
         thread = await asyncio.to_thread(sonnet_link.get_thread, db, username, thread_id, now)
     except sonnet_link.Refused:
         return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now, messages=[])
@@ -328,6 +381,8 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
         await asyncio.to_thread(_count, "checkin_reply", new_replies)
     kept = {"messages": messages, "delivered": bool(thread.get("delivered")), "peer_model": thread.get("peer_model") or record.get("peer_model") or "",
             "peer_calls": thread.get("calls") or record.get("peer_calls") or []}
+    if thread.get("lookups"):
+        kept["peer_lookups"] = thread["lookups"]
     record = {**record, **kept}
     state = thread.get("status")
     if state not in sonnet_link.OPEN_STATES:

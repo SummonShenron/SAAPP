@@ -1,3 +1,5 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -150,6 +152,22 @@ def test_a_later_push_updates_the_existing_overview_instead_of_adding_another(mo
     assert url == f"{BASE}/repos/{REPO}/issues/comments/42"
     assert "Adds retries." in payload["body"] and "old" not in payload["body"]
     assert result["status"] == "comment_updated"
+
+
+def test_two_jobs_at_once_leave_one_overview_not_two(monkeypatch, llm):
+    gh = _GitHub(monkeypatch, pr=PR)
+    post = gh._post
+
+    def slow_post(url, headers=None, json=None, timeout=None):
+        time.sleep(0.1)                                          # the other job is looking for a comment in the meantime
+        gh.comments.append({"id": 42, "body": json["body"]})
+        return post(url, headers=headers, json=json, timeout=timeout)
+
+    monkeypatch.setattr(gs.requests, "post", slow_post)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: gs.process_pr_summary(REPO, 7, token="t"), range(2)))
+    assert len(gh.posts) == 1 and len(gh.patches) == 1
+    assert sorted(r["status"] for r in results) == ["comment_posted", "comment_updated"]
 
 
 def test_when_the_update_is_refused_a_new_comment_is_posted(monkeypatch, llm):

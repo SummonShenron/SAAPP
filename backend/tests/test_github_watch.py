@@ -243,3 +243,36 @@ def test_the_webhook_queues_a_signed_event_and_the_person_reads_and_dismisses_th
     finally:
         app_module.app.dependency_overrides.pop(ia.get_current_user, None)
         app_module.app.dependency_overrides.pop(ia.get_member_user, None)
+
+
+def test_the_same_delivery_sent_by_a_second_webhook_is_acted_on_once(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.tests.import_app import import_app
+    from backend.utils import webhook_utils
+
+    app_module = import_app()
+    queued = []
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "test-secret")
+    monkeypatch.setattr(app_module.github_watch, "process", queued.append)
+    monkeypatch.setattr(webhook_utils, "_accepted", {})
+    client = TestClient(app_module.app, raise_server_exceptions=False)
+
+    def post(delivery, secret="test-secret"):
+        body = json.dumps(run_event()).encode()
+        signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+        return client.post("/webhooks/github", content=body, headers={"X-GitHub-Event": "workflow_run", "X-Hub-Signature-256": signature, "X-GitHub-Delivery": delivery})
+
+    assert post("one", secret="wrong").status_code == 401                      # an unsigned copy does not use the id up
+    assert post("one").json() == {"status": "event_queued"}
+    assert post("one").json() == {"status": "duplicate_delivery"}
+    assert post("two").json() == {"status": "event_queued"} and len(queued) == 2
+
+
+def test_a_delivery_is_remembered_only_briefly(monkeypatch):
+    from backend.utils import webhook_utils as hooks
+
+    monkeypatch.setattr(hooks, "_accepted", {})
+    assert not hooks.repeated_delivery("a", 100.0) and hooks.repeated_delivery("a", 100.0 + hooks.REPEAT_SECONDS - 1)
+    assert not hooks.repeated_delivery("a", 100.0 + hooks.REPEAT_SECONDS) and len(hooks._accepted) == 1       # redelivered by hand later: acted on
+    assert not hooks.repeated_delivery(None) and not hooks.repeated_delivery("") and not hooks.repeated_delivery(None)
