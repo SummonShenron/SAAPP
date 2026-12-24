@@ -69,7 +69,7 @@ STATUS_FOR = {"not_available": 403, "bad_kind": 400, "bad_target": 400, "not_con
 LOOKUP_KINDS = ("my_latest_posts", "describe_post")          # what `ask_muse` may ask: a target the code checks, no words of Sonic's own
 CONSULT = "consult"                                           # a note the person approved on a card (backend/services/muse_consult.py)
 CHECKIN = "checkin"                                           # a turn in a check-in (backend/services/muse_checkin_service.py): nobody reads it first
-MAX_CHECKIN_CHARS = 16000                                     # the earlier exchanges (6,000 at most) and today's messages
+MAX_CHECKIN_CHARS = 32000                                     # at most about 23,500: earlier exchanges 6,000, Sonic's three messages 4,000 each, Muse's two replies 2,500 each, and the framing
 CHECKIN_DAILY_REQUESTS = 36                                   # turns in any 24 hours, apart from the lookups' DAILY_REQUESTS
 MAX_NOTE_CHARS = 600
 REPLY_CHARS = 2500                                            # about 400 words
@@ -462,8 +462,9 @@ def create_checkin(db: Any, username: str, text: Any, request_id: str, now: Opti
 
 
 def next_request(db: Any, key: Dict[str, Any], now: Optional[datetime] = None) -> Optional[str]:
-    """The id of the person's oldest waiting request, or None. It does NOT claim it. Blocking."""
+    """The id of the request to do next, or None: the oldest lookup or note, and a check-in only when there is neither. It does NOT claim it. Blocking."""
     waiting = _sweep(db, key["username"], now or _now())
+    waiting.sort(key=lambda doc: doc.get("kind") == CHECKIN)      # the person is waiting on a lookup; a check-in left unanswered must not hold it up
     return waiting[0]["_id"] if waiting else None
 
 

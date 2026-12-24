@@ -131,8 +131,9 @@ def test_sonic_looks_and_then_speaks_and_every_call_is_counted(monkeypatch):
 def test_a_model_that_will_not_stop_asking_is_stopped(monkeypatch):
     model = Model(*[wants(str(n)) for n in range(10)])
     monkeypatch.setitem(service._models, "m", model)
-    words, _ = asyncio.run(service.write_as_sonic("m", "s", "p", tools.Lookup(lambda query: ("x", []))))
-    assert words == "" and len(model.seen) == tools.MAX_LOOKUPS + 2
+    with pytest.raises(RuntimeError):
+        asyncio.run(service.write_as_sonic("m", "s", "p", tools.Lookup(lambda query: ("x", []))))
+    assert len(model.seen) == tools.MAX_LOOKUPS + 2
 
 
 def test_without_a_lookup_it_is_one_plain_call(monkeypatch):
@@ -420,3 +421,11 @@ def test_what_a_failed_turn_spent_is_still_counted(db, monkeypatch):
     study.tick(db, now, service.write_as_sonic)
     record = ck._records(db, USER)[-1]
     assert record["usage"]["input"] == 7 and record["sonic_calls"][0]["lookups"]
+
+
+def test_words_beside_a_lookup_that_is_never_answered_are_not_the_message(monkeypatch):
+    aside = AIMessage(content="Let me check the record first.", tool_calls=[{"name": tools.LOOK_UP, "args": {"query": "parser"}, "id": "1"}], usage_metadata={"input_tokens": 10, "output_tokens": 2, "total_tokens": 12})
+    monkeypatch.setitem(service._models, "m", Model(*[aside] * (tools.MAX_LOOKUPS + 2)))
+    with pytest.raises(RuntimeError) as failed:
+        asyncio.run(service.write_as_sonic("m", "s", "p", tools.Lookup(lambda query: ("x", []))))
+    assert failed.value.used["input"] == 10 * (tools.MAX_LOOKUPS + 2)

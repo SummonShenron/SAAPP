@@ -545,3 +545,122 @@ def test_muses_lookups_made_at_once_cannot_pass_the_limit(db, monkeypatch):
     with ThreadPoolExecutor(6) as pool:
         said = list(pool.map(lambda _: service.peer_lookup(db, key, request_id, "", NOW), range(6)))
     assert said.count(checkin_tools.USED_UP) == 6 - checkin_tools.MAX_LOOKUPS and len(requests(db)[0]["lookups"]) == checkin_tools.MAX_LOOKUPS
+
+
+def shown_then_replied(db, monkeypatch):
+    """Exchange A, then exchange B, which shows A to Muse and has its first reply waiting to be read."""
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
+    one_exchange(db, NOW, "About the parser.", "The parser drops a row.")
+    first = mc._records(db, USER)[0]["_id"]
+    asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, Sonic("Again.")))
+    assert "drops a row" in mc.open_record(db, USER)["peer_calls"][0]["prompt"]
+    muse_says(db, "Yes?", look="parser")
+    return first, mc.open_record(db, USER)["_id"]
+
+
+def test_an_exchange_deleted_while_sonic_writes_a_later_turn_does_not_come_back(db, monkeypatch):
+    first, second = shown_then_replied(db, monkeypatch)
+
+    async def writes_while_it_is_deleted(lookup):
+        mc.delete(db, USER, first, NOW)
+        return "Still there?"
+
+    assert tick(db, Sonic(writes_while_it_is_deleted)) == "sent"
+    record = mc.get(db, USER, second)
+    assert len(record["peer_calls"]) == 2 and record["peer_calls"][0]["reply"] == "Yes?"
+    for where in (record, mc.export(db, USER), requests(db)):
+        assert "drops a row" not in str(where)
+
+
+def test_an_exchange_deleted_while_muses_reply_is_being_read_does_not_come_back(db, monkeypatch):
+    first, second = shown_then_replied(db, monkeypatch)
+    real = ml.get_request
+
+    def deleted_after_the_record_was_read(*args):
+        mc.delete(db, USER, first, NOW)
+        return real(db, USER, mc.get(db, USER, second)["request_id"], NOW) or view
+
+    view = real(db, USER, mc.open_record(db, USER)["request_id"], NOW)
+    monkeypatch.setattr(ml, "get_request", deleted_after_the_record_was_read)
+    tick(db, Sonic("Still there?"))
+    record = mc.get(db, USER, second)
+    assert record["peer_calls"][0]["reply"] == "Yes?" and record["peer_lookups"][0]["result"] == sonnet_link.REMOVED
+    assert "drops a row" not in str(mc.export(db, USER))
+
+
+def test_a_delete_waits_for_a_copy_being_written(db, monkeypatch):
+    first, second = shown_then_replied(db, monkeypatch)
+    real = mc.update
+    with ThreadPoolExecutor(1) as pool:
+        deleting = []
+
+        def delete_in_the_middle(*args, **kwargs):
+            if not deleting:
+                deleting.append(pool.submit(mc.delete, db, USER, first, NOW))
+                time.sleep(0.1)                              # it must still be waiting when the copies are written
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(mc, "update", delete_in_the_middle)
+        mc.keep_peer(db, USER, second, NOW, answer={"reply": "Yes?"})
+        deleting[0].result()
+    assert "drops a row" not in str(mc.get(db, USER, second))
+
+
+def test_an_unanswered_check_in_does_not_hold_up_a_lookup(db):
+    key = muse(db)
+    ml.create_checkin(db, USER, "hello", "c1", NOW)
+    ml.claim(db, key, "c1", NOW)                                           # taken, never answered: the lease runs out and it goes back to waiting
+    later = NOW + timedelta(seconds=ml.LEASE_SECONDS + 1)
+    key = muse(db, later)
+    lookup = ml.create_request(db, USER, "describe_post", POST, later)
+    assert ml.next_request(db, key, later) == lookup["request_id"]
+    ml.claim(db, key, lookup["request_id"], later)
+    assert ml.next_request(db, key, later) == "c1"                         # and the check-in is offered once there is nothing else
+
+
+def test_the_longest_check_in_fits(db):
+    now = NOW
+    longest = [{"n": n, "from": mc.SONIC if n % 2 else mc.MUSE, "text": "x" * (sonnet_link.TEXT_CHARS if n % 2 else ml.REPLY_CHARS), "at": now} for n in range(1, 2 * mc.MESSAGES_EACH)]
+    target = mc.peer_prompt("y" * checkins.HISTORY_CHARS, longest)
+    assert len(target) > 20000 and len(target) <= ml.MAX_CHECKIN_CHARS
+    muse(db)
+    ml.create_checkin(db, USER, target, "c1", now)
+
+
+def test_a_message_muses_link_refuses_is_not_listed_as_said(db, monkeypatch):
+    muse(db)
+    on(db)
+    tick(db, Sonic("Hello."))
+    muse_says(db, "Hi.")
+    monkeypatch.setattr(ml, "MAX_CHECKIN_CHARS", 10)
+    assert tick(db, Sonic("And again.")) == checkins.NO_PEER
+    record = today(db)
+    assert [m["text"] for m in record["messages"]] == ["Hello.", "Hi."] and len(record["peer_calls"]) == 1
+
+
+@pytest.mark.parametrize("ends", ["failed", "lapsed", "stopped"])
+def test_what_muse_looked_up_is_kept_when_it_gives_no_answer(db, monkeypatch, ends):
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
+    one_exchange(db, NOW, "About the parser.", "The parser drops a row.")
+    asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, Sonic("Again.")))
+    second = mc.open_record(db, USER)
+    key = muse(db)
+    ml.claim(db, key, second["request_id"], NOW)
+    service.peer_lookup(db, key, second["request_id"], "parser", NOW)
+    if ends == "failed":
+        ml.submit_result(db, key, second["request_id"], {"status": "failed", "reply": "No."}, NOW)
+        tick(db, Sonic())
+    elif ends == "lapsed":
+        later = NOW + timedelta(seconds=ml.LEASE_SECONDS + 1)
+        tick(db, Sonic(), later)
+        ml.claim(db, muse(db, later), second["request_id"], later)
+        tick(db, Sonic(), later + timedelta(seconds=ml.LEASE_SECONDS + 1))
+    else:
+        asyncio.run(service.switch(db, USER, False, TZ))
+    record = mc.get(db, USER, second["_id"])
+    assert record["status"] not in checkins.OPEN_STATES and record["delivered"] is True
+    assert [one["query"] for one in record["peer_lookups"]] == ["parser"]

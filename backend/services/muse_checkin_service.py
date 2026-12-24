@@ -47,6 +47,7 @@ async def cancel(db: Any, record: Dict[str, Any], now: datetime) -> str:
     """Stops an open exchange: nothing Muse says later is kept."""
     if record.get("request_id"):
         await asyncio.to_thread(muse_link.cancel, db, record["username"], record["request_id"], now)
+        await _keep_searches(db, record, await asyncio.to_thread(muse_link.get_request, db, record["username"], record["request_id"], now), now)
     return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now)
 
 
@@ -186,9 +187,9 @@ async def _send(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]],
     try:
         await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, record["tools"])
     except muse_link.Refused:
-        return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now)
-    calls = [*(record.get("peer_calls") or []), {"who": muse_checkins.MUSE, "instruction": muse_link.KINDS[muse_link.CHECKIN], "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}]
-    if not await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, peer_calls=calls):
+        return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now, messages=messages[:-1])      # never sent, so not listed as said
+    call = {"who": muse_checkins.MUSE, "instruction": muse_link.KINDS[muse_link.CHECKIN], "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}
+    if not await asyncio.to_thread(muse_checkins.keep_peer, db, username, record["_id"], now, call=call):
         await asyncio.to_thread(muse_link.cancel, db, username, request_id, now)                # stopped in the moment between the two
         return checkins.STOPPED
     await asyncio.to_thread(_count, "muse_checkin_sent")
@@ -262,14 +263,8 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
     words, farewell = checkins.split_farewell(raw)
     kind, text = checkins.read_reply(words)
     ended = bool(result.get("end")) or farewell is not None
-    calls = [dict(call) for call in record.get("peer_calls") or []]
-    if calls:
-        calls[-1].update(reply=raw, end=bool(result.get("end")))
     messages = list(record.get("messages") or [])
-    fields: Dict[str, Any] = {"peer_calls": calls, "request_id": "", "delivered": True}
-    made = view.get("lookups") or []
-    if made:
-        fields["peer_lookups"] = [*(record.get("peer_lookups") or []), *made]
+    fields: Dict[str, Any] = {"request_id": "", "delivered": True}
     if farewell:
         fields["peer_pass_reason"] = farewell
     if kind == "send":
@@ -277,7 +272,7 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
         fields["messages"] = messages
         if ended:
             fields["peer_done"] = True
-    if not await asyncio.to_thread(muse_checkins.update, db, record["username"], record["_id"], now, **fields):
+    if not await asyncio.to_thread(muse_checkins.keep_peer, db, record["username"], record["_id"], now, answer={"reply": raw, "end": bool(result.get("end"))}, lookups=view.get("lookups"), **fields):
         return "changed", record
     record = {**record, **fields}
     if kind == "send":
@@ -287,6 +282,12 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
         more = {} if kind != "pass" else {"peer_passed": True, "peer_pass_reason": text}
         return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="peer", **more), record
     return await _finish(db, record, checkins.FAILED, checkins.ERROR, now), record
+
+
+async def _keep_searches(db: Any, record: Dict[str, Any], view: Optional[Dict[str, Any]], now: datetime) -> None:
+    """Muse took the turn and gave no answer (it failed, ran out of time or was stopped): what it looked up, and that it was reached, are still part of the study record."""
+    if view and view.get("claims"):
+        await asyncio.to_thread(muse_checkins.keep_peer, db, record["username"], record["_id"], now, lookups=view.get("lookups"), delivered=True)
 
 
 async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> str:
@@ -305,6 +306,8 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: shared.
             if status != record.get("status"):
                 await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, status=status, delivered=record.get("delivered") or state == muse_link.CLAIMED)
             return "waiting"
+        if state != muse_link.DONE:
+            await _keep_searches(db, record, view, now)
         if state == muse_link.EXPIRED:
             return await _finish(db, record, checkins.EXPIRED, checkins.TIMEOUT if view.get("claims") else checkins.NO_PEER, now)
         if state == muse_link.CANCELLED:

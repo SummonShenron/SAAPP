@@ -103,6 +103,8 @@ async def _converse(name: str, conversation: List[Any], lookup: Optional[checkin
         for call in wanted:
             found = await lookup(str(call.get("name")), call.get("args"))
             conversation.append(ToolMessage(content=found, tool_call_id=str(call.get("id") or ""), name=str(call.get("name"))))
+    else:                                                # out of steps and still asking: any words beside that are about looking, not the message
+        raise RuntimeError("still looking up")
     content = reply.content
     words = content if isinstance(content, str) else "".join(part if isinstance(part, str) else str(part.get("text", "")) for part in content if isinstance(part, str) or part.get("type") == "text")
     if words.lstrip().startswith(("[System Note:", "[DEV_MODE]")):      # the Gemini wrapper answers an overload with a note in place of a reply: those are not Sonic's words

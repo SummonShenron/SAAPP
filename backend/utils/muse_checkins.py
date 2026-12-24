@@ -8,6 +8,7 @@ the model that speaks as Sonic is varied, in pairs. Nothing here calls a model (
 """
 import hashlib
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -151,6 +152,26 @@ def update(db: Any, username: str, record: str, now: datetime, **fields: Any) ->
     return bool(found.matched_count)
 
 
+# A delete blanks the copies kept on later records. It and the writing of those copies must not interleave, or the writer puts back what the delete just took out.
+_copies = threading.Lock()
+
+
+def keep_peer(db: Any, username: str, record: str, now: datetime, call: Optional[Dict[str, Any]] = None, answer: Optional[Dict[str, Any]] = None, lookups: Any = None, **fields: Any) -> bool:
+    """Adds what went to Muse (`call`), what came back (`answer`) and what it looked up to the record as it is NOW, not as it was read earlier: copies a delete has blanked since then stay blanked.
+    Like `update`, only an open record is written to. Blocking."""
+    with _copies:
+        doc = get(db, username, record) or {}
+        calls = [dict(one) for one in doc.get("peer_calls") or []]
+        if call:
+            calls.append(call)
+        if answer and calls:
+            calls[-1].update(answer)
+        made = [*(doc.get("peer_lookups") or []), *(lookups or [])]
+        if doc.get("history_removed"):
+            calls, made = checkins.without_prompts(calls), checkins.without_lookups(made)
+        return update(db, username, record, now, **fields, **({"peer_calls": calls} if calls else {}), **({"peer_lookups": made} if made else {}))
+
+
 def invited_count(db: Any, username: str) -> int:
     return db[COLLECTION].count_documents({"username": username, "invited": True, "protocol_version": PROTOCOL_VERSION})
 
@@ -187,12 +208,13 @@ def export(db: Any, username: str) -> List[Dict[str, Any]]:
 def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[datetime] = None) -> int:
     """Removes one exchange, or all of them: its words here and in the requests Muse was sent. An empty marker stays for the day, so deleting today's does not give Sonic a second chance. Blocking."""
     now = now or _now()
-    wanted = [doc for doc in _records(db, username) if record is None or doc["_id"] == record]
-    for doc in wanted:
-        _drop_requests(db, username, doc)
-        db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": checkins.DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")),
-                                   "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
-    _forget_copies(db, username, {doc["_id"] for doc in wanted})
+    with _copies:
+        wanted = [doc for doc in _records(db, username) if record is None or doc["_id"] == record]
+        for doc in wanted:
+            _drop_requests(db, username, doc)
+            db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": checkins.DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")),
+                                       "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
+        _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
 
 
