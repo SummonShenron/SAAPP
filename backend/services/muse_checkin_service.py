@@ -54,7 +54,7 @@ async def cancel(db: Any, record: Dict[str, Any], now: datetime) -> str:
 def page(db: Any, username: str) -> Dict[str, Any]:
     """What the Connections page shows. Blocking."""
     current = muse_checkins.settings(db, username)
-    return {"on": bool(current.get("on")), "peer_ready": muse_link.is_connected(db, username), "run_asked": checkins.run_asked(current, datetime.now(timezone.utc)), "items": muse_checkins.listing(db, username)}
+    return {"on": bool(current.get("on")), "peer_ready": muse_link.can_take_checkin(db, username), "run_asked": checkins.run_asked(current, datetime.now(timezone.utc)), "items": muse_checkins.listing(db, username)}
 
 
 def run_refusal(db: Any, username: str, now: datetime, spend: shared.MaySpend = shared.may_spend) -> str:
@@ -63,7 +63,7 @@ def run_refusal(db: Any, username: str, now: datetime, spend: shared.MaySpend = 
         return NOT_ON
     if muse_checkins.open_record(db, username):
         return shared.STILL_GOING
-    if not muse_link.is_connected(db, username, now):
+    if not muse_link.can_take_checkin(db, username, now):
         return NO_MUSE
     if muse_checkins.manual_count(db, username, now - timedelta(hours=24)) >= muse_checkins.MANUAL_PER_DAY:
         return ENOUGH
@@ -206,7 +206,7 @@ async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: shared.
     hour, minute = checkins.moment(settings["seed"], day)
     if (local.hour, local.minute) < (hour, minute):
         return "early"
-    ready = local.hour < checkins.CLOSE_HOUR and await asyncio.to_thread(muse_link.is_connected, db, username, now)
+    ready = local.hour < checkins.CLOSE_HOUR and await asyncio.to_thread(muse_link.can_take_checkin, db, username, now)
     if not ready:
         if local.hour < checkins.CLOSE_HOUR:
             return "no_peer_yet"

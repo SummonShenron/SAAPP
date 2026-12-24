@@ -18,7 +18,7 @@ from backend.utils import checkin_tools, checkins, muse_link
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
 PROTOCOL_VERSION = "muse-0.1"
-PILOT_OPPORTUNITIES = 2                                # the first pair, each model once: it shows the route works, and no conclusion is drawn from it
+PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take three messages of their Muse's allowance
 MESSAGES_EACH = 3
 SONIC, MUSE = "sonic", "muse"
@@ -72,7 +72,7 @@ def clear_run(db: Any, username: str) -> None:
 
 
 def arm(seed: str, index: int) -> str:
-    """The model that speaks as Sonic for the chance numbered `index`: each pair of chances holds Flash and Haiku once, in an order the seed decides."""
+    """The model that speaks as Sonic for the chance numbered `index`: each block holds each of `checkins.ARMS` once, in an order the seed decides."""
     order = sorted(checkins.ARMS, key=lambda name: checkins._number(seed, "arm", index // len(checkins.ARMS), name))
     return order[index % len(checkins.ARMS)]
 

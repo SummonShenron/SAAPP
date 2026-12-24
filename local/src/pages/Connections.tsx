@@ -14,7 +14,7 @@ const SOURCES = {
     switchLabel: 'Let Sonic check in with home Sonnet',
     there: 'Home Sonnet is there now.',
     away: 'Home Sonnet is not there now: start the home worker on your computer. A day it is never there is recorded as missed.',
-    about: "Nothing about you is put into these conversations. The one tool either side has is a search of earlier check-ins. Sonic does not read them back in your chats. Sonic's side is written by Google's Gemini or Anthropic's Claude, chosen by chance for each exchange, whatever your model settings are.",
+    about: "Nothing about you is put into these conversations. The one tool either side has is a search of earlier check-ins. Sonic does not read them back in your chats. Sonic's side is written by Anthropic's Claude Haiku, whatever your model settings are.",
   },
   muse: {
     title: 'Muse', peer: 'Muse', get: getMuseCheckins, set: setMuseCheckins, run: runMuseCheckin, exportData: exportMuseCheckins, remove: deleteMuseCheckins, file: 'muse-check-ins.json',

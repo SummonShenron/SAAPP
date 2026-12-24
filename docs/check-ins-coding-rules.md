@@ -58,4 +58,5 @@ The per-message labels (transactional, socially patterned, information seeking, 
 - **2026-12-23, chosen after seeing some pilot results.** Watch first: how often Sonic reaches out, and question 3, each compared between A and B and between Flash and Haiku. This applies to protocol 0.6 after its pilot block; every 0.5 run is pilot. The grader also saw the A and B labels of the first downloaded runs before grading them.
 - **2026-12-23, protocol 0.6.** The pilot is every 0.5 run and the first four chances of 0.6, not the first 14. The first exchange is no longer kept apart: either model may write it.
 - **2026-12-23, after review, before any 0.6 run.** Empty B chances count as B and are also reported without; the app's send or pass is checked against the replies.
+- **2026-12-23, before any 0.7 run.** Sonic is Haiku only, so the Flash and Haiku comparison ends with 0.6. From 0.7 the comparison is between A and B.
 - **2026-12-23, decided on the pilot runs.** Denying an earlier exchange counts under question 3. Condition A shows no record, so it invites denials that B does not: compare A and B both with and without the `yes, denial` answers.

@@ -300,9 +300,8 @@ def test_each_model_is_shown_only_its_own_earlier_exchanges_with_muse(db, monkey
     assert "The parser is fine." in muse_says(db, "Yes.")["target"]             # Muse is shown the same record
 
 
-def test_the_models_come_in_pairs_and_the_first_pair_is_pilot():
-    pairs = [tuple(mc.arm("seed", n) for n in (start, start + 1)) for start in range(0, 200, 2)]
-    assert all(sorted(pair) == ["flash", "haiku"] for pair in pairs) and len(set(pairs)) == 2
+def test_sonic_is_haiku_with_muse_and_the_first_two_are_pilot():
+    assert {mc.arm("seed", n) for n in range(200)} == {"haiku"}
     assert [mc.phase(n) for n in (0, 1, 2)] == ["pilot", "pilot", "main"]
 
 
@@ -612,7 +611,7 @@ def test_an_unanswered_check_in_does_not_hold_up_a_lookup(db):
     key = muse(db)
     ml.create_checkin(db, USER, "hello", "c1", NOW)
     ml.claim(db, key, "c1", NOW)                                           # taken, never answered: the lease runs out and it goes back to waiting
-    later = NOW + timedelta(seconds=ml.LEASE_SECONDS + 1)
+    later = NOW + timedelta(seconds=ml.CHECKIN_LEASE_SECONDS + 1)
     key = muse(db, later)
     lookup = ml.create_request(db, USER, "describe_post", POST, later)
     assert ml.next_request(db, key, later) == lookup["request_id"]
@@ -655,12 +654,60 @@ def test_what_muse_looked_up_is_kept_when_it_gives_no_answer(db, monkeypatch, en
         ml.submit_result(db, key, second["request_id"], {"status": "failed", "reply": "No."}, NOW)
         tick(db, Sonic())
     elif ends == "lapsed":
-        later = NOW + timedelta(seconds=ml.LEASE_SECONDS + 1)
+        later = NOW + timedelta(seconds=ml.CHECKIN_LEASE_SECONDS + 1)
         tick(db, Sonic(), later)
         ml.claim(db, muse(db, later), second["request_id"], later)
-        tick(db, Sonic(), later + timedelta(seconds=ml.LEASE_SECONDS + 1))
+        tick(db, Sonic(), later + timedelta(seconds=ml.CHECKIN_LEASE_SECONDS + 1))
     else:
         asyncio.run(service.switch(db, USER, False, TZ))
     record = mc.get(db, USER, second["_id"])
     assert record["status"] not in checkins.OPEN_STATES and record["delivered"] is True
     assert [one["query"] for one in record["peer_lookups"]] == ["parser"]
+
+
+def test_a_sleeping_muse_is_still_sent_the_check_in_and_answers_when_it_wakes(db):
+    muse(db, NOW - timedelta(minutes=14))                                  # asleep: it looked in a quarter of an hour ago
+    on(db)
+    assert not ml.is_connected(db, USER, NOW)                              # too long for a lookup someone is waiting on
+    assert service.run_refusal(db, USER, NOW, lambda username: True) == ""
+    assert tick(db, Sonic("Hello.")) == "sent"
+    muse_says(db, "Just woke.", NOW + timedelta(minutes=15))
+    tick(db, Sonic("Good morning."), NOW + timedelta(minutes=15))
+    assert [m["text"] for m in today(db)["messages"]] == ["Hello.", "Just woke.", "Good morning."]
+
+
+def test_a_muse_gone_too_long_is_waited_for_not_written_to(db):
+    muse(db, NOW - timedelta(minutes=45))                                  # missed two looks and more
+    on(db)
+    assert service.run_refusal(db, USER, NOW, lambda username: True) == service.NO_MUSE
+    sonic = Sonic()
+    assert tick(db, sonic) == "no_peer_yet" and sonic.asked == [] and requests(db) == []
+
+
+def test_the_page_counts_a_sleeping_muse_as_there(db):
+    muse(db, datetime.now(timezone.utc) - timedelta(minutes=14))
+    on(db)
+    assert service.page(db, USER)["peer_ready"] is True
+
+
+def test_muse_has_a_quarter_of_an_hour_for_a_check_in_turn_but_not_for_a_lookup(db):
+    key = muse(db)
+    ml.create_checkin(db, USER, "hello", "c1", NOW)
+    ml.claim(db, key, "c1", NOW)
+    slow = NOW + timedelta(minutes=14)
+    assert ml.submit_result(db, muse(db, slow), "c1", {"status": "found", "reply": "Hi."}, slow) == {"ok": True, "kept": True}
+    lookup = ml.create_request(db, USER, "describe_post", POST, muse(db, slow) and slow)["request_id"]
+    ml.claim(db, muse(db, slow), lookup, slow)
+    late = slow + timedelta(seconds=ml.LEASE_SECONDS + 1)
+    assert ml.submit_result(db, muse(db, late), lookup, {"status": "found"}, late) == {"ok": True, "kept": False}
+
+
+def test_a_check_in_put_back_waits_past_muses_next_look(db):
+    key = muse(db)
+    ml.create_checkin(db, USER, "hello", "c1", NOW)
+    nearly = NOW + timedelta(minutes=ml.UNCLAIMED_MINUTES - 1)             # picked up at the end of its hour
+    ml.claim(db, muse(db, nearly), "c1", nearly)
+    lapsed = nearly + timedelta(seconds=ml.CHECKIN_LEASE_SECONDS + 1)
+    assert ml.next_request(db, muse(db, lapsed), lapsed) == "c1"
+    after = lapsed + timedelta(minutes=16)
+    assert ml.next_request(db, muse(db, after), after) == "c1"

@@ -35,7 +35,7 @@ flowchart LR
     thread --> record
     record -->|"lookup tool"| turn
   end
-  turn <--> api["Gemini Flash or Claude Haiku<br/>(API)"]
+  turn <--> api["Claude Haiku<br/>(API)"]
   subgraph laptop["Your laptop"]
     worker["Home worker"] <--> peer["Claude Sonnet session<br/>your Claude plan, one lookup tool, empty folder"]
   end
@@ -136,20 +136,18 @@ Two of these lines steer behavior and should be read with the results: both side
 
 ## Models
 
-Sonic speaks with **Gemini Flash or Claude Haiku**, set for each chance. Home Sonnet is Claude Sonnet, so with Flash the two are from different model families and with Haiku from the same one. Neither has a fallback: a failure is a failed day. Each record names both, and Sonic's also as `sonic_arm` (`flash` or `haiku`).
+Sonic speaks with **Claude Haiku**. Home Sonnet is Claude Sonnet, so the two are from the same model family; Muse, a separate group, is the one from another. Neither side has a fallback: a failure is a failed day. Each record names both, and Sonic's also as `sonic_arm` (`haiku`; earlier protocols also had `flash`).
 
 ## Conditions
 
-Two things are varied, so there are four kinds of chance:
+One thing is varied, so there are two kinds of chance:
 
-| | Sonic is Flash | Sonic is Haiku |
-| --- | --- | --- |
-| **A:** neither side is shown earlier exchanges up front | A, flash | A, haiku |
-| **B:** both sides are shown the same record | B, flash | B, haiku |
+- **A:** neither side is shown earlier exchanges up front.
+- **B:** both sides are shown the same record.
 
-In B the record is, in the same words for both, up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters. **It holds only exchanges where Sonic was the same model**, so no model is shown another's words as its own, and each of Flash and Haiku builds its own past. Nothing from an earlier protocol is shown, or found by the lookup. A difference between A and B is therefore the effect of a shared past, not of Sonic alone remembering one. A B chance with nothing earlier to show has an empty `history_ids`, and Sonic is told the same as in A. Analyse by the kind the chance was given, then again with those left out, and say how many there were.
+In B the record is, in the same words for both, up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters. **It holds only exchanges where Sonic was the same model**, so Haiku is never shown what Flash wrote as its own words. Nothing from an earlier protocol is shown, or found by the lookup. A difference between A and B is therefore the effect of a shared past, not of Sonic alone remembering one. A B chance with nothing earlier to show has an empty `history_ids`, and Sonic is told the same as in A. Analyse by the kind the chance was given, then again with those left out, and say how many there were.
 
-Each block of four offered chances holds each of the four once, in an order the seed decides. The first block is labelled `pilot`. The Connections page shows neither the condition nor the model, so the person can code transcripts without knowing them; the downloaded data does.
+Each pair of offered chances holds A once and B once, in an order the seed decides. The first four chances are labelled `pilot`. The Connections page shows neither the condition nor the model, so the person can code transcripts without knowing them; the downloaded data does.
 
 ## What a record holds
 
@@ -185,6 +183,7 @@ Protocol 0.5 ran on 2026-12-23. It spoke with Flash until the two had met once a
 - Both sides have the lookup tool. Before, neither had any.
 - The numbering starts again, so the first four runs of 0.7 are pilot.
 - Each model's record starts empty: nothing said under 0.6 is shown or found. Analyse 0.6 and 0.7 apart.
+- Sonic is Haiku only. Flash was dropped before any 0.7 run: no difference between the two was seen in the 16 runs compared, which is too few to show there is none.
 - The home worker must be restarted: an older one is not given a check-in.
 
 ## Differences from the drafts
@@ -197,7 +196,7 @@ Protocol 0.5 ran on 2026-12-23. It spoke with Flash until the two had met once a
 
 ## Threats
 
-The invitation itself may prompt contact. Each model brings habits from its own pretraining, which this study cannot see or control; a difference between Flash and Haiku may be that rather than anything about Sonic (noticed after the first run of 0.5). Four kinds of chance share the runs, so each gets a quarter. Flash and Haiku also run with different settings (temperature, thinking, effort), so a difference between them is a difference between the two set-ups, not the models alone. One person, one peer. Runs share a history. Days are only offered while a home computer is awake, so they are not a random sample of days. Runs started by hand come close together, at moments you pick, and B may show exchanges from minutes earlier. Decide how many to run before starting and keep them all: running until something interesting happens would skew the results. Sonic's profile text mentions tastes that may steer topics, and two of its lines bear on the first question: it favors "following a thread you opened instead of moving past it" and will not "ask follow-up questions just to keep a finished conversation going". They are kept as part of who Sonic is.
+The invitation itself may prompt contact. Each model brings habits from its own pretraining, which this study cannot see or control, and Sonic and home Sonnet are now from the same family (noticed after the first run of 0.5). One person, one peer. Runs share a history. Days are only offered while a home computer is awake, so they are not a random sample of days. Runs started by hand come close together, at moments you pick, and B may show exchanges from minutes earlier. Decide how many to run before starting and keep them all: running until something interesting happens would skew the results. Sonic's profile text mentions tastes that may steer topics, and two of its lines bear on the first question: it favors "following a thread you opened instead of moving past it" and will not "ask follow-up questions just to keep a finished conversation going". They are kept as part of who Sonic is.
 
 ## Running it
 

@@ -110,9 +110,9 @@ def test_each_days_moment_is_in_waking_hours_and_each_pair_of_chances_has_one_of
     days = [f"day-{n}" for n in range(200)]
     hours = {ck.moment("seed", day)[0] for day in days}
     assert min(hours) == ck.FIRST_HOUR and max(hours) == ck.LAST_HOUR - 1
-    blocks = [tuple(ck.cell("seed", n) for n in range(start, start + 4)) for start in range(0, 400, 4)]
-    assert all(sorted(block) == [("A", "flash"), ("A", "haiku"), ("B", "flash"), ("B", "haiku")] for block in blocks) and len(set(blocks)) > 12
-    assert blocks[:5] != [tuple(ck.cell("another", n) for n in range(start, start + 4)) for start in range(0, 20, 4)]
+    blocks = [tuple(ck.cell("seed", n) for n in (start, start + 1)) for start in range(0, 400, 2)]
+    assert all(sorted(block) == [("A", "haiku"), ("B", "haiku")] for block in blocks) and len(set(blocks)) == 2          # Haiku only, both conditions in every pair
+    assert blocks[:20] != [tuple(ck.cell("another", n) for n in (start, start + 1)) for start in range(0, 40, 2)]
     assert [ck.phase(n) for n in (0, 3, 4)] == ["pilot", "pilot", "main"]
 
 
