@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OPEN_STATUSES, addressedTo, channelLine, outcomeLine, quietTurns, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving } from './connectionsLogic.ts';
+import { OPEN_STATUSES, addressedTo, channelLine, outcomeLine, quietTurns, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving, oneRun, runFile } from './connectionsLogic.ts';
 
 const item = (status, end_reason = '', extra = {}) => ({ id: 'i', day: '2030-01-02', status, end_reason, decision: '', pass_reason: '', messages: [], ...extra });
 
@@ -126,6 +126,19 @@ test('a goodbye and a refused send each say why', () => {
     { who: 'muse', outcome: 'unreachable', reason: 'That is the limit.' },
   ];
   assert.deepEqual(quietTurns(item('completed', '', { turns })), ['Muse said goodbye.', 'Sonic said goodbye: time to go', "Muse's turn was not sent: That is the limit."]);
+});
+
+test('one run is cut out of the download, under its own file name', () => {
+  const all = { records: [{ id: '2030-01-02', n: 1 }, { id: '2030-01-02.2', n: 2 }], note: 'kept' };
+  assert.deepEqual(oneRun(all, '2030-01-02'), { records: [{ id: '2030-01-02', n: 1 }], note: 'kept' });
+  assert.deepEqual(oneRun(all, '2030-01-02.2').records, [{ id: '2030-01-02.2', n: 2 }]);
+  assert.throws(() => oneRun(all, '2030-01-03'), /nothing was downloaded/);
+  assert.equal(all.records.length, 2);
+  assert.equal(runFile('muse-check-ins.json', '2030-01-02.2'), 'muse-check-ins-2030-01-02.2.json');
+  const page = readFileSync(new URL('./Connections.tsx', import.meta.url), 'utf8');
+  assert.match(page, /download\(item\.key\)/);
+  assert.match(page, /key \? oneRun\(all, key\) : all/);
+  assert.match(page, /key \? runFile\(from\.file, key\) : from\.file/);
 });
 
 test('who a message was for is said only when it was one of the others', () => {

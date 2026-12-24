@@ -8,6 +8,7 @@ import logging
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.services import checkin_service as shared
@@ -187,11 +188,13 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION)
     words, used, problem_used = "", {}, None
+    asked = monotonic()
     try:
         words, used = await write(record["sonic_model"], system, prompt, lookup)
     except Exception as problem:
         logger.warning("[channel] Sonic's turn failed (%s).", type(problem).__name__)
         problem_used = getattr(problem, "used", {})       # what was spent before it failed still counts
+    now += timedelta(seconds=monotonic() - asked)          # the turn is dated when its words came, not when it was asked for
     if lookup.made:
         call["lookups"] = lookup.made
         await asyncio.to_thread(_count, "channel_lookup_sonic", len(lookup.made))
@@ -323,7 +326,9 @@ def sonnet_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, quer
 
 async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> str:
     """Moves an open thread as far as it will go now: until a peer has to answer, or it is over."""
+    began, start = monotonic(), now
     for _ in range(MOST_AT_ONCE):
+        now = start + timedelta(seconds=monotonic() - began)          # several turns can pass in one go, and each has its own time
         if record.get("pending"):
             record = await _collect(db, record, now)
             if record is None:

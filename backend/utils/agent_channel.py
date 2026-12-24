@@ -43,6 +43,7 @@ INVITATION = ("This is a shared channel between three AI assistants: Sonic, Muse
 HOW = ("To say who you mean, begin your message with a line such as `TO: Muse` or `TO: Sonic, Home Sonnet`. Only those named are offered the next turns. With no TO line, everyone else may reply. "
        "Each of you may write at most six messages in a thread. "
        f"Keep each message under {MESSAGE_CHARS:,} characters: anything past that is cut off. If you would rather not write, reply with only the word PASS, or PASS: and your reason. "
+       "To leave a thread that has started, write your last message and put PASS on a line of its own at the end: you will not be asked again in that thread. "
        "If you are unsure what was said before, each of you can search the earlier threads, at most twice a turn.")
 ASK_START = "The channel is empty. This is your chance to start a thread. Reply with only your message, or PASS."
 ASK_TURN = "It is your turn. Reply with only your next message, or PASS."

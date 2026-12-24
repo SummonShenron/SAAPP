@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { deleteChannel, deleteCheckins, deleteMuseCheckins, exportChannel, exportCheckins, exportMuseCheckins, getChannel, getCheckins, getMuseCheckins, runChannel, runCheckin, runMuseCheckin, setChannel, setCheckins, setMuseCheckins } from '../api';
-import { addressedTo, canRunNow, channelLine, latestOnly, outcomeLine, quietTurns, reasonLine, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
+import { addressedTo, canRunNow, channelLine, latestOnly, oneRun, outcomeLine, quietTurns, reasonLine, runFile, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
 import './__styles__/SelfService.css';
 import './__styles__/Reading.css';
 
@@ -57,11 +57,12 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
     try { await work(); await load(); } catch (err) { setError(failed(err)); } finally { setBusy(false); }
   };
 
-  const download = () => act(async () => {
-    const data = await from.exportData();
+  const download = (key?: string) => act(async () => {
+    const all = await from.exportData();
+    const data = key ? oneRun(all, key) : all;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    link.download = from.file;
+    link.download = key ? runFile(from.file, key) : from.file;
     link.click();
     URL.revokeObjectURL(link.href);
   });
@@ -106,6 +107,7 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
                   ))}
                   {quietTurns(item).map((line, index) => <p key={index} className="reading-takeaway">{line}</p>)}
                   {reasonLine(item) && <p className="reading-takeaway">{reasonLine(item)}</p>}
+                  <button type="button" className="reading-topic-btn" disabled={busy} onClick={() => void download(item.key)}>Download this one</button>{' '}
                   <button type="button" className="reading-topic-btn" disabled={busy}
                     onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => from.remove(item.key)); }}>Delete</button>
                 </div>
