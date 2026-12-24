@@ -8,7 +8,7 @@ import logging
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service
@@ -89,13 +89,20 @@ async def _close(db: Any, record: Dict[str, Any], status: str, reason: str, now:
 
 
 async def cancel(db: Any, record: Dict[str, Any], now: datetime) -> str:
-    """Stops an open thread: nothing said after this is kept."""
-    pending = record.get("pending") or {}
+    """Stops an open thread: nothing said after this is kept. The record is closed first, so a turn being sent just now sees it closed and takes itself back."""
+    pending: Dict[str, Any] = {}
+
+    def work(doc: Dict[str, Any]) -> Dict[str, Any]:
+        pending.clear()
+        pending.update(doc.get("pending") or {})          # the turn out now, which may be later than the one `record` saw
+        return {"status": channel.CANCELLED, "end_reason": channel.STOPPED, "pending": None, "queue": []}
+
+    await asyncio.to_thread(channel.change, db, record["username"], record["_id"], now, work)
     if pending.get("who") == channel.MUSE:
         await asyncio.to_thread(muse_link.cancel, db, record["username"], pending.get("ref"), now)
     elif pending.get("who") == channel.SONNET:
         await asyncio.to_thread(sonnet_link.cancel, db, record["username"], pending.get("ref"), now)
-    return await _close(db, record, channel.CANCELLED, channel.STOPPED, now)
+    return channel.STOPPED
 
 
 async def switch(db: Any, username: str, on: bool, tz: Any) -> Dict[str, Any]:
@@ -112,10 +119,37 @@ async def remove(db: Any, username: str, key: Optional[str]) -> int:
     return await asyncio.to_thread(channel.delete, db, username, wanted)
 
 
+def _turn_of(record: Dict[str, Any]) -> Tuple[Any, int]:
+    """Which turn a record is at: the one out, if any, and how many have been finished."""
+    return (record.get("pending") or {}).get("ref"), len(record.get("turns") or [])
+
+
+async def _claim(db: Any, record: Dict[str, Any], who: str, ref: str, now: datetime, **added: Any) -> Optional[Dict[str, Any]]:
+    """Notes that `who`'s turn is being taken, before anything is asked of them, and adds each of `added` to that list on the record. None when the thread was stopped, or another server took it first."""
+    seen = _turn_of(record)
+    mine: List[bool] = []
+
+    def work(doc: Dict[str, Any]) -> Dict[str, Any]:
+        mine[:] = [_turn_of(doc) == seen]
+        if not mine[0]:
+            return {}
+        return {"pending": {"who": who, "ref": ref, "at": now.isoformat()}, **{key: [*(doc.get(key) or []), value] for key, value in added.items()}}
+
+    after = await asyncio.to_thread(channel.change, db, record["username"], record["_id"], now, work)
+    return after if after is not None and mine[0] else None
+
+
 async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[list] = None, reason: str = "",
                    call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None) -> Optional[Dict[str, Any]]:
-    """Writes how one turn ended, and whatever was sent and said for it. Returns the record after it, or None when it was stopped meanwhile."""
+    """Writes how one turn ended, and whatever was sent and said for it. Returns the record after it, or None when it was stopped meanwhile or `record`'s turn is no longer the one out (another server
+    finished it): then nothing is written."""
+    seen = _turn_of(record)
+    stale: List[bool] = []
+
     def work(doc: Dict[str, Any]) -> Dict[str, Any]:
+        stale[:] = [_turn_of(doc) != seen]
+        if stale[0]:
+            return {}
         fields = channel.take_turn(doc, who, outcome, now, text, to, reason)
         calls = [dict(one) for one in doc.get("calls") or []]
         if call:
@@ -129,7 +163,7 @@ async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now:
         return fields
 
     after = await asyncio.to_thread(channel.change, db, record["username"], record["_id"], now, work)
-    if after is None:
+    if after is None or stale[0]:
         return None
     if outcome == channel.WROTE:
         await asyncio.to_thread(_count, "channel_said")
@@ -145,6 +179,9 @@ async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now:
 
 
 async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: datetime, write: shared.Write) -> Optional[Dict[str, Any]]:
+    record = await _claim(db, record, channel.SONIC, uuid.uuid4().hex[:16], now)
+    if record is None:
+        return None
     messages = record.get("messages") or []
     system, prompt = channel.system_prompt(), channel.prompt_for(channel.SONIC, earlier, messages)
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
@@ -165,8 +202,15 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used)
 
 
-async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, now: datetime) -> Optional[Dict[str, Any]]:
-    """Puts a peer's turn on its link. The record notes it before it is sent, so a restart in between still knows which request or thread is its own."""
+def _still_wanted(db: Any, username: str, record: str, ref: str, shown: List[str]) -> bool:
+    """Whether the turn just sent should stand: its thread is still waiting on it, and nothing its prompt was built from has been deleted. Blocking."""
+    latest = channel.get(db, username, record) or {}
+    return latest.get("status") == channel.OPEN and (latest.get("pending") or {}).get("ref") == ref and all(channel.is_thread(db, username, one) for one in shown)
+
+
+async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, shown: List[str], now: datetime) -> Optional[Dict[str, Any]]:
+    """Puts a peer's turn on its link. The record notes it before it is sent, so a restart in between still knows which request or thread is its own; and it is looked at again after, so a switch-off
+    or a delete in between takes back what was sent."""
     username = record["username"]
     if who == channel.MUSE:
         there = await asyncio.to_thread(muse_link.can_take_checkin, db, username, now)
@@ -178,8 +222,7 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, no
     ref = uuid.uuid4().hex[:16] if who == channel.MUSE else sonnet_link.new_thread_id()
     told = {"instruction": muse_link.KINDS[muse_link.CHANNEL], "rules": muse_link.CHANNEL_RULES} if who == channel.MUSE else {"instruction": sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]}
     call = {"who": who, "prompt": prompt, "at": now.isoformat(), **told}
-    noted = await asyncio.to_thread(channel.change, db, username, record["_id"], now, lambda doc: {"pending": {"who": who, "ref": ref, "at": now.isoformat()},
-                                    "refs": [*(doc.get("refs") or []), {"who": who, "id": ref}], "calls": [*(doc.get("calls") or []), call]})
+    noted = await _claim(db, record, who, ref, now, refs={"who": who, "id": ref}, calls=call)
     if noted is None:
         return None
     try:
@@ -189,6 +232,9 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, no
             await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHANNEL, sonnet_link.MESSAGE, prompt, now, "", ref, (channel.LOOK_UP,))
     except (muse_link.Refused, sonnet_link.Refused):
         return await _decided(db, noted, who, channel.UNREACHABLE, now)
+    if not await asyncio.to_thread(_still_wanted, db, username, record["_id"], ref, shown):
+        await asyncio.to_thread(channel.drop_sent, db, username, who, ref)
+        return await _decided(db, noted, who, channel.BROKE, now)     # a thread still open ends this turn as failed; a stopped one is left as it is
     return noted
 
 
@@ -199,6 +245,8 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
     fresh = (datetime.fromisoformat(pending["at"]) if pending.get("at") else now) > now - timedelta(minutes=shared.STUCK_MINUTES)
     opening = not record.get("messages")
     raw, call = None, None
+    if who == channel.SONIC:                             # being written just now, here or on the other server; long after, a restart cut it off
+        return record if fresh else await _decided(db, record, who, channel.BROKE, now)
     if who == channel.MUSE:
         view = await asyncio.to_thread(muse_link.get_request, db, username, ref, now)
         if view is None:
@@ -285,16 +333,16 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: shared.
         queue = record.get("queue") or []
         if not queue:                                    # cannot happen by the rules; a record left like this is closed, not looked at for ever
             return await _close(db, record, channel.FAILED, channel.RAN_OUT, now)
-        earlier = ""
+        earlier, shown = "", []
         if record.get("history_ids"):                    # read now, so a thread deleted since is not in it
-            earlier, _ids = await asyncio.to_thread(channel.history, db, record["username"], record["_id"], record["history_ids"])
+            earlier, shown = await asyncio.to_thread(channel.history, db, record["username"], record["_id"], record["history_ids"])
         who = queue[0]
         if who == channel.SONIC:
             if not await asyncio.to_thread(spend, record["username"]):
                 return await _close(db, record, channel.COMPLETED if record.get("messages") else channel.SKIPPED, channel.BUDGET, now)
             record = await _sonic_turn(db, record, earlier, now, write)
         else:
-            record = await _send_turn(db, record, who, earlier, now)
+            record = await _send_turn(db, record, who, earlier, shown, now)
         if record is None:
             return "stopped"
         if record.get("pending"):

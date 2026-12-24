@@ -28,6 +28,7 @@ WROTE, PASSED, EXPIRED, UNREACHABLE, BROKE = "wrote", "passed", "expired", "unre
 MESSAGES_EACH = 6                         # messages from each participant in one thread
 MESSAGE_CHARS = 3000
 SHOWN_THREAD_CHARS = 24000                # of today's thread, the newest this much is shown; with the record it stays under what Muse's link carries
+CHANGE_TRIES = 5                          # times a write is redone when another server wrote the record in between
 MANUAL_PER_DAY = 5                        # threads started by hand in 24 hours: each can be many turns of Muse's allowance and the person's plan
 
 # The one tool a turn has: a search of earlier threads in this channel, and nothing else. checkin_tools.MAX_LOOKUPS a turn.
@@ -50,7 +51,7 @@ ABOUT_SONIC = ("The others here are Muse, Meta's AI, which the person also uses 
 
 # ---- who is addressed ---------------------------------------------------------------------------------------------------------------------------------
 
-_TO_LINE = re.compile(r"\A\s*[*_`]*TO[*_`]*\s*:[*_`]*[ \t]*([^\n]*)")
+_TO_LINE = re.compile(r"\A\s*[*_`]*TO[*_`]*\s*:[*_`]*[ \t]*([^\n]*)", re.IGNORECASE)
 _CALLED = {"sonic": SONIC, "muse": MUSE, "sonnet": SONNET, "home sonnet": SONNET, "home-sonnet": SONNET}
 _ALL = {"everyone", "all", "anyone", "both"}
 
@@ -229,7 +230,7 @@ def manual_count(db: Any, username: str, since: datetime) -> int:
 
 def new_record(username: str, day: str, key: str, status: str, end_reason: str, now: datetime, **fields: Any) -> Dict[str, Any]:
     return {"_id": record_id(username, key), "username": username, "kind": THREAD, "day": day, "status": status, "end_reason": end_reason, "trigger": checkins.SCHEDULED, "protocol_version": PROTOCOL_VERSION,
-            "order": [], "queue": [], "messages": [], "turns": [], "calls": [], "refs": [], "history_ids": [], "pending": None, "usage": {}, "created_at": now, "updated_at": now, **fields}
+            "order": [], "queue": [], "messages": [], "turns": [], "calls": [], "refs": [], "history_ids": [], "pending": None, "version": 0, "usage": {}, "created_at": now, "updated_at": now, **fields}
 
 
 def create(db: Any, record: Dict[str, Any]) -> bool:
@@ -262,16 +263,32 @@ def all_open(db: Any) -> List[Dict[str, Any]]:
 
 def change(db: Any, username: str, record: str, now: datetime, work: Callable[[Dict[str, Any]], Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Applies `work(record as it is now)` to an OPEN record and returns the record after it, or None when it is closed or gone. Because `work` sees the record as it is now, a copy a delete has blanked
-    cannot be written back. Blocking."""
+    cannot be written back. The write lands only if nobody else wrote since it was read (two servers overlap during a deploy), and `work` is run again otherwise, so it must be safe to run twice. No fields
+    from `work` writes nothing. Blocking."""
     with _writing:
-        doc = get(db, username, record)
-        if not doc or doc.get("status") != OPEN:
-            return None
-        fields = work(doc)
-        if doc.get("history_removed") and "calls" in fields:
-            fields["calls"] = checkins.without_prompts(fields["calls"])
-        db[COLLECTION].update_one({"_id": record, "username": username}, {"$set": {**fields, "updated_at": now}})
-        return {**doc, **fields, "updated_at": now}
+        for _ in range(CHANGE_TRIES):
+            doc = get(db, username, record)
+            if not doc or doc.get("status") != OPEN:
+                return None
+            fields = work(doc)
+            if not fields:
+                return doc
+            if doc.get("history_removed") and "calls" in fields:
+                fields["calls"] = checkins.without_prompts(fields["calls"])
+            written = db[COLLECTION].update_one({"_id": record, "username": username, "status": OPEN, "version": doc.get("version")}, {"$set": {**fields, "updated_at": now}, "$inc": {"version": 1}})
+            if written.matched_count:
+                return {**doc, **fields, "updated_at": now, "version": (doc.get("version") or 0) + 1}
+    return None
+
+
+def is_thread(db: Any, username: str, record: str) -> bool:
+    """Whether it is still there with its words: a deleted one leaves only a marker."""
+    return (get(db, username, record) or {}).get("kind") == THREAD
+
+
+def drop_sent(db: Any, username: str, who: str, ref: str) -> None:
+    """Removes the request or thread that carries one turn to a peer, with the words in it. Blocking."""
+    db[muse_link.REQUESTS if who == MUSE else sonnet_link.THREADS].delete_one({"_id": ref, "username": username})
 
 
 def _records(db: Any, username: str) -> List[Dict[str, Any]]:
@@ -290,18 +307,19 @@ def _block(doc: Dict[str, Any]) -> Tuple[str, str]:
 def look_up(db: Any, username: str, current: str, query: Any, keep: bool = False) -> Tuple[str, List[str]]:
     """The search tool's answer: (the words, the ids of the threads in them), over every earlier finished thread. The open thread notes what it was shown, so that deleting one of those takes this copy
     too. With `keep` (a peer's search) the question and answer are also written on the turn that is out. All under one lock, so a delete cannot fall between the reading and the noting. Blocking."""
-    with _writing:
-        doc = get(db, username, current)
-        if not doc or doc.get("status") != OPEN:
-            return checkin_tools.EMPTY, []
+    found: List[Tuple[str, List[str]]] = []
+
+    def work(doc: Dict[str, Any]) -> Dict[str, Any]:
         text, ids = checkin_tools.search([_block(row) for row in _finished(db, username, current)], query)
+        found[:] = [(text, ids)]
         fields: Dict[str, Any] = {"looked_up": sorted({*(doc.get("looked_up") or []), *ids})}
         calls = [dict(call) for call in doc.get("calls") or []]
         if keep and calls:
             calls[-1]["lookups"] = [*(calls[-1].get("lookups") or []), {"query": str(query or "")[:checkin_tools.QUERY_CHARS], "result": text}]
-            fields["calls"] = checkins.without_prompts(calls) if doc.get("history_removed") else calls
-        db[COLLECTION].update_one({"_id": current, "username": username}, {"$set": fields})
-        return text, ids
+            fields["calls"] = calls
+        return fields
+
+    return found[0] if change(db, username, current, _now(), work) is not None else (checkin_tools.EMPTY, [])
 
 
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None) -> Tuple[str, List[str]]:
@@ -334,7 +352,7 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
         removed = {doc["_id"] for doc in wanted}
         for doc in _records(db, username):
             if removed.intersection([*(doc.get("history_ids") or []), *(doc.get("looked_up") or [])]):
-                db[COLLECTION].update_one({"_id": doc["_id"], "username": username}, {"$set": {"history_removed": True, "calls": checkins.without_prompts(doc.get("calls"))}})
+                db[COLLECTION].update_one({"_id": doc["_id"], "username": username}, {"$set": {"history_removed": True, "calls": checkins.without_prompts(doc.get("calls"))}, "$inc": {"version": 1}})
                 _drop_copies(db, username, doc)          # one still waiting holds a copy too; that turn then ends as failed
     return len(wanted)
 
@@ -351,7 +369,7 @@ def export(db: Any, username: str) -> List[Dict[str, Any]]:
     """Every record with everything recorded, for analysis. Blocking."""
     out = []
     for doc in _records(db, username):
-        row = {key: value for key, value in doc.items() if key not in ("_id", "username", "refs", "pending")}
+        row = {key: value for key, value in doc.items() if key not in ("_id", "username", "refs", "pending", "version")}
         row["id"] = checkins.key_of(doc["_id"])          # the whole id starts with the username, and this file may be shared
         row["history_ids"] = [checkins.key_of(record) for record in row.get("history_ids") or []]
         row["looked_up"] = [checkins.key_of(record) for record in row.get("looked_up") or []]

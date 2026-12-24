@@ -366,6 +366,11 @@ def can_take_checkin(db: Any, username: str, now: Optional[datetime] = None) -> 
     return _seen_within(db, username, now, CHECKIN_AROUND_MINUTES * 60)
 
 
+def is_linked(db: Any, username: str) -> bool:
+    """Whether the person has a Muse connected at all: a live key it has used, however long ago. Blocking."""
+    return any(doc.get("last_seen_at") for doc in _live_keys(db, username))
+
+
 def can_queue(db: Any, username: str, now: Optional[datetime] = None) -> bool:
     """Whether a lookup or note is worth saving: the person's Muse is awake, or asleep and due to look in again, the same window as a check-in. Blocking."""
     return can_take_checkin(db, username, now)

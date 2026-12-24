@@ -670,3 +670,138 @@ def test_a_thread_is_started_without_holding_up_the_server(db):
 
     asyncio.run(go())
     assert len(ticks) > 5, "the loop went on while the lock was held elsewhere"
+
+
+# ---- switched off or deleted while a turn is on its way ------------------------------------------------------------------------------------------------
+
+def in_the_gap(monkeypatch, who, doing):
+    """Runs `doing` after the record has noted `who`'s turn and before it is put on the link."""
+    where, name = (service.muse_link, "create_checkin") if who == "muse" else (service.sonnet_link, "open_thread")
+    real = getattr(where, name)
+
+    def send(*args, **kwargs):
+        doing()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(where, name, send)
+
+
+def offered(db, who):
+    if who == "muse":
+        return ml.next_request(db, muse(db), NOW)
+    return sonnet_link.next_thread(db, home(db), NOW, True, True)
+
+
+@pytest.mark.parametrize("who", ["muse", "sonnet"])
+def test_a_switch_off_while_a_turn_is_being_sent_takes_it_back(db, monkeypatch, who):
+    in_the_gap(monkeypatch, who, lambda: asyncio.run(service.switch(db, USER, False, TZ)))
+    one = started(db, who)
+    assert record(db, one)["status"] == ch.CANCELLED and offered(db, who) is None
+
+
+@pytest.mark.parametrize("who", ["muse", "sonnet"])
+def test_a_delete_while_a_turn_is_being_sent_leaves_none_of_its_words(db, monkeypatch, who):
+    old_thread(db, "old", "the lighthouse keeper")
+    in_the_gap(monkeypatch, who, lambda: ch.delete(db, USER))
+    started(db, who)
+    assert offered(db, who) is None and "lighthouse keeper" not in repr(list(db[ml.REQUESTS].docs.values()) + list(db[sonnet_link.THREADS].docs.values()))
+
+
+@pytest.mark.parametrize("who", ["muse", "sonnet"])
+def test_an_earlier_thread_deleted_while_a_turn_is_being_sent_takes_that_turn_back(db, monkeypatch, who):
+    old = old_thread(db, "old", "the lighthouse keeper")
+    in_the_gap(monkeypatch, who, lambda: ch.delete(db, USER, old))
+    sonic = Sonic("PASS", "PASS")
+    one = started(db, who, sonic=sonic)
+    assert "lighthouse keeper" not in repr(list(db[ml.REQUESTS].docs.values()) + list(db[sonnet_link.THREADS].docs.values()))
+    assert {"who": who, "outcome": ch.BROKE} == {key: record(db, one)["turns"][0][key] for key in ("who", "outcome")}
+
+
+def test_the_record_is_closed_before_the_link_is_told_to_stop(db, monkeypatch):
+    one = started(db, "muse")
+    seen = []
+    monkeypatch.setattr(service.muse_link, "cancel", lambda *args, **kwargs: seen.append(record(db, one)["status"]))
+    asyncio.run(service.cancel(db, record(db, one), NOW))
+    assert seen == [ch.CANCELLED]
+
+
+# ---- two servers at once, during a deploy ---------------------------------------------------------------------------------------------------------------
+
+def test_a_second_server_does_not_take_sonics_turn_while_it_is_being_written(db):
+    looks = []
+
+    class Overlapped(Sonic):
+        async def __call__(self, model, system, prompt, lookup=None):
+            if not looks:
+                other = Sonic("I am the other server.")
+                looks.append((await service.tick(db, ch.settings(db, USER), NOW, lambda username: True, other), other.asked))
+            return await super().__call__(model, system, prompt, lookup)
+
+    one = started(db, "sonic", sonic=Overlapped("Hello."))
+    kept = record(db, one)
+    assert looks == [("waiting", [])]
+    assert [m["from"] for m in kept["messages"]] == ["sonic"] and [t["outcome"] for t in kept["turns"]] == [ch.WROTE]
+
+
+def test_a_reply_both_servers_collect_is_written_once(db):
+    one = started(db, "muse")
+    as_it_was = record(db, one)
+    muse_says(db, "TO: Home Sonnet\nHello.")
+    first = asyncio.run(service._collect(db, as_it_was, NOW))
+    second = asyncio.run(service._collect(db, as_it_was, NOW))
+    assert [m["text"] for m in first["messages"]] == ["Hello."] and second is None and len(record(db, one)["messages"]) == 1
+
+
+def test_a_turn_already_taken_cannot_be_claimed_again(db):
+    one = started(db, "muse")
+    before = {**record(db, one), "pending": None}
+    assert asyncio.run(service._claim(db, before, "sonnet", "another", NOW)) is None
+    assert record(db, one)["pending"]["who"] == "muse"
+
+
+@pytest.mark.parametrize("minutes, outcome", [(1, "waiting"), (shared.STUCK_MINUTES + 1, ch.BROKE)])
+def test_sonics_turn_cut_off_by_a_restart_is_given_up_after_a_while(db, minutes, outcome):
+    one = started(db, "muse")
+    db[ch.COLLECTION].update_one({"_id": one["_id"]}, {"$set": {"pending": {"who": "sonic", "ref": "r", "at": (NOW - timedelta(minutes=minutes)).isoformat()}, "queue": ["sonic"]}})
+    said = tick(db, Sonic())
+    turns = record(db, one)["turns"]
+    assert (said == "waiting" and turns == []) if outcome == "waiting" else (turns[-1]["outcome"] == ch.BROKE and turns[-1]["who"] == "sonic")
+
+
+def test_a_write_from_the_other_server_in_between_is_not_overwritten(db):
+    one = started(db, "muse")
+    runs = []
+
+    def work(doc):
+        runs.append(1)
+        if len(runs) == 1:                               # the other server writes after this one read
+            db[ch.COLLECTION].update_one({"_id": one["_id"]}, {"$set": {"queue": ["sonnet"]}, "$inc": {"version": 1}})
+        return {"looked_up": [*(doc.get("queue") or [])]}
+
+    after = ch.change(db, USER, one["_id"], NOW, work)
+    assert len(runs) == 2 and after["looked_up"] == ["sonnet"] == record(db, one)["looked_up"] and record(db, one)["queue"] == ["sonnet"]
+
+
+def test_a_channel_turn_closed_with_no_reply_keeps_the_models_name(db):
+    started(db, "sonnet")
+    key = home(db)
+    thread_id = sonnet_link.next_thread(db, key, NOW, True, True)
+    token = sonnet_link.claim(db, key, thread_id, NOW)["claim_token"]
+    sonnet_link.finish(db, key, thread_id, NOW, token, {"model": "claude-test-sonnet", "failed": True})
+    assert sonnet_link.get_thread(db, USER, thread_id, NOW)["peer_model"] == "claude-test-sonnet"
+
+
+@pytest.mark.parametrize("text", ["To: Muse\nHello.", "to: muse\nHello.", "**To:** Muse\nHello."])
+def test_the_to_line_is_read_whatever_its_capitals(text):
+    assert ch.parse_to(text, "sonic") == (["muse"], "Hello.")
+
+
+def test_a_sentence_that_begins_with_to_stays_part_of_the_message():
+    words = "To: be honest, I am not sure.\nHello."
+    assert ch.parse_to(words, "sonic") == (["muse", "sonnet"], words)
+
+def test_a_stop_cancels_the_turn_that_is_out_now_not_the_one_seen_earlier(db):
+    one = started(db, "muse")
+    seen_before_it_went_out = {**record(db, one), "pending": None}
+    asyncio.run(service.cancel(db, seen_before_it_went_out, NOW))
+    assert record(db, one)["status"] == ch.CANCELLED and offered(db, "muse") is None

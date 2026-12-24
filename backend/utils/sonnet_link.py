@@ -706,7 +706,7 @@ def finish(db: Any, key: Dict[str, Any], thread_id: Any, now: Optional[datetime]
     doc = db[THREADS].find_one({"_id": str(thread_id or ""), "username": key["username"]})
     if not _holds(doc, key, token):
         return {"ok": True, "kept": False}
-    said = {"peer_model": str(body.get("model") or "")[:80]} if body and doc.get("purpose") == CHECKIN and body.get("model") else {}
+    said = {"peer_model": str(body.get("model") or "")[:80]} if body and doc.get("purpose") in (CHECKIN, CHANNEL) and body.get("model") else {}
     return {"ok": True, "kept": _finish(db, doc["_id"], DONE, now, expect=(WORKING,), where={"key_gen": key.get("gen"), "claim_token": str(token)}, **said, **_calls(doc, body or {}, now)) is not None}
 
 

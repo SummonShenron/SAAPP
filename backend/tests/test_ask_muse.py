@@ -114,7 +114,7 @@ def test_missing_counts_and_posts_are_said_plainly():
     (view(result={"status": "not_found", "items": []}), "found nothing"),
     (view(result={"status": "found", "items": []}), "found nothing"),
     (view(result={"status": "found", "items": ["not a dict"]}), "found nothing"),
-    (view("waiting"), "has not answered yet"),
+    (view("waiting"), "has not picked it up yet"),
     (view("claimed"), "has not answered yet"),
     (view("cancelled"), "stopped"),
     (view("expired"), "did not pick the lookup up"),
@@ -213,7 +213,7 @@ def test_muse_not_answering_ends_the_wait_on_time_says_so_and_leaves_the_request
         return db, said, counts, asyncio.get_running_loop().time() - started
 
     db, said, counts, took = asyncio.run(go())
-    assert said == mr.STILL_WORKING and counts == [{"muse_asked": 1}, {"muse_slow": 1}] and 0.25 < took < 3
+    assert said == mr.NOT_PICKED_UP and counts == [{"muse_asked": 1}, {"muse_slow": 1}] and 0.25 < took < 3
     assert [r["status"] for r in requests(db)] == [ml.WAITING], "it stays open: not cancelled"
 
 
@@ -395,7 +395,7 @@ def test_a_guest_gets_no_line_even_with_a_key_and_the_switch_on(shared, monkeypa
     assert _muse_states(world) == [""]
 
 
-@pytest.mark.parametrize("gone, line", [(timedelta(seconds=ml.CONNECTED_SECONDS + 60), mr.ASLEEP_LINE), (timedelta(minutes=ml.CHECKIN_AROUND_MINUTES - 1), mr.ASLEEP_LINE), (timedelta(minutes=ml.CHECKIN_AROUND_MINUTES + 1), "")])
+@pytest.mark.parametrize("gone, line", [(timedelta(seconds=ml.CONNECTED_SECONDS + 60), mr.ASLEEP_LINE), (timedelta(minutes=ml.CHECKIN_AROUND_MINUTES - 1), mr.ASLEEP_LINE), (timedelta(minutes=ml.CHECKIN_AROUND_MINUTES + 1), mr.GONE_LINE), (timedelta(days=30), mr.GONE_LINE)])
 def test_a_sleeping_muse_can_still_be_sent_to_and_one_gone_for_days_cannot(shared, monkeypatch, gone, line):
     world, db, _, _ = shared
     connect(db, USER)
@@ -532,7 +532,7 @@ def test_the_answer_that_came_later_is_read_without_sending_anything():
         return db, waiting, await later, counts
 
     db, waiting, said, counts = asyncio.run(go())
-    assert waiting == mr.STILL_WORKING and "sunset at the pier" in said and counts == [{"muse_read_later": 1}]
+    assert waiting == mr.NOT_PICKED_UP and "sunset at the pier" in said and counts == [{"muse_read_later": 1}]
     assert [r["kind"] for r in requests(db)] == ["my_latest_posts", "checkin"], "reading sends nothing"
 
 
@@ -595,3 +595,37 @@ def test_an_answer_already_saved_can_still_be_read_after_muse_has_gone_quiet():
 def test_an_email_that_only_mentions_muse_is_still_drafted_as_an_email(message, kept_for_muse):
     state = {"messages": [SimpleNamespace(content=message, type="human")], "muse_line": mr.LINE, "username": "jack", "reasoner_flags": {"needs_send_email": True}}
     assert aw.build_agent_plan("conversational", state)["agents"] == (["tool_agent", "formatter"] if kept_for_muse else ["propose_write", "formatter"])
+
+
+def test_a_quiet_muse_with_nothing_saved_is_still_known_about():
+    db = FakeDB()
+    connect(db)
+    db[ml.KEYS].docs[ml._key_id("jack")]["last_seen_at"] = ml._now() - timedelta(hours=9)
+    line = muse_ask.line_for(db, "jack")
+    state = {"messages": [SimpleNamespace(content="send muse a message", type="human")], "muse_line": line, "username": "jack", "reasoner_flags": {"needs_send_email": True}}
+    assert line == mr.GONE_LINE and aw.build_agent_plan("conversational", state)["agents"] == ["tool_agent", "formatter"]
+
+
+def test_a_disconnected_muse_is_not_said_to_be_there():
+    db = FakeDB()
+    connect(db)
+    ml.create_request(db, "jack", "my_latest_posts", "1")
+    ml.disconnect(db, "jack")
+    assert muse_ask.line_for(db, "jack") == ""
+
+
+def test_a_key_muse_has_never_used_offers_nothing():
+    db = FakeDB()
+    ml.create_key(db, "jack")
+    assert muse_ask.line_for(db, "jack") == ""
+
+
+@pytest.mark.parametrize("gone, extra", [(timedelta(minutes=14), ""), (timedelta(hours=3), mr.GONE_QUIET)])
+def test_a_request_nobody_picked_up_is_not_said_to_be_worked_on(gone, extra):
+    db = FakeDB()
+    connect(db)
+    ml.create_request(db, "jack", "consult", "how are you?")
+    db[ml.KEYS].docs[ml._key_id("jack")]["last_seen_at"] = ml._now() - gone
+    reading, _, _ = _ask(db, {"kind": "last_answer", "target": ""})
+    said = asyncio.run(reading)
+    assert said == mr.NOT_PICKED_UP + extra and "working on it and" not in said

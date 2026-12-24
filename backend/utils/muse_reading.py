@@ -83,6 +83,11 @@ GONE_LINE = ("Their Muse (Meta's assistant, connected in Settings) has not check
              "Say so plainly.")
 
 
+NOT_PICKED_UP = ("Their Muse has not picked it up yet: it is still queued, and is dropped if nobody picks it up within an hour. Say so plainly; do not say Muse is working on it, do not guess an answer, "
+                 "and do not send it again. They can ask you later what Muse said.")
+GONE_QUIET = " Their Muse has also stopped checking in, so it may well not be picked up."
+
+
 def reading(view: Optional[Dict[str, Any]]) -> str:
     """The tool's result for a lookup, from `muse_link.get_request` (None when it is gone). Never raises; unknown shapes read as a failed lookup."""
     if not isinstance(view, dict):
@@ -90,7 +95,9 @@ def reading(view: Optional[Dict[str, Any]]) -> str:
     state = view.get("status")
     note = view.get("kind") == "consult"
     what = "note" if note else "lookup"
-    if state in ("waiting", "claimed"):
+    if state == "waiting":
+        return NOT_PICKED_UP
+    if state == "claimed":
         return STILL_WORKING_NOTE if note else STILL_WORKING
     if state == "cancelled":
         return f"The {what} was stopped before Muse answered, so nothing was found."

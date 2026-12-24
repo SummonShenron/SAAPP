@@ -33,10 +33,12 @@ def waiting_text(seconds: int, state: str, kind: Any = None) -> Dict[str, str]:
 
 
 def line_for(db: Any, username: str) -> str:
-    """The state line one message carries about their Muse: awake, asleep but due back, gone quiet with something still to read, or "" for nothing to offer. Blocking."""
+    """The state line one message carries about their Muse: awake, asleep but due back, gone quiet (something sent earlier can still be read), or "" when none is connected. Blocking."""
+    if not muse_link.is_linked(db, username):
+        return ""
     if muse_link.can_queue(db, username):
         return muse_reading.LINE if muse_link.is_connected(db, username) else muse_reading.ASLEEP_LINE
-    return muse_reading.GONE_LINE if muse_link.latest_request(db, username) else ""
+    return muse_reading.GONE_LINE
 
 
 async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: Count, given_addresses: Optional[Set[str]] = None) -> str:
@@ -46,7 +48,10 @@ async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: C
     if kind == LAST_ANSWER:
         view = await asyncio.to_thread(muse_link.latest_request, db, username)
         await asyncio.to_thread(count, {"muse_read_later": 1})
-        return muse_reading.reading(view) if view else muse_reading.NOTHING_SENT
+        if not view:
+            return muse_reading.NOTHING_SENT
+        quiet = view["status"] == muse_link.WAITING and not await asyncio.to_thread(muse_link.can_queue, db, username)
+        return muse_reading.reading(view) + (muse_reading.GONE_QUIET if quiet else "")
     try:
         if kind not in muse_link.LOOKUP_KINDS:                       # a consult has words in it and is saved only from a card (backend/services/muse_consult.py)
             raise muse_link.Refused("bad_kind", "kind must be one of: " + ", ".join([*muse_link.LOOKUP_KINDS, LAST_ANSWER]))
