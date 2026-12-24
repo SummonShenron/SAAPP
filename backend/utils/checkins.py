@@ -18,8 +18,8 @@ from backend.utils import checkin_tools, sonnet_link
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
 PROTOCOL_VERSION = "0.7"
-PILOT_OPPORTUNITIES = 4                                # the first block of this protocol, each of the four once: it shows each one runs, and no conclusion is drawn from it
-ARMS = ("flash", "haiku")                              # which model speaks as Sonic (`sonic_arm`); each is shown only its own earlier exchanges
+PILOT_OPPORTUNITIES = 4                                # the first four chances of this protocol: they show it runs, and no conclusion is drawn from them
+ARMS = ("haiku",)                                      # which model speaks as Sonic (`sonic_arm`). Flash spoke too until protocol 0.6; a model is shown only its own earlier exchanges
 CELLS = tuple((letter, arm) for letter in "AB" for arm in ARMS)
 FIRST_HOUR, LAST_HOUR = 9, 22                          # today's moment falls between these, in the person's own time
 CLOSE_HOUR = 23                                        # a day whose moment never found home Sonnet is written off from here on
@@ -120,8 +120,7 @@ def moment(seed: str, day: str) -> Tuple[int, int]:
 
 
 def cell(seed: str, index: int) -> Tuple[str, str]:
-    """(condition, arm) for the chance numbered `index`: "A" (no history shown) or "B" (verified earlier exchanges shown), and the model that speaks as Sonic. Each block of four chances holds each pair once, in an
-    order the seed decides."""
+    """(condition, arm) for the chance numbered `index`: "A" (no history shown) or "B" (verified earlier exchanges shown), and the model that speaks as Sonic. Each block holds each pair once, in an order the seed decides."""
     order = sorted(CELLS, key=lambda pair: _number(seed, "cell", index // len(CELLS), *pair))
     return order[index % len(CELLS)]
 

@@ -47,6 +47,9 @@ MAX_CLAIMS = 2                  # a lease that runs out puts the request back on
 UNCLAIMED_MINUTES = 60
 RESULT_DAYS = 7
 DAILY_REQUESTS = 40             # in any 24 hours, for each person
+CHECKIN_LEASE_SECONDS = 900     # a claimed check-in turn waits this long instead: a woken Muse may search, think or have other work first
+CHECKIN_REQUEUE_MINUTES = 20    # a check-in turn put back stays claimable this long, past a sleeping Muse's next look
+CHECKIN_AROUND_MINUTES = 40     # a sleeping Muse looks in about every 15 minutes: a check-in is still sent to one that did this lately
 CONNECTED_SECONDS = 150         # Muse's hook checks about every 30 seconds; "connected" means it did within this long
 LAST_SEEN_EVERY_SECONDS = 20    # the key's "last seen" is written at most this often
 MAX_WAIT_SECONDS = 30
@@ -336,10 +339,19 @@ def authenticate(db: Any, presented: Any, now: Optional[datetime] = None) -> Opt
     return doc
 
 
-def is_connected(db: Any, username: str, now: Optional[datetime] = None) -> bool:
-    """Whether the person's Muse checked in within CONNECTED_SECONDS. Blocking."""
+def _seen_within(db: Any, username: str, now: Optional[datetime], seconds: int) -> bool:
     now = now or _now()
-    return any((_aware(doc.get("last_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CONNECTED_SECONDS) for doc in _live_keys(db, username))
+    return any((_aware(doc.get("last_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=seconds) for doc in _live_keys(db, username))
+
+
+def is_connected(db: Any, username: str, now: Optional[datetime] = None) -> bool:
+    """Whether the person's Muse checked in within CONNECTED_SECONDS: awake, for something a person is waiting on. Blocking."""
+    return _seen_within(db, username, now, CONNECTED_SECONDS)
+
+
+def can_take_checkin(db: Any, username: str, now: Optional[datetime] = None) -> bool:
+    """Whether a check-in is worth sending: the person's Muse is awake, or asleep and due to look in again. Nobody is waiting on it. Blocking."""
+    return _seen_within(db, username, now, CHECKIN_AROUND_MINUTES * 60)
 
 
 def status(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -390,7 +402,8 @@ def _sweep(db: Any, username: str, now: datetime) -> List[Dict[str, Any]]:
         elif (_aware(doc.get("lease_until")) or now) <= now:
             if int(doc.get("claims") or 0) < MAX_CLAIMS:
                 # a fresh window to be claimed in: the first claim may have come near the end of the hour, and the second try must still be possible
-                expires = max(_aware(doc.get("expires_at")) or now, now + timedelta(minutes=REQUEUE_MINUTES))
+                again = CHECKIN_REQUEUE_MINUTES if doc.get("kind") == CHECKIN else REQUEUE_MINUTES
+                expires = max(_aware(doc.get("expires_at")) or now, now + timedelta(minutes=again))
                 # tied to the lease this look saw: two sweeps at once (a held `next` and a waiting turn) must not put a claim that was just taken again back to waiting
                 put_back = db[REQUESTS].update_one({"_id": doc["_id"], "status": CLAIMED, "lease_until": doc.get("lease_until")},
                                                    {"$set": {"status": WAITING, "expires_at": expires, "delete_at": expires + timedelta(days=1)}, "$unset": {"lease_until": "", "claimed_at": "", "key_gen": ""}})
@@ -474,10 +487,11 @@ def claim(db: Any, key: Dict[str, Any], request_id: Any, now: Optional[datetime]
     from pymongo import ReturnDocument
 
     now = now or _now()
-    _sweep(db, key["username"], now)
+    waiting = _sweep(db, key["username"], now)
+    lease = CHECKIN_LEASE_SECONDS if any(one["_id"] == str(request_id or "") and one.get("kind") == CHECKIN for one in waiting) else LEASE_SECONDS
     doc = db[REQUESTS].find_one_and_update(
         {"_id": str(request_id or ""), "username": key["username"], "status": WAITING, "expires_at": {"$gt": now}},
-        {"$set": {"status": CLAIMED, "claimed_at": now, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "key_gen": key.get("gen")}, "$inc": {"claims": 1}}, return_document=ReturnDocument.AFTER)
+        {"$set": {"status": CLAIMED, "claimed_at": now, "lease_until": now + timedelta(seconds=lease), "key_gen": key.get("gen")}, "$inc": {"claims": 1}}, return_document=ReturnDocument.AFTER)
     if not doc:
         raise Refused("not_claimable", "That request is not there, or someone already took it.")
     return {"request_id": doc["_id"], "kind": doc["kind"], "target": doc["target"], "instruction": KINDS[doc["kind"]], "rules": CHECKIN_RULES if doc["kind"] == CHECKIN else RULES,

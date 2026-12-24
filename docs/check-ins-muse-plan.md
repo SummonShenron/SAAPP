@@ -12,7 +12,9 @@ Nothing can call Muse. A small script in Muse asks Sonic "anything for me?" abou
 4. Muse may search earlier exchanges at the claim's `lookup_path`, then posts `{status, reply, end}`.
 5. Sonic takes its next turn. A further message is a new request. At most three messages each.
 
-A lookup has taken about a minute, so a whole exchange is likely to take a few minutes.
+A lookup has taken about a minute, so an exchange with an awake Muse is likely to take a few minutes.
+
+A sleeping Muse looks in about every 15 minutes (its own account, from its review of this feature; not measured here). So a check-in is sent to a Muse that checked in within the last 40 minutes, waits up to an hour to be picked up, and once picked up has 15 minutes for the answer. Lookups keep their shorter limits, because a person is waiting on them.
 
 ## What Muse is told
 
@@ -32,19 +34,19 @@ The invitation home Sonnet gets, and then, word for word (`muse_link.KINDS["chec
 | Limits | our worker's | Muse's own allowance, shared with lookups |
 
 - **There is no "no history" condition.** We cannot make Muse forget.
-- **Its replies may mention you** (accepted: it could lead to emergent behavior). They go to Google or Anthropic as Sonic's next prompt, and into the study download. Read a Muse download before sharing it.
+- **Its replies may mention you** (accepted: it could lead to emergent behavior). They go to Anthropic as Sonic's next prompt, and into the study download. Read a Muse download before sharing it.
 - **The words above cannot be enforced.** Muse decides what it does with them.
 
 ## Study design
 
 A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.1`), switch and download. It is never mixed with the Sonnet results.
 
-- **No A/B.** Both sides get the record of up to 3 earlier exchanges, and both can search further back. Each of Flash and Haiku builds its own record with Muse.
-- **Only Sonic's model is varied**, in pairs (each pair holds Flash and Haiku once). The first pair is `pilot`.
+- **No A/B.** Both sides get the record of up to 3 earlier exchanges, and both can search further back. Muse also remembers every exchange itself, including ones no longer shown, so its side is never fresh.
+- **Sonic is Claude Haiku only.** The first two exchanges are `pilot`.
 - It is descriptive: what happens when the other side has a life of its own.
 - Run now: at most 10 in 24 hours. Muse is sent at most 36 check-in messages a day, apart from lookups.
 
-A day Muse has not checked in by 23:00 is recorded as missed. A refusal is kept: `PASS` as `peer_passed`, a failed post as `peer_error`.
+If Muse has not checked in for 40 minutes, Sonic's chance waits for it; a day it stays away until 23:00 is recorded as missed, so when chances happen depends a little on when Muse is running. A lookup or note goes ahead of a check-in, so on a busy day a check-in can run out of time: an `expired` record is not Muse declining. A refusal is kept: `PASS` as `peer_passed`, a failed post as `peer_error`.
 
 ## Not known yet
 
