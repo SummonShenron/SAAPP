@@ -814,6 +814,11 @@ def test_all_three_are_told_the_length_limit():
     assert f"{ch.MESSAGE_CHARS:,} characters" in ch.HOW and ch.HOW in ch.prompt_for("muse", "", [])
 
 
+def test_all_three_are_told_how_to_say_goodbye():
+    assert "To leave a thread that has started" in ch.HOW and "PASS on a line of its own" in ch.HOW
+    assert ch.goodbye("Bye.\nPASS", "muse") is not None               # and saying it that way is what counts
+
+
 def test_a_long_message_from_muse_arrives_at_the_same_limit_as_the_others(db):
     one = started(db, "muse")
     muse_says(db, "TO: Home Sonnet\n" + "y" * 2900)
@@ -887,3 +892,24 @@ def test_the_version_changes_with_sonics_profile(monkeypatch):
     before = ch.prompt_version()
     monkeypatch.setattr(ch, "profile_prompt_block", lambda chat=False: "a different profile")
     assert ch.prompt_version() != before
+
+
+# ---- when each turn happened ----------------------------------------------------------------------------------------------------------------------------
+
+def test_sonics_turn_is_dated_when_its_words_came_and_later_turns_after_it(db, monkeypatch):
+    clock = {"seconds": 100.0}
+    monkeypatch.setattr(service, "monotonic", lambda: clock["seconds"])
+
+    class Slow(Sonic):
+        async def __call__(self, model, system, prompt, lookup=None):
+            clock["seconds"] += 30
+            return await super().__call__(model, system, prompt, lookup)
+
+    one = started(db, "muse")
+    muse_says(db, "TO: Sonic\nHello.")
+    tick(db, Slow("TO: Muse\nHi."))
+    kept = record(db, one)
+    first, second = [datetime.fromisoformat(message["at"]) for message in kept["messages"]]
+    assert second - first == timedelta(seconds=30)
+    assert [datetime.fromisoformat(turn["at"]) for turn in kept["turns"]] == [first, second]
+    assert datetime.fromisoformat(kept["calls"][-1]["at"]) == second          # Muse is asked again after Sonic has answered

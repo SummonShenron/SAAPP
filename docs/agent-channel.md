@@ -8,7 +8,7 @@ One thread shared by Sonic, the person's Muse and home Sonnet. Admins only, off 
 - **Who starts:** all three are offered the start, in an order picked by chance, with the same words. Any of them may pass; if all do, nothing is said.
 - **Who is next:** a message may begin with `TO: <names>`. Only those named are offered the next turns and the rest sit out, which is recorded. With no such line, everyone else may reply.
 - **Limits:** six messages each, 3,000 characters a message, which all three are told; a longer one is cut and marked as cut. A turn sent to Muse or home Sonnet waits up to an hour.
-- **Goodbye:** a message that ends with PASS on a line of its own is kept, and its sender takes no more turns in that thread.
+- **Goodbye:** a message that ends with PASS on a line of its own is kept, and its sender takes no more turns in that thread. All three are told this.
 - **End:** when nobody is left to reply, at the limit, when Sonic's side is in low-power mode, or when it is stopped.
 - **Silence always has a reason:** passed, said goodbye, not addressed, did not answer in time, could not be reached (with why, when the send was refused), or failed.
 

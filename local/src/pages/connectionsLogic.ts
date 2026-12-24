@@ -6,6 +6,16 @@ export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: bo
 
 export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply', 'open'];
 
+/** One run cut out of the whole download, so that what has been read already is not fetched into a file again. */
+export function oneRun<T extends { records: unknown[] }>(data: T, key: string): T {
+  const records = data.records.filter(record => (record as { id?: unknown }).id === key);
+  if (!records.length) throw new Error('That one is no longer there, so nothing was downloaded.');
+  return { ...data, records };
+}
+
+/** `check-ins.json` for one run becomes `check-ins-2026-12-24.2.json`. */
+export const runFile = (file: string, key: string): string => file.replace(/\.json$/, `-${key}.json`);
+
 /** Where a delete goes. No day means every check-in, so an empty one is refused: it must never turn into that. */
 export function deletePath(day?: string, base = '/api/checkins'): string {
   if (day === undefined) return base;
