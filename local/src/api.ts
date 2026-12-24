@@ -2996,6 +2996,14 @@ export const runCheckin = (): Promise<CheckinPage> => taskRequest('/api/checkins
 export const exportCheckins = (): Promise<{ records: unknown[] }> => taskRequest('/api/checkins/export', {}, 'Could not gather the study data.');
 export const deleteCheckins = (day?: string): Promise<{ deleted: number }> =>
   taskRequest(deletePath(day), { method: 'DELETE' }, 'Could not delete that.');
+/** The shared channel of Sonic, their Muse and home Sonnet (backend/utils/agent_channel.py). */
+export const getChannel = (): Promise<CheckinPage> => taskRequest('/api/agent-channel', {}, 'Could not load the channel.');
+export const setChannel = (on: boolean, tz: string): Promise<CheckinPage> => taskRequest('/api/agent-channel/settings', { method: 'POST', body: JSON.stringify({ on, tz }) }, 'Could not change that.');
+export const runChannel = (): Promise<CheckinPage> => taskRequest('/api/agent-channel/run', { method: 'POST' }, 'Could not start one.');
+export const exportChannel = (): Promise<{ records: unknown[] }> => taskRequest('/api/agent-channel/export', {}, 'Could not gather the records.');
+export const deleteChannel = (day?: string): Promise<{ deleted: number }> =>
+  taskRequest(deletePath(day, '/api/agent-channel'), { method: 'DELETE' }, 'Could not delete that.');
+
 /** The same with their Muse, a separate group (backend/utils/muse_checkins.py). */
 export const getMuseCheckins = (): Promise<CheckinPage> => taskRequest('/api/muse-checkins', {}, 'Could not load the check-ins.');
 export const setMuseCheckins = (on: boolean, tz: string): Promise<CheckinPage> => taskRequest('/api/muse-checkins/settings', { method: 'POST', body: JSON.stringify({ on, tz }) }, 'Could not change that.');

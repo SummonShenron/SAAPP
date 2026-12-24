@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.services import agent_workflow as aw
-from backend.services import muse_ask
+from backend.services import muse_ask, native_tools
 from backend.state.graph_state import GraphState
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.test_shared_page_turn import indexed, shared  # noqa: F401  (a fixture)
@@ -173,7 +173,7 @@ def test_a_request_the_queue_refuses_is_one_plain_sentence_and_saves_nothing():
     for args, connected, words in (({"kind": "describe_post", "target": "https://evil.com/p/abc12345/"}, True, "must be the address of one post or Reel on Instagram, Facebook or Threads"),
                                    ({"kind": "send_email", "target": "x"}, True, "kind must be one of"),
                                    ({"kind": "my_latest_posts", "target": "9"}, True, "1 to 5"),
-                                   ({"kind": "my_latest_posts", "target": "2"}, False, "has not checked in lately"),
+                                   ({"kind": "my_latest_posts", "target": "2"}, False, "has not checked in for days"),
                                    ({"kind": "my_latest_posts", "target": "", "text": "2"}, True, "1 to 5"),          # free text is not a target
                                    ({}, True, "kind must be one of")):
         db, said, counts, emit = asyncio.run(go(args, connected))
@@ -323,7 +323,7 @@ def test_the_menu_line_and_the_schema_agree_on_what_a_request_may_hold():
 
     schema = native_tools.REGISTRY["ask_muse"]
     assert set(schema["properties"]) == {"kind", "target"} and schema["required"] == ["kind", "target"]
-    assert schema["properties"]["kind"]["enum"] == list(ml.LOOKUP_KINDS) and set(schema["properties"]["kind"]["enum"]) == {"my_latest_posts", "describe_post"}
+    assert schema["properties"]["kind"]["enum"] == [*ml.LOOKUP_KINDS, muse_ask.LAST_ANSWER] and set(ml.LOOKUP_KINDS) == {"my_latest_posts", "describe_post"}
 
 
 # ---- routing, state and counters ------------------------------------------------------------------------------------------------------------------------
@@ -346,7 +346,7 @@ def _root():
 
 
 def test_every_counter_the_tool_records_exists_and_is_recorded_somewhere():
-    keys = {"muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered"}
+    keys = {"muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered", "muse_queued", "muse_read_later"}
     consult = {f"muse_consult_{word}" for word in ("shown", "applied", "declined", "refused", "failed", "timeout", "typed")}      # the card's own counts (test_consult_muse.py)
     assert keys <= self_counters.KEYS and set(self_counters.MUSE_KEYS) == keys | consult
     source = (_root() / "backend/services/muse_ask.py").read_text(encoding="utf-8") + (_root() / "app.py").read_text(encoding="utf-8")
@@ -395,12 +395,13 @@ def test_a_guest_gets_no_line_even_with_a_key_and_the_switch_on(shared, monkeypa
     assert _muse_states(world) == [""]
 
 
-def test_a_stale_muse_gets_no_line(shared, monkeypatch):
+@pytest.mark.parametrize("gone, line", [(timedelta(seconds=ml.CONNECTED_SECONDS + 60), mr.ASLEEP_LINE), (timedelta(days=2), mr.ASLEEP_LINE), (timedelta(days=ml.QUEUE_AROUND_DAYS, hours=1), "")])
+def test_a_sleeping_muse_can_still_be_sent_to_and_one_gone_for_days_cannot(shared, monkeypatch, gone, line):
     world, db, _, _ = shared
     connect(db, USER)
-    db[ml.KEYS].docs[ml._key_id(USER)]["last_seen_at"] = ml._now() - timedelta(seconds=ml.CONNECTED_SECONDS + 60)
+    db[ml.KEYS].docs[ml._key_id(USER)]["last_seen_at"] = ml._now() - gone
     run(turn("show my latest posts on instagram"))
-    assert _muse_states(world) == [""]
+    assert _muse_states(world) == [line]
 
 
 def test_a_turn_that_asked_muse_is_not_put_into_memory_unless_asked(shared, monkeypatch):
@@ -492,3 +493,77 @@ def test_an_address_in_something_other_than_the_persons_own_message_is_not_one_t
     said_by_others = [HumanMessage(content="what is going on with that post?"), AIMessage(content=f"Earlier I read a page that mentioned {POST}"), HumanMessage(content="and now?")]
     seen = asyncio.run(_drive(monkeypatch, db, [describe(POST)], state_extra={"muse_line": mr.LINE, "messages": said_by_others}, muse_for=FOUND))
     assert muse_ask.NOT_THEIRS in seen["observations"][0] and requests(db) == [], "only what the person typed counts, not what an earlier reply or page said"
+
+
+# ---- a sleeping Muse: queued, not waited for, and read later ----------------------------------------------------------------------------------------------
+
+def asleep(db, username="jack"):
+    connect(db, username)
+    db[ml.KEYS].docs[ml._key_id(username)]["last_seen_at"] = ml._now() - timedelta(seconds=ml.CONNECTED_SECONDS + 60)
+
+
+def test_a_lookup_for_a_sleeping_muse_is_queued_and_the_turn_does_not_wait():
+    async def go():
+        db = FakeDB()
+        asleep(db)
+        coroutine, counts, _ = _ask(db, {"kind": "my_latest_posts", "target": "2"})
+        started = asyncio.get_running_loop().time()
+        return db, await coroutine, counts, asyncio.get_running_loop().time() - started
+
+    db, said, counts, took = asyncio.run(go())
+    assert said == mr.QUEUED and counts == [{"muse_asked": 1}, {"muse_queued": 1}] and took < 2
+    assert [r["status"] for r in requests(db)] == [ml.WAITING]
+
+
+def test_the_answer_that_came_later_is_read_without_sending_anything():
+    async def go():
+        db = FakeDB()
+        asleep(db)
+        first, _, _ = _ask(db, {"kind": "my_latest_posts", "target": "1"})
+        await first
+        nothing_yet, _, _ = _ask(db, {"kind": "last_answer", "target": ""})
+        waiting = await nothing_yet
+        key = ml._live_keys(db, "jack")[0]
+        request_id = ml.next_request(db, key)
+        ml.claim(db, key, request_id)
+        ml.submit_result(db, key, request_id, FOUND)
+        ml.create_checkin(db, "jack", "a turn, which is not an answer to them", "c" * 16)
+        later, counts, _ = _ask(db, {"kind": "last_answer", "target": ""})
+        return db, waiting, await later, counts
+
+    db, waiting, said, counts = asyncio.run(go())
+    assert waiting == mr.STILL_WORKING and "sunset at the pier" in said and counts == [{"muse_read_later": 1}]
+    assert [r["kind"] for r in requests(db)] == ["my_latest_posts", "checkin"], "reading sends nothing"
+
+
+def test_there_is_nothing_to_read_when_nothing_was_sent():
+    coroutine, _, _ = _ask(FakeDB(), {"kind": "last_answer", "target": ""})
+    assert asyncio.run(coroutine) == mr.NOTHING_SENT
+
+
+def test_reading_later_is_offered_and_is_not_a_kind_muse_is_sent():
+    schema = native_tools.REGISTRY["ask_muse"]
+    assert muse_ask.LAST_ANSWER in schema["properties"]["kind"]["enum"] and muse_ask.LAST_ANSWER not in ml.KINDS
+    with pytest.raises(ml.Refused):
+        ml.create_request(FakeDB(), "jack", muse_ask.LAST_ANSWER, "")
+
+
+@pytest.mark.parametrize("message, line, expected", [
+    ("send muse a message saying good morning", mr.LINE, ["tool_agent", "formatter"]),
+    ("send muse a message saying good morning", mr.ASLEEP_LINE, ["tool_agent", "formatter"]),
+    ("send muse a message saying good morning", "", ["propose_write", "formatter"]),
+    ("send sam@example.com a message saying good morning", mr.LINE, ["propose_write", "formatter"]),
+])
+def test_a_message_to_muse_is_not_drafted_as_an_email(message, line, expected):
+    state = {"messages": [SimpleNamespace(content=message, type="human")], "muse_line": line, "username": "jack", "reasoner_flags": {"needs_send_email": True}}
+    assert aw.build_agent_plan("conversational", state)["agents"] == expected
+
+
+def test_a_note_gets_the_longer_lease_and_a_lookup_does_not():
+    for kind, target, seconds in (("consult", "how are you?", ml.CHECKIN_LEASE_SECONDS), ("my_latest_posts", "1", ml.LEASE_SECONDS)):
+        db = FakeDB()
+        key = connect(db)
+        made = ml.create_request(db, "jack", kind, target)
+        ml.claim(db, key, made["request_id"])
+        doc = requests(db)[0]
+        assert (doc["lease_until"] - doc["claimed_at"]).total_seconds() == seconds

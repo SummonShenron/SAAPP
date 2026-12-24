@@ -1,0 +1,634 @@
+"""The shared channel (backend/utils/agent_channel.py, backend/services/agent_channel_service.py): Sonic, a fake Muse and a fake home worker over an in-memory database: no model, no network."""
+import asyncio
+import inspect
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.auth import isolation_auth as ia
+from backend.services import agent_channel_service as service
+from backend.services import checkin_service as shared
+from backend.tests.fake_runner_db import FakeDB
+from backend.utils import checkin_tools
+from backend.tests.import_app import import_app
+from backend.utils import agent_channel as ch
+from backend.utils import checkins, memory_erase, self_counters, sonnet_link
+from backend.utils import muse_link as ml
+from backend.utils.time_utils import local_now
+
+app_module = import_app()
+USER, TZ = "jack", "America/Chicago"
+HAIKU = "claude-test-haiku"
+USED = {"input": 100, "output": 20}
+
+
+@pytest.fixture(autouse=True)
+def counted(monkeypatch):
+    monkeypatch.setenv("CHECKIN_HAIKU_MODEL", HAIKU)
+    counts = []
+    monkeypatch.setattr(service, "record_turn_counts", lambda wanted: counts.append(wanted))
+    ml.forget_allowed()
+    sonnet_link.forget_allowed()
+    yield counts
+    ml.forget_allowed()
+    sonnet_link.forget_allowed()
+
+
+def keys(counts):
+    return [key for one in counts for key in one]
+
+
+@pytest.fixture()
+def db():
+    return FakeDB()
+
+
+def at(hour, days=0, minute=0):
+    day = local_now(TZ) + timedelta(days=days)
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+NOW = at(22, 0, 30)
+
+
+def on(db, now=None):
+    return ch.set_on(db, USER, True, TZ, now or at(0, -1))
+
+
+def muse(db, now=NOW):
+    """A connected Muse that has just checked in. Returns its key record."""
+    live = ml._live_keys(db, USER)
+    if live:
+        db[ml.KEYS].update_one({"_id": live[0]["_id"]}, {"$set": {"last_seen_at": now}})
+        return ml._live_keys(db, USER)[0]
+    return ml.authenticate(db, ml.create_key(db, USER, now)["key"], now)
+
+
+def home(db, now=NOW, channel=True):
+    """A home worker seen just now; `channel` False is an older one, that does not say it can take channel turns. Returns its key record."""
+    made = sonnet_link.create_key(db, USER, now) if not sonnet_link._live_keys(db, USER) else None
+    key = sonnet_link.authenticate(db, made["key"]) if made else sonnet_link._live_keys(db, USER)[0]
+    sonnet_link.check_in(db, key, now, checkins=True, channel=channel)
+    return key
+
+
+def there(db, now=NOW):
+    muse(db, now)
+    home(db, now)
+
+
+class Sonic:
+    def __init__(self, *replies):
+        self.replies, self.asked = list(replies), []
+
+    async def __call__(self, model, system, prompt, lookup=None):
+        assert lookup.declaration == ch.DECLARATION              # the channel's one tool, not the check-ins'
+        self.asked.append((model, system, prompt))
+        reply = self.replies.pop(0)
+        if isinstance(reply, tuple):                             # (what it searches for, then what it says)
+            queries, reply = reply
+            self.found = [await lookup(ch.LOOK_UP, {"query": query}) for query in queries]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply, dict(USED)
+
+
+def tick(db, sonic=None, now=NOW, spend=lambda username: True):
+    return asyncio.run(service.tick(db, ch.settings(db, USER), now, spend, sonic or Sonic()))
+
+
+def muse_says(db, reply, now=NOW, status="found"):
+    key = muse(db, now)
+    request_id = ml.next_request(db, key, now)
+    view = ml.claim(db, key, request_id, now)
+    assert ml.submit_result(db, key, request_id, {"status": status, "reply": reply}, now) == {"ok": True, "kept": True}
+    return view
+
+
+def sonnet_says(db, reply, now=NOW, extra=None):
+    key = home(db, now)
+    thread_id = sonnet_link.next_thread(db, key, now, True, True)
+    view = sonnet_link.claim(db, key, thread_id, now)
+    body = {"kind": "answer", "to": "sonic", "text": reply, "claim_token": view["claim_token"], "model": "claude-test-sonnet", "sent": {"system": "You are Claude Sonnet.", "prompt": "what was sent", "reply": reply}, **(extra or {})}
+    assert sonnet_link.post_from_home(db, key, thread_id, body, now) == {"ok": True, "kept": True}
+    return view
+
+
+def started(db, *order, sonic=None, now=NOW):
+    """A thread begun by hand with the offer order given (a seed is found that yields it)."""
+    there(db, now)
+    on(db)
+    wanted = list(order)
+    day = local_now(TZ, now).date().isoformat()
+    key = ch.manual_key(db, USER, day)
+    seed = next(f"s{n}" for n in range(500) if ch.opening_order(f"s{n}", key)[:len(wanted)] == wanted)
+    db[ch.COLLECTION].update_one({"_id": f"settings:{USER}"}, {"$set": {"seed": seed}})
+    ch.ask_run(db, USER, now)
+    tick(db, sonic, now)
+    return ch.for_day(db, USER, key)
+
+
+def record(db, one):
+    return ch.get(db, USER, one["_id"])
+
+
+# ---- who is addressed, and whose turn -----------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text, to, words", [
+    ("TO: Muse\nHello.", ["muse"], "Hello."),
+    ("**TO:** home sonnet\n\nHello.", ["sonnet"], "Hello."),
+    ("TO: Muse and Home Sonnet\nHello.", ["muse", "sonnet"], "Hello."),
+    ("TO: everyone\nHello.", ["muse", "sonnet"], "Hello."),
+    ("Hello, no line.", ["muse", "sonnet"], "Hello, no line."),
+    ("TO: the person reading this, hi", ["muse", "sonnet"], "TO: the person reading this, hi"),        # not a list of names: part of the message
+    ("TO: Sonic\nHello.", ["muse", "sonnet"], "Hello."),                                              # only itself named: for everyone else
+])
+def test_the_to_line(text, to, words):
+    assert ch.parse_to(text, "sonic") == (to, words)
+
+
+def test_a_pass_is_a_pass_and_an_opening_with_one_sends_nothing():
+    assert ch.read_turn("PASS: nothing to add", "muse", True) == (ch.PASSED, "nothing to add", [])
+    assert ch.read_turn("I would rather not.\nPASS", "muse", True)[0] == ch.PASSED
+    assert ch.read_turn("Good to talk.\nPASS", "muse", False) == (ch.WROTE, "Good to talk.", ["sonic", "sonnet"])      # later, the goodbye is kept
+    assert ch.read_turn("", "muse", False) == (ch.BROKE, "", [])
+    assert ch.read_turn("x" * 9000, "muse", False)[1] == "x" * ch.MESSAGE_CHARS
+
+
+def thread_of(**fields):
+    return {"order": ["sonic", "muse", "sonnet"], "queue": ["sonic", "muse", "sonnet"], "messages": [], "turns": [], **fields}
+
+
+def test_being_named_earns_the_next_turn_and_the_others_sit_out():
+    fields = ch.take_turn(thread_of(), "sonic", ch.WROTE, NOW, "hi", ["sonnet"])
+    assert fields["queue"] == ["sonnet"] and fields["messages"][0]["sat_out"] == ["muse"] and fields["messages"][0]["to"] == ["sonnet"]
+    assert "status" not in fields
+
+
+def test_a_reply_to_everyone_goes_first_to_whoever_was_offered_longest_ago():
+    thread = thread_of(turns=[{"who": "muse", "outcome": "passed"}, {"who": "sonic", "outcome": "wrote"}], queue=["sonnet"], messages=[{"from": "sonic"}])
+    assert ch.take_turn(thread, "sonnet", ch.WROTE, NOW, "hi")["queue"] == ["muse", "sonic"]
+
+
+def test_a_thread_ends_when_no_one_is_left_to_reply_and_says_why():
+    passed = ch.take_turn(thread_of(queue=["muse"], messages=[{"from": "sonic"}]), "muse", ch.PASSED, NOW)
+    assert (passed["status"], passed["end_reason"]) == (ch.COMPLETED, ch.RAN_OUT)
+    nobody = ch.take_turn(thread_of(queue=["sonnet"]), "sonnet", ch.PASSED, NOW)
+    assert (nobody["status"], nobody["end_reason"]) == (ch.SKIPPED, ch.NOBODY)
+
+
+def test_nobody_writes_more_than_six_and_the_end_is_marked_as_the_limit():
+    full = [{"from": who} for who in ("muse", "sonnet") for _ in range(ch.MESSAGES_EACH)] + [{"from": "sonic"}] * (ch.MESSAGES_EACH - 1)
+    fields = ch.take_turn(thread_of(queue=["sonic"], messages=full), "sonic", ch.WROTE, NOW, "last one")
+    assert fields["queue"] == [] and (fields["status"], fields["end_reason"]) == (ch.COMPLETED, ch.CAP)
+    five = [{"from": "muse"}] * (ch.MESSAGES_EACH - 1)
+    assert ch.take_turn(thread_of(queue=["sonic"], messages=five), "sonic", ch.WROTE, NOW, "hi", ["muse"])["queue"] == ["muse"]
+
+
+def test_the_offer_order_is_fixed_by_the_seed_and_each_can_be_first():
+    assert ch.opening_order("seed", "2026-01-01") == ch.opening_order("seed", "2026-01-01")
+    assert {ch.opening_order(f"seed{n}", "day")[0] for n in range(60)} == set(ch.PARTICIPANTS)
+
+
+def test_the_three_are_sent_the_same_words_but_for_who_they_are():
+    messages = [{"n": 1, "from": "muse", "to": ["sonic", "sonnet"], "text": "hi"}]
+    sent = {who: ch.prompt_for(who, "", messages) for who in ch.PARTICIPANTS}
+    for who, prompt in sent.items():
+        assert f"You are {ch.NAMES[who]}." in prompt and ch.INVITATION in prompt and ch.HOW in prompt and prompt.endswith(ch.ASK_TURN) and "Muse (to everyone): hi" in prompt
+    assert ch.ASK_START in ch.prompt_for("sonic", "", [])
+
+
+def test_the_longest_possible_turn_fits_muses_link():
+    messages = [{"n": n, "from": "muse", "to": ["sonic"], "text": "x" * ch.MESSAGE_CHARS} for n in range(1, 19)]
+    prompt = ch.prompt_for("muse", "e" * checkins.HISTORY_CHARS, messages)
+    assert len(prompt) <= ml.MAX_CHECKIN_CHARS and len(prompt) <= sonnet_link.CHANNEL_CHARS
+    assert "earlier messages are left out" in prompt and "--- message 18 " in prompt and "--- message 1 " not in prompt
+
+
+# ---- a thread, end to end -----------------------------------------------------------------------------------------------------------------------------
+
+def test_muse_can_start_and_addressing_decides_who_answers(db, counted):
+    one = started(db, "muse")
+    assert one["pending"]["who"] == "muse" and one["messages"] == []
+    view = muse_says(db, "TO: Home Sonnet\nWhat do you run on?")
+    assert view["kind"] == "channel" and view["instruction"] == ml.KINDS["channel"] and view["rules"] == ml.CHANNEL_RULES and view["lookup_path"].endswith(f"/{view['request_id']}/lookup")
+    assert ch.ASK_START in view["target"] and "You are Muse." in view["target"]
+    sonic = Sonic()                                              # not addressed: asking it would fail the test
+    assert tick(db, sonic) == "waiting" and sonic.asked == []
+    got = sonnet_says(db, "A Sonnet model.")
+    assert got["purpose"] == "channel" and got["instruction"] == sonnet_link.INSTRUCTIONS["channel"] and "You are Home Sonnet." in got["messages"][0]["text"] and "What do you run on?" in got["messages"][0]["text"]
+    assert tick(db, Sonic("TO: Muse\nNice to meet you both.")) == "waiting"
+    muse_says(db, "PASS: that is enough for me")
+    assert tick(db) == ch.RAN_OUT
+    done = record(db, one)
+    assert done["status"] == ch.COMPLETED
+    assert [(m["from"], m["to"], m["sat_out"]) for m in done["messages"]] == [("muse", ["sonnet"], ["sonic"]), ("sonnet", ["sonic", "muse"], []), ("sonic", ["muse"], ["sonnet"])]
+    assert [(t["who"], t["outcome"], t["opening"]) for t in done["turns"]] == [("muse", "wrote", True), ("sonnet", "wrote", False), ("sonic", "wrote", False), ("muse", "passed", False)]
+    assert done["turns"][-1]["reason"] == "that is enough for me"
+    assert keys(counted).count("channel_said") == 3 and keys(counted).count("channel_started") == 1 and keys(counted).count("channel_passed") == 1
+    assert done["usage"] == {"calls": 1, "input": 100, "output": 20}
+    by_who = {call["who"]: call for call in done["calls"]}
+    assert by_who["sonic"]["system"].startswith("WHO YOU ARE") and by_who["sonic"]["reply"].startswith("TO: Muse")
+    assert by_who["sonnet"]["model"] == "claude-test-sonnet" and by_who["sonnet"]["system"] == "You are Claude Sonnet." and by_who["sonnet"]["instruction"] == sonnet_link.INSTRUCTIONS["channel"]
+    assert by_who["muse"]["instruction"] == ml.KINDS["channel"] and by_who["muse"]["prompt"] and len(done["calls"]) == 4
+
+
+def test_when_all_three_pass_nothing_is_said_and_each_refusal_is_kept(db, counted):
+    one = started(db, "sonic", "muse", "sonnet", sonic=Sonic("PASS: nothing yet"))
+    muse_says(db, "PASS")
+    tick(db)
+    sonnet_says(db, "PASS: no")
+    assert tick(db) == ch.NOBODY
+    done = record(db, one)
+    assert done["status"] == ch.SKIPPED and done["messages"] == []
+    assert [(t["who"], t["outcome"], t["reason"]) for t in done["turns"]] == [("sonic", "passed", "nothing yet"), ("muse", "passed", ""), ("sonnet", "passed", "no")]
+    assert keys(counted).count("channel_nobody") == 1 and "channel_started" not in keys(counted)
+
+
+def test_a_pass_on_the_start_offers_it_to_the_next(db):
+    sonic = Sonic("PASS", "Glad you started.")
+    one = started(db, "sonic", "muse", sonic=sonic)
+    assert record(db, one)["pending"]["who"] == "muse" and ch.ASK_START in muse_says(db, "TO: Sonic\nI will start.")["target"]
+    tick(db, sonic)
+    assert [m["from"] for m in record(db, one)["messages"]] == ["muse", "sonic"]
+
+
+def test_a_muse_that_has_gone_is_recorded_as_unreachable(db):
+    one = started(db, "sonic", "muse", sonic=Sonic("PASS"), now=NOW)
+    db[ml.REQUESTS].delete_one({"_id": record(db, one)["pending"]["ref"]})
+    ch.change(db, USER, one["_id"], NOW, lambda doc: {"pending": None})          # as if Sonic had just passed and Muse was next
+    db[ml.KEYS].update_one({"username": USER}, {"$set": {"last_seen_at": NOW - timedelta(hours=2)}})
+    home(db)
+    tick(db)
+    assert [(t["who"], t["outcome"]) for t in record(db, one)["turns"]] == [("sonic", "passed"), ("muse", "unreachable")]
+    assert record(db, one)["pending"]["who"] == "sonnet"
+
+
+@pytest.mark.parametrize("minutes, outcome", [(9, None), (11, "unreachable")])
+def test_a_worker_busy_for_a_few_minutes_still_gets_its_turn(db, minutes, outcome):
+    one = started(db, "muse")
+    later = NOW + timedelta(minutes=minutes)
+    muse_says(db, "TO: Home Sonnet\nHello.", later)
+    tick(db, now=later)
+    turns = record(db, one)["turns"]
+    assert [t["outcome"] for t in turns[1:]] == ([outcome] if outcome else []) and (record(db, one)["pending"] or {}).get("who") == (None if outcome else "sonnet")
+
+
+def test_a_turn_nobody_answers_expires(db):
+    one = started(db, "muse")
+    later = NOW + timedelta(minutes=ml.UNCLAIMED_MINUTES + 1)
+    home(db, later)
+    tick(db, Sonic("PASS"), later)
+    assert record(db, one)["turns"][0]["outcome"] == ch.EXPIRED and record(db, one)["turns"][1]["who"] in ("sonic", "sonnet")
+
+
+def test_a_home_session_that_failed_is_not_taken_as_something_sonnet_said(db, counted):
+    one = started(db, "sonnet")
+    sonnet_says(db, "I could not answer this one.", extra={"failed": True})
+    tick(db, Sonic("PASS"))
+    assert record(db, one)["turns"][0]["outcome"] == ch.BROKE and record(db, one)["messages"] == [] and "channel_failed" in keys(counted)
+
+
+def test_sonics_model_failing_is_recorded_and_the_others_still_get_their_turn(db):
+    one = started(db, "sonic", "muse", sonic=Sonic(RuntimeError("boom")))
+    assert record(db, one)["turns"][0]["outcome"] == ch.BROKE and record(db, one)["pending"]["who"] == "muse"
+
+
+def test_low_power_stops_sonics_turn_and_closes_the_thread(db, counted):
+    one = started(db, "muse")
+    muse_says(db, "TO: Sonic\nHello.")
+    assert tick(db, Sonic(), spend=lambda username: False) == ch.BUDGET
+    assert record(db, one)["status"] == ch.COMPLETED and record(db, one)["end_reason"] == ch.BUDGET and "channel_budget" in keys(counted)
+
+
+def test_an_older_home_worker_is_never_given_a_channel_turn(db):
+    muse(db)
+    key = home(db, channel=False)
+    on(db)
+    assert service.ready(db, USER, NOW) == service.NO_WORKER
+    with pytest.raises(sonnet_link.Refused):
+        sonnet_link.open_thread(db, USER, sonnet_link.CHANNEL, sonnet_link.MESSAGE, "x", NOW)
+    home(db)                                                     # a newer one is there, and a turn is put on the link
+    sonnet_link.open_thread(db, USER, sonnet_link.CHANNEL, sonnet_link.MESSAGE, "x", NOW)
+    assert sonnet_link.next_thread(db, key, NOW, True) is None and sonnet_link.next_thread(db, key, NOW, True, True) is not None
+
+
+def test_jack_cannot_step_into_a_channel_turn(db):
+    one = started(db, "sonnet")
+    with pytest.raises(sonnet_link.Refused):
+        sonnet_link.post_note(db, USER, record(db, one)["pending"]["ref"], "hello", NOW)
+
+
+# ---- the day's chance, Run now and Stop ---------------------------------------------------------------------------------------------------------------
+
+def test_off_until_switched_on_and_waits_for_its_moment(db):
+    there(db)
+    assert asyncio.run(service.pass_once(db, lambda u: True, NOW, lambda u: True, Sonic())) is False and ch.listing(db, USER) == []
+    on(db)
+    there(db, at(0, 0, 1))
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(0, 0, 1), lambda u: True, Sonic())) == "early"
+
+
+def test_one_thread_a_day_and_it_is_not_offered_until_both_peers_are_there(db, counted):
+    on(db)
+    muse(db, at(21, 0, 59))
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(22, 0, 0), lambda u: True, Sonic())) == "no_peer_yet"
+    assert ch.listing(db, USER) == []
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(23, 0, 0), lambda u: True, Sonic())) == ch.NO_PEER
+    assert ch.listing(db, USER)[0]["status"] == ch.SKIPPED and "channel_no_peer" in keys(counted)
+    there(db)
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(23, 0, 30), lambda u: True, Sonic())) == "done_today"
+
+
+def test_run_now_is_refused_with_its_reason_and_records_nothing(db):
+    assert asyncio.run(service.ask_run(db, USER, NOW, lambda u: True)) == service.NOT_ON
+    on(db)
+    assert asyncio.run(service.ask_run(db, USER, NOW, lambda u: True)) == service.NO_MUSE
+    muse(db)
+    assert asyncio.run(service.ask_run(db, USER, NOW, lambda u: True)) == service.NO_WORKER
+    home(db)
+    assert asyncio.run(service.ask_run(db, USER, NOW, lambda u: False)) == shared.LOW_POWER
+    assert asyncio.run(service.ask_run(db, USER, NOW, lambda u: True)) == ""
+    tick(db, Sonic("PASS"))
+    assert asyncio.run(service.ask_run(db, USER, NOW, lambda u: True)) == service.STILL_GOING
+    assert ch.listing(db, USER)[0]["manual"]
+
+
+def test_only_so_many_by_hand_a_day(db):
+    there(db)
+    on(db)
+    for n in range(ch.MANUAL_PER_DAY):
+        ch.create(db, ch.new_record(USER, "d", f"d.{n + 2}", ch.SKIPPED, ch.NOBODY, NOW, trigger=checkins.MANUAL))
+    assert service.run_refusal(db, USER, NOW, lambda u: True) == service.ENOUGH
+
+
+def test_switching_off_stops_the_thread_and_what_comes_back_is_thrown_away(db):
+    one = started(db, "muse")
+    key = muse(db)
+    ref = record(db, one)["pending"]["ref"]
+    ml.claim(db, key, ref, NOW)
+    asyncio.run(service.switch(db, USER, False, TZ))
+    assert record(db, one)["status"] == ch.CANCELLED
+    assert ml.submit_result(db, key, ref, {"status": "found", "reply": "late"}, NOW) == {"ok": True, "kept": False}
+
+
+def test_an_account_no_longer_allowed_has_its_thread_stopped(db):
+    one = started(db, "sonnet")
+    asyncio.run(service.pass_once(db, lambda u: False, NOW))
+    assert record(db, one)["status"] == ch.CANCELLED
+
+
+# ---- earlier threads, delete and the download ---------------------------------------------------------------------------------------------------------
+
+def finished(db, words="remember the lighthouse"):
+    one = started(db, "muse")
+    muse_says(db, f"TO: Home Sonnet\n{words}")
+    tick(db)
+    sonnet_says(db, "PASS")
+    tick(db)
+    assert record(db, one)["status"] == ch.COMPLETED
+    return record(db, one)
+
+
+def test_a_later_thread_is_shown_the_earlier_one_and_deleting_it_takes_the_copies(db):
+    first = finished(db)
+    second = started(db, "muse")
+    assert second["history_ids"] == [first["_id"]]
+    ref = record(db, second)["pending"]["ref"]
+    assert "remember the lighthouse" in db[ml.REQUESTS].find_one({"_id": ref})["target"]
+    assert asyncio.run(service.remove(db, USER, checkins.key_of(first["_id"]))) == 1
+    assert db[ml.REQUESTS].find_one({"_id": ref}) is None
+    assert "lighthouse" not in str(list(db[ch.COLLECTION].find({"username": USER})))
+    assert [item["id"] for item in ch.listing(db, USER)] == [second["_id"]]
+
+
+def test_deleting_a_thread_takes_what_was_sent_to_both_peers(db):
+    one = finished(db)
+    refs = {ref["who"]: ref["id"] for ref in one["refs"]}
+    assert db[ml.REQUESTS].find_one({"_id": refs["muse"]}) and db[sonnet_link.THREADS].find_one({"_id": refs["sonnet"]})
+    asyncio.run(service.remove(db, USER, checkins.key_of(one["_id"])))
+    assert db[ml.REQUESTS].find_one({"_id": refs["muse"]}) is None and db[sonnet_link.THREADS].find_one({"_id": refs["sonnet"]}) is None
+    assert "lighthouse" not in str(list(db[ch.COLLECTION].find({"username": USER})))
+
+
+def test_words_deleted_while_sonic_is_writing_are_not_written_back(db):
+    first = finished(db)
+
+    class DeletesMeanwhile(Sonic):
+        async def __call__(self, model, system, prompt, lookup=None):
+            assert "remember the lighthouse" in prompt
+            await service.remove(db, USER, checkins.key_of(first["_id"]))
+            return await super().__call__(model, system, prompt, lookup)
+
+    second = started(db, "sonic", sonic=DeletesMeanwhile("Hello both."))
+    kept = record(db, second)
+    assert kept["messages"][0]["text"] == "Hello both." and kept["history_removed"] and "lighthouse" not in str(kept)
+
+
+def test_the_download_has_the_turns_and_not_the_username_in_ids(db):
+    finished(db)
+    started(db, "muse")
+    rows = ch.export(db, USER)
+    assert len(rows) == 2 and all(USER not in row["id"] and "refs" not in row and "pending" not in row for row in rows)
+    assert rows[1]["history_ids"] == [rows[0]["id"]] and rows[0]["messages"][0]["sat_out"] == ["sonic"]
+
+
+def test_clear_all_takes_the_channel_too():
+    assert ch.COLLECTION in memory_erase.ERASED_COLLECTIONS
+
+
+def test_every_counter_the_service_records_is_known():
+    source = inspect.getsource(service)
+    for key in self_counters.CHANNEL_KEYS:
+        assert f'"{key}"' in source, key
+    assert set(self_counters.CHANNEL_KEYS) <= set(self_counters._PLAIN_KEYS)
+
+
+def test_nothing_said_is_logged():
+    import ast
+
+    tree = ast.parse(inspect.getsource(service))
+    logged = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger"]
+    assert logged
+    for call in logged:
+        for arg in call.args[1:]:
+            assert ast.unparse(arg) == "type(problem).__name__"
+
+
+# ---- Muse's lookups are not held up by the channel ----------------------------------------------------------------------------------------------------
+
+def test_a_channel_turn_neither_blocks_nor_counts_as_a_lookup(db):
+    started(db, "muse")
+    assert ml.status(db, USER, NOW)["last_request"] is None
+    ml.ensure_room(db, USER, NOW)
+    assert ml.cancel_open(db, USER, NOW) == 0
+    looked = ml.create_request(db, USER, "my_latest_posts", "1", NOW)
+    assert ml.next_request(db, muse(db), NOW) == looked["request_id"]
+    ml.ensure_checkin_room(db, USER, NOW)
+
+
+def test_the_channel_has_its_own_day_limit(db, monkeypatch):
+    monkeypatch.setattr(ml, "CHANNEL_DAILY_REQUESTS", 1)
+    muse(db)
+    ml.create_checkin(db, USER, "one", "a" * 16, NOW, (), ml.CHANNEL)
+    ml.cancel(db, USER, "a" * 16, NOW)
+    with pytest.raises(ml.Refused):
+        ml.create_checkin(db, USER, "two", "b" * 16, NOW, (), ml.CHANNEL)
+    ml.create_checkin(db, USER, "a check-in is separate", "c" * 16, NOW)
+
+
+# ---- the endpoints ------------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture()
+def client(db, monkeypatch):
+    monkeypatch.setattr(app_module, "_muse_db_or_503", lambda: db)
+    monkeypatch.setattr(app_module, "_muse_checkin_allowed", lambda username: username == USER)
+
+    async def muse_person(current_user):
+        return current_user.get("sub")
+
+    async def person(current_user):
+        if current_user.get("sub") != USER:
+            raise app_module.HTTPException(status_code=403, detail="not for you")
+        return USER
+
+    monkeypatch.setattr(app_module, "_muse_person", muse_person)
+    monkeypatch.setattr(app_module.sonnet_gate, "person", person)
+    app_module.app.dependency_overrides[ia.get_current_user] = lambda: {"sub": USER}
+    yield TestClient(app_module.app)
+    app_module.app.dependency_overrides.pop(ia.get_current_user, None)
+
+
+def test_the_page_switch_run_export_and_delete(client, db):
+    assert client.get("/api/agent-channel").json()["available"] is True
+    assert client.post("/api/agent-channel/settings", json={"on": True, "tz": TZ}).json()["on"] is True
+    refused = client.post("/api/agent-channel/run")
+    assert refused.status_code == 409 and refused.json()["detail"] == service.NO_MUSE
+    assert client.get("/api/agent-channel/export").json() == {"records": []}
+    assert client.delete("/api/agent-channel").json() == {"deleted": 0}
+    assert client.delete("/api/agent-channel/2026-01-01").json() == {"deleted": 0}
+
+
+def test_the_channel_is_not_there_for_others(client, db):
+    app_module.app.dependency_overrides[ia.get_current_user] = lambda: {"sub": "someone"}
+    assert client.get("/api/agent-channel").json() == {"available": False}
+    assert client.post("/api/agent-channel/settings", json={"on": True}).status_code in (403, 404)
+    assert ch.settings(db, "someone") == {}
+
+
+# ---- the search over earlier threads --------------------------------------------------------------------------------------------------------------------
+
+def old_thread(db, key, words, day="2026-01-01", status=ch.COMPLETED):
+    """A thread from long ago, as `new_record` and `take_turn` leave one."""
+    message = {"n": 1, "from": "muse", "to": ["sonic", "sonnet"], "sat_out": [], "text": words, "at": day}
+    assert ch.create(db, ch.new_record(USER, day, key, status, ch.RAN_OUT, at(1, -30), messages=[message]))
+    return ch.record_id(USER, key)
+
+
+def many_old(db):
+    """One thread worth searching for, behind four newer ones: only three are shown up front."""
+    old = old_thread(db, "old", "the lighthouse keeper", "2026-01-01")
+    for number in range(2, 6):
+        old_thread(db, f"later{number}", f"something else {number}", f"2026-01-0{number}")
+    return old
+
+
+def test_the_search_reaches_threads_older_than_the_ones_shown(db):
+    old = many_old(db)
+    sonic = Sonic((["lighthouse", "zeppelin", "third try"], "I found it."))
+    one = started(db, "sonic", sonic=sonic)
+    assert "lighthouse" not in sonic.asked[0][2], "not among the three shown up front"
+    first, second, third = sonic.found
+    assert "the lighthouse keeper" in first and second == checkin_tools.NOTHING and third == checkin_tools.USED_UP
+    kept = record(db, one)
+    assert [made["query"] for made in kept["calls"][0]["lookups"]] == ["lighthouse", "zeppelin"] and old in kept["looked_up"]
+
+
+def test_a_search_is_counted_and_offers_nothing_but_the_search(db, counted):
+    started(db, "sonic", sonic=Sonic((["anything"], "Hello.")))
+    assert {"channel_lookup_sonic": 1} in counted
+    lookup = checkin_tools.Lookup(lambda query: ("x", []), ch.DECLARATION)
+    assert asyncio.run(lookup(checkin_tools.LOOK_UP, {})) == checkin_tools.NO_SUCH_TOOL and lookup.made == []
+
+
+def test_muse_and_home_sonnet_search_during_their_turn_and_only_then(db, counted):
+    old_thread(db, "old", "the lighthouse keeper")
+    one = started(db, "muse", "sonnet", "sonic")
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    with pytest.raises(ml.Refused):
+        service.muse_lookup(db, key, request_id, "lighthouse", NOW)                       # not claimed yet
+    view = ml.claim(db, key, request_id, NOW)
+    assert view["lookup_path"] == f"/api/muse/requests/{request_id}/lookup"
+    assert "the lighthouse keeper" in service.muse_lookup(db, key, request_id, "lighthouse", NOW)
+    service.muse_lookup(db, key, request_id, "keeper", NOW)
+    assert service.muse_lookup(db, key, request_id, "third", NOW) == checkin_tools.USED_UP
+    assert [made["query"] for made in record(db, one)["calls"][-1]["lookups"]] == ["lighthouse", "keeper"]
+    ml.submit_result(db, key, request_id, {"status": "found", "reply": "TO: Home Sonnet\nHello."}, NOW)
+    with pytest.raises(ml.Refused):
+        service.muse_lookup(db, key, request_id, "lighthouse", NOW)                       # the turn is over
+
+    tick(db)
+    home_key = home(db)
+    thread_id = sonnet_link.next_thread(db, home_key, NOW, True, True)
+    taken = sonnet_link.claim(db, home_key, thread_id, NOW)
+    assert taken["tools"] == [ch.LOOK_UP]
+    assert "the lighthouse keeper" in service.sonnet_lookup(db, home_key, thread_id, taken["claim_token"], "lighthouse", NOW)
+    with pytest.raises(sonnet_link.Refused):
+        service.sonnet_lookup(db, home_key, thread_id, "not the token", "lighthouse", NOW)
+    calls = {call["who"]: call for call in record(db, one)["calls"]}
+    assert [made["query"] for made in calls["muse"]["lookups"]] == ["lighthouse", "keeper"] and [made["query"] for made in calls["sonnet"]["lookups"]] == ["lighthouse"]
+    assert keys(counted).count("channel_lookup_peer") == 3
+
+
+def test_a_check_ins_search_is_still_handed_to_the_check_ins(db, monkeypatch):
+    asked = []
+    monkeypatch.setattr(service.muse_checkin_service, "peer_lookup", lambda *args: asked.append("muse") or "from check-ins")
+    monkeypatch.setattr(service.shared, "peer_lookup", lambda *args: asked.append("sonnet") or "from check-ins")
+    assert service.muse_lookup(db, muse(db), "r1", "q", NOW) == "from check-ins"
+    assert service.sonnet_lookup(db, home(db), "t1", "token", "q", NOW) == "from check-ins" and asked == ["muse", "sonnet"]
+
+
+def test_deleting_a_thread_takes_the_copy_a_search_made(db):
+    old = many_old(db)
+    one = started(db, "sonic", sonic=Sonic((["lighthouse"], "I found it.")))
+    assert old not in record(db, one)["history_ids"]
+    ch.delete(db, USER, old)
+    kept = record(db, one)
+    assert kept["history_removed"] and "lighthouse keeper" not in repr(kept["calls"]), "it was never shown up front, only searched for"
+
+
+def test_words_deleted_after_a_peers_search_do_not_stay_on_the_turn(db):
+    old = many_old(db)
+    one = started(db, "muse")
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    ml.claim(db, key, request_id, NOW)
+    assert "lighthouse keeper" in service.muse_lookup(db, key, request_id, "lighthouse", NOW)
+    ch.delete(db, USER, old)
+    assert "lighthouse keeper" not in repr(record(db, one))
+
+
+def test_the_download_names_searched_threads_without_the_username(db):
+    old_thread(db, "old", "the lighthouse keeper")
+    started(db, "sonic", sonic=Sonic((["lighthouse"], "Hello.")))
+    assert [row["looked_up"] for row in ch.export(db, USER) if row["looked_up"]] == [["old"]]
+
+@pytest.mark.parametrize("who", ["muse", "sonnet"])
+def test_a_peer_still_holding_a_turn_the_thread_has_moved_on_from_cannot_search(db, who):
+    old_thread(db, "old", "the lighthouse keeper")
+    one = started(db, who)
+    if who == "muse":
+        key = muse(db)
+        held = ml.next_request(db, key, NOW)
+        ml.claim(db, key, held, NOW)
+        search, refused = lambda: service.muse_lookup(db, key, held, "lighthouse", NOW), ml.Refused
+    else:
+        key = home(db)
+        held = sonnet_link.next_thread(db, key, NOW, True, True)
+        token = sonnet_link.claim(db, key, held, NOW)["claim_token"]
+        search, refused = lambda: service.sonnet_lookup(db, key, held, token, "lighthouse", NOW), sonnet_link.Refused
+    db[ch.COLLECTION].update_one({"_id": one["_id"]}, {"$set": {"pending": {"who": who, "ref": "a later turn"}}})
+    with pytest.raises(refused):
+        search()

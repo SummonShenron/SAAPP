@@ -215,7 +215,7 @@ _PLAIN_KEYS = _PLAIN_KEYS + EXTENSION_KEYS
 # Lookups Sonic asked their Muse for (backend/services/muse_ask.py): asked, answered with something, answered with nothing to show, failed or dropped, still open when the wait ran out, refused before
 # it was saved, and a turn that read Muse's answer kept out of memory. A note to Muse (consult_muse) has its card counted the same way as a letter's: shown, sent (applied), declined, refused before a card,
 # failed, not decided in time, or answered by typing. Counts only.
-MUSE_KEYS = ("muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered",
+MUSE_KEYS = ("muse_queued", "muse_read_later", "muse_asked", "muse_answered", "muse_empty", "muse_failed", "muse_slow", "muse_refused", "muse_turn_not_remembered",
              "muse_consult_shown", "muse_consult_applied", "muse_consult_declined", "muse_consult_refused", "muse_consult_failed", "muse_consult_timeout", "muse_consult_typed")
 _PLAIN_KEYS = _PLAIN_KEYS + MUSE_KEYS
 # Sonic and the person's home Sonnet (backend/services/sonnet_consult.py): a message sent, a reply that came, one still not there when the wait ran out, a refusal, the conversation read, a turn kept out of
@@ -229,6 +229,9 @@ CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_re
 # The same for check-ins with their Muse (backend/services/muse_checkin_service.py).
 CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS
+# The shared channel (backend/services/agent_channel_service.py): threads someone started, messages, turns passed, chances nobody took, turns that failed, and days skipped. Counts only.
+CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer")
+_PLAIN_KEYS = _PLAIN_KEYS + CHANNEL_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)
 # Commit, push and pull request on ONE runner card (backend/utils/pr_followup.py): cards shown with a pull request on them, pull requests opened after the push, and ones that could not be (the push worked). Counts only.

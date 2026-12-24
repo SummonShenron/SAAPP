@@ -417,8 +417,8 @@ REGISTRY: Dict[str, Dict[str, Any]] = {
     "look_at_my_tab": _object({}),
     # one lookup by the person's own Muse (backend/services/muse_ask.py): a kind off a fixed list and a target the code checks. Never free text, never anything from the conversation.
     "ask_muse": _object({
-        "kind": {"type": "string", "enum": ["my_latest_posts", "describe_post"], "description": "my_latest_posts: their own most recent Instagram posts. describe_post: one Instagram, Facebook or Threads post or Reel at an address they typed"},
-        "target": {"type": "string", "description": "for my_latest_posts: how many, 1 to 5 (for example 3). For describe_post: the address of one post or Reel on Instagram, Facebook or Threads, exactly as they typed it"},
+        "kind": {"type": "string", "enum": ["my_latest_posts", "describe_post", "last_answer"], "description": "my_latest_posts: their own most recent Instagram posts. describe_post: one Instagram, Facebook or Threads post or Reel at an address they typed. last_answer: what Muse answered to the last thing sent to it (nothing is sent)"},
+        "target": {"type": "string", "description": "for my_latest_posts: how many, 1 to 5 (for example 3). For describe_post: the address of one post or Reel on Instagram, Facebook or Threads, exactly as they typed it. For last_answer: leave it empty"},
     }, ["kind", "target"]),
     # a note to the person's own Muse (backend/services/muse_consult.py): free text, so it is shown on a card and sent only when the person presses Send.
     "consult_muse": _object({

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from backend.auth import isolation_auth as ia
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
+from backend.utils import agent_channel as ch
 from backend.utils import sonnet_link as sl
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -583,6 +584,54 @@ def test_a_running_worker_marks_its_folder_as_in_use(db, home, monkeypatch):
     assert worker.scratch in marked
 
 
+# ---- a turn in the shared channel (docs/agent-channel.md): no files, no tools, the words the server wrote ----------------------------------------------------
+
+def channel_turn(db, text="You are Home Sonnet.\n\nIt is your turn."):
+    sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True)
+    return sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, text)["thread_id"]
+
+
+def test_a_channel_turn_gets_an_empty_folder_no_tools_and_is_sent_as_the_server_wrote_it(db, home):
+    sdk = FakeSDK(said("TO: Muse\nHello.\nPASS is a word I will not use.", 0.02))
+    sdk.__version__ = "7.7.7"
+    worker = home(sdk)
+    first = []
+    both(worker, lambda: first.append(channel_turn(db)))
+    (client,) = sdk.clients
+    assert client.seen_files == [[]] and client.options.tools == [] == client.options.allowed_tools and {"Read", "Glob", "Grep", "Bash"} <= set(client.options.disallowed_tools)
+    assert client.options.system_prompt == w.CHANNEL_SYSTEM and "proj" not in client.prompts[0] + w.CHANNEL_SYSTEM
+    assert client.prompts[0] == f"{sl.INSTRUCTIONS['channel']}\n\nYou are Home Sonnet.\n\nIt is your turn."
+    view = thread(db, first[0])
+    assert view["status"] == sl.DONE and view["messages"][-1]["text"] == "TO: Muse\nHello.\nPASS is a word I will not use." and view["peer_model"] == w.MODEL and worker.open is None
+    assert [(c["system"], c["prompt"], c["tool_version"]) for c in view["calls"]] == [(w.CHANNEL_SYSTEM, client.prompts[0], "7.7.7")]
+
+
+@pytest.mark.parametrize("reply", [silence(), RuntimeError("gone")])
+def test_a_channel_turn_that_fails_is_marked_failed_and_nothing_is_put_in_its_mouth(db, home, reply):
+    worker = home(FakeSDK(reply))
+    first = []
+    both(worker, lambda: first.append(channel_turn(db)))
+    view = thread(db, first[0])
+    assert view["status"] == sl.FAILED and [m["from"] for m in view["messages"]] == ["sonic"]
+
+
+def test_a_channel_turn_over_the_days_budget_is_marked_failed(db, home):
+    sdk = FakeSDK()
+    worker = home(sdk, daily=0.01)
+    first = []
+    both(worker, lambda: first.append(channel_turn(db)))
+    assert thread(db, first[0])["status"] == sl.FAILED and sdk.clients == []
+
+
+def test_the_worker_says_it_can_take_channel_turns_and_is_then_ready(db, home):
+    worker = home(FakeSDK(said("hi")))
+    assert not sl.channel_ready(db, "jack")
+    channel_turn(db)
+    db[sl.KEYS].update_one({"username": "jack"}, {"$set": {"channel_seen_at": None}})
+    once(worker)
+    assert sl.channel_ready(db, "jack")
+
+
 # ---- a check-in (docs/check-ins-study.md): Sonic choosing to talk, not about the project ----------------------------------------------------------------
 
 def checkin(db, text="What do you notice first?"):
@@ -681,3 +730,29 @@ def test_a_check_in_home_could_not_answer_is_failed_with_nothing_put_in_sonnets_
                                               ("**END**", "", True), ("bye\n_END!_", "bye", True), ("bye\n**ENDING**", "bye\n**ENDING**", False)])
 def test_how_home_sonnet_ends_a_check_in(text, words, ended):
     assert w.parse_checkin(text) == (words, ended)
+
+
+def test_a_channel_turn_offered_the_search_may_call_it_and_nothing_else(db, home):
+    sdk = FakeSDK(said("Hello.", 0.02))
+    sdk.tool = lambda name, words, parameters: (lambda handler: SimpleNamespace(name=name, handler=handler))
+    sdk.create_sdk_mcp_server = lambda name, tools: SimpleNamespace(tools=tools)
+    worker = home(sdk)
+
+    def turn():
+        sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True)
+        sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", tools=(ch.LOOK_UP,))
+
+    both(worker, turn)
+    (client,) = sdk.clients
+    name = f"mcp__sonic__{w.CHANNEL_LOOK_UP}"
+    assert client.options.tools == [] and client.options.allowed_tools == [name] and client.options.system_prompt == w.CHANNEL_SYSTEM_LOOK_UP
+    assert client.options.max_turns == w.LOOK_UP_TURNS and [tool.name for tool in client.options.mcp_servers["sonic"].tools] == [w.CHANNEL_LOOK_UP]
+    hook = client.options.hooks["PreToolUse"][0].hooks[0]
+    assert asyncio.run(hook({"tool_name": name, "tool_input": {}}, None, None)) == {}
+    for refused in ("Read", w.LOOK_UP_TOOL):
+        assert asyncio.run(hook({"tool_name": refused, "tool_input": {}}, None, None))["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_the_workers_channel_tool_is_the_servers():
+    assert (w.CHANNEL_LOOK_UP, w.CHANNEL_LOOK_UP_WORDS, w.LOOK_UP_PARAMETERS) == (ch.LOOK_UP, ch.LOOK_UP_WORDS, ch.DECLARATION["parameters"])
+    assert ch.LOOK_UP in w.CHANNEL_SYSTEM_LOOK_UP

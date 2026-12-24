@@ -18,6 +18,9 @@ NOTICE = ("Muse gets exactly this text, with the instruction to answer in words 
           "and if not you can ask me again later. Pressing Decline sends nothing.")
 
 
+ASLEEP_NOTICE = "Your Muse is asleep just now, so the note will be queued; it usually looks in about every 15 minutes."
+
+
 def prepare(db: Any, username: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """The proposal for this note ({proposal_id, username, title, subject, card, request, apply}); raises ChangeError with the reason when it cannot be sent. Saves nothing. Blocking."""
     if db is None:
@@ -26,14 +29,15 @@ def prepare(db: Any, username: str, args: Dict[str, Any]) -> Dict[str, Any]:
         note = muse_link.clean_target(muse_link.CONSULT, args.get("note"))
     except muse_link.Refused as refused:
         raise ChangeError(refused.message) from None
-    if not muse_link.is_connected(db, username):
-        raise ChangeError("Your Muse has not checked in lately, so there is nothing to send to. They can connect it in Settings, or check that its hook is still running.")
+    if not muse_link.can_queue(db, username):
+        raise ChangeError("Your Muse has not checked in for days, so there is nothing to send to. They can connect it in Settings, or check that its hook is still running.")
     try:
         muse_link.ensure_room(db, username)                      # a lookup already open or the day's limit: say so now, not after they press Send on a card that cannot work
     except muse_link.Refused as refused:
         raise ChangeError(refused.message) from None
     card = {"action": "consult_muse", "heading": "Send this to your Muse?", "apply_label": "Send", "title": "A note for your Muse",
-            "rows": [{"label": "To", "value": "Your Muse (Meta's assistant)"}, {"label": "The note", "value": note}], "notice": NOTICE, "destructive": False}
+            "rows": [{"label": "To", "value": "Your Muse (Meta's assistant)"}, {"label": "The note", "value": note}],
+            "notice": NOTICE if muse_link.is_connected(db, username) else f"{NOTICE} {ASLEEP_NOTICE}", "destructive": False}
     return {"proposal_id": uuid.uuid4().hex, "username": username, "title": card["title"], "subject": "muse", "card": card, "request": {"note": note}, "apply": _apply(db)}
 
 

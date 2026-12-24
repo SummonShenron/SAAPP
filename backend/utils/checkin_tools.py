@@ -55,15 +55,16 @@ def search(blocks: List[Tuple[str, str]], query: Any) -> Tuple[str, List[str]]:
 
 
 class Lookup:
-    """One turn's tool calls: `await lookup(name, args)` returns the words the model is given back. `made` is what was asked and returned; `ids` the records that were shown."""
+    """One turn's tool calls: `await lookup(name, args)` returns the words the model is given back. `made` is what was asked and returned; `ids` the records that were shown.
+    `declaration` is the one tool it answers: the check-ins' own, or the shared channel's (backend/utils/agent_channel.py)."""
 
-    def __init__(self, find: Search) -> None:
-        self._find = find
+    def __init__(self, find: Search, declaration: Dict[str, Any] = DECLARATION) -> None:
+        self._find, self.declaration = find, declaration
         self.made: List[Dict[str, str]] = []
         self.ids: Set[str] = set()
 
     async def __call__(self, name: str, args: Any) -> str:
-        if name not in ALLOWED:
+        if name != self.declaration["name"]:
             return NO_SUCH_TOOL
         if len(self.made) >= MAX_LOOKUPS:
             return USED_UP

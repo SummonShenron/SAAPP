@@ -80,9 +80,9 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import checkins, cloud_tasks, muse_checkins, muse_link, muse_reading, sonnet_access, sonnet_link
+from backend.utils import agent_channel, checkins, cloud_tasks, muse_checkins, muse_link, muse_reading, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
-from backend.services import checkin_service, muse_checkin_service
+from backend.services import agent_channel_service, checkin_service, muse_checkin_service
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -390,6 +390,8 @@ async def lifespan(app: FastAPI):
     checkin_task = spawn_background_task(checkin_service.run_schedule(get_db, lambda username: sonnet_gate.allowed(username)))
     # The same chance with their Muse, a separate group with its own switch and records (backend/services/muse_checkin_service.py).
     muse_checkin_task = spawn_background_task(muse_checkin_service.run_schedule(get_db, lambda username: _muse_checkin_allowed(username)))
+    # The shared channel of Sonic, their Muse and home Sonnet (backend/services/agent_channel_service.py): the same people, its own switch.
+    channel_task = spawn_background_task(agent_channel_service.run_schedule(get_db, lambda username: _muse_checkin_allowed(username)))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -421,6 +423,7 @@ async def lifespan(app: FastAPI):
     pane_sweep_task.cancel()
     checkin_task.cancel()
     muse_checkin_task.cancel()
+    channel_task.cancel()
     for pane_owner in list(browser_pane.panes._panes):
         await browser_pane.panes.close(pane_owner, "server_stopped")
     watchdog_task.cancel()
@@ -1105,10 +1108,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["open_tab_line"] = ""
     if request.open_tab and not is_guest_username(username) and _extension_allowed(username):
         initial_state["open_tab_line"] = browser_extension.tab_line(request.open_tab)
-    # Their Muse can be asked only for a signed-in person it is switched on for whose Muse checked in lately (backend/utils/muse_link.py): the tool and the routing both read this one line.
+    # Their Muse can be asked only for a signed-in person it is switched on for whose Muse checked in within the last few days (backend/utils/muse_link.py); one that is asleep is queued for. The tool and
+    # the routing both read this one line.
     initial_state["muse_line"] = ""
-    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username) and await asyncio.to_thread(muse_link.is_connected, get_db(), username):
-        initial_state["muse_line"] = muse_reading.LINE
+    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username) and await asyncio.to_thread(muse_link.can_queue, get_db(), username):
+        initial_state["muse_line"] = muse_reading.LINE if await asyncio.to_thread(muse_link.is_connected, get_db(), username) else muse_reading.ASLEEP_LINE
     # The home Sonnet link: an admin with a key only (backend/utils/sonnet_link.py). sonnet_line while the worker on their computer is checking in (tool, routing, second look); sonnet_away while it is not.
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):
@@ -3332,11 +3336,11 @@ async def sonnet_cancel(thread_id: str, current_user = Depends(get_member_user))
 
 
 @app.get("/api/sonnet/next")
-async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), checkin: bool = Query(False), lookup: bool = Query(False), key = Depends(get_sonnet_key)):
+async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), checkin: bool = Query(False), lookup: bool = Query(False), channel: bool = Query(False), key = Depends(get_sonnet_key)):
     """The home poller asks "anything for me?": the id of a thread waiting for it (not claimed), or null after up to `wait` seconds."""
     try:
         # A check-in goes only to a worker that can give it the lookup tool: an older one would answer without it, and the exchange would be recorded as having had it.
-        return {"thread_id": await sonnet_link.wait_for_work(sonnet_gate.db_or_503(), key, wait, checkins=checkin and lookup)}
+        return {"thread_id": await sonnet_link.wait_for_work(sonnet_gate.db_or_503(), key, wait, checkins=checkin and lookup, channel=channel)}
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 
@@ -3427,9 +3431,9 @@ async def checkins_delete_one(day: str, current_user = Depends(get_member_user))
 
 @app.post("/api/sonnet/threads/{thread_id}/lookup")
 async def sonnet_lookup(thread_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_sonnet_key)):
-    """Home Sonnet's search of the earlier check-ins, during a check-in turn it holds (backend/utils/checkin_tools.py)."""
+    """Home Sonnet's search of what was said before, during a check-in or shared channel turn it holds."""
     try:
-        return {"result": await asyncio.to_thread(checkin_service.peer_lookup, sonnet_gate.db_or_503(), key, thread_id, str(body.get("claim_token") or ""), body.get("query"))}
+        return {"result": await asyncio.to_thread(agent_channel_service.sonnet_lookup, sonnet_gate.db_or_503(), key, thread_id, str(body.get("claim_token") or ""), body.get("query"))}
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 
@@ -3448,9 +3452,9 @@ async def _muse_checkin_person(current_user) -> str:
 
 @app.post("/api/muse/requests/{request_id}/lookup")
 async def muse_lookup(request_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_muse_key)):
-    """Muse's search of the earlier check-ins with Sonic, during a check-in turn it holds."""
+    """Muse's search of what was said before, during a check-in or shared channel turn it holds."""
     try:
-        return {"result": await asyncio.to_thread(muse_checkin_service.peer_lookup, _muse_db_or_503(), key, request_id, body.get("query"))}
+        return {"result": await asyncio.to_thread(agent_channel_service.muse_lookup, _muse_db_or_503(), key, request_id, body.get("query"))}
     except muse_link.Refused as refused:
         raise _muse_http_error(refused)
 
@@ -3494,6 +3498,49 @@ async def muse_checkins_delete_all(current_user = Depends(get_member_user)):
 @app.delete("/api/muse-checkins/{day}")
 async def muse_checkins_delete_one(day: str, current_user = Depends(get_member_user)):
     return {"deleted": await muse_checkin_service.remove(_muse_db_or_503(), current_user.get("sub"), day)}
+
+
+# ---- The shared channel: Sonic, their Muse and home Sonnet in one thread (docs/agent-channel.md, backend/utils/agent_channel.py). The same people as Muse check-ins. -----------------
+
+@app.get("/api/agent-channel")
+async def agent_channel_page(current_user = Depends(get_member_user)):
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(_muse_checkin_allowed, username):
+        return {"available": False}
+    return {"available": True, **await asyncio.to_thread(agent_channel_service.page, _muse_db_or_503(), username)}
+
+
+@app.post("/api/agent-channel/settings")
+async def agent_channel_switch(body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
+    username = await _muse_checkin_person(current_user)
+    return await agent_channel_service.switch(_muse_db_or_503(), username, body.get("on") is True, body.get("tz"))
+
+
+@app.post("/api/agent-channel/run")
+async def agent_channel_run(current_user = Depends(get_member_user)):
+    username = await _muse_checkin_person(current_user)
+    db = _muse_db_or_503()
+    refused = await agent_channel_service.ask_run(db, username)
+    if refused:
+        raise HTTPException(status_code=409, detail=refused)
+    return await asyncio.to_thread(agent_channel_service.page, db, username)
+
+
+@app.get("/api/agent-channel/export")
+async def agent_channel_export(current_user = Depends(get_member_user)):
+    username = await _muse_checkin_person(current_user)
+    return {"records": await asyncio.to_thread(agent_channel.export, _muse_db_or_503(), username)}
+
+
+@app.delete("/api/agent-channel")
+async def agent_channel_delete_all(current_user = Depends(get_member_user)):
+    """Open to them even if the channel has since been closed to their account."""
+    return {"deleted": await agent_channel_service.remove(_muse_db_or_503(), current_user.get("sub"), None)}
+
+
+@app.delete("/api/agent-channel/{day}")
+async def agent_channel_delete_one(day: str, current_user = Depends(get_member_user)):
+    return {"deleted": await agent_channel_service.remove(_muse_db_or_503(), current_user.get("sub"), day)}
 
 
 @app.get("/api/shared-moments")

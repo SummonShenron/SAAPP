@@ -2587,7 +2587,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Consulting your Muse",
         "line": (
-            "If you have connected your Muse, I can now put a question to it in words. You see my exact note on a card and press Send first; nothing goes to Muse before that. If it answers while I wait, I tell you what it says."
+            "If you have connected your Muse, I can now put a question to it, even while it sleeps. You press Send on a card first. If it answers while I wait I tell you; if not, ask me later what Muse said."
         ),
         "keywords": ["consult muse", "talk to muse", "message muse", "tell muse", "ask muse a question"],
         "volunteer": [],
@@ -2660,6 +2660,20 @@ CHANGELOG = [
             "For admins with a connected Muse: switch it on under Connections and about once a day, or on Run now, I may talk with your Muse, or not. You don't read my messages before they go. At most three each."
         ),
         "keywords": ["check in with muse", "muse check-ins"],
+        "volunteer": [],
+    },
+    {
+        "id": "agent_channel",
+        "requires": [
+            "backend/services/agent_channel_service.py::def offer",
+            "local/src/pages/Connections.tsx",
+        ],
+        "month": "2026-12",
+        "title": "A shared channel with your Muse and home Sonnet",
+        "line": (
+            "For admins: switch on the shared channel under Connections and I, your Muse and your home Sonnet share a thread. Any of us may start, about once a day or on Run now. Nobody approves messages first; you can read them all."
+        ),
+        "keywords": ["shared channel", "three-way channel"],
         "volunteer": [],
     },
     {
