@@ -64,7 +64,7 @@ test('an older answer that arrives late is thrown away, and so is its error', as
   await run(async () => { throw new Error('now'); }, value => taken.push(value), err => failed.push(err.message));
   assert.deepEqual(taken, ['after the delete', 'newest']);
   assert.deepEqual(failed, ['now']);
-  assert.match(readFileSync(new URL('./Connections.tsx', import.meta.url), 'utf8'), /latest\.current\(getCheckins,/);
+  assert.match(readFileSync(new URL('./Connections.tsx', import.meta.url), 'utf8'), /latest\.current\(from\.get,/);
 });
 
 test('Run now is offered only when one could start, and the page keeps looking until it appears', () => {
@@ -78,4 +78,19 @@ test('Run now is offered only when one could start, and the page keeps looking u
   assert.equal(canRunNow({ ...page, items: [{ status: 'awaiting_reply' }] }), false);
   assert.equal(stillMoving({ ...page, items: [{ status: 'queued' }] }), true);
   assert.equal(stillMoving(null), false);
+});
+
+test('the Muse group is named for itself, and its delete goes to its own address', () => {
+  assert.equal(speaker('muse'), 'Muse');
+  assert.equal(speaker('sonnet'), 'Home Sonnet');
+  const item = { status: 'queued', end_reason: '', messages: [] };
+  assert.equal(outcomeLine(item, 'Muse'), 'Waiting for Muse.');
+  assert.equal(outcomeLine(item), 'Waiting for home Sonnet.');
+  assert.equal(outcomeLine({ ...item, status: 'expired', end_reason: 'provider_unavailable' }), 'Home Sonnet never picked it up.');
+  assert.equal(outcomeLine({ ...item, status: 'skipped', end_reason: 'provider_unavailable' }, 'Muse'), 'Muse was not there, so Sonic was not asked.');
+  assert.equal(reasonLine({ pass_reason: '', peer_pass_reason: 'no' }), "Muse's reason: no");
+  assert.equal(reasonLine({ pass_reason: 'a', peer_pass_reason: 'b' }), "Sonic's reason: a Muse's reason: b");
+  assert.equal(deletePath(undefined, '/api/muse-checkins'), '/api/muse-checkins');
+  assert.equal(deletePath('2026-12-23.2', '/api/muse-checkins'), '/api/muse-checkins/2026-12-23.2');
+  assert.throws(() => deletePath(' ', '/api/muse-checkins'), /nothing was deleted/);
 });

@@ -2996,6 +2996,13 @@ export const runCheckin = (): Promise<CheckinPage> => taskRequest('/api/checkins
 export const exportCheckins = (): Promise<{ records: unknown[] }> => taskRequest('/api/checkins/export', {}, 'Could not gather the study data.');
 export const deleteCheckins = (day?: string): Promise<{ deleted: number }> =>
   taskRequest(deletePath(day), { method: 'DELETE' }, 'Could not delete that.');
+/** The same with their Muse, a separate group (backend/utils/muse_checkins.py). */
+export const getMuseCheckins = (): Promise<CheckinPage> => taskRequest('/api/muse-checkins', {}, 'Could not load the check-ins.');
+export const setMuseCheckins = (on: boolean, tz: string): Promise<CheckinPage> => taskRequest('/api/muse-checkins/settings', { method: 'POST', body: JSON.stringify({ on, tz }) }, 'Could not change that.');
+export const runMuseCheckin = (): Promise<CheckinPage> => taskRequest('/api/muse-checkins/run', { method: 'POST' }, 'Could not start one.');
+export const exportMuseCheckins = (): Promise<{ records: unknown[] }> => taskRequest('/api/muse-checkins/export', {}, 'Could not gather the study data.');
+export const deleteMuseCheckins = (day?: string): Promise<{ deleted: number }> =>
+  taskRequest(deletePath(day, '/api/muse-checkins'), { method: 'DELETE' }, 'Could not delete that.');
 
 /** What the chat page read from the tab Sonic asked to look at (backend/services/tab_look.py). */
 export async function reportTabLook(lookId: string, reading: { url?: string; title?: string; text?: string; problem?: string }): Promise<void> {

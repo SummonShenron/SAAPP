@@ -43,7 +43,7 @@ def test_a_note_is_cleaned_and_refused_rather_than_cut():
 
 
 def test_the_lookup_tool_cannot_ask_a_consult_and_the_kinds_are_what_the_docs_say():
-    assert ml.LOOKUP_KINDS == ("my_latest_posts", "describe_post") and set(ml.KINDS) == set(ml.LOOKUP_KINDS) | {"consult"}
+    assert ml.LOOKUP_KINDS == ("my_latest_posts", "describe_post") and set(ml.KINDS) == set(ml.LOOKUP_KINDS) | {"consult", "checkin"}
     db = FakeDB()
     connect(db)
     said = asyncio.run(muse_ask.ask(db, "jack", {"kind": "consult", "target": NOTE}, AsyncMock(), lambda counts: None))

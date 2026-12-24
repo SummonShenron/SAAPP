@@ -1,0 +1,394 @@
+"""Runs the check-ins with the person's Muse (backend/utils/muse_checkins.py): offers today's chance, carries the exchange over the Muse link, and keeps the record.
+
+Sonic's side is the same plain model call with no tools as in the Sonnet check-ins (backend/services/checkin_service.py), with the same models, spend limit and
+rule for which server runs the schedule. The only thing that can happen is that Sonic's words are queued for their Muse. Nothing said on either side is put in a
+log line.
+"""
+import asyncio
+import logging
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from backend.services import checkin_service as shared
+from backend.utils import checkin_tools, checkins, muse_checkins, muse_link
+from backend.utils.self_counters import record_turn_counts
+from backend.utils.time_utils import local_now
+
+logger = logging.getLogger("SASS Logger")
+
+# Why Run now is refused, as the person reads it.
+NOT_ON = "Switch Muse check-ins on first."
+NO_MUSE = "Your Muse has not checked in lately. Check that its hook is still running."
+ENOUGH = f"That is {muse_checkins.MANUAL_PER_DAY} runs in 24 hours, the most for now, so your Muse's allowance is not used up."
+
+_wake: Optional[asyncio.Event] = None                   # set while the schedule runs, so a press does not wait out its pause
+_press = threading.Lock()                              # a press is checked and noted, and a chance's record made, one at a time
+
+
+def _count(key: str, amount: int = 1) -> None:
+    record_turn_counts({key: amount})
+
+
+async def _finish(db: Any, record: Dict[str, Any], status: str, reason: str, now: datetime, **fields: Any) -> str:
+    if not await asyncio.to_thread(muse_checkins.update, db, record["username"], record["_id"], now, status=status, end_reason=reason, request_id="", **fields):
+        return reason                                  # stopped or deleted meanwhile: nothing was recorded, so nothing is counted
+    if reason == checkins.DECLINED:
+        await asyncio.to_thread(_count, "muse_checkin_passed")
+    elif status == checkins.COMPLETED:
+        await asyncio.to_thread(_count, "muse_checkin_completed")
+    elif status in (checkins.FAILED, checkins.EXPIRED):
+        await asyncio.to_thread(_count, "muse_checkin_failed")
+    return reason
+
+
+async def cancel(db: Any, record: Dict[str, Any], now: datetime) -> str:
+    """Stops an open exchange: nothing Muse says later is kept."""
+    if record.get("request_id"):
+        await asyncio.to_thread(muse_link.cancel, db, record["username"], record["request_id"], now)
+    return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now)
+
+
+def page(db: Any, username: str) -> Dict[str, Any]:
+    """What the Connections page shows. Blocking."""
+    current = muse_checkins.settings(db, username)
+    return {"on": bool(current.get("on")), "peer_ready": muse_link.is_connected(db, username), "run_asked": checkins.run_asked(current, datetime.now(timezone.utc)), "items": muse_checkins.listing(db, username)}
+
+
+def run_refusal(db: Any, username: str, now: datetime, spend: shared.MaySpend = shared.may_spend) -> str:
+    """Why a check-in cannot be started by hand right now, or "". A refusal records nothing. Blocking."""
+    if not muse_checkins.settings(db, username).get("on"):
+        return NOT_ON
+    if muse_checkins.open_record(db, username):
+        return shared.STILL_GOING
+    if not muse_link.is_connected(db, username, now):
+        return NO_MUSE
+    if muse_checkins.manual_count(db, username, now - timedelta(hours=24)) >= muse_checkins.MANUAL_PER_DAY:
+        return ENOUGH
+    try:
+        muse_link.ensure_checkin_room(db, username, now)
+    except muse_link.Refused as refused:
+        return refused.message
+    return "" if spend(username) else shared.LOW_POWER
+
+
+def nudge() -> None:
+    if _wake is not None:
+        _wake.set()
+
+
+async def ask_run(db: Any, username: str, now: Optional[datetime] = None, spend: shared.MaySpend = shared.may_spend) -> str:
+    """Run now was pressed: "" when the schedule will run one, or why not."""
+    now = now or datetime.now(timezone.utc)
+    refused = await asyncio.to_thread(_note_press, db, username, now, spend)
+    if not refused:
+        nudge()
+    return refused
+
+
+def _note_press(db: Any, username: str, now: datetime, spend: shared.MaySpend) -> str:
+    with _press:
+        refused = run_refusal(db, username, now, spend)
+        if not refused:
+            muse_checkins.ask_run(db, username, now)
+    return refused
+
+
+def _make_record(db: Any, record: Dict[str, Any]) -> bool:
+    with _press:
+        made = muse_checkins.create(db, record)
+        if made and record.get("trigger") == checkins.MANUAL:
+            muse_checkins.clear_run(db, record["username"])
+    return made
+
+
+async def switch(db: Any, username: str, on: bool, tz: Any) -> Dict[str, Any]:
+    await asyncio.to_thread(muse_checkins.set_on, db, username, on, tz)
+    if not on:
+        record = await asyncio.to_thread(muse_checkins.open_record, db, username)
+        if record:
+            await cancel(db, record, datetime.now(timezone.utc))
+    return await asyncio.to_thread(page, db, username)
+
+
+async def remove(db: Any, username: str, key: Optional[str]) -> int:
+    wanted = None if key is None else muse_checkins.record_id(username, key)
+    return await asyncio.to_thread(muse_checkins.delete, db, username, wanted)
+
+
+async def _earlier(db: Any, record: Dict[str, Any]) -> str:
+    if not record.get("history_ids"):
+        return ""
+    text, _ = await asyncio.to_thread(muse_checkins.history, db, record["username"], record["_id"], record["history_ids"])
+    return text
+
+
+async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], write: shared.Write, now: datetime) -> Tuple[str, str, Dict[str, Any]]:
+    """Sonic's turn: what it decided ("send", "pass" or "none"), its words, and what the record gains: the token counts, and exactly what Sonic was sent."""
+    earlier = await _earlier(db, record)
+    system, prompt = muse_checkins.system_prompt(bool(earlier)), muse_checkins.build_prompt(earlier, messages)
+    calls = [*(record.get("sonic_calls") or []), {"who": muse_checkins.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
+    lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query))
+    failed = False
+    try:
+        words, used = await write(record["sonic_model"], system, prompt, lookup)
+    except Exception as problem:
+        logger.warning("[muse-checkins] Sonic's turn failed (%s).", type(problem).__name__)
+        failed, words, used = True, "", {}
+    looked: Dict[str, Any] = {}
+    if lookup.made:
+        calls[-1]["lookups"] = lookup.made
+        looked = {"looked_up": sorted({*(record.get("looked_up") or []), *lookup.ids})}
+        await asyncio.to_thread(_count, "muse_checkin_lookup_sonic", len(lookup.made))
+        if not await asyncio.to_thread(muse_checkins.still_kept, db, record["username"], lookup.ids):
+            calls = checkins.without_prompts(calls)    # one was deleted while it wrote
+    if failed:
+        return "none", "", {"usage": shared._add_usage(record.get("usage") or {}, {}), "sonic_calls": calls, **looked}
+    calls[-1]["reply"] = str(words or "")[:muse_link.MAX_CHECKIN_CHARS]
+    if messages:
+        words, leaving = checkins.split_farewell(words)
+        kind, text = checkins.read_reply(words)
+    else:
+        leaving = None
+        kind, text = checkins.read_opening(words)
+    parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: Muse may answer, and Sonic takes no more turns
+    latest = await asyncio.to_thread(muse_checkins.get, db, record["username"], record["_id"])
+    if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
+        calls = checkins.without_prompts(calls)
+    return kind, text, {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting, **looked}
+
+
+def peer_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: Optional[datetime] = None) -> str:
+    """Muse's lookup during the turn it holds: the answer, which is also kept on the request for the study. Raises muse_link.Refused. Blocking."""
+    now = now or datetime.now(timezone.utc)
+    request = muse_link.claimed_checkin(db, key, request_id, now)
+    record = muse_checkins.open_record(db, key["username"]) if request else None
+    if not record or record.get("request_id") != str(request_id) or checkin_tools.LOOK_UP not in (request.get("tools") or []):
+        raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
+    if len(request.get("lookups") or []) >= checkin_tools.MAX_LOOKUPS:
+        return checkin_tools.USED_UP
+    asked = str(query or "")[:checkin_tools.QUERY_CHARS]
+    text, ids = muse_checkins.look_up(db, key["username"], record["_id"], str(record.get("sonic_arm") or ""), asked)
+    muse_link.add_lookup(db, key["username"], str(request_id), {"query": asked, "result": text, "ids": ids, "at": now.isoformat()})
+    if ids:                                            # noted now, not when the reply is read: a delete in between has to find this copy too
+        muse_checkins.update(db, key["username"], record["_id"], now, looked_up=sorted({*(record.get("looked_up") or []), *ids}))
+    _count("muse_checkin_lookup_peer")
+    return text
+
+
+async def _send(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], words: str, now: datetime, **asked: Any) -> str:
+    """Records Sonic's message and the request that will carry it, then queues it: after a restart in between, the record still knows which request is its own."""
+    username = record["username"]
+    messages = [*messages, {"n": len(messages) + 1, "from": muse_checkins.SONIC, "text": words, "origin": "assistant_generated", "at": now}]
+    request_id = uuid.uuid4().hex[:16]
+    request_ids = [*(record.get("request_ids") or []), request_id]
+    if not await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, decision="send", messages=messages, request_id=request_id, request_ids=request_ids, **asked):
+        return checkins.STOPPED                        # switched off or deleted while Sonic was writing: nothing is sent
+    earlier = await _earlier(db, record)               # read now, so one deleted while Sonic wrote is not in it
+    target = muse_checkins.peer_prompt(earlier, messages)
+    try:
+        await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, record["tools"])
+    except muse_link.Refused:
+        return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now)
+    calls = [*(record.get("peer_calls") or []), {"who": muse_checkins.MUSE, "instruction": muse_link.KINDS[muse_link.CHECKIN], "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}]
+    if not await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, peer_calls=calls):
+        await asyncio.to_thread(muse_link.cancel, db, username, request_id, now)                # stopped in the moment between the two
+        return checkins.STOPPED
+    await asyncio.to_thread(_count, "muse_checkin_sent")
+    return "sent"
+
+
+async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> str:
+    """Today's chance, if its moment has come: recorded first, then put to Sonic. Returns what happened in a word."""
+    username = settings["username"]
+    local = local_now(settings.get("tz"), now)
+    day = local.date().isoformat()
+    if await asyncio.to_thread(muse_checkins.for_day, db, username, day):
+        return "done_today"
+    hour, minute = checkins.moment(settings["seed"], day)
+    if (local.hour, local.minute) < (hour, minute):
+        return "early"
+    ready = local.hour < checkins.CLOSE_HOUR and await asyncio.to_thread(muse_link.is_connected, db, username, now)
+    if not ready:
+        if local.hour < checkins.CLOSE_HOUR:
+            return "no_peer_yet"
+        since = local_now(settings.get("tz"), muse_link._aware(settings.get("since")) or now)
+        if since.date() == local.date() and since.hour >= checkins.CLOSE_HOUR:
+            return "switched_on_too_late"
+        if await asyncio.to_thread(muse_checkins.create, db, muse_checkins.new_record(username, day, checkins.SKIPPED, checkins.NO_PEER, now, **shared._made_by(settings))):
+            await asyncio.to_thread(_count, "muse_checkin_no_peer")
+        return checkins.NO_PEER
+    if not await asyncio.to_thread(spend, username):
+        if await asyncio.to_thread(muse_checkins.create, db, muse_checkins.new_record(username, day, checkins.SKIPPED, checkins.BUDGET, now, **shared._made_by(settings))):
+            await asyncio.to_thread(_count, "muse_checkin_budget")
+        return checkins.BUDGET
+    return await _invite(db, settings, day, day, checkins.SCHEDULED, now, write)
+
+
+async def run_by_hand(db: Any, settings: Dict[str, Any], now: datetime, write: shared.Write = shared.write_as_sonic) -> str:
+    username = settings["username"]
+    day = local_now(settings.get("tz"), now).date().isoformat()
+    key = await asyncio.to_thread(muse_checkins.manual_key, db, username, day)
+    return await _invite(db, settings, day, key, checkins.MANUAL, now, write)
+
+
+async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger: str, now: datetime, write: shared.Write) -> str:
+    """One chance, recorded before Sonic is asked, and carried as far as the message Muse is waiting to be given."""
+    username = settings["username"]
+    index = await asyncio.to_thread(muse_checkins.invited_count, db, username)
+    arm = muse_checkins.arm(settings["seed"], index)
+    speaker = shared.model_for(arm)
+    record = muse_checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, phase=muse_checkins.phase(index), seed=settings["seed"], history_ids=[],
+                                      sonic_arm=arm, sonic_model=speaker, prompt_version=muse_checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **shared._made_by(settings))
+    _, record["history_ids"] = await asyncio.to_thread(muse_checkins.history, db, username, record["_id"], None, arm)
+    if not await asyncio.to_thread(_make_record, db, record):
+        return "done_today"
+    current = await asyncio.to_thread(muse_checkins.settings, db, username)    # the switch, read again: a switch-off before the record was there found nothing to stop
+    if not current:                                    # cleared altogether
+        await asyncio.to_thread(muse_checkins.drop, db, username, record["_id"])
+        return checkins.STOPPED
+    if not current.get("on"):
+        return await cancel(db, record, now)
+    await asyncio.to_thread(_count, "muse_checkin_offered")
+    kind, words, asked = await _ask(db, record, [], write, now)
+    if kind == "none":
+        return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **asked)
+    if kind == "pass":
+        return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now, decision="pass", pass_reason=words, **asked)
+    return await _send(db, record, [], words, now, **asked)
+
+
+async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now: datetime) -> Tuple[Optional[str], Dict[str, Any]]:
+    """Muse has answered the pending request: keeps its words. Returns (how the exchange ended, or None when it goes on; the record as it now is)."""
+    result = view.get("result") or {}
+    raw = str(result.get("reply") or "")
+    words, farewell = checkins.split_farewell(raw)
+    kind, text = checkins.read_reply(words)
+    ended = bool(result.get("end")) or farewell is not None
+    calls = [dict(call) for call in record.get("peer_calls") or []]
+    if calls:
+        calls[-1].update(reply=raw, end=bool(result.get("end")))
+    messages = list(record.get("messages") or [])
+    fields: Dict[str, Any] = {"peer_calls": calls, "request_id": "", "delivered": True}
+    made = view.get("lookups") or []
+    if made:
+        fields["peer_lookups"] = [*(record.get("peer_lookups") or []), *made]
+        fields["looked_up"] = sorted({*(record.get("looked_up") or []), *(one for lookup in made for one in lookup.get("ids") or [])})
+    if farewell:
+        fields["peer_pass_reason"] = farewell
+    if kind == "send":
+        messages.append({"n": len(messages) + 1, "from": muse_checkins.MUSE, "text": text, "origin": "assistant_generated", "at": now})
+        fields["messages"] = messages
+        if ended:
+            fields["peer_done"] = True
+    if not await asyncio.to_thread(muse_checkins.update, db, record["username"], record["_id"], now, **fields):
+        return "changed", record
+    record = {**record, **fields}
+    if kind == "send":
+        await asyncio.to_thread(_count, "muse_checkin_reply")
+        return None, record
+    if kind == "pass" or ended:
+        more = {} if kind != "pass" else {"peer_passed": True, "peer_pass_reason": text}
+        return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="peer", **more), record
+    return await _finish(db, record, checkins.FAILED, checkins.ERROR, now), record
+
+
+async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> str:
+    """Moves an open exchange on: keeps what Muse said, gives Sonic its turn, or closes the record the way the request closed."""
+    username = record["username"]
+    recent = (muse_link._aware(record.get("updated_at")) or now) > now - timedelta(minutes=shared.STUCK_MINUTES)
+    if record.get("status") == checkins.PROPOSED:
+        return "deciding" if recent else await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+    if record.get("request_id"):
+        view = await asyncio.to_thread(muse_link.get_request, db, username, record["request_id"], now)
+        if view is None:                               # recorded just before the request is saved, and another server may be in between (a deploy)
+            return "waiting" if recent else await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+        state = view["status"]
+        if state in muse_link.OPEN_STATES:
+            status = checkins.AWAITING if state == muse_link.CLAIMED else checkins.QUEUED
+            if status != record.get("status"):
+                await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, status=status, delivered=record.get("delivered") or state == muse_link.CLAIMED)
+            return "waiting"
+        if state == muse_link.EXPIRED:
+            return await _finish(db, record, checkins.EXPIRED, checkins.TIMEOUT if view.get("claims") else checkins.NO_PEER, now)
+        if state == muse_link.CANCELLED:
+            return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now)
+        if state != muse_link.DONE:
+            return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, peer_error=view.get("error") or "")
+        ended, record = await _take_reply(db, record, view, now)
+        if ended:
+            return ended
+    messages = record.get("messages") or []
+    if not messages or messages[-1].get("from") != muse_checkins.MUSE:          # nothing pending and nothing to answer: a send that was cut off
+        return "waiting" if recent else await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+    if record.get("sonic_done"):                       # Muse has answered the goodbye
+        return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic")
+    if record.get("peer_done"):
+        return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="peer")
+    if sum(1 for m in messages if m.get("from") == muse_checkins.SONIC) >= muse_checkins.MESSAGES_EACH:
+        return await _finish(db, record, checkins.COMPLETED, checkins.CAP, now)
+    if not await asyncio.to_thread(spend, username):
+        await asyncio.to_thread(_count, "muse_checkin_budget")
+        return await _finish(db, record, checkins.COMPLETED, checkins.BUDGET, now)
+    kind, words, asked = await _ask(db, record, messages, write, now)
+    if kind == "send":
+        return await _send(db, {**record, **asked}, messages, words, now, **asked)
+    if kind == "none":
+        return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **asked)
+    asked.update(sonic_done=True, pass_reason=words)
+    return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic", **asked)
+
+
+async def tick(db: Any, settings: Dict[str, Any], now: Optional[datetime] = None, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> str:
+    """One look for one person who has it on."""
+    now = now or datetime.now(timezone.utc)
+    record = await asyncio.to_thread(muse_checkins.open_record, db, settings["username"])
+    if record:
+        return await advance(db, record, now, spend, write)
+    if settings.get("run_asked_at") and checkins.run_asked(await asyncio.to_thread(muse_checkins.settings, db, settings["username"]), now):
+        if not await asyncio.to_thread(run_refusal, db, settings["username"], now, spend):
+            return await run_by_hand(db, settings, now, write)
+        await asyncio.to_thread(muse_checkins.clear_run, db, settings["username"])
+    return await offer(db, settings, now, spend, write)
+
+
+async def pass_once(db: Any, allowed: Callable[[str], bool], now: Optional[datetime] = None, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> bool:
+    """One pass over everyone who has it on. True while some exchange is open, so the next pass comes soon."""
+    open_somewhere = False
+    for settings in await asyncio.to_thread(muse_checkins.turned_on, db):
+        username = settings.get("username")
+        try:
+            if not await asyncio.to_thread(allowed, username):
+                record = await asyncio.to_thread(muse_checkins.open_record, db, username)
+                if record:
+                    await cancel(db, record, now or datetime.now(timezone.utc))
+                continue
+            await tick(db, settings, now, spend, write)
+            open_somewhere = bool(await asyncio.to_thread(muse_checkins.open_record, db, username)) or open_somewhere
+        except Exception as problem:
+            logger.warning("[muse-checkins] a pass failed (%s).", type(problem).__name__)
+    try:                                               # an exchange left open for someone who has it off is closed, not left waiting for good
+        for record in await asyncio.to_thread(muse_checkins.all_open, db):
+            if not (await asyncio.to_thread(muse_checkins.settings, db, record.get("username"))).get("on"):
+                await cancel(db, record, now or datetime.now(timezone.utc))
+    except Exception as problem:
+        logger.warning("[muse-checkins] closing what was left open failed (%s).", type(problem).__name__)
+    return open_somewhere
+
+
+async def run_schedule(get_db: Callable[[], Any], allowed: Callable[[str], bool]) -> None:
+    global _wake
+    if not shared.runs_here():
+        return
+    await asyncio.sleep(shared.FIRST_DELAY_SECONDS)
+    _wake = asyncio.Event()
+    while True:
+        soon = False
+        try:
+            db = get_db()
+            if db is not None:
+                soon = await pass_once(db, allowed)
+        except Exception as problem:
+            logger.warning("[muse-checkins] the schedule could not look (%s).", type(problem).__name__)
+        await shared._pause(_wake, shared.WAITING_SECONDS if soon else shared.IDLE_SECONDS)

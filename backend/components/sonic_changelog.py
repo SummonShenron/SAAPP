@@ -2649,6 +2649,33 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "muse_checkins",
+        "requires": [
+            "backend/services/muse_checkin_service.py::def offer",
+            "local/src/pages/Connections.tsx",
+        ],
+        "month": "2026-12",
+        "title": "Checking in with your Muse",
+        "line": (
+            "For admins with a connected Muse: switch it on under Connections and about once a day, or on Run now, I may talk with your Muse, or not. You don't read my messages before they go. At most three each."
+        ),
+        "keywords": ["check in with muse", "muse check-ins"],
+        "volunteer": [],
+    },
+    {
+        "id": "checkin_lookup",
+        "requires": [
+            "backend/utils/checkin_tools.py::def search",
+        ],
+        "month": "2026-12",
+        "title": "Checking the record during a check-in",
+        "line": (
+            "During a check-in, I can now search the saved record of our earlier exchanges to check what was really said, and so can the other assistant. That is the only tool either of us has there."
+        ),
+        "keywords": ["check-in tools", "look up check-ins"],
+        "volunteer": [],
+    },
+    {
         "id": "reply_cut_note",
         "requires": [
             "backend/utils/reply_cut.py::def with_note",

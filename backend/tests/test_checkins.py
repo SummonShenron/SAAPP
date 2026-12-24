@@ -15,6 +15,7 @@ from backend.auth import isolation_auth as ia
 from backend.services import checkin_service as service
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
+from backend.utils import checkin_tools
 from backend.utils import checkins as ck
 from backend.utils import memory_erase
 from backend.utils import self_counters
@@ -67,7 +68,7 @@ class Sonic:
     def __init__(self, *replies):
         self.replies, self.asked = list(replies), []
 
-    async def __call__(self, model, system, prompt):
+    async def __call__(self, model, system, prompt, lookup=None):
         self.asked.append((model, system, prompt))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -179,9 +180,9 @@ def test_passing_is_recorded_with_the_record_made_first(db, fixed_models_and_cou
     home(db, now)
 
     class Watching(Sonic):
-        async def __call__(self, model, system, prompt):
+        async def __call__(self, model, system, prompt, lookup=None):
             assert today(db, now)["status"] == ck.PROPOSED          # on record before Sonic decides
-            return await super().__call__(model, system, prompt)
+            return await super().__call__(model, system, prompt, lookup)
 
     sonic = Watching("PASS: not today")
     assert tick(db, now, sonic) == ck.DECLINED
@@ -487,10 +488,10 @@ def test_words_deleted_while_a_model_is_writing_are_not_written_back(db, monkeyp
     old = a_past(db, now)
 
     class Deletes(Sonic):
-        async def __call__(self, model, system, prompt):
+        async def __call__(self, model, system, prompt, lookup=None):
             if who == "sonic":
                 ck.delete(db, USER, old)
-            return await super().__call__(model, system, prompt)
+            return await super().__call__(model, system, prompt, lookup)
 
     sonic = Deletes("Hello again.")
     tick(db, now, sonic)
@@ -517,9 +518,9 @@ def test_home_sonnet_is_never_shown_an_exchange_sonic_was_not(db, monkeypatch):
         a_past(db, now, f"d{n}", f"words {n}")
 
     class Deletes(Sonic):
-        async def __call__(self, model, system, prompt):
+        async def __call__(self, model, system, prompt, lookup=None):
             ck.delete(db, USER, ck.record_id(USER, f"d{ck.HISTORY_EXCHANGES}"))
-            return await super().__call__(model, system, prompt)
+            return await super().__call__(model, system, prompt, lookup)
 
     sonic = Deletes("Hello.")
     tick(db, now, sonic)
@@ -556,7 +557,8 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     sys.modules[spec.name] = worker
     spec.loader.exec_module(worker)
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
-    for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM, worker.CHECKIN_SYSTEM_SHARED, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"]):
+    for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
+                  checkin_tools.DESCRIPTION):
         assert words in page, words[:60]
 
 
@@ -576,12 +578,12 @@ def test_switching_off_or_deleting_while_sonic_is_writing_sends_nothing_that_las
     key = home(db, now)
 
     class Interrupted(Sonic):
-        async def __call__(self, model, system, prompt):
+        async def __call__(self, model, system, prompt, lookup=None):
             if how == "off":
                 await service.switch(db, USER, False, TZ)
             else:
                 await service.remove(db, USER, None)
-            return await super().__call__(model, system, prompt)
+            return await super().__call__(model, system, prompt, lookup)
 
     assert tick(db, now, Interrupted("Hello.")) == ck.STOPPED
     assert sl.next_thread(db, key, now, checkins=True) is None and ck.open_record(db, USER) is None
@@ -651,9 +653,9 @@ def test_nothing_is_counted_for_an_outcome_that_was_never_recorded(db, fixed_mod
     home(db, now)
 
     class Deletes(Sonic):
-        async def __call__(self, model, system, prompt):
+        async def __call__(self, model, system, prompt, lookup=None):
             ck.delete(db, USER)
-            return await super().__call__(model, system, prompt)
+            return await super().__call__(model, system, prompt, lookup)
 
     tick(db, now, Deletes(said))
     assert not [c for c in fixed_models_and_counts if set(c) & {"checkin_passed", "checkin_completed", "checkin_failed", "checkin_sent"}], fixed_models_and_counts
@@ -1014,6 +1016,8 @@ def test_the_workers_calls_say_whether_it_can_take_check_ins(server, db):
     server.get("/api/sonnet/next?wait=1", headers=headers)
     assert not sl.checkin_ready(db, USER)
     server.get("/api/sonnet/next?wait=1&checkin=1", headers=headers)
+    assert not sl.checkin_ready(db, USER)                  # it could not give the lookup tool, so it is given no check-in
+    server.get("/api/sonnet/next?wait=1&checkin=1&lookup=1", headers=headers)
     assert sl.checkin_ready(db, USER)
 
 
@@ -1131,7 +1135,7 @@ def test_words_deleted_while_sonic_writes_a_run_by_hand_are_not_written_back(db,
     ready(db, now)
     old = a_past(db, now)
 
-    async def write(model, system, prompt):
+    async def write(model, system, prompt, lookup=None):
         ck.delete(db, USER, old)
         return "Hello.", dict(USED)
 
@@ -1199,7 +1203,7 @@ def test_a_run_asked_for_stays_noted_until_its_record_is_there(db, monkeypatch):
         seen.append((service.page(db_, username)["run_asked"], press(db_, now)))
         return real(db_, username)
 
-    async def write(model, system, prompt):
+    async def write(model, system, prompt, lookup=None):
         seen.append((service.page(db, USER)["run_asked"], await service.ask_run(db, USER, now, lambda username: True)))
         return "Hello.", dict(USED)
 

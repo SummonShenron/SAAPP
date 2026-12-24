@@ -307,12 +307,27 @@ def _holds(doc: Optional[Dict[str, Any]], key: Dict[str, Any], token: Any) -> bo
     return bool(doc) and doc.get("status") == WORKING and doc.get("key_gen") == key.get("gen") and bool(token) and doc.get("claim_token") == str(token)
 
 
+def claimed_checkin(db: Any, key: Dict[str, Any], thread_id: Any, token: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """The check-in thread this caller holds right now, or None. Blocking."""
+    _sweep(db, key["username"], now or _now())
+    doc = db[THREADS].find_one({"_id": str(thread_id or ""), "username": key["username"], "purpose": CHECKIN})
+    return doc if _holds(doc, key, token) else None
+
+
+def add_lookup(db: Any, username: str, thread_id: str, made: Dict[str, Any]) -> None:
+    """Keeps one lookup home-Sonnet made on a check-in (what it asked and was shown), for the study. Blocking."""
+    doc = db[THREADS].find_one({"_id": thread_id, "username": username})
+    if doc is not None:
+        db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"lookups": [*(doc.get("lookups") or []), made]}})
+
+
 def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
     messages = [{"n": m.get("n"), "from": m.get("from"), "kind": m.get("kind"), "text": m.get("text"), "at": (_aware(m.get("at")) or _now()).isoformat(), "untrusted": m.get("from") in (SONNET, CLOUD)}
                 for m in doc.get("messages") or []]
     return {"thread_id": doc["_id"], "purpose": doc.get("purpose"), "opened_by": doc.get("opened_by"), "status": doc.get("status"), "waiting_on": doc.get("waiting_on"), "asker": doc.get("asker"),
             "rounds": _rounds(doc), "messages": messages, "error": doc.get("error") or "", "delivered": bool(doc.get("delivered")), "peer_model": doc.get("peer_model") or "",
-            **({"calls": doc["calls"]} if doc.get("calls") else {}), **({"earlier": doc["earlier"]} if doc.get("earlier") else {})}
+            **({"calls": doc["calls"]} if doc.get("calls") else {}), **({"earlier": doc["earlier"]} if doc.get("earlier") else {}),
+            **({"tools": doc["tools"]} if doc.get("tools") else {}), **({"lookups": doc["lookups"]} if doc.get("lookups") else {})}
 
 
 def ensure_room(db: Any, username: str, purpose: str, now: Optional[datetime] = None) -> None:
@@ -346,7 +361,7 @@ def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Dict[st
     return thread_id
 
 
-def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "") -> Dict[str, Any]:
+def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = ()) -> Dict[str, Any]:
     """SONIC opens a thread: an `advice` brief for the advisor, or a `question` for a conversation. It waits for home-Sonnet and wakes a held `next`. Returns {"thread_id"}. Raises Refused: a purpose or
     kind off the list, words that are empty or too long, no home poller that checked in lately, one already open, or the day's limit reached. A check-in may carry `earlier`, the record of earlier exchanges that both
     sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. Blocking."""
@@ -362,7 +377,8 @@ def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now:
         _close_answered_talk(db, username, now)
     ensure_room(db, username, purpose, now)
     return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now, thread_id,
-                                  **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier and purpose == CHECKIN else {}))}
+                                  **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier and purpose == CHECKIN else {}),
+                                  **({"tools": [str(tool) for tool in tools]} if tools and purpose == CHECKIN else {}))}
 
 
 def open_from_home(db: Any, key: Dict[str, Any], text: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -602,7 +618,8 @@ def forget_shown(db: Any, username: str, thread_id: str) -> None:
     if doc is None:
         return
     calls = [{**call, "prompt": REMOVED} for call in doc.get("calls") or []]
-    db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"scrubbed": True, "earlier": "", "calls": calls}})
+    looked = [{**one, "query": REMOVED, "result": REMOVED} for one in doc.get("lookups") or []]
+    db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"scrubbed": True, "earlier": "", "calls": calls, **({"lookups": looked} if looked else {})}})
 
 
 def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str, Any]:

@@ -102,6 +102,10 @@ Jack's ask: Sonic should be able to put a question to Muse in words, not only ma
 - Copy that promised "read only" was corrected after Sonic's review of PR #234: only lookups are read only; a note goes to Muse as written and Muse decides what to do with it.
 - It is still one request at a time: a note is refused while a lookup is open. A conversation is a note and an answer about a minute apart, not a live chat.
 
+## Check-in turns (built 2026-12-23, not tried against a real Muse)
+
+A fourth kind, `checkin`: a turn in a conversation Sonic starts on its own, which the person does **not** read first. Muse is told so, and to answer in words only. It has its own open slot and daily limit, so it never blocks a lookup, and the claim also gives a `lookup_path` for searching earlier check-ins. See [check-ins-muse-plan.md](check-ins-muse-plan.md). A Muse set up before this must be pasted the new setup message.
+
 ## How Sonic gets the answer
 
 Muse posts a fixed shape:
