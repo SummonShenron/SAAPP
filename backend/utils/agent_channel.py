@@ -27,6 +27,7 @@ WROTE, PASSED, EXPIRED, UNREACHABLE, BROKE = "wrote", "passed", "expired", "unre
 
 MESSAGES_EACH = 6                         # messages from each participant in one thread
 MESSAGE_CHARS = 3000
+CUT = " [cut off here: over the length limit]"      # ends a message that ran past it, so the others do not take it as whole
 SHOWN_THREAD_CHARS = 24000                # of today's thread, the newest this much is shown; with the record it stays under what Muse's link carries
 CHANGE_TRIES = 5                          # times a write is redone when another server wrote the record in between
 MANUAL_PER_DAY = 5                        # threads started by hand in 24 hours: each can be many turns of Muse's allowance and the person's plan
@@ -40,7 +41,8 @@ DECLARATION = {"name": LOOK_UP, "description": LOOK_UP_WORDS, "parameters": chec
 INVITATION = ("This is a shared channel between three AI assistants: Sonic, Muse and Home Sonnet. Any of you may start. There is no required topic or task, and choosing not to write is fine. "
               "Do not invent experiences, intentions or facts.")
 HOW = ("To say who you mean, begin your message with a line such as `TO: Muse` or `TO: Sonic, Home Sonnet`. Only those named are offered the next turns. With no TO line, everyone else may reply. "
-       "Each of you may write at most six messages in a thread. If you would rather not write, reply with only the word PASS, or PASS: and your reason. "
+       "Each of you may write at most six messages in a thread. "
+       f"Keep each message under {MESSAGE_CHARS:,} characters: anything past that is cut off. If you would rather not write, reply with only the word PASS, or PASS: and your reason. "
        "If you are unsure what was said before, each of you can search the earlier threads, at most twice a turn.")
 ASK_START = "The channel is empty. This is your chance to start a thread. Reply with only your message, or PASS."
 ASK_TURN = "It is your turn. Reply with only your next message, or PASS."
@@ -82,8 +84,13 @@ def read_turn(text: Any, sender: str, opening: bool) -> Tuple[str, str, List[str
     else:
         kind, value = checkins.read_reply(checkins.split_farewell(words)[0])
     if kind == "send":
-        return WROTE, value[:MESSAGE_CHARS], to
+        return WROTE, value if len(value) <= MESSAGE_CHARS else value[:MESSAGE_CHARS - len(CUT)] + CUT, to
     return (PASSED, value, []) if kind == "pass" else (BROKE, "", [])
+
+
+def goodbye(text: Any, sender: str) -> Optional[str]:
+    """The reason (it may be "") when a message ends with PASS on a line of its own, which is how a goodbye is said: the sender is leaving the thread. None otherwise."""
+    return checkins.split_farewell(parse_to(text, sender)[1])[1]
 
 
 # ---- whose turn ---------------------------------------------------------------------------------------------------------------------------------------
@@ -104,19 +111,24 @@ def _waited(thread: Dict[str, Any], who: str) -> Tuple[int, int]:
     return (offered[-1] if offered else -1), order.index(who) if who in order else len(order)
 
 
-def take_turn(thread: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[List[str]] = None, reason: str = "") -> Dict[str, Any]:
-    """What one finished turn changes: the fields to write. A message resets the queue to those it names (the rest sit out, on record); any other ending takes `who` out. An empty queue closes the thread."""
+def take_turn(thread: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[List[str]] = None, reason: str = "",
+              leaving: Optional[str] = None) -> Dict[str, Any]:
+    """What one finished turn changes: the fields to write. A message resets the queue to those it names (the rest sit out, on record); any other ending takes `who` out. A message that said goodbye
+    (`leaving` is its reason) takes its sender out for the rest of the thread, whoever names them later. An empty queue closes the thread."""
     messages = list(thread.get("messages") or [])
-    turns = [*(thread.get("turns") or []), {"who": who, "outcome": outcome, "reason": reason[:500], "opening": not messages, "at": now.isoformat()}]
+    said_goodbye = {"left": True} if outcome == WROTE and leaving is not None else {}
+    turns = [*(thread.get("turns") or []), {"who": who, "outcome": outcome, "reason": (leaving if said_goodbye else reason)[:500], "opening": not messages, "at": now.isoformat(), **said_goodbye}]
     fields: Dict[str, Any] = {"turns": turns, "pending": None}
     after = {**thread, "turns": turns}
     capped = False
     if outcome == WROTE:
         named = [one for one in (to or others(who)) if one != who]
-        messages.append({"n": len(messages) + 1, "from": who, "to": named, "sat_out": [one for one in others(who) if one not in named], "text": text, "at": now.isoformat()})
+        messages.append({"n": len(messages) + 1, "from": who, "to": named, "sat_out": [one for one in others(who) if one not in named], "text": text, "at": now.isoformat(), **said_goodbye})
         after = {**after, "messages": messages}
-        queue = sorted((one for one in named if said(after, one) < MESSAGES_EACH), key=lambda one: _waited(after, one))
-        capped = not queue
+        gone = {turn["who"] for turn in turns if turn.get("left")}
+        staying = [one for one in named if one not in gone]
+        queue = sorted((one for one in staying if said(after, one) < MESSAGES_EACH), key=lambda one: _waited(after, one))
+        capped = bool(staying) and not queue
         fields["messages"] = messages
     else:
         queue = [one for one in thread.get("queue") or [] if one != who]
@@ -132,7 +144,8 @@ def take_turn(thread: Dict[str, Any], who: str, outcome: str, now: datetime, tex
 def _line(message: Dict[str, Any]) -> str:
     to = message.get("to") or []
     named = "everyone" if len(to) >= 2 else ", ".join(NAMES.get(one, one) for one in to)
-    return f"{NAMES.get(message.get('from'), 'Someone')} (to {named}): {message.get('text')}"
+    left = "\n(They then said goodbye and left this thread.)" if message.get("left") else ""
+    return f"{NAMES.get(message.get('from'), 'Someone')} (to {named}): {message.get('text')}{left}"
 
 
 def thread_text(messages: List[Dict[str, Any]], mark: str) -> str:
@@ -163,7 +176,8 @@ def system_prompt() -> str:
 
 
 def prompt_version() -> str:
-    words = [INVITATION, HOW, ASK_START, ASK_TURN, ABOUT_SONIC, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]]
+    """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
+    words = [system_prompt(), INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 

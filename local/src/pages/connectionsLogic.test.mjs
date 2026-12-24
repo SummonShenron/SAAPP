@@ -120,6 +120,14 @@ test('every turn that ended without a message is said with its reason, and only 
   assert.deepEqual(quietTurns(item('completed')), []);
 });
 
+test('a goodbye and a refused send each say why', () => {
+  const turns = [
+    { who: 'muse', outcome: 'wrote', reason: '', left: true }, { who: 'sonic', outcome: 'wrote', reason: 'time to go', left: true }, { who: 'sonnet', outcome: 'wrote', reason: '' },
+    { who: 'muse', outcome: 'unreachable', reason: 'That is the limit.' },
+  ];
+  assert.deepEqual(quietTurns(item('completed', '', { turns })), ['Muse said goodbye.', 'Sonic said goodbye: time to go', "Muse's turn was not sent: That is the limit."]);
+});
+
 test('who a message was for is said only when it was one of the others', () => {
   assert.equal(addressedTo({ to: ['muse'] }), ' to Muse');
   assert.equal(addressedTo({ to: ['muse', 'sonnet'] }), '');

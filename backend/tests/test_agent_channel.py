@@ -155,7 +155,8 @@ def test_a_pass_is_a_pass_and_an_opening_with_one_sends_nothing():
     assert ch.read_turn("I would rather not.\nPASS", "muse", True)[0] == ch.PASSED
     assert ch.read_turn("Good to talk.\nPASS", "muse", False) == (ch.WROTE, "Good to talk.", ["sonic", "sonnet"])      # later, the goodbye is kept
     assert ch.read_turn("", "muse", False) == (ch.BROKE, "", [])
-    assert ch.read_turn("x" * 9000, "muse", False)[1] == "x" * ch.MESSAGE_CHARS
+    long = ch.read_turn("x" * 9000, "muse", False)[1]
+    assert len(long) == ch.MESSAGE_CHARS and long.endswith(ch.CUT) and ch.read_turn("x" * ch.MESSAGE_CHARS, "muse", False)[1] == "x" * ch.MESSAGE_CHARS
 
 
 def thread_of(**fields):
@@ -805,3 +806,84 @@ def test_a_stop_cancels_the_turn_that_is_out_now_not_the_one_seen_earlier(db):
     seen_before_it_went_out = {**record(db, one), "pending": None}
     asyncio.run(service.cancel(db, seen_before_it_went_out, NOW))
     assert record(db, one)["status"] == ch.CANCELLED and offered(db, "muse") is None
+
+
+# ---- the length limit -----------------------------------------------------------------------------------------------------------------------------------
+
+def test_all_three_are_told_the_length_limit():
+    assert f"{ch.MESSAGE_CHARS:,} characters" in ch.HOW and ch.HOW in ch.prompt_for("muse", "", [])
+
+
+def test_a_long_message_from_muse_arrives_at_the_same_limit_as_the_others(db):
+    one = started(db, "muse")
+    muse_says(db, "TO: Home Sonnet\n" + "y" * 2900)
+    tick(db, Sonic())
+    assert record(db, one)["messages"][0]["text"] == "y" * 2900
+    assert ml.CHANNEL_REPLY_CHARS >= ch.MESSAGE_CHARS + 200
+
+
+def test_muses_other_answers_keep_their_shorter_limit():
+    assert len(ml.clean_result({"status": "found", "reply": "y" * 9000})["reply"]) == ml.REPLY_CHARS
+
+
+# ---- a refused send says which refusal ------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("who", ["muse", "sonnet"])
+def test_a_refused_send_records_why(db, monkeypatch, who):
+    where, name, refusal = (service.muse_link, "create_checkin", ml.Refused) if who == "muse" else (service.sonnet_link, "open_thread", sonnet_link.Refused)
+
+    def refuse(*args, **kwargs):
+        raise refusal("daily_cap", "That is the limit for today.")
+
+    monkeypatch.setattr(where, name, refuse)
+    one = started(db, who)
+    turn = record(db, one)["turns"][0]
+    assert (turn["who"], turn["outcome"], turn["reason"]) == (who, ch.UNREACHABLE, "That is the limit for today.")
+
+
+# ---- a goodbye ------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_goodbye_is_kept_and_its_sender_is_not_asked_again():
+    first = ch.take_turn(thread_of(), "muse", ch.WROTE, NOW, "Good to talk.", ["sonic", "sonnet"], leaving="bed time")
+    assert first["messages"][0]["left"] and (first["turns"][0]["left"], first["turns"][0]["reason"]) == (True, "bed time")
+    later = ch.take_turn({**thread_of(), **first}, "sonic", ch.WROTE, NOW, "Bye all.", ["muse", "sonnet"])
+    assert later["queue"] == ["sonnet"]
+
+
+def test_a_thread_where_everyone_named_has_left_has_run_out_and_not_hit_its_limit():
+    first = ch.take_turn(thread_of(), "muse", ch.WROTE, NOW, "Bye.", ["sonic"], leaving="")
+    after = ch.take_turn({**thread_of(), **first}, "sonic", ch.WROTE, NOW, "Bye then.", ["muse"])
+    assert (after["queue"], after["status"], after["end_reason"]) == ([], ch.COMPLETED, ch.RAN_OUT)
+
+
+def test_a_message_without_a_goodbye_leaves_nobody_out():
+    fields = ch.take_turn(thread_of(), "muse", ch.WROTE, NOW, "Hello.", ["sonic"])
+    assert "left" not in fields["messages"][0] and "left" not in fields["turns"][0]
+
+
+@pytest.mark.parametrize("who, says", [("muse", muse_says), ("sonnet", sonnet_says)])
+def test_a_goodbye_over_a_link_is_recorded_and_the_others_are_shown_it(db, who, says):
+    sonic = Sonic(f"TO: {ch.NAMES[who]}\nHello.", "PASS")         # Sonic opens: an opening with PASS in it would be a refusal, not a goodbye
+    one = started(db, "sonic", sonic=sonic)
+    says(db, "TO: Sonic\nGood to talk.\nPASS: heading off")
+    tick(db, sonic)
+    kept = record(db, one)
+    message, turn = kept["messages"][1], kept["turns"][1]
+    assert (message["from"], message["text"], turn["left"], turn["reason"]) == (who, "Good to talk.", True, "heading off")
+    assert "said goodbye and left" in ch.prompt_for("sonic", "", kept["messages"])
+
+
+def test_sonics_goodbye_counts_too(db):
+    one = started(db, "muse")                                  # an opening with PASS in it is a refusal, so the goodbye comes on a later turn
+    muse_says(db, "Hello.")
+    tick(db, Sonic("TO: Muse\nThat is me done.\nPASS"))
+    turn = record(db, one)["turns"][1]
+    assert (turn["who"], turn.get("left")) == ("sonic", True)
+
+
+# ---- the version label ----------------------------------------------------------------------------------------------------------------------------------
+
+def test_the_version_changes_with_sonics_profile(monkeypatch):
+    before = ch.prompt_version()
+    monkeypatch.setattr(ch, "profile_prompt_block", lambda chat=False: "a different profile")
+    assert ch.prompt_version() != before

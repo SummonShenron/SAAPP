@@ -1,6 +1,6 @@
 /** What the Connections page says about each day's check-in (backend/utils/checkins.py holds the statuses and reasons). */
 export interface CheckinMessage { n: number; from: string; text: string; at: string; to?: string[] }
-export interface ChannelTurn { who: string; outcome: string; reason: string }
+export interface ChannelTurn { who: string; outcome: string; reason: string; left?: boolean }
 export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; peer_pass_reason?: string; messages: CheckinMessage[]; turns?: ChannelTurn[]; waiting_on?: string }
 export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; not_ready?: string; run_asked?: boolean; items?: CheckinItem[] }
 
@@ -72,12 +72,13 @@ export function channelLine(item: CheckinItem): string {
   return 'It did not work: something failed.';
 }
 
-/** The turns that ended without a message, one line each, so that silence always has its reason on the page. */
-export const quietTurns = (item: CheckinItem): string[] => (item.turns ?? []).filter(turn => turn.outcome !== 'wrote').map(turn => {
+/** The turns that ended without a message, and any goodbye, one line each, so that silence always has its reason on the page. */
+export const quietTurns = (item: CheckinItem): string[] => (item.turns ?? []).filter(turn => turn.outcome !== 'wrote' || turn.left).map(turn => {
   const who = speaker(turn.who);
   if (turn.outcome === 'passed') return turn.reason ? `${who} passed: ${turn.reason}` : `${who} passed.`;
   if (turn.outcome === 'expired') return `${who} did not answer in time.`;
-  if (turn.outcome === 'unreachable') return `${who} could not be reached.`;
+  if (turn.left) return turn.reason ? `${who} said goodbye: ${turn.reason}` : `${who} said goodbye.`;
+  if (turn.outcome === 'unreachable') return turn.reason ? `${who}'s turn was not sent: ${turn.reason}` : `${who} could not be reached.`;
   return `${who}'s turn failed.`;
 });
 

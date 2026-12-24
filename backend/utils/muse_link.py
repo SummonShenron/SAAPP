@@ -80,6 +80,7 @@ TURN_KINDS = (CHECKIN, CHANNEL)                               # nobody waits on 
 SLOW_KINDS = (CONSULT, *TURN_KINDS)                           # answered in words, which may take a woken Muse a while: the longer lease
 MAX_NOTE_CHARS = 600
 REPLY_CHARS = 2500                                            # about 400 words
+CHANNEL_REPLY_CHARS = 3500                                    # a channel message may be 3,000 (agent_channel.MESSAGE_CHARS), with room for its TO line and a goodbye
 KINDS = {
     "my_latest_posts": "Look up the person's own most recent Instagram posts (how many is in `target`, 1 to 5) on their connected Meta account.",
     "describe_post": "Open the post or Reel at the address in `target` (on Instagram, Facebook or Threads) through your Meta connector and describe it.",
@@ -295,7 +296,7 @@ def clean_target(kind: Any, target: Any) -> str:
     return canonical
 
 
-def clean_result(body: Any) -> Dict[str, Any]:
+def clean_result(body: Any, reply_chars: int = REPLY_CHARS) -> Dict[str, Any]:
     """What a posted result is reduced to: {"status", "items", "reply", "error"}. Only the known fields survive; everything is cleaned and capped; a status off the list is "failed". Pure."""
     body = body if isinstance(body, dict) else {}
     status = body.get("status") if body.get("status") in STATUSES else "failed"
@@ -307,7 +308,7 @@ def clean_result(body: Any) -> Dict[str, Any]:
         items.append({"url": _address(raw.get("url")), "posted_at": _line(raw.get("posted_at"), TIME_CHARS), "author": _line(raw.get("author"), AUTHOR_CHARS),
                       "caption": _words(raw.get("caption"), CAPTION_CHARS), "counts": {"likes": _count(counts.get("likes")), "comments": _count(counts.get("comments"))},
                       "seen": _words(raw.get("seen"), NOTE_CHARS), "inferred": _words(raw.get("inferred"), NOTE_CHARS), "not_checked": _words(raw.get("not_checked"), NOTE_CHARS)})
-    return {"status": status, "items": items if status == "found" else [], "reply": _words(body.get("reply"), REPLY_CHARS) if status == "found" else "", "error": _line(body.get("error") or body.get("reason"), ERROR_CHARS) if status == "failed" else ""}
+    return {"status": status, "items": items if status == "found" else [], "reply": _words(body.get("reply"), reply_chars) if status == "found" else "", "error": _line(body.get("error") or body.get("reason"), ERROR_CHARS) if status == "failed" else ""}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -569,7 +570,7 @@ def submit_result(db: Any, key: Dict[str, Any], request_id: Any, body: Any, now:
     doc = db[REQUESTS].find_one({"_id": str(request_id or ""), "username": key["username"]})
     if not doc or doc.get("status") != CLAIMED or doc.get("key_gen") != key.get("gen"):
         return {"ok": True, "kept": False}
-    cleaned = clean_result(body)
+    cleaned = clean_result(body, CHANNEL_REPLY_CHARS if doc.get("kind") == CHANNEL else REPLY_CHARS)
     if doc.get("kind") in TURN_KINDS:                 # words, and whether Muse is finished; what it said while refusing is kept as the reason
         ended = str(body.get("end") if isinstance(body, dict) else "").strip().lower() == "true"
         stored = {"status": "found" if cleaned["reply"] else "not_found", "items": [], "reply": cleaned["reply"], "end": ended}

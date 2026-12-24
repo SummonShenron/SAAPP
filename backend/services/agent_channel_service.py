@@ -140,7 +140,7 @@ async def _claim(db: Any, record: Dict[str, Any], who: str, ref: str, now: datet
 
 
 async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[list] = None, reason: str = "",
-                   call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None) -> Optional[Dict[str, Any]]:
+                   call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None, leaving: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Writes how one turn ended, and whatever was sent and said for it. Returns the record after it, or None when it was stopped meanwhile or `record`'s turn is no longer the one out (another server
     finished it): then nothing is written."""
     seen = _turn_of(record)
@@ -150,7 +150,7 @@ async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now:
         stale[:] = [_turn_of(doc) != seen]
         if stale[0]:
             return {}
-        fields = channel.take_turn(doc, who, outcome, now, text, to, reason)
+        fields = channel.take_turn(doc, who, outcome, now, text, to, reason, leaving)
         calls = [dict(one) for one in doc.get("calls") or []]
         if call:
             if calls and calls[-1].get("who") == who and "reply" not in calls[-1]:
@@ -198,8 +198,9 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if problem_used is not None:
         return await _decided(db, record, channel.SONIC, channel.BROKE, now, call={**call, "reply": ""}, usage=problem_used)
     outcome, text, to = channel.read_turn(words, channel.SONIC, not messages)
+    leaving = channel.goodbye(words, channel.SONIC)
     reason = text if outcome == channel.PASSED else ""
-    return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used)
+    return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving)
 
 
 def _still_wanted(db: Any, username: str, record: str, ref: str, shown: List[str]) -> bool:
@@ -230,8 +231,8 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
             await asyncio.to_thread(muse_link.create_checkin, db, username, prompt, ref, now, (channel.LOOK_UP,), muse_link.CHANNEL)
         else:
             await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHANNEL, sonnet_link.MESSAGE, prompt, now, "", ref, (channel.LOOK_UP,))
-    except (muse_link.Refused, sonnet_link.Refused):
-        return await _decided(db, noted, who, channel.UNREACHABLE, now)
+    except (muse_link.Refused, sonnet_link.Refused) as refused:     # the daily limit, one already waiting, or gone: the turn says which
+        return await _decided(db, noted, who, channel.UNREACHABLE, now, reason=refused.message)
     if not await asyncio.to_thread(_still_wanted, db, username, record["_id"], ref, shown):
         await asyncio.to_thread(channel.drop_sent, db, username, who, ref)
         return await _decided(db, noted, who, channel.BROKE, now)     # a thread still open ends this turn as failed; a stopped one is left as it is
@@ -275,7 +276,8 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
         raw = str(replies[-1].get("text") or "")
         call["reply"] = raw
     outcome, text, to = channel.read_turn(raw, who, opening)
-    return await _decided(db, record, who, outcome, now, text if outcome == channel.WROTE else "", to, text if outcome == channel.PASSED else "", call=call)
+    leaving = channel.goodbye(raw, who)
+    return await _decided(db, record, who, outcome, now, text if outcome == channel.WROTE else "", to, text if outcome == channel.PASSED else "", call=call, leaving=leaving)
 
 
 def _waiting_on(db: Any, username: str, who: str, ref: str) -> Optional[Dict[str, Any]]:
