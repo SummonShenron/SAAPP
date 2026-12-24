@@ -135,16 +135,17 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         words, used = await write(record["sonic_model"], system, prompt, lookup)
     except Exception as problem:
         logger.warning("[muse-checkins] Sonic's turn failed (%s).", type(problem).__name__)
-        failed, words, used = True, "", {}
-    looked: Dict[str, Any] = {}
+        failed, words, used = True, "", getattr(problem, "used", {})     # the lookup steps before it failed were still paid for
     if lookup.made:
         calls[-1]["lookups"] = lookup.made
-        looked = {"looked_up": sorted({*(record.get("looked_up") or []), *lookup.ids})}
         await asyncio.to_thread(_count, "muse_checkin_lookup_sonic", len(lookup.made))
-        if not await asyncio.to_thread(muse_checkins.still_kept, db, record["username"], lookup.ids):
-            calls = checkins.without_prompts(calls)    # one was deleted while it wrote
+    # An exchange it was shown, up front or by looking, may have been deleted while it wrote: the copies are then not written back.
+    latest = await asyncio.to_thread(muse_checkins.get, db, record["username"], record["_id"])
+    deleted = bool(latest and latest.get("history_removed")) or bool(lookup and not await asyncio.to_thread(muse_checkins.still_kept, db, record["username"], lookup.ids))
+    if deleted:
+        calls = checkins.without_prompts(calls)
     if failed:
-        return "none", "", {"usage": shared._add_usage(record.get("usage") or {}, {}), "sonic_calls": calls, **looked}
+        return "none", "", {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:muse_link.MAX_CHECKIN_CHARS]
     if messages:
         words, leaving = checkins.split_farewell(words)
@@ -153,10 +154,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         leaving = None
         kind, text = checkins.read_opening(words)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: Muse may answer, and Sonic takes no more turns
-    latest = await asyncio.to_thread(muse_checkins.get, db, record["username"], record["_id"])
-    if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
-        calls = checkins.without_prompts(calls)
-    return kind, text, {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting, **looked}
+    return kind, text, {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 
 
 def peer_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: Optional[datetime] = None) -> str:
@@ -166,13 +164,11 @@ def peer_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: 
     record = muse_checkins.open_record(db, key["username"]) if request else None
     if not record or record.get("request_id") != str(request_id) or checkin_tools.LOOK_UP not in (request.get("tools") or []):
         raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
-    if len(request.get("lookups") or []) >= checkin_tools.MAX_LOOKUPS:
+    if not muse_link.take_lookup(db, key["username"], str(request_id), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
     asked = str(query or "")[:checkin_tools.QUERY_CHARS]
     text, ids = muse_checkins.look_up(db, key["username"], record["_id"], str(record.get("sonic_arm") or ""), asked)
     muse_link.add_lookup(db, key["username"], str(request_id), {"query": asked, "result": text, "ids": ids, "at": now.isoformat()})
-    if ids:                                            # noted now, not when the reply is read: a delete in between has to find this copy too
-        muse_checkins.update(db, key["username"], record["_id"], now, looked_up=sorted({*(record.get("looked_up") or []), *ids}))
     _count("muse_checkin_lookup_peer")
     return text
 
@@ -274,7 +270,6 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
     made = view.get("lookups") or []
     if made:
         fields["peer_lookups"] = [*(record.get("peer_lookups") or []), *made]
-        fields["looked_up"] = sorted({*(record.get("looked_up") or []), *(one for lookup in made for one in lookup.get("ids") or [])})
     if farewell:
         fields["peer_pass_reason"] = farewell
     if kind == "send":

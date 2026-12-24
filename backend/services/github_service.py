@@ -1,4 +1,5 @@
 import os
+import threading
 import requests
 from typing import Optional
 import logging
@@ -154,6 +155,10 @@ def _find_overview_comment(repo: str, pr_number: int, headers: dict, api_base: s
     return None
 
 
+# One for each pull request: "is there a comment of ours?" and writing it must not interleave, or two jobs both find none and both post.
+_overview_locks: dict = {}
+
+
 def process_pr_summary(repo: str, pr_number: int, token: Optional[str] = None):
     """Reads a PR (its description, commits and diff), writes an overview, and posts it to the target
     repo's PR, updating its own earlier comment instead of adding a new one on every push."""
@@ -201,6 +206,12 @@ def process_pr_summary(repo: str, pr_number: int, token: Optional[str] = None):
     coverage = coverage_note(diff_ctx)
     body = f"{OVERVIEW_MARKER}\n**Sonic Assistant PR Overview**\n\n{comment_body}" + (f"\n\n{coverage}" if coverage else "") + footer
 
+    with _overview_locks.setdefault((repo, pr_number), threading.Lock()):
+        return _write_overview(repo, pr_number, body, headers, api_base)
+
+
+def _write_overview(repo: str, pr_number: int, body: str, headers: dict, api_base: str):
+    """Updates the comment we posted before, or posts one."""
     existing = _find_overview_comment(repo, pr_number, headers, api_base)
     if existing and existing.get("id"):
         logger.info(f"Updating the existing overview comment on {repo} #{pr_number}...")

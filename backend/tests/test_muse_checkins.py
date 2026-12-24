@@ -1,5 +1,7 @@
 """Check-ins with the person's Muse (backend/utils/muse_checkins.py, backend/services/muse_checkin_service.py): a group apart from the Sonnet study. Driven by a fake Muse and a scripted Sonic over an in-memory
 database: no model, no network."""
+from concurrent.futures import ThreadPoolExecutor
+import time
 import asyncio
 import inspect
 from datetime import datetime, timedelta, timezone
@@ -494,3 +496,52 @@ def test_an_exchange_deleted_before_muses_reply_is_read_leaves_no_copy(db, monke
     ml.submit_result(db, key, request_id, {"status": "found", "reply": "I checked.", "end": True}, NOW)
     tick(db, Sonic())
     assert "drops a row" not in str(mc._records(db, USER)) and "drops a row" not in str(requests(db))
+
+
+def test_a_muse_delete_leaves_its_marker_even_if_nothing_more_can_be_written(db, monkeypatch):
+    muse(db)
+    on(db)
+    one_exchange(db, NOW)
+    first = mc._records(db, USER)[0]["_id"]
+
+    def down(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(db[mc.COLLECTION], "insert_one", down)
+    mc.delete(db, USER, first, NOW)
+    marker = db[mc.COLLECTION].find_one({"_id": first})
+    assert marker["kind"] == checkins.DELETED and "messages" not in marker
+
+
+def test_an_exchange_deleted_while_muse_was_searching_is_not_shown(db, monkeypatch):
+    muse(db)
+    on(db)
+    one_exchange(db, NOW, "About the parser.", "The parser drops a row.")
+    first = mc._records(db, USER)[0]
+    real = mc.note_looked
+
+    def deleted_just_before(*args):
+        mc.delete(db, USER, first["_id"], NOW)
+        real(*args)
+
+    monkeypatch.setattr(mc, "note_looked", deleted_just_before)
+    assert mc.look_up(db, USER, "current", first["sonic_arm"], "parser") == (checkin_tools.EMPTY, [])
+
+
+def test_muses_lookups_made_at_once_cannot_pass_the_limit(db, monkeypatch):
+    muse(db)
+    on(db)
+    tick(db, Sonic("Hello."))
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    ml.claim(db, key, request_id, NOW)
+    real = mc.look_up
+
+    def slowly(*args):
+        time.sleep(0.05)
+        return real(*args)
+
+    monkeypatch.setattr(mc, "look_up", slowly)
+    with ThreadPoolExecutor(6) as pool:
+        said = list(pool.map(lambda _: service.peer_lookup(db, key, request_id, "", NOW), range(6)))
+    assert said.count(checkin_tools.USED_UP) == 6 - checkin_tools.MAX_LOOKUPS and len(requests(db)[0]["lookups"]) == checkin_tools.MAX_LOOKUPS

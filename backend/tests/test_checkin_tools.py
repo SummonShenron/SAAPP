@@ -1,4 +1,6 @@
 """The one tool of a check-in (backend/utils/checkin_tools.py): the search, the allow-list and limit, Sonic's tool loop, home Sonnet's lookup and the home worker's side of it. Fakes only."""
+from concurrent.futures import ThreadPoolExecutor
+import time
 import asyncio
 import importlib.util
 import pathlib
@@ -56,7 +58,7 @@ def test_it_finds_by_any_word_newest_first():
     text, ids = tools.search(BLOCKS, "PARSER")
     assert ids == ["r3", "r1"] and text.startswith(tools.HEADER) and "tests" not in text
     assert tools.search(BLOCKS, "")[1] == ["r3", "r2", "r1"]
-    assert tools.search(BLOCKS, "of to")[1] == ["r3", "r2", "r1"]                # words too short to mean anything are left out
+    assert tools.search(BLOCKS, "of parser")[1] == ["r3", "r1"]                  # a short word beside a longer one says nothing
     assert tools.search(BLOCKS, "zebra") == (tools.NOTHING, [])
     assert tools.search([], "parser") == (tools.EMPTY, [])
 
@@ -324,3 +326,97 @@ def test_an_exchange_deleted_while_sonic_is_still_writing_is_not_written_back(db
 
     _, record = started(db, monkeypatch, DeletedMeanwhile("I looked."))
     assert "drops a row" not in str(record["sonic_calls"]) and record["sonic_calls"][0]["lookups"][0]["result"] == sl.REMOVED
+
+
+def test_a_short_word_searches_as_itself_and_does_not_match_inside_another():
+    blocks = [("a", "Exchange: I know the parser."), ("b", "Exchange: The PR was fine, no rows lost.")]
+    assert tools.search(blocks, "no")[1] == ["b"] and tools.search(blocks, "PR")[1] == ["b"] and tools.search(blocks, "ok") == (tools.NOTHING, [])
+    assert tools.search(blocks, "parse")[1] == ["a"] and tools.search(blocks, "?")[1] == ["b", "a"]        # nothing asked: the latest
+
+
+def test_arguments_that_are_not_a_mapping_are_an_empty_query():
+    lookup = tools.Lookup(lambda query: (query or "latest", []))
+    assert asyncio.run(lookup(tools.LOOK_UP, ["parser"])) == "latest" and asyncio.run(lookup(tools.LOOK_UP, "parser")) == "latest"
+
+
+def test_a_delete_leaves_its_marker_even_if_nothing_more_can_be_written(db, monkeypatch):
+    kept = past(db, monkeypatch)
+
+    def down(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(db[ck.COLLECTION], "insert_one", down)
+    ck.delete(db, USER, kept)
+    marker = db[ck.COLLECTION].find_one({"_id": kept})
+    assert marker["kind"] == ck.DELETED and "messages" not in marker
+
+
+def test_an_exchange_deleted_while_it_was_being_searched_is_not_shown(db, monkeypatch):
+    kept = past(db, monkeypatch)
+    real = ck.note_looked
+
+    def deleted_just_before(*args):
+        ck.delete(db, USER, kept)
+        real(*args)
+
+    monkeypatch.setattr(ck, "note_looked", deleted_just_before)
+    assert ck.look_up(db, USER, "current", "haiku", "parser") == (tools.EMPTY, [])
+
+
+def test_a_lookup_written_after_the_delete_keeps_none_of_its_words(db, monkeypatch):
+    kept = past(db, monkeypatch)
+    now, record = started(db, monkeypatch, study.Sonic("Hello."))
+    key = study.home(db, now)
+    view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
+    real = sl.add_lookup
+
+    def deleted_just_before(*args):
+        ck.delete(db, USER, kept)
+        real(*args)
+
+    monkeypatch.setattr(sl, "add_lookup", deleted_just_before)
+    service.peer_lookup(db, key, view["thread_id"], view["claim_token"], "parser", now)
+    stored = db[sl.THREADS].find_one({"_id": view["thread_id"]})
+    assert stored["lookups"][0]["result"] == sl.REMOVED and stored["lookups"][0]["query"] == sl.REMOVED and "drops a row" not in str(stored)
+
+
+def test_lookups_made_at_once_cannot_pass_the_limit(db, monkeypatch):
+    past(db, monkeypatch)
+    now, record = started(db, monkeypatch, study.Sonic("Hello."))
+    key = study.home(db, now)
+    view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
+    real = ck.look_up
+
+    def slowly(*args):
+        time.sleep(0.05)
+        return real(*args)
+
+    monkeypatch.setattr(ck, "look_up", slowly)
+    with ThreadPoolExecutor(6) as pool:
+        said = list(pool.map(lambda _: service.peer_lookup(db, key, view["thread_id"], view["claim_token"], "parser", now), range(6)))
+    assert said.count(tools.USED_UP) == 6 - tools.MAX_LOOKUPS
+    assert len(db[sl.THREADS].find_one({"_id": view["thread_id"]})["lookups"]) == tools.MAX_LOOKUPS
+
+
+def test_what_a_failed_turn_spent_is_still_counted(db, monkeypatch):
+    past(db, monkeypatch)
+
+    class Model:
+        steps = 0
+
+        async def ainvoke_tools(self, conversation, declarations):
+            Model.steps += 1
+            if Model.steps > 1:
+                raise RuntimeError("overloaded")
+            return SimpleNamespace(content="", tool_calls=[{"name": tools.LOOK_UP, "args": {"query": "parser"}, "id": "1"}])
+
+    monkeypatch.setattr(service.llm_usage, "usage_of", lambda reply: {"input": 7})
+    monkeypatch.setattr(service, "_models", {})                    # no real model is ever made
+    monkeypatch.setattr(service, "_make", lambda name: Model())
+    study.as_condition(monkeypatch, "A")
+    study.on(db)
+    now = study.at(22, 0, 30)
+    study.home(db, now)
+    study.tick(db, now, service.write_as_sonic)
+    record = ck._records(db, USER)[-1]
+    assert record["usage"]["input"] == 7 and record["sonic_calls"][0]["lookups"]

@@ -75,12 +75,22 @@ def _make(name: str) -> Any:
 
 async def write_as_sonic(name: str, system: str, prompt: str, lookup: Optional[checkin_tools.Lookup] = None) -> Tuple[str, Dict[str, int]]:
     """Sonic's words for one turn. Without `lookup` it is one plain call. With it the model may call the allowed tools first; each step is one more call."""
-    from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+    from langchain_core.messages import HumanMessage, SystemMessage
 
     if name not in _models:
         _models[name] = _make(name)
     conversation: List[Any] = [SystemMessage(content=system), HumanMessage(content=prompt)]
     used: Dict[str, int] = {}
+    try:
+        return await _converse(name, conversation, lookup, used)
+    except Exception as problem:
+        problem.used = used                              # type: ignore[attr-defined]  # what was spent before it failed still counts
+        raise
+
+
+async def _converse(name: str, conversation: List[Any], lookup: Optional[checkin_tools.Lookup], used: Dict[str, int]) -> Tuple[str, Dict[str, int]]:
+    from langchain_core.messages import ToolMessage
+
     for _ in range(checkin_tools.MAX_LOOKUPS + 2 if lookup else 1):     # the lookups, one refused extra, then the words
         reply = await (_models[name].ainvoke_tools(conversation, [checkin_tools.DECLARATION]) if lookup else _models[name].ainvoke(conversation))
         for key, value in (llm_usage.usage_of(reply) or {}).items():
@@ -231,16 +241,17 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         words, used = await (write(record["sonic_model"], system, prompt, lookup) if lookup else write(record["sonic_model"], system, prompt))
     except Exception as problem:
         logger.warning("[checkins] Sonic's turn failed (%s).", type(problem).__name__)
-        failed, words, used = True, "", {}
-    looked: Dict[str, Any] = {}
+        failed, words, used = True, "", getattr(problem, "used", {})     # the lookup steps before it failed were still paid for
     if lookup and lookup.made:
         calls[-1]["lookups"] = lookup.made
-        looked = {"looked_up": sorted({*(record.get("looked_up") or []), *lookup.ids})}
         await asyncio.to_thread(_count, "checkin_lookup_sonic", len(lookup.made))
-        if not await asyncio.to_thread(checkins.still_kept, db, record["username"], lookup.ids):
-            calls = checkins.without_prompts(calls)    # one was deleted while it wrote
+    # An exchange it was shown, up front or by looking, may have been deleted while it wrote: the copies are then not written back.
+    latest = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"])
+    deleted = bool(latest and latest.get("history_removed")) or bool(lookup and not await asyncio.to_thread(checkins.still_kept, db, record["username"], lookup.ids))
+    if deleted:
+        calls = checkins.without_prompts(calls)
     if failed:
-        return "none", "", {"usage": _add_usage(record.get("usage") or {}, {}), "sonic_calls": calls, **looked}
+        return "none", "", {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
     if messages:
         words, leaving = checkins.split_farewell(words)
@@ -249,10 +260,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         leaving = None
         kind, text = checkins.read_opening(words)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
-    latest = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"])
-    if latest and latest.get("history_removed"):       # an exchange it was shown was deleted while it wrote: the copies are not written back
-        calls = checkins.without_prompts(calls)
-    return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting, **looked}
+    return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 
 
 def peer_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query: Any, now: Optional[datetime] = None) -> str:
@@ -263,13 +271,11 @@ def peer_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query:
     if not record or checkin_tools.LOOK_UP not in (thread.get("tools") or []):
         raise sonnet_link.Refused("not_claimable", "That thread is not there, or has no lookup.")
     turn = len(thread.get("messages") or [])
-    if sum(1 for one in thread.get("lookups") or [] if one.get("turn") == turn) >= checkin_tools.MAX_LOOKUPS:
+    if not sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
     asked = str(query or "")[:checkin_tools.QUERY_CHARS]
     text, ids = checkins.look_up(db, key["username"], record["_id"], str(record.get("sonic_arm") or ""), asked)
     sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, "query": asked, "result": text, "ids": ids, "at": now.isoformat()})
-    if ids:                                            # noted now, not when the reply is read: a delete in between has to find this copy too
-        checkins.update(db, key["username"], record["_id"], now, looked_up=sorted({*(record.get("looked_up") or []), *ids}))
     _count("checkin_lookup_peer")
     return text
 
@@ -375,7 +381,6 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
             "peer_calls": thread.get("calls") or record.get("peer_calls") or []}
     if thread.get("lookups"):
         kept["peer_lookups"] = thread["lookups"]
-        kept["looked_up"] = sorted({*(record.get("looked_up") or []), *(one for made in thread["lookups"] for one in made.get("ids") or [])})
     record = {**record, **kept}
     state = thread.get("status")
     if state not in sonnet_link.OPEN_STATES:

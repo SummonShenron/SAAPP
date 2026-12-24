@@ -123,6 +123,12 @@ def still_kept(db: Any, username: str, records: Any) -> bool:
     return all((get(db, username, one) or {}).get("kind") == checkins.OPPORTUNITY for one in records)
 
 
+def note_looked(db: Any, username: str, record: str, records: Any) -> None:
+    """Notes the exchanges a lookup is showing, the moment it shows them, so that a delete from here on finds this copy. The one place `looked_up` is written. Blocking."""
+    if records:
+        db[COLLECTION].update_one({"_id": record, "username": username}, {"$addToSet": {"looked_up": {"$each": sorted(records)}}})
+
+
 def for_day(db: Any, username: str, day: str) -> Optional[Dict[str, Any]]:
     return db[COLLECTION].find_one({"_id": record_id(username, day), "username": username})
 
@@ -184,9 +190,8 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
     wanted = [doc for doc in _records(db, username) if record is None or doc["_id"] == record]
     for doc in wanted:
         _drop_requests(db, username, doc)
-        db[COLLECTION].delete_one({"_id": doc["_id"], "username": username})
-        db[COLLECTION].insert_one({"_id": doc["_id"], "username": username, "provider": PROVIDER, "kind": checkins.DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")),
-                                   "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})
+        db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": checkins.DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")),
+                                   "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
     _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
 
@@ -224,7 +229,11 @@ def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
 
 def look_up(db: Any, username: str, current: str, arm_name: str, query: Any) -> Tuple[str, List[str]]:
     """The lookup tool's answer (backend/utils/checkin_tools.py): it reaches further back than the record shown up front, over the same exchanges. Blocking."""
-    return checkin_tools.search(_blocks(_finished(db, username, current, arm_name)), query)
+    while True:                                  # noted on the `current` record, and searched again if one was deleted meanwhile
+        text, ids = checkin_tools.search(_blocks(_finished(db, username, current, arm_name)), query)
+        note_looked(db, username, current, ids)
+        if still_kept(db, username, ids):
+            return text, ids
 
 
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None, arm_name: str = "") -> Tuple[str, List[str]]:

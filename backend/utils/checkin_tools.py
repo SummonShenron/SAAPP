@@ -7,6 +7,7 @@ notes or memory.
 Pure but for `Lookup`, which counts one turn's calls and keeps what was asked and returned, for the study.
 """
 import asyncio
+import re
 from typing import Any, Callable, Dict, List, Set, Tuple
 
 LOOK_UP = "look_up_check_ins"
@@ -29,12 +30,18 @@ NO_SUCH_TOOL = "There is no such tool."
 Search = Callable[[str], Tuple[str, List[str]]]
 
 
+def _holds(word: str, text: str) -> bool:
+    """A longer word may sit inside another ("parser" finds "parsers"); a short one has to stand alone, or "no" would find "know"."""
+    return word in text if len(word) > 2 else re.search(rf"\b{word}\b", text) is not None
+
+
 def search(blocks: List[Tuple[str, str]], query: Any) -> Tuple[str, List[str]]:
     """(what the model is shown, the record ids in it) from `blocks`, (record id, text) oldest first: those holding any word of the query (all of them for none), newest first, within RESULT_CHARS."""
-    words = [word for word in str(query or "").lower()[:QUERY_CHARS].split() if len(word) > 2]
+    asked = re.findall(r"\w+", str(query or "").lower()[:QUERY_CHARS])
+    words = [word for word in asked if len(word) > 2] or asked       # "a" or "of" beside longer words says nothing; "PR" or "no" alone is the whole question
     if not blocks:
         return EMPTY, []
-    found = [(record, text) for record, text in reversed(blocks) if not words or any(word in text.lower() for word in words)]
+    found = [(record, text) for record, text in reversed(blocks) if not words or any(_holds(word, text.lower()) for word in words)]
     if not found:
         return NOTHING, []
     shown, ids, used = [], [], 0
@@ -60,7 +67,7 @@ class Lookup:
             return NO_SUCH_TOOL
         if len(self.made) >= MAX_LOOKUPS:
             return USED_UP
-        query = str((args or {}).get("query") or "")[:QUERY_CHARS]
+        query = str((args.get("query") if isinstance(args, dict) else "") or "")[:QUERY_CHARS]
         text, ids = await asyncio.to_thread(self._find, query)
         self.made.append({"query": query, "result": text})
         self.ids.update(ids)

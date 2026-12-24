@@ -454,7 +454,7 @@ def create_checkin(db: Any, username: str, text: Any, request_id: str, now: Opti
     expires = now + timedelta(minutes=UNCLAIMED_MINUTES)
     try:
         db[REQUESTS].insert_one({"_id": request_id, "username": username, "kind": CHECKIN, "target": words, "status": WAITING, "created_at": now, "expires_at": expires, "claims": 0, "result": None,
-                                 "delete_at": expires + timedelta(days=1), "open_slot": f"checkin|{username}", "tools": [str(tool) for tool in tools]})
+                                 "delete_at": expires + timedelta(days=1), "open_slot": f"checkin|{username}", "tools": [str(tool) for tool in tools], "lookups_made": 0})
     except DuplicateKeyError:
         raise Refused("busy", "A check-in message is still waiting on your Muse.") from None
     notify(username)
@@ -491,11 +491,14 @@ def claimed_checkin(db: Any, key: Dict[str, Any], request_id: Any, now: Optional
     return doc if doc and doc.get("key_gen") == key.get("gen") else None
 
 
+def take_lookup(db: Any, username: str, request_id: str, most: int) -> bool:
+    """Counts one lookup against this check-in turn, and says whether it was still allowed. One write, so two at once cannot both take the last. Blocking."""
+    return bool(db[REQUESTS].update_one({"_id": request_id, "username": username, "lookups_made": {"$lt": most}}, {"$inc": {"lookups_made": 1}}).matched_count)
+
+
 def add_lookup(db: Any, username: str, request_id: str, made: Dict[str, Any]) -> None:
     """Keeps one lookup Muse made on a check-in turn (what it asked and was shown), for the study. Blocking."""
-    doc = db[REQUESTS].find_one({"_id": request_id, "username": username})
-    if doc is not None:
-        db[REQUESTS].update_one({"_id": request_id, "username": username}, {"$set": {"lookups": [*(doc.get("lookups") or []), made]}})
+    db[REQUESTS].update_one({"_id": request_id, "username": username}, {"$push": {"lookups": made}})
 
 
 def submit_result(db: Any, key: Dict[str, Any], request_id: Any, body: Any, now: Optional[datetime] = None) -> Dict[str, Any]:

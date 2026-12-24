@@ -102,6 +102,19 @@ const SHAPES = {
       <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
     </>
   ),
+  // Connections: Patchy's head (antenna, ears, eyes) in front of another one. The one behind is only the part that shows, since the icons are not filled.
+  patchyPair: (
+    <>
+      <path d="M13 8a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3" />
+      <path d="M17.5 5V3.4" />
+      <circle cx="17.5" cy="2.4" r="0.8" />
+      <rect x="3" y="10" width="12" height="11" rx="3.5" />
+      <path d="M9 10V7.6" />
+      <circle cx="9" cy="6.4" r="1" />
+      <path d="M1.3 14.5v2M16.7 14.5v2" />
+      <path d="M7 15.5h.01M11 15.5h.01" />
+    </>
+  ),
   tasks: (
     <>
       <circle cx="12" cy="12" r="9" />

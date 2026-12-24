@@ -24,7 +24,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'rail.tidy': { title: 'Tidy up', what: 'Helps you organise a folder on your computer. It makes its plan in your browser from file names, sizes and dates.', wont: 'Send what is inside your files anywhere.' },
   'rail.memory': { title: 'Memory', what: 'The short notes Sonic keeps about you so it can help better. You can read, edit and remove every one.', when: 'You want to see or change what Sonic remembers.' },
   'rail.reading': { title: 'Reading', what: 'Things Sonic has read that it thinks you might like.' },
-  'rail.connections': { title: 'Connections', what: 'Where Sonic may talk with your home Sonnet on its own, and everything they have said. For admins only.' },
+  'rail.connections': { title: 'Connections', what: 'Where Sonic may talk with your home Sonnet or your Muse on its own, and everything they have said. For admins only.' },
   'rail.activities': { title: 'Activities', what: 'Tasks you have set up for Sonic to do on a schedule, and what they found.' },
   'rail.officeHours': { title: 'Office Hours', what: 'A set time to sit down with Sonic, with notes afterwards.' },
   'rail.integrations': { title: 'Integrations', what: 'The accounts you can connect, such as Google (calendar, email, Drive) and GitHub.', when: 'You want Sonic to look at your calendar, email or code.', wont: 'Do anything with a connected account until you ask, and it asks you before it sends or changes anything.' },

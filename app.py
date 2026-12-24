@@ -31,7 +31,7 @@ from backend.services.github_service import (
     process_pr_summary, verify_and_store_github_token, GitHubTokenRejected, GitHubUnreachable,
 )
 from backend.utils.secret_utils import SecretStorageNotConfigured
-from backend.utils.webhook_utils import verify_github_signature
+from backend.utils.webhook_utils import repeated_delivery, verify_github_signature
 from backend.utils.github_audit import audit_github_token_use
 # Modernized LangChain Imports
 # SAAPP upgraded model coding capabilities active
@@ -5725,6 +5725,8 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
     if not verify_github_signature(webhook_secret, raw_body, request.headers.get("X-Hub-Signature-256")):
         logger.warning("Rejected a GitHub webhook with a missing or invalid signature.")
         raise HTTPException(status_code=401, detail="Invalid webhook signature.")
+    if repeated_delivery(request.headers.get("X-GitHub-Delivery")):          # a second webhook on the repository sends the same event again
+        return {"status": "duplicate_delivery"}
 
     try:
         payload = json.loads(raw_body or b"{}")

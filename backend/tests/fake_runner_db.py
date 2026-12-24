@@ -38,6 +38,10 @@ def _apply(doc: Dict[str, Any], update: Dict[str, Any]) -> None:
         doc[key] = (doc.get(key) or 0) + value
     for key in (update.get("$unset") or {}):
         doc.pop(key, None)
+    for key, value in (update.get("$addToSet") or {}).items():
+        items = value["$each"] if isinstance(value, dict) and "$each" in value else [value]
+        have = list(doc.get(key) or [])
+        doc[key] = [*have, *(copy.deepcopy(item) for item in dict.fromkeys(items) if item not in have)]
     for key, value in (update.get("$push") or {}).items():
         items = value["$each"] if isinstance(value, dict) and "$each" in value else [value]
         doc[key] = [*(doc.get(key) or []), *copy.deepcopy(items)]
@@ -113,6 +117,17 @@ class FakeCollection:
             for key, value in (update.get("$setOnInsert") or {}).items():
                 doc[key] = copy.deepcopy(value)
         _apply(doc, update)
+        return type("R", (), {"matched_count": 1, "modified_count": 1})()
+
+    @_one_step
+    def replace_one(self, flt: Dict[str, Any], replacement: Dict[str, Any]) -> Any:
+        doc = self._first(flt, None)
+        if doc is None:
+            return type("R", (), {"matched_count": 0, "modified_count": 0})()
+        kept = doc["_id"]
+        doc.clear()
+        doc.update(copy.deepcopy(replacement))
+        doc["_id"] = kept
         return type("R", (), {"matched_count": 1, "modified_count": 1})()
 
     @_one_step

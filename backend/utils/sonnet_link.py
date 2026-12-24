@@ -314,11 +314,18 @@ def claimed_checkin(db: Any, key: Dict[str, Any], thread_id: Any, token: Any, no
     return doc if _holds(doc, key, token) else None
 
 
+def take_lookup(db: Any, username: str, thread_id: str, turn: int, most: int) -> bool:
+    """Counts one lookup against this turn, and says whether it was still allowed. Each step is one write, so two at once cannot both take the last. Blocking."""
+    where = {"_id": thread_id, "username": username}
+    db[THREADS].update_one({**where, "lookup_turn": {"$ne": turn}}, {"$set": {"lookup_turn": turn, "lookups_made": 0}})
+    return bool(db[THREADS].update_one({**where, "lookup_turn": turn, "lookups_made": {"$lt": most}}, {"$inc": {"lookups_made": 1}}).matched_count)
+
+
 def add_lookup(db: Any, username: str, thread_id: str, made: Dict[str, Any]) -> None:
-    """Keeps one lookup home-Sonnet made on a check-in (what it asked and was shown), for the study. Blocking."""
-    doc = db[THREADS].find_one({"_id": thread_id, "username": username})
-    if doc is not None:
-        db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"lookups": [*(doc.get("lookups") or []), made]}})
+    """Keeps one lookup home-Sonnet made on a check-in (what it asked and was shown), for the study. On a thread already scrubbed by a delete, only that it happened. Blocking."""
+    where = {"_id": thread_id, "username": username}
+    if not db[THREADS].update_one({**where, "scrubbed": {"$ne": True}}, {"$push": {"lookups": made}}).matched_count:
+        db[THREADS].update_one(where, {"$push": {"lookups": {**made, "query": REMOVED, "result": REMOVED}}})
 
 
 def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -614,12 +621,13 @@ def claim(db: Any, key: Dict[str, Any], thread_id: Any, now: Optional[datetime] 
 
 def forget_shown(db: Any, username: str, thread_id: str) -> None:
     """Takes an earlier exchange's words off a thread, after the person deleted it: the record it carried and what was sent with it. Blocking."""
+    db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"scrubbed": True, "earlier": ""}})      # first: what is written from here on is blanked as it arrives
     doc = db[THREADS].find_one({"_id": thread_id, "username": username})
     if doc is None:
         return
     calls = [{**call, "prompt": REMOVED} for call in doc.get("calls") or []]
     looked = [{**one, "query": REMOVED, "result": REMOVED} for one in doc.get("lookups") or []]
-    db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"scrubbed": True, "earlier": "", "calls": calls, **({"lookups": looked} if looked else {})}})
+    db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"calls": calls, **({"lookups": looked} if looked else {})}})
 
 
 def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str, Any]:
