@@ -1,8 +1,8 @@
 """The tools either side may use during a check-in (docs/check-ins-study.md, "Tools").
 
-An ALLOW-LIST: a name that is not in ALLOWED does nothing. So far it holds one read-only tool, a search of the earlier check-ins, so that a claim about an earlier
-exchange can be checked instead of believed or waved away. A lookup only ever reads the same group's records (the caller supplies them), never Sonic's chats,
-notes or memory.
+ONE TOOL A TURN: a `Lookup` answers only the tool it was made for, and any other name does nothing. A check-in's is the one in ALLOWED, a read-only search of the
+earlier check-ins, so that a claim about an earlier exchange can be checked instead of believed or waved away; the shared channel passes its own, over its own
+threads. A lookup only ever reads the records the caller supplies, never Sonic's chats, notes or memory.
 
 Pure but for `Lookup`, which counts one turn's calls and keeps what was asked and returned, for the study.
 """

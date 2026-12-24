@@ -302,6 +302,15 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: shared.
     return "more"
 
 
+def _make_record(db: Any, record: Dict[str, Any]) -> bool:
+    """Makes the thread's record. A press stays noted until its record is there, so a second press cannot slip between them. Blocking."""
+    with _press:
+        made = channel.create(db, record)
+        if made and record.get("trigger") == checkins.MANUAL:
+            channel.clear_run(db, record["username"])
+    return made
+
+
 async def start(db: Any, settings: Dict[str, Any], day: str, key: str, trigger: str, now: datetime, spend: shared.MaySpend = shared.may_spend, write: shared.Write = shared.write_as_sonic) -> str:
     """A new thread, recorded before anyone is offered it."""
     username = settings["username"]
@@ -309,11 +318,7 @@ async def start(db: Any, settings: Dict[str, Any], day: str, key: str, trigger: 
     record = channel.new_record(username, day, key, channel.OPEN, "", now, trigger=trigger, order=order, queue=list(order), sonic_model=shared.model_for(channel.SPEAKS_AS_SONIC),
                                 prompt_version=channel.prompt_version(), **shared._made_by(settings))
     _, record["history_ids"] = await asyncio.to_thread(channel.history, db, username, record["_id"])
-    with _press:
-        made = channel.create(db, record)
-        if made and trigger == checkins.MANUAL:
-            channel.clear_run(db, username)
-    if not made:
+    if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"
     if not (await asyncio.to_thread(channel.settings, db, username)).get("on"):          # switched off before the record was there to be stopped
         return await cancel(db, record, now)

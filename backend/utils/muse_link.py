@@ -50,7 +50,6 @@ DAILY_REQUESTS = 40             # in any 24 hours, for each person
 CHECKIN_LEASE_SECONDS = 900     # a claimed check-in turn waits this long instead: a woken Muse may search, think or have other work first
 CHECKIN_REQUEUE_MINUTES = 20    # a check-in turn put back stays claimable this long, past a sleeping Muse's next look
 CHECKIN_AROUND_MINUTES = 40     # a sleeping Muse looks in about every 15 minutes: a check-in is still sent to one that did this lately
-QUEUE_AROUND_DAYS = 3           # a lookup or note is queued for a Muse that checked in within this: it sleeps when idle, and one gone longer has probably been taken down
 CONNECTED_SECONDS = 150         # Muse's hook checks about every 30 seconds; "connected" means it did within this long
 LAST_SEEN_EVERY_SECONDS = 20    # the key's "last seen" is written at most this often
 MAX_WAIT_SECONDS = 30
@@ -368,8 +367,8 @@ def can_take_checkin(db: Any, username: str, now: Optional[datetime] = None) -> 
 
 
 def can_queue(db: Any, username: str, now: Optional[datetime] = None) -> bool:
-    """Whether a lookup or note is worth saving: the person's Muse is awake, or has been lately and will find it on the queue. Blocking."""
-    return _seen_within(db, username, now, QUEUE_AROUND_DAYS * 24 * 3600)
+    """Whether a lookup or note is worth saving: the person's Muse is awake, or asleep and due to look in again, the same window as a check-in. Blocking."""
+    return can_take_checkin(db, username, now)
 
 
 def latest_request(db: Any, username: str, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
@@ -448,7 +447,7 @@ def ensure_room(db: Any, username: str, now: Optional[datetime] = None) -> None:
     out), so the card for a note can say no BEFORE the person is asked to press Send. `create_request` runs the same check again, because the answer can change between the card and the press. Blocking."""
     now = now or _now()
     if not can_queue(db, username, now):
-        raise Refused("not_connected", "Your Muse has not checked in for days, so there is nothing to ask. Connect it in Settings, or check that its hook is still running.")
+        raise Refused("not_connected", "Your Muse has not checked in lately, so there is nothing to ask. Connect it in Settings, or check that its hook is still running.")
     _sweep(db, username, now)
     if any(doc.get("kind") not in TURN_KINDS for doc in db[REQUESTS].find({"username": username, "status": {"$in": list(OPEN_STATES)}})):
         raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it in Settings (Muse), before asking another.")

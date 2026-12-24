@@ -65,7 +65,7 @@ def parse_to(text: Any, sender: str) -> Tuple[List[str], str]:
     line = _TO_LINE.match(words)
     if not line:
         return others(sender), words
-    named = [part.strip(" *_`.!").lower() for part in re.split(r",|&|\band\b", line.group(1))]
+    named = [part.strip().strip("*_`.!").strip().lower() for part in re.split(r",|&|\band\b", line.group(1))]
     named = [name for name in named if name]
     if not named or any(name not in _CALLED and name not in _ALL for name in named):
         return others(sender), words

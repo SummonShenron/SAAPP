@@ -30,7 +30,7 @@ def prepare(db: Any, username: str, args: Dict[str, Any]) -> Dict[str, Any]:
     except muse_link.Refused as refused:
         raise ChangeError(refused.message) from None
     if not muse_link.can_queue(db, username):
-        raise ChangeError("Your Muse has not checked in for days, so there is nothing to send to. They can connect it in Settings, or check that its hook is still running.")
+        raise ChangeError("Your Muse has not checked in lately, so there is nothing to send to. They can connect it in Settings, or check that its hook is still running.")
     try:
         muse_link.ensure_room(db, username)                      # a lookup already open or the day's limit: say so now, not after they press Send on a card that cannot work
     except muse_link.Refused as refused:

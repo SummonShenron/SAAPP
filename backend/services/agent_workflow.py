@@ -867,7 +867,7 @@ def build_agent_plan(intent: str, state: dict) -> dict:
             "needs_web_search", "needs_code_interpreter", "needs_github_search",
             "needs_pr_summary", "needs_calendar_lookup", "needs_gmail_lookup", "needs_drive_lookup",
         )
-    ) or _muse_wanted(state) or _sonnet_wanted(state)     # "send Muse a message" is not an email: it was drafted as one before the tool agent was reached
+    ) or _sent_to_a_peer(state)                            # "send Muse a message" is not an email: it was drafted as one before the tool agent was reached
     if (intent == "send_email" or flags.get("needs_send_email")) and not _needs_prior_lookup:
         state["last_intent"] = "propose_write"
         state["write_action"] = "send_email"
@@ -1202,6 +1202,20 @@ def _sonnet_wanted(state: Dict[str, Any]) -> bool:
     try:
         messages = state.get("messages") or []
         return _sonnet_set_up(state) and bool(messages) and sonnet_consult.asks_about_sonnet(_content_of(messages[-1]))
+    except Exception:
+        return False
+
+
+_TO_A_PEER = re.compile(r"\b(?:send|tell|message|ask|text|ping)\s+(?:(?:my|the|your)\s+)?(?:home[- ]?)?(?:muse|sonnet)\b|\bto\s+(?:(?:my|the|your)\s+)?(?:home[- ]?)?(?:muse|sonnet)\b", re.IGNORECASE)
+_AN_EMAIL = re.compile(r"\be-?mails?\b|[\w.+-]+@[\w-]+\.\w", re.IGNORECASE)
+
+
+def _sent_to_a_peer(state: Dict[str, Any]) -> bool:
+    """Whether this message is for their Muse or home Sonnet itself ("send Muse a message"), not an email that only mentions one. Never raises."""
+    try:
+        messages = state.get("messages") or []
+        text = str(_content_of(messages[-1]) if messages else "")
+        return bool(_TO_A_PEER.search(text)) and not _AN_EMAIL.search(text) and (_muse_wanted(state) or _sonnet_wanted(state))
     except Exception:
         return False
 

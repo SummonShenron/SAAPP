@@ -153,7 +153,7 @@ def test_the_card_says_what_the_person_is_agreeing_to():
     assert "I will tell you what it says." not in notice and "if it answers while I wait" in notice and "ask me again later" in notice, "no promise that an answer comes: it may not within the wait"
 
 
-@pytest.mark.parametrize("args,connected,words", [({"note": ""}, True, "between 1 and"), ({"note": "x" * 700}, True, "between 1 and"), ({}, True, "between 1 and"), ({"note": NOTE}, False, "has not checked in for days")])
+@pytest.mark.parametrize("args,connected,words", [({"note": ""}, True, "between 1 and"), ({"note": "x" * 700}, True, "between 1 and"), ({}, True, "between 1 and"), ({"note": NOTE}, False, "nothing to send to")])
 def test_a_note_that_cannot_be_sent_shows_no_card(args, connected, words):
     db = FakeDB()
     if connected:

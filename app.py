@@ -80,9 +80,9 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import agent_channel, checkins, cloud_tasks, muse_checkins, muse_link, muse_reading, sonnet_access, sonnet_link
+from backend.utils import agent_channel, checkins, cloud_tasks, muse_checkins, muse_link, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
-from backend.services import agent_channel_service, checkin_service, muse_checkin_service
+from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -1108,11 +1108,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["open_tab_line"] = ""
     if request.open_tab and not is_guest_username(username) and _extension_allowed(username):
         initial_state["open_tab_line"] = browser_extension.tab_line(request.open_tab)
-    # Their Muse can be asked only for a signed-in person it is switched on for whose Muse checked in within the last few days (backend/utils/muse_link.py); one that is asleep is queued for. The tool and
-    # the routing both read this one line.
+    # Their Muse is offered only for a signed-in person it is switched on for; what the line says depends on how lately it checked in (backend/services/muse_ask.py). The tool and the routing both read
+    # this one line.
     initial_state["muse_line"] = ""
-    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username) and await asyncio.to_thread(muse_link.can_queue, get_db(), username):
-        initial_state["muse_line"] = muse_reading.LINE if await asyncio.to_thread(muse_link.is_connected, get_db(), username) else muse_reading.ASLEEP_LINE
+    if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(_muse_allowed, username):
+        initial_state["muse_line"] = await asyncio.to_thread(muse_ask.line_for, get_db(), username)
     # The home Sonnet link: an admin with a key only (backend/utils/sonnet_link.py). sonnet_line while the worker on their computer is checking in (tool, routing, second look); sonnet_away while it is not.
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):

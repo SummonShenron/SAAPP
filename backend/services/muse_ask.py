@@ -32,6 +32,13 @@ def waiting_text(seconds: int, state: str, kind: Any = None) -> Dict[str, str]:
     return {"title": "Waiting for your Muse...", "detail": f"Asked for {KIND_WORDS.get(str(kind), 'a lookup')}{'' if kind == 'consult' else ', read only'}. {seconds}s so far. {taken}"}
 
 
+def line_for(db: Any, username: str) -> str:
+    """The state line one message carries about their Muse: awake, asleep but due back, gone quiet with something still to read, or "" for nothing to offer. Blocking."""
+    if muse_link.can_queue(db, username):
+        return muse_reading.LINE if muse_link.is_connected(db, username) else muse_reading.ASLEEP_LINE
+    return muse_reading.GONE_LINE if muse_link.latest_request(db, username) else ""
+
+
 async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: Count, given_addresses: Optional[Set[str]] = None) -> str:
     """One lookup, start to finish. `emit(name, data)` streams the trace line; `count({key: 1})` records a counter (both are awaited / called off the event loop by the caller's own rules).
     `given_addresses` are the post addresses the person typed (muse_link.post_addresses): a describe_post for any other address is refused, so nothing the model read can choose what Muse opens."""

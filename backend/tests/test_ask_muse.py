@@ -173,7 +173,7 @@ def test_a_request_the_queue_refuses_is_one_plain_sentence_and_saves_nothing():
     for args, connected, words in (({"kind": "describe_post", "target": "https://evil.com/p/abc12345/"}, True, "must be the address of one post or Reel on Instagram, Facebook or Threads"),
                                    ({"kind": "send_email", "target": "x"}, True, "kind must be one of"),
                                    ({"kind": "my_latest_posts", "target": "9"}, True, "1 to 5"),
-                                   ({"kind": "my_latest_posts", "target": "2"}, False, "has not checked in for days"),
+                                   ({"kind": "my_latest_posts", "target": "2"}, False, "has not checked in lately"),
                                    ({"kind": "my_latest_posts", "target": "", "text": "2"}, True, "1 to 5"),          # free text is not a target
                                    ({}, True, "kind must be one of")):
         db, said, counts, emit = asyncio.run(go(args, connected))
@@ -395,7 +395,7 @@ def test_a_guest_gets_no_line_even_with_a_key_and_the_switch_on(shared, monkeypa
     assert _muse_states(world) == [""]
 
 
-@pytest.mark.parametrize("gone, line", [(timedelta(seconds=ml.CONNECTED_SECONDS + 60), mr.ASLEEP_LINE), (timedelta(days=2), mr.ASLEEP_LINE), (timedelta(days=ml.QUEUE_AROUND_DAYS, hours=1), "")])
+@pytest.mark.parametrize("gone, line", [(timedelta(seconds=ml.CONNECTED_SECONDS + 60), mr.ASLEEP_LINE), (timedelta(minutes=ml.CHECKIN_AROUND_MINUTES - 1), mr.ASLEEP_LINE), (timedelta(minutes=ml.CHECKIN_AROUND_MINUTES + 1), "")])
 def test_a_sleeping_muse_can_still_be_sent_to_and_one_gone_for_days_cannot(shared, monkeypatch, gone, line):
     world, db, _, _ = shared
     connect(db, USER)
@@ -567,3 +567,31 @@ def test_a_note_gets_the_longer_lease_and_a_lookup_does_not():
         ml.claim(db, key, made["request_id"])
         doc = requests(db)[0]
         assert (doc["lease_until"] - doc["claimed_at"]).total_seconds() == seconds
+
+
+def test_an_answer_already_saved_can_still_be_read_after_muse_has_gone_quiet():
+    db = FakeDB()
+    key = connect(db)
+    made = ml.create_request(db, "jack", "my_latest_posts", "1")
+    ml.claim(db, key, made["request_id"])
+    ml.submit_result(db, key, made["request_id"], FOUND)
+    db[ml.KEYS].docs[ml._key_id("jack")]["last_seen_at"] = ml._now() - timedelta(hours=3)
+    assert muse_ask.line_for(db, "jack") == mr.GONE_LINE
+    reading, _, _ = _ask(db, {"kind": "last_answer", "target": ""})
+    assert "sunset at the pier" in asyncio.run(reading)
+    sending, _, _ = _ask(db, {"kind": "my_latest_posts", "target": "1"})
+    assert asyncio.run(sending).startswith("ERROR: ") and len(requests(db)) == 1
+
+
+@pytest.mark.parametrize("message, kept_for_muse", [
+    ("send muse a message saying good morning", True),
+    ("send a note to my Muse", True),
+    ("ask Muse how it is", True),
+    ("send an email to Sam saying I loved the Muse concert", False),
+    ("send Sam a message saying I saw Muse live", False),
+    ("send sam@example.com the tickets to Muse", False),
+    ("send an email to muse magazine", False),
+])
+def test_an_email_that_only_mentions_muse_is_still_drafted_as_an_email(message, kept_for_muse):
+    state = {"messages": [SimpleNamespace(content=message, type="human")], "muse_line": mr.LINE, "username": "jack", "reasoner_flags": {"needs_send_email": True}}
+    assert aw.build_agent_plan("conversational", state)["agents"] == (["tool_agent", "formatter"] if kept_for_muse else ["propose_write", "formatter"])

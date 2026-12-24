@@ -1,6 +1,8 @@
 """The shared channel (backend/utils/agent_channel.py, backend/services/agent_channel_service.py): Sonic, a fake Muse and a fake home worker over an in-memory database: no model, no network."""
 import asyncio
 import inspect
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -632,3 +634,39 @@ def test_a_peer_still_holding_a_turn_the_thread_has_moved_on_from_cannot_search(
     db[ch.COLLECTION].update_one({"_id": one["_id"]}, {"$set": {"pending": {"who": who, "ref": "a later turn"}}})
     with pytest.raises(refused):
         search()
+
+
+@pytest.mark.parametrize("text", ["TO: Muse\r\nHello.", "TO: Muse\t\nHello.", "TO:\tMuse\r\nHello.", "TO: **Muse**\r\nHello."])
+def test_a_to_line_with_a_tab_or_a_windows_ending_still_names_who(text):
+    assert ch.parse_to(text, "sonic") == (["muse"], "Hello.")
+
+
+def test_a_thread_is_started_without_holding_up_the_server(db):
+    there(db)
+    on(db)
+    ch.ask_run(db, USER, NOW)
+    held, ticks = threading.Event(), []
+
+    def hold():
+        with service._press:
+            held.set()
+            time.sleep(0.4)
+
+    async def go():
+        holder = threading.Thread(target=hold)
+        holder.start()
+        held.wait(2)
+
+        async def beat():
+            while holder.is_alive():
+                ticks.append(1)
+                await asyncio.sleep(0.02)
+
+        beating = asyncio.create_task(beat())
+        await asyncio.sleep(0)
+        await service.start(db, ch.settings(db, USER), local_now(TZ, NOW).date().isoformat(), "held", checkins.MANUAL, NOW, lambda username: True, Sonic("PASS", "PASS"))
+        await beating
+        holder.join()
+
+    asyncio.run(go())
+    assert len(ticks) > 5, "the loop went on while the lock was held elsewhere"

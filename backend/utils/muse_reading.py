@@ -78,6 +78,11 @@ QUEUED = ("It is queued for their Muse, which is asleep just now: it usually loo
 NOTHING_SENT = "Nothing has been sent to their Muse that still has an answer to read. Say so plainly."
 
 
+# And when it has been quiet longer than that: nothing can be sent, but what was already sent can still be read.
+GONE_LINE = ("Their Muse (Meta's assistant, connected in Settings) has not checked in lately, so nothing can be sent to it just now. ask_muse with kind last_answer still reads what became of the last thing sent. "
+             "Say so plainly.")
+
+
 def reading(view: Optional[Dict[str, Any]]) -> str:
     """The tool's result for a lookup, from `muse_link.get_request` (None when it is gone). Never raises; unknown shapes read as a failed lookup."""
     if not isinstance(view, dict):
