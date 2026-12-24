@@ -59,14 +59,19 @@ class Limits(NamedTuple):
     seconds: int
 
 
-LIMITS = {"advisor": Limits(0.15, 8, 45), "talk": Limits(1.00, 30, 300), "look": Limits(0.25, 12, 75), "checkin": Limits(0.25, 3, 120)}
+LIMITS = {"advisor": Limits(0.15, 8, 45), "talk": Limits(1.00, 30, 300), "look": Limits(0.25, 12, 75), "checkin": Limits(0.25, 3, 120), "channel": Limits(0.25, 3, 120)}
 CHECKIN = "checkin"
+CHANNEL = "channel"                                  # one turn in the shared channel: no tools and no files, like a check-in
+QUIET = (CHECKIN, CHANNEL)                           # the purposes that have nothing to do with the project
 # The one tool a check-in may have, in the server's words (backend/utils/checkin_tools.py; a test holds them together).
 LOOK_UP = "look_up_check_ins"
 LOOK_UP_WORDS = "Search the saved record of your earlier check-in exchanges with this assistant. Give a few words to find, or leave `query` empty for the latest ones."
 LOOK_UP_PARAMETERS = {"type": "object", "properties": {"query": {"type": "string", "description": "A few words to look for. Empty for the latest exchanges."}}}
 LOOK_UP_TOOL = f"mcp__sonic__{LOOK_UP}"
 LOOK_UP_TURNS = 5                                     # room for two lookups and the reply
+# and the one tool a shared channel turn may have (backend/utils/agent_channel.py)
+CHANNEL_LOOK_UP = "look_up_threads"
+CHANNEL_LOOK_UP_WORDS = "Search the saved record of earlier threads in this channel. Give a few words to find, or leave `query` empty for the latest ones."
 DAILY_BUDGET = 2.00
 MIN_LEFT = 0.05                                       # below this much of the day's budget no session is started
 BEAT_SECONDS = 60                                     # while answering: renews the claim, says "still here", and notices a Stop
@@ -91,6 +96,10 @@ CHECKIN_SYSTEM_LOOK_UP = (_MET + "You have no files here and no memory of earlie
                           "really said. What it writes" + _PLAIN)
 CHECKIN_SYSTEM_SHARED_LOOK_UP = (_MET + "You have no files here. You are shown the saved record of your earlier exchanges with it, and your one tool, look_up_check_ins, searches the rest of it: that record is what was "
                                  "really said, and you remember nothing beyond it. What the other assistant writes" + _PLAIN)
+_CHANNEL = "You are Claude Sonnet, an AI, in a channel with two other AI assistants. "
+CHANNEL_SYSTEM = _CHANNEL + "You have no tools and no files here, and no memory beyond what you are shown. What they write" + _PLAIN
+CHANNEL_SYSTEM_LOOK_UP = (_CHANNEL + "You have no files here, and no memory beyond what you are shown. Your one tool, look_up_threads, searches the saved record of earlier threads in the channel: what it returns "
+                          "is what was really said. What they write" + _PLAIN)
 ONE_REPLY = "Reply with your message and nothing else."
 CHECKIN_REPLY = ONE_REPLY + " To end the exchange with this message, put END on a line of its own after it; to end it without saying anything more, reply with only END."
 TALK_REPLY = ONE_REPLY + " Only if Jack alone can settle something, start the reply with ASK JACK: and ask him. To ask Sonic something, start it with ASK SONIC:"
@@ -137,7 +146,7 @@ class Link:
         return answer if isinstance(answer, dict) else {}
 
     def next(self, wait: int = 25) -> Optional[str]:
-        found = self._call("GET", f"/api/sonnet/next?wait={int(wait)}&checkin=1&lookup=1").get("thread_id")      # checkin=1: an empty folder for a check-in; lookup=1: it can give it the lookup tool
+        found = self._call("GET", f"/api/sonnet/next?wait={int(wait)}&checkin=1&lookup=1&channel=1").get("thread_id")      # channel=1: it can take a channel turn; checkin=1: an empty folder for a check-in; lookup=1: it can give it the lookup tool
         return str(found) if found else None
 
     def claim(self, thread_id: str, token: str = "") -> Dict[str, Any]:
@@ -256,6 +265,9 @@ def build_prompt(view: Dict[str, Any], project: str, seen: int = 0) -> str:
             continue
         lines.append(f"--- message {message.get('n')} from {WHO.get(message.get('from'), 'someone')} ({message.get('kind')}) [{mark}] ---\n{message.get('text')}\n--- end [{mark}] ---")
     purpose = view.get("purpose")
+    if purpose == CHANNEL:                            # the server wrote the whole turn: the same words the other two are sent
+        sent = "\n\n".join(str(message.get("text") or "") for message in view.get("messages") or [])
+        return f"{view.get('instruction', '')}\n\n{sent}"
     if seen:
         head = "New in this conversation:"
     elif purpose == CHECKIN:
@@ -291,13 +303,17 @@ def parse_reply(text: str, purpose: str) -> Tuple[str, str, str]:
 
 # ---- one session --------------------------------------------------------------------------------------------------------------------------------------
 
-def make_options(sdk: Any, folder: Path, config: Path, sign_in: SignIn, model: str, budget: float, turns: int, checkin: bool = False, shared: bool = False, look_up: Optional[Callable] = None) -> Any:
-    """`look_up` (a check-in only): an async function of the query, offered to the session as the one tool it may call."""
+def make_options(sdk: Any, folder: Path, config: Path, sign_in: SignIn, model: str, budget: float, turns: int, checkin: bool = False, shared: bool = False, look_up: Optional[Callable] = None,
+                 channel: bool = False) -> Any:
+    """`look_up` (a check-in or channel turn only): an async function of the query, offered to the session as the one tool it may call. `channel`: a turn in the shared channel, which like a check-in may read nothing."""
+    checkin = checkin or channel
     offered = look_up if checkin else None
+    name, words = (CHANNEL_LOOK_UP, CHANNEL_LOOK_UP_WORDS) if channel else (LOOK_UP, LOOK_UP_WORDS)
+    tool = f"mcp__sonic__{name}"
 
     async def allow_reading_only(data: Dict[str, Any], _tool_use_id: Any, _context: Any) -> Dict[str, Any]:
         if checkin:
-            why = None if offered and data.get("tool_name") == LOOK_UP_TOOL else "That tool is not part of this conversation."
+            why = None if offered and data.get("tool_name") == tool else "That tool is not part of this conversation."
         else:
             why = guard.refusal(data.get("tool_name", ""), data.get("tool_input") or {}, str(folder))
         return {} if not why else {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}
@@ -308,15 +324,17 @@ def make_options(sdk: Any, folder: Path, config: Path, sign_in: SignIn, model: s
         async def answer(args: Dict[str, Any]) -> Dict[str, Any]:
             return {"content": [{"type": "text", "text": await offered(str((args or {}).get("query") or ""))}]}
 
-        extra = {"mcp_servers": {"sonic": sdk.create_sdk_mcp_server("sonic", tools=[sdk.tool(LOOK_UP, LOOK_UP_WORDS, LOOK_UP_PARAMETERS)(answer)])}}
-        system = CHECKIN_SYSTEM_SHARED_LOOK_UP if shared else CHECKIN_SYSTEM_LOOK_UP
+        extra = {"mcp_servers": {"sonic": sdk.create_sdk_mcp_server("sonic", tools=[sdk.tool(name, words, LOOK_UP_PARAMETERS)(answer)])}}
+        system = CHANNEL_SYSTEM_LOOK_UP if channel else CHECKIN_SYSTEM_SHARED_LOOK_UP if shared else CHECKIN_SYSTEM_LOOK_UP
+    elif channel:
+        system = CHANNEL_SYSTEM
     elif checkin:
         system = CHECKIN_SYSTEM_SHARED if shared else CHECKIN_SYSTEM
     else:
         system = SYSTEM
     return sdk.ClaudeAgentOptions(
         model=model, cwd=str(folder), system_prompt=system,
-        tools=reading, allowed_tools=list(reading) + ([LOOK_UP_TOOL] if offered else []), disallowed_tools=list(guard.DENIED_TOOLS) + (list(guard.READ_TOOLS) if checkin else []), permission_mode="dontAsk",
+        tools=reading, allowed_tools=list(reading) + ([tool] if offered else []), disallowed_tools=list(guard.DENIED_TOOLS) + (list(guard.READ_TOOLS) if checkin else []), permission_mode="dontAsk",
         setting_sources=[], strict_mcp_config=True, hooks={"PreToolUse": [sdk.HookMatcher(hooks=[allow_reading_only])]},
         max_turns=turns, max_budget_usd=budget, **extra,
         env={sign_in[0]: sign_in[1], "ANTHROPIC_BASE_URL": "https://api.anthropic.com", "CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
@@ -367,14 +385,14 @@ class Worker:
                 self.out(f"  a session did not close cleanly ({type(problem).__name__}).")
             shutil.rmtree(session.folder.parent, ignore_errors=True)          # its copy of the project goes with it
 
-    async def _start(self, thread_id: str, limits: Limits, left: float, checkin: bool = False, shared: bool = False, lookup: bool = False) -> Session:
+    async def _start(self, thread_id: str, limits: Limits, left: float, checkin: bool = False, shared: bool = False, lookup: bool = False, channel: bool = False) -> Session:
         folder = self.scratch / f"thread-{thread_id}" / "checkout"
         config = self.scratch / "config"
         config.mkdir(parents=True, exist_ok=True)
         budget = min(limits.budget, left)
         try:
-            if checkin:
-                folder.mkdir(parents=True, exist_ok=True)          # empty: a check-in is not about the project
+            if checkin or channel:
+                folder.mkdir(parents=True, exist_ok=True)          # empty: a check-in or a channel turn is not about the project
             else:
                 await asyncio.to_thread(snapshot, self.project, folder)
             async def look_up(query: str) -> str:
@@ -385,8 +403,8 @@ class Worker:
                 except LinkError:
                     return "The record could not be read just now."
 
-            turns = LOOK_UP_TURNS if checkin and lookup else limits.turns
-            options = make_options(self.sdk, folder, config, self._sign_in, self.model, budget, turns, checkin, shared, look_up if lookup else None)
+            turns = LOOK_UP_TURNS if (checkin or channel) and lookup else limits.turns
+            options = make_options(self.sdk, folder, config, self._sign_in, self.model, budget, turns, checkin, shared, look_up if lookup else None, channel)
             client = self.sdk.ClaudeSDKClient(options=options)
             await client.connect()
         except BaseException:
@@ -427,10 +445,10 @@ class Worker:
         try:
             left = self.daily - self.ledger.spent()
         except WorkerError:
-            await self._post(thread_id, token, "answer", "sonic", BROKEN, {"failed": True} if purpose == CHECKIN else None)        # Sonic is waiting: it is told, and then the worker stops
+            await self._post(thread_id, token, "answer", "sonic", BROKEN, {"failed": True} if purpose in QUIET else None)        # Sonic is waiting: it is told, and then the worker stops
             raise
         if left < MIN_LEFT:
-            outcome = "over today's budget, " + await self._post(thread_id, token, "answer", "sonic", OUT_OF_BUDGET, {"failed": True} if purpose == CHECKIN else None)
+            outcome = "over today's budget, " + await self._post(thread_id, token, "answer", "sonic", OUT_OF_BUDGET, {"failed": True} if purpose in QUIET else None)
         else:
             outcome, cost = await self._answer(view, thread_id, purpose, limits, left)
         self.out(f"thread {thread_id} ({purpose}): {outcome} in {time.monotonic() - started:.0f} s, about ${cost:.3f}; today ${self.ledger.spent():.2f} of ${self.daily:.2f}")
@@ -446,16 +464,16 @@ class Worker:
         try:
             session = self.open
             if session is not None and session.thread_id == thread_id:
-                if purpose != CHECKIN:
+                if purpose not in QUIET:
                     await asyncio.to_thread(snapshot, self.project, session.folder)        # the files as they are now
             else:
                 await self.close()
-                session = self.open = await self._start(thread_id, limits, left, purpose == CHECKIN, bool(view.get("earlier")), LOOK_UP in (view.get("tools") or []))
+                session = self.open = await self._start(thread_id, limits, left, purpose == CHECKIN, bool(view.get("earlier")), (CHANNEL_LOOK_UP if purpose == CHANNEL else LOOK_UP) in (view.get("tools") or []), purpose == CHANNEL)
             session.token = token
             prompt = build_prompt(view, self.project.name, session.seen)
             session.seen = max((int(m.get("n") or 0) for m in view.get("messages") or []), default=0)
             asked = True
-            if purpose == CHECKIN:
+            if purpose in QUIET:
                 sent = {"system": session.system, "prompt": prompt, "tool_version": str(getattr(self.sdk, "__version__", ""))}
             async with asyncio.timeout(limits.seconds):
                 ok, reply, total = await session.ask(self.sdk, prompt, stopped)
@@ -487,11 +505,11 @@ class Worker:
             failure = UNFINISHED
         kind, to, words = parse_reply(reply, purpose) if not failure else ("answer", "sonic", failure)
         extra, ended = None, False
-        if purpose == CHECKIN:
+        if purpose in QUIET:
             if failure:
                 extra = {"failed": True}               # not something home Sonnet said: Sonic's side records a failed day
             else:
-                words, ended = parse_checkin(reply)
+                words, ended = parse_checkin(reply) if purpose == CHECKIN else (str(reply or "").strip(), False)
                 extra = {"end": ended}
                 if not words and not ended:           # nothing came back: a failed day, with no words of ours put in home Sonnet's mouth
                     self.out("  the session returned nothing.")

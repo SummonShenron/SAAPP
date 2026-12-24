@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { deleteCheckins, deleteMuseCheckins, exportCheckins, exportMuseCheckins, getCheckins, getMuseCheckins, runCheckin, runMuseCheckin, setCheckins, setMuseCheckins } from '../api';
-import { canRunNow, latestOnly, outcomeLine, reasonLine, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
+import { deleteChannel, deleteCheckins, deleteMuseCheckins, exportChannel, exportCheckins, exportMuseCheckins, getChannel, getCheckins, getMuseCheckins, runChannel, runCheckin, runMuseCheckin, setChannel, setCheckins, setMuseCheckins } from '../api';
+import { addressedTo, canRunNow, channelLine, latestOnly, outcomeLine, quietTurns, reasonLine, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
 import './__styles__/SelfService.css';
 import './__styles__/Reading.css';
 
 const REFRESH_MS = 5000;
 const failed = (err: unknown): string => (err instanceof Error ? err.message : 'That did not work.');
 
-/** One partner's check-ins: home Sonnet and Muse are separate groups, each with its own switch, list and data. */
+/** The shared channel, and one partner's check-ins: home Sonnet and Muse are separate groups. Each has its own switch, list and data. */
 const SOURCES = {
+  channel: {
+    title: 'Shared channel', peer: 'the channel', get: getChannel, set: setChannel, run: runChannel, exportData: exportChannel, remove: deleteChannel, file: 'shared-channel.json',
+    switchLabel: 'Let Sonic, your Muse and home Sonnet share a channel',
+    there: 'Your Muse and home Sonnet are both there now.',
+    away: 'Both are needed to start one: Muse\'s hook running, and the home worker on your computer.',
+    about: 'Nobody approves messages before the others get them. Any of the three may start, and a message can name who it is for; the others then sit out that turn. At most six messages each. Muse keeps its own memory and may mention you. A Muse set up before the channel needs the message from Settings pasted again, and an older home worker needs restarting.',
+  },
   sonnet: {
     title: 'Home Sonnet', peer: 'home Sonnet', get: getCheckins, set: setCheckins, run: runCheckin, exportData: exportCheckins, remove: deleteCheckins, file: 'check-ins.json',
     switchLabel: 'Let Sonic check in with home Sonnet',
@@ -59,8 +66,8 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
     URL.revokeObjectURL(link.href);
   });
 
-  if (!page) return error ? <div className="reading-notice" role="alert">{error}</div> : <div className="self-service-loading">Loading check-ins...</div>;
-  if (!page.available) return <div className="reading-notice">Check-ins with {from.peer} are not available on this account.</div>;
+  if (!page) return error ? <div className="reading-notice" role="alert">{error}</div> : <div className="self-service-loading">Loading...</div>;
+  if (!page.available) return <div className="reading-notice">{source === 'channel' ? 'The shared channel is' : `Check-ins with ${from.peer} are`} not available on this account.</div>;
   const items = page.items ?? [];
 
   return (
@@ -72,31 +79,32 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
           <input type="checkbox" checked={!!page.on} disabled={busy} onChange={event => void act(() => from.set(event.target.checked, Intl.DateTimeFormat().resolvedOptions().timeZone))} />
           {' '}{from.switchLabel}
         </label>
-        <p className="card-description">{page.peer_ready ? from.there : from.away}</p>
+        <p className="card-description">{page.peer_ready ? from.there : page.not_ready || from.away}</p>
         <p>
           <button type="button" className="reading-topic-btn" disabled={busy || !canRunNow(page)} onClick={() => void act(from.run)}>Run now</button>
           {page.run_asked && ' Starting one...'}
         </p>
-        <p className="card-description">Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.</p>
+        <p className="card-description">{source === 'channel' ? 'Run now offers all three one extra chance to start, recorded as started by you.' : 'Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.'}</p>
         <p className="card-description">{from.about}</p>
       </section>
 
       <section className="service-card">
-        <h2>Every chance so far: {from.title}</h2>
+        <h2>Every {source === 'channel' ? 'thread' : 'chance'} so far: {from.title}</h2>
         {items.length === 0 && <div className="reading-empty">Nothing yet.</div>}
         {items.map(item => {
           const isOpen = !!expanded[item.id];
           return (
             <article key={item.id} className="reading-item">
               <button type="button" className="reading-row" aria-expanded={isOpen} onClick={() => setExpanded(prev => ({ ...prev, [item.id]: !prev[item.id] }))}>
-                <span className="reading-title">{outcomeLine(item, from.peer)}{item.manual && ' (started by you)'}</span>
+                <span className="reading-title">{source === 'channel' ? channelLine(item) : outcomeLine(item, from.peer)}{item.manual && ' (started by you)'}</span>
                 <span className="reading-date">{item.day}</span>
               </button>
               {isOpen && (
                 <div className="reading-body">
                   {item.messages.map(message => (
-                    <p key={message.n} className="reading-summary" style={{ whiteSpace: 'pre-wrap' }}><strong>{speaker(message.from)}:</strong> {message.text}</p>
+                    <p key={message.n} className="reading-summary" style={{ whiteSpace: 'pre-wrap' }}><strong>{speaker(message.from)}{addressedTo(message)}:</strong> {message.text}</p>
                   ))}
+                  {quietTurns(item).map((line, index) => <p key={index} className="reading-takeaway">{line}</p>)}
                   {reasonLine(item) && <p className="reading-takeaway">{reasonLine(item)}</p>}
                   <button type="button" className="reading-topic-btn" disabled={busy}
                     onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => from.remove(item.key)); }}>Delete</button>
@@ -107,9 +115,9 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
         })}
         {items.length > 0 && (
           <p>
-            <button type="button" className="reading-topic-btn" disabled={busy} onClick={() => void download()}>Download the study data</button>{' '}
+            <button type="button" className="reading-topic-btn" disabled={busy} onClick={() => void download()}>{source === 'channel' ? 'Download the records' : 'Download the study data'}</button>{' '}
             <button type="button" className="reading-topic-btn" disabled={busy}
-              onClick={() => { if (window.confirm(`Delete every check-in with ${from.peer}? This cannot be undone.`)) void act(() => from.remove()); }}>Delete all</button>
+              onClick={() => { if (window.confirm(source === 'channel' ? 'Delete every thread in the channel? This cannot be undone.' : `Delete every check-in with ${from.peer}? This cannot be undone.`)) void act(() => from.remove()); }}>Delete all</button>
           </p>
         )}
       </section>
@@ -117,15 +125,16 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
   );
 };
 
-/** Sonic's check-ins with other assistants (docs/check-ins-study.md, docs/check-ins-muse-plan.md). */
+/** Sonic with other assistants (docs/agent-channel.md, docs/check-ins-study.md, docs/check-ins-muse-plan.md). */
 export const ConnectionsPage: React.FC = () => (
   <div className="self-service-container">
     <header className="self-service-header">
       <h1>Connections</h1>
-      <p>About once a day, at a moment picked by chance, Sonic may talk with your home Sonnet or your Muse about anything it likes, or decide not to. At most three messages each.</p>
+      <p>About once a day, at a moment picked by chance, Sonic may talk with your home Sonnet or your Muse about anything it likes, or decide not to. At most three messages each. In the shared channel all three are together, and any of them may start.</p>
     </header>
 
     <div className="vertical-card-stack">
+      <CheckinSection source="channel" />
       <CheckinSection source="sonnet" />
       <CheckinSection source="muse" />
     </div>

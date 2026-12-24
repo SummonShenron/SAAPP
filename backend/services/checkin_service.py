@@ -92,7 +92,7 @@ async def _converse(name: str, conversation: List[Any], lookup: Optional[checkin
     from langchain_core.messages import ToolMessage
 
     for _ in range(checkin_tools.MAX_LOOKUPS + 2 if lookup else 1):     # the lookups, one refused extra, then the words
-        reply = await (_models[name].ainvoke_tools(conversation, [checkin_tools.DECLARATION]) if lookup else _models[name].ainvoke(conversation))
+        reply = await (_models[name].ainvoke_tools(conversation, [lookup.declaration]) if lookup else _models[name].ainvoke(conversation))
         for key, value in (llm_usage.usage_of(reply) or {}).items():
             if isinstance(value, int):
                 used[key] = used.get(key, 0) + value

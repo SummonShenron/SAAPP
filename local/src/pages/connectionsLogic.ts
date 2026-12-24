@@ -1,9 +1,10 @@
 /** What the Connections page says about each day's check-in (backend/utils/checkins.py holds the statuses and reasons). */
-export interface CheckinMessage { n: number; from: string; text: string; at: string }
-export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; peer_pass_reason?: string; messages: CheckinMessage[] }
-export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; run_asked?: boolean; items?: CheckinItem[] }
+export interface CheckinMessage { n: number; from: string; text: string; at: string; to?: string[] }
+export interface ChannelTurn { who: string; outcome: string; reason: string; left?: boolean }
+export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; peer_pass_reason?: string; messages: CheckinMessage[]; turns?: ChannelTurn[]; waiting_on?: string }
+export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; not_ready?: string; run_asked?: boolean; items?: CheckinItem[] }
 
-export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply'];
+export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply', 'open'];
 
 /** Where a delete goes. No day means every check-in, so an empty one is refused: it must never turn into that. */
 export function deletePath(day?: string, base = '/api/checkins'): string {
@@ -53,6 +54,36 @@ export function outcomeLine(item: CheckinItem, peer = 'home Sonnet'): string {
   if (item.status === 'cancelled') return 'Stopped.';
   return 'It did not work: something failed.';
 }
+
+/** How one thread of the shared channel stands. */
+export function channelLine(item: CheckinItem): string {
+  if (item.status === 'open') return item.waiting_on ? `Waiting for ${speaker(item.waiting_on)}.` : 'Under way.';
+  if (item.status === 'skipped') {
+    if (item.end_reason === 'nobody_started') return 'Nobody chose to start.';
+    if (item.end_reason === 'budget') return 'Skipped: Sonic was in low-power mode.';
+    return 'Muse or home Sonnet was not there, so nobody was asked.';
+  }
+  if (item.status === 'completed') {
+    const count = item.messages.length;
+    const tail = item.end_reason === 'cap' ? ', the most allowed' : item.end_reason === 'budget' ? ', cut short by low-power mode' : '';
+    return `${count} ${count === 1 ? 'message' : 'messages'}${tail}.`;
+  }
+  if (item.status === 'cancelled') return 'Stopped.';
+  return 'It did not work: something failed.';
+}
+
+/** The turns that ended without a message, and any goodbye, one line each, so that silence always has its reason on the page. */
+export const quietTurns = (item: CheckinItem): string[] => (item.turns ?? []).filter(turn => turn.outcome !== 'wrote' || turn.left).map(turn => {
+  const who = speaker(turn.who);
+  if (turn.outcome === 'passed') return turn.reason ? `${who} passed: ${turn.reason}` : `${who} passed.`;
+  if (turn.outcome === 'expired') return `${who} did not answer in time.`;
+  if (turn.left) return turn.reason ? `${who} said goodbye: ${turn.reason}` : `${who} said goodbye.`;
+  if (turn.outcome === 'unreachable') return turn.reason ? `${who}'s turn was not sent: ${turn.reason}` : `${who} could not be reached.`;
+  return `${who}'s turn failed.`;
+});
+
+/** Who a message was for: said only when it was one of the two others. */
+export const addressedTo = (message: CheckinMessage): string => (message.to?.length === 1 ? ` to ${speaker(message.to[0])}` : '');
 
 /** The reason either side gave for stopping or passing, when it gave one. */
 export const reasonLine = (item: CheckinItem): string =>

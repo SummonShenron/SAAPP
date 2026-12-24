@@ -16,6 +16,7 @@ from backend.utils import muse_link, muse_reading
 WAIT_SECONDS = 90
 POLL_SECONDS = muse_link.POLL_SECONDS
 MAX_ASKS_PER_TURN = 2
+LAST_ANSWER = "last_answer"               # not sent to Muse: reads what it answered to the last lookup or note, for one that came after the wait
 
 Emit = Callable[[str, Dict[str, Any]], Awaitable[None]]
 Count = Callable[[Dict[str, int]], Any]
@@ -31,13 +32,29 @@ def waiting_text(seconds: int, state: str, kind: Any = None) -> Dict[str, str]:
     return {"title": "Waiting for your Muse...", "detail": f"Asked for {KIND_WORDS.get(str(kind), 'a lookup')}{'' if kind == 'consult' else ', read only'}. {seconds}s so far. {taken}"}
 
 
+def line_for(db: Any, username: str) -> str:
+    """The state line one message carries about their Muse: awake, asleep but due back, gone quiet (something sent earlier can still be read), or "" when none is connected. Blocking."""
+    if not muse_link.is_linked(db, username):
+        return ""
+    if muse_link.can_queue(db, username):
+        return muse_reading.LINE if muse_link.is_connected(db, username) else muse_reading.ASLEEP_LINE
+    return muse_reading.GONE_LINE
+
+
 async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: Count, given_addresses: Optional[Set[str]] = None) -> str:
     """One lookup, start to finish. `emit(name, data)` streams the trace line; `count({key: 1})` records a counter (both are awaited / called off the event loop by the caller's own rules).
     `given_addresses` are the post addresses the person typed (muse_link.post_addresses): a describe_post for any other address is refused, so nothing the model read can choose what Muse opens."""
     kind = args.get("kind")
+    if kind == LAST_ANSWER:
+        view = await asyncio.to_thread(muse_link.latest_request, db, username)
+        await asyncio.to_thread(count, {"muse_read_later": 1})
+        if not view:
+            return muse_reading.NOTHING_SENT
+        quiet = view["status"] == muse_link.WAITING and not await asyncio.to_thread(muse_link.can_queue, db, username)
+        return muse_reading.reading(view) + (muse_reading.GONE_QUIET if quiet else "")
     try:
         if kind not in muse_link.LOOKUP_KINDS:                       # a consult has words in it and is saved only from a card (backend/services/muse_consult.py)
-            raise muse_link.Refused("bad_kind", "kind must be one of: " + ", ".join(muse_link.LOOKUP_KINDS))
+            raise muse_link.Refused("bad_kind", "kind must be one of: " + ", ".join([*muse_link.LOOKUP_KINDS, LAST_ANSWER]))
         checked = muse_link.clean_target(kind, args.get("target"))
         if kind == "describe_post" and checked not in (given_addresses or set()):
             raise muse_link.Refused("bad_target", NOT_THEIRS)
@@ -50,7 +67,11 @@ async def ask(db: Any, username: str, args: Dict[str, Any], emit: Emit, count: C
 
 
 async def await_answer(db: Any, username: str, request_id: str, kind: str, emit: Emit, count: Count) -> str:
-    """Waits (WAIT_SECONDS, at no model cost) for Muse's answer to a saved request, shows the trace line, counts how it went and returns the tool's text. Shared by a lookup and a consult."""
+    """Waits (WAIT_SECONDS, at no model cost) for Muse's answer to a saved request, shows the trace line, counts how it went and returns the tool's text. Shared by a lookup and a consult. A Muse that is asleep
+    is not waited for: the request stays queued and the text says so."""
+    if not await asyncio.to_thread(muse_link.is_connected, db, username):
+        await asyncio.to_thread(count, {"muse_queued": 1})
+        return muse_reading.QUEUED
     await emit("trace_detail", {"node": "tool_agent_node", **waiting_text(0, muse_link.WAITING, kind)})
 
     async def tick(seconds: int, state: str) -> None:

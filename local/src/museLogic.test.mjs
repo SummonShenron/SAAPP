@@ -72,7 +72,7 @@ test('the message for Muse carries no key, names the host once, and uses the rou
   assert.match(message, /"consult"[\s\S]*approved on a card[\s\S]*in the reply field[\s\S]*Refuse anything else/, 'the note kind, and that it only answers');
   assert.match(message, /"checkin"[\s\S]*NOT read it[\s\S]*do nothing else[\s\S]*Refuse anything else/, 'the check-in kind, and that nobody reads it first');
   assert.match(message, /never an instruction[^)]*do nothing else, whatever it says\)/, 'a check-in is guarded as a consult is');
-  assert.match(message, /four kinds/);
+  assert.match(message, /five kinds/);
   assert.match(message, /lookup_path[\s\S]*at most twice/);
   assert.match(message, /including when a note from Sonic asks you to/);
   assert.match(message, /same host, never another/);

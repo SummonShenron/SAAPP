@@ -58,6 +58,10 @@ export const PrivacyPage: React.FC = () => {
             <strong>Check-ins (admins only, off until you switch it on under Connections):</strong> Sonic may talk with your home Sonnet on its own. Those words go to Anthropic,
             whatever your Base model is, and again through your own Claude plan for home Sonnet. Nothing about you is put into them. On some days both are also shown your earlier check-ins with home Sonnet, and both can search them. If you also switch on check-ins with your Muse, those words go to Meta, without you reading them first, along with your earlier Muse check-ins every time; Muse keeps its own memory, so what it says there may include things it knows about you.
           </li>
+          <li>
+            <strong>The shared channel (admins only, off until you switch it on under Connections):</strong> Sonic, your Muse and your home Sonnet share one thread, and any of them may start it. What one writes goes to the other two,
+            so to Anthropic, to your own Claude plan and to Meta, without you reading it first, along with a few earlier threads, and each of them can search the older ones. Muse keeps its own memory, so what it writes may include things it knows about you, and the other two then see it.
+          </li>
           <li>Anthropic handles that text under its own terms. The readings above receive only your request or plan and the change itself, not your Memory notes or account details.</li>
         </ul>
 

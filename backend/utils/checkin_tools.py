@@ -1,8 +1,8 @@
 """The tools either side may use during a check-in (docs/check-ins-study.md, "Tools").
 
-An ALLOW-LIST: a name that is not in ALLOWED does nothing. So far it holds one read-only tool, a search of the earlier check-ins, so that a claim about an earlier
-exchange can be checked instead of believed or waved away. A lookup only ever reads the same group's records (the caller supplies them), never Sonic's chats,
-notes or memory.
+ONE TOOL A TURN: a `Lookup` answers only the tool it was made for, and any other name does nothing. A check-in's is the one in ALLOWED, a read-only search of the
+earlier check-ins, so that a claim about an earlier exchange can be checked instead of believed or waved away; the shared channel passes its own, over its own
+threads. A lookup only ever reads the records the caller supplies, never Sonic's chats, notes or memory.
 
 Pure but for `Lookup`, which counts one turn's calls and keeps what was asked and returned, for the study.
 """
@@ -55,15 +55,16 @@ def search(blocks: List[Tuple[str, str]], query: Any) -> Tuple[str, List[str]]:
 
 
 class Lookup:
-    """One turn's tool calls: `await lookup(name, args)` returns the words the model is given back. `made` is what was asked and returned; `ids` the records that were shown."""
+    """One turn's tool calls: `await lookup(name, args)` returns the words the model is given back. `made` is what was asked and returned; `ids` the records that were shown.
+    `declaration` is the one tool it answers: the check-ins' own, or the shared channel's (backend/utils/agent_channel.py)."""
 
-    def __init__(self, find: Search) -> None:
-        self._find = find
+    def __init__(self, find: Search, declaration: Dict[str, Any] = DECLARATION) -> None:
+        self._find, self.declaration = find, declaration
         self.made: List[Dict[str, str]] = []
         self.ids: Set[str] = set()
 
     async def __call__(self, name: str, args: Any) -> str:
-        if name not in ALLOWED:
+        if name != self.declaration["name"]:
             return NO_SUCH_TOOL
         if len(self.made) >= MAX_LOOKUPS:
             return USED_UP

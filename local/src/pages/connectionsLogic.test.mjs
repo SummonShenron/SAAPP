@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OPEN_STATUSES, outcomeLine, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving } from './connectionsLogic.ts';
+import { OPEN_STATUSES, addressedTo, channelLine, outcomeLine, quietTurns, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving } from './connectionsLogic.ts';
 
 const item = (status, end_reason = '', extra = {}) => ({ id: 'i', day: '2030-01-02', status, end_reason, decision: '', pass_reason: '', messages: [], ...extra });
 
@@ -10,7 +10,7 @@ test('every status and reason the server writes reads as what happened', () => {
   const statuses = python.match(/^PROPOSED, .* = (.*)$/m)[1].match(/[a-z_]+/g);
   assert.equal(statuses.length, 8);
   for (const status of statuses) assert.equal(outcomeLine(item(status)) === 'It did not work: something failed.', status === 'failed', status);
-  assert.deepEqual(OPEN_STATUSES, ['proposed', 'queued', 'awaiting_reply']);
+  assert.deepEqual(OPEN_STATUSES, ['proposed', 'queued', 'awaiting_reply', 'open']);      // 'open' is the shared channel's
   assert.match(outcomeLine(item('skipped', 'declined')), /chose not to/);
   assert.match(outcomeLine(item('skipped', 'budget')), /low-power/);
   assert.match(outcomeLine(item('skipped', 'provider_unavailable')), /was not asked/);
@@ -93,4 +93,43 @@ test('the Muse group is named for itself, and its delete goes to its own address
   assert.equal(deletePath(undefined, '/api/muse-checkins'), '/api/muse-checkins');
   assert.equal(deletePath('2026-12-23.2', '/api/muse-checkins'), '/api/muse-checkins/2026-12-23.2');
   assert.throws(() => deletePath(' ', '/api/muse-checkins'), /nothing was deleted/);
+});
+
+test('every status and ending the shared channel writes reads as what happened', () => {
+  const python = readFileSync(new URL('../../../backend/utils/agent_channel.py', import.meta.url), 'utf8');
+  const statuses = python.match(/^OPEN, .* = (.*)$/m)[1].match(/[a-z_]+/g);
+  assert.equal(statuses.length, 5);
+  for (const status of statuses) assert.equal(channelLine(item(status)) === 'It did not work: something failed.', status === 'failed', status);
+  assert.equal(channelLine(item('open', '', { waiting_on: 'muse' })), 'Waiting for Muse.');
+  assert.equal(channelLine(item('skipped', 'nobody_started')), 'Nobody chose to start.');
+  assert.match(channelLine(item('skipped', 'budget')), /low-power/);
+  assert.match(channelLine(item('skipped', 'provider_unavailable')), /nobody was asked/);
+  assert.equal(channelLine(item('completed', 'ran_out', { messages: [{ n: 1 }] })), '1 message.');
+  assert.match(channelLine(item('completed', 'cap', { messages: [{ n: 1 }, { n: 2 }] })), /2 messages, the most allowed/);
+  assert.match(channelLine(item('completed', 'budget', { messages: [{ n: 1 }] })), /cut short/);
+});
+
+test('every turn that ended without a message is said with its reason, and only those', () => {
+  const python = readFileSync(new URL('../../../backend/utils/agent_channel.py', import.meta.url), 'utf8');
+  const outcomes = python.match(/^WROTE, .* = (.*?) {2,}#/m)[1].match(/[a-z_]+/g);
+  assert.deepEqual(outcomes, ['wrote', 'passed', 'expired', 'unreachable', 'failed']);
+  const turns = outcomes.map(outcome => ({ who: 'sonnet', outcome, reason: outcome === 'passed' ? 'not today' : '' }));
+  assert.deepEqual(quietTurns(item('completed', '', { turns })), [
+    'Home Sonnet passed: not today', 'Home Sonnet did not answer in time.', 'Home Sonnet could not be reached.', "Home Sonnet's turn failed.",
+  ]);
+  assert.deepEqual(quietTurns(item('completed')), []);
+});
+
+test('a goodbye and a refused send each say why', () => {
+  const turns = [
+    { who: 'muse', outcome: 'wrote', reason: '', left: true }, { who: 'sonic', outcome: 'wrote', reason: 'time to go', left: true }, { who: 'sonnet', outcome: 'wrote', reason: '' },
+    { who: 'muse', outcome: 'unreachable', reason: 'That is the limit.' },
+  ];
+  assert.deepEqual(quietTurns(item('completed', '', { turns })), ['Muse said goodbye.', 'Sonic said goodbye: time to go', "Muse's turn was not sent: That is the limit."]);
+});
+
+test('who a message was for is said only when it was one of the others', () => {
+  assert.equal(addressedTo({ to: ['muse'] }), ' to Muse');
+  assert.equal(addressedTo({ to: ['muse', 'sonnet'] }), '');
+  assert.equal(addressedTo({}), '');
 });

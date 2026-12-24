@@ -3,7 +3,7 @@ backend/utils/muse_link.py). The card is the gate: nothing reaches the queue bef
 import ast
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -43,7 +43,7 @@ def test_a_note_is_cleaned_and_refused_rather_than_cut():
 
 
 def test_the_lookup_tool_cannot_ask_a_consult_and_the_kinds_are_what_the_docs_say():
-    assert ml.LOOKUP_KINDS == ("my_latest_posts", "describe_post") and set(ml.KINDS) == set(ml.LOOKUP_KINDS) | {"consult", "checkin"}
+    assert ml.LOOKUP_KINDS == ("my_latest_posts", "describe_post") and set(ml.KINDS) == set(ml.LOOKUP_KINDS) | {"consult", "checkin", "channel"}
     db = FakeDB()
     connect(db)
     said = asyncio.run(muse_ask.ask(db, "jack", {"kind": "consult", "target": NOTE}, AsyncMock(), lambda counts: None))
@@ -153,7 +153,7 @@ def test_the_card_says_what_the_person_is_agreeing_to():
     assert "I will tell you what it says." not in notice and "if it answers while I wait" in notice and "ask me again later" in notice, "no promise that an answer comes: it may not within the wait"
 
 
-@pytest.mark.parametrize("args,connected,words", [({"note": ""}, True, "between 1 and"), ({"note": "x" * 700}, True, "between 1 and"), ({}, True, "between 1 and"), ({"note": NOTE}, False, "has not checked in lately")])
+@pytest.mark.parametrize("args,connected,words", [({"note": ""}, True, "between 1 and"), ({"note": "x" * 700}, True, "between 1 and"), ({}, True, "between 1 and"), ({"note": NOTE}, False, "nothing to send to")])
 def test_a_note_that_cannot_be_sent_shows_no_card(args, connected, words):
     db = FakeDB()
     if connected:
@@ -604,3 +604,12 @@ def test_the_waiting_line_uses_a_cards_own_second_button(monkeypatch):
     seen = asyncio.run(_drive(monkeypatch, db, [consult()], state_extra=on(), press="never"))
     titles = [c.args[1]["title"] for c in seen["emit"].call_args_list if c.args[0] == "trace_detail" and c.args[1]["title"].startswith("Waiting for you")]
     assert titles and titles[0] == "Waiting for you to press Send or Keep it here..."
+
+
+def test_the_card_says_when_the_note_will_be_queued_because_muse_is_asleep():
+    db = FakeDB()
+    connect(db)
+    assert muse_consult.prepare(db, "jack", {"note": NOTE})["card"]["notice"] == muse_consult.NOTICE
+    db[ml.KEYS].docs[ml._key_id("jack")]["last_seen_at"] = ml._now() - timedelta(seconds=ml.CONNECTED_SECONDS + 60)
+    notice = muse_consult.prepare(db, "jack", {"note": NOTE})["card"]["notice"]
+    assert notice == f"{muse_consult.NOTICE} {muse_consult.ASLEEP_NOTICE}" and requests(db) == []
