@@ -2,3 +2,4 @@ spike-runs/
 .venv/
 __pycache__/
 spend.json*
+plan.json

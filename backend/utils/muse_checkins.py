@@ -264,10 +264,7 @@ def history(db: Any, username: str, current: str, ids: Optional[List[str]] = Non
         rows = _finished(db, username, current, arm_name)[-checkins.HISTORY_EXCHANGES:]
     else:
         rows = [doc for doc in _answered(db, username, current) if doc["_id"] in ids]
-    blocks = _blocks(rows)
-    while len(blocks) > 1 and sum(len(text) for _, text in blocks) > checkins.HISTORY_CHARS:
-        blocks.pop(0)
-    return "\n\n".join(text for _, text in blocks)[:checkins.HISTORY_CHARS], [record for record, _ in blocks]
+    return checkin_tools.fit(_blocks(rows), checkins.HISTORY_CHARS)
 
 
 def system_prompt(shared: bool = False) -> str:

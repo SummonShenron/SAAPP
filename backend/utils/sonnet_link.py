@@ -649,6 +649,20 @@ def forget_shown(db: Any, username: str, thread_id: str) -> None:
     db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"calls": calls, **({"lookups": looked} if looked else {})}})
 
 
+def _told(sent: Dict[str, Any]) -> Dict[str, Any]:
+    """Two things a newer worker adds for the study, each kept only in the expected shape: that it answered as a frozen copy of the coding conversation, and how full the person's plan then was."""
+    found: Dict[str, Any] = {}
+    copy, plan = sent.get("history"), sent.get("plan")
+    if isinstance(copy, dict):
+        tokens = copy.get("tokens")
+        found["history"] = {"id": str(copy.get("id") or "")[:20], "taken": str(copy.get("taken") or "")[:40], "tokens": tokens if isinstance(tokens, int) else 0}
+    if isinstance(plan, dict):
+        used = {name: round(float(plan[name]), 4) for name in ("five_hour", "seven_day") if isinstance(plan.get(name), (int, float))}
+        if used:
+            found["plan"] = {**used, "overage": plan.get("overage") is True}
+    return found
+
+
 def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     """For a check-in: what the home worker says it sent home Sonnet, added to the thread word for word for the study. {} when it sent nothing."""
     sent = body.get("sent")
@@ -656,6 +670,7 @@ def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str
         return {}
     entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": str(sent.get("prompt") or "")[:SENT_PROMPT_CHARS],
              "tool_version": str(sent.get("tool_version") or "")[:80], "at": now.isoformat()}
+    entry.update(_told(sent))
     if "reply" in sent:                               # what came back, before the worker took END off; an older worker does not send it
         entry["reply"] = str(sent.get("reply") or "")[:SENT_PROMPT_CHARS]
     if doc.get("scrubbed"):                           # an exchange it was shown has been deleted since: its words are not written back

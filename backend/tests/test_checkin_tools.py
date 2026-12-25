@@ -70,6 +70,76 @@ def test_it_stops_at_the_limit_but_always_shows_one():
     assert len(tools.search([("r1", "x" * (tools.RESULT_CHARS * 2))], "")[0]) < tools.RESULT_CHARS + 200
 
 
+def talk(name, *texts):
+    """A record as `_blocks` writes one: a heading, then numbered messages."""
+    return name, "\n".join([f"Exchange of {name}:", *(f"  {n}. {'Sonic' if n % 2 else 'Sonnet'}: {text}" for n, text in enumerate(texts, 1))])
+
+
+def test_a_record_too_long_to_show_loses_its_start_and_keeps_how_it_ended():
+    _, text = talk("d1", "opening " + "a" * 100, "middle " + "b" * 100, "the conclusion " + "c" * 100)
+    head, first, second, third = text.split("\n")
+    two = "\n".join([head, tools.LEFT_OUT, second, third])
+    assert tools.keep_end(text, len(two)) == two                                   # exactly room for the last two
+    assert tools.keep_end(text, len(two) - 1) == "\n".join([head, tools.LEFT_OUT, third])
+    assert tools.keep_end(text, len(text)) == text
+
+
+def test_one_message_longer_than_the_room_keeps_its_own_end():
+    cut = tools.keep_end(talk("d1", "z" * 500 + "END")[1], 100)
+    assert len(cut) <= 100 and cut.startswith("Exchange of d1:\n" + tools.LEFT_OUT) and cut.endswith("zEND")
+    assert tools.keep_end("x" * 50 + "END", 10) == "x" * 7 + "END"                 # not a record of messages
+
+
+def test_a_numbered_list_inside_a_message_is_not_taken_for_messages():
+    _, text = talk("d1", "first " + "a" * 100, "here is a list\n  1. one\n  2. two")
+    head, rest = text.split("\n", 1)
+    whole = rest[rest.index("  2. Sonnet:"):]
+    assert tools.keep_end(text, len(head) + len(tools.LEFT_OUT) + len(whole) + 2) == "\n".join([head, tools.LEFT_OUT, whole])
+    room = len("  2. two") + 4                                                      # the list's last line is not a message that could be kept whole
+    assert tools.keep_end(text, len(head) + len(tools.LEFT_OUT) + 2 + room) == "\n".join([head, tools.LEFT_OUT, whole[-room:]])
+
+
+def test_whole_older_records_are_dropped_before_any_is_cut():
+    blocks = [talk("a", "x" * 100), talk("b", "y" * 100)]
+    joined = "\n\n".join(text for _, text in blocks)
+    assert tools.fit(blocks, len(joined)) == (joined, ["a", "b"])
+    assert tools.fit(blocks, len(joined) - 1) == (blocks[1][1], ["b"])            # the gap between them counts
+    text, ids = tools.fit([talk("c", "start", "middle " * 30, "the end")], 80)
+    assert ids == ["c"] and len(text) <= 80 and text.endswith("the end") and "start" not in text
+    assert tools.fit([], 10) == ("", [])
+
+
+def test_a_long_newer_record_does_not_hide_the_line_asked_for_in_an_older_one():
+    half = "f" * (tools.RESULT_CHARS // 2 - 60)                                   # two of these fit, but not beside the older line
+    old = talk("old", "a lower bar for openers", "agreed")
+    new = talk("new", half + "openers", half + "openers again", "how it ended")
+    text, ids = tools.search([old, new], "openers lower bar")
+    assert "a lower bar for openers" in text and ids == ["new", "old"]             # the line with most of the words is taken first
+    assert "openers again" in text and text.count(half) == 1 and "how it ended" not in text
+    assert len(text) <= tools.RESULT_CHARS + len(tools.HEADER) + 2
+
+
+def test_left_out_messages_are_marked_and_neighbours_are_not_separated():
+    name, text = talk("d1", "x" * 3000, "the word zebra", "y" * 3000, "zebra again", "z" * 10)
+    head, _, second, _, fourth, _ = text.split("\n")
+    assert tools.search([(name, text)], "zebra")[0] == tools.HEADER + "\n\n" + "\n".join([head, tools.SKIPPED, second, tools.SKIPPED, fourth, tools.SKIPPED])
+    name, text = talk("d2", "zebra one", "zebra two", "y" * 7000)
+    head, first, second, _ = text.split("\n")
+    assert tools.search([(name, text)], "zebra")[0] == tools.HEADER + "\n\n" + "\n".join([head, first, second, tools.SKIPPED])
+
+
+@pytest.mark.parametrize("message", ["zebra " + "w" * 8000, "w" * 8000 + " zebra " + "v" * 8000, "w" * 8000 + " zebra"])
+def test_a_message_longer_than_the_whole_result_shows_the_part_with_the_word(message):
+    text, ids = tools.search([talk("d1", message)], "zebra")
+    assert "zebra" in text and ids == ["d1"] and len(text) <= tools.RESULT_CHARS + len(tools.HEADER) + 2
+
+
+@pytest.mark.parametrize("query", ["", "exchange"])          # nothing asked, or a word only the heading holds
+def test_with_no_message_to_pick_the_newest_record_keeps_its_end(query):
+    text, ids = tools.search([talk("d1", "q" * 4000, "r" * 4000, "the end")], query)
+    assert ids == ["d1"] and text.endswith("the end") and tools.LEFT_OUT in text and "qqqq" not in text
+
+
 def test_only_the_listed_tool_runs_and_only_so_often():
     asked = []
 
@@ -152,7 +222,6 @@ def past(db, monkeypatch, arm="haiku", says_what="The parser drops a row."):
 
 
 def started(db, monkeypatch, sonic):
-    study.as_condition(monkeypatch, "A")
     study.on(db)
     now = study.at(22, 0, 30)
     study.home(db, now)
@@ -171,8 +240,10 @@ def test_only_this_protocols_exchanges_by_this_model_are_found(db, monkeypatch):
     assert ck.look_up(db, USER, kept, "haiku", "parser") == (tools.EMPTY, [])
 
 
-def test_in_a_nothing_is_shown_up_front_but_sonic_can_ask(db, monkeypatch, counted):
+def test_what_is_not_shown_up_front_sonic_can_still_ask_for(db, monkeypatch, counted):
     kept = past(db, monkeypatch)
+    for n in range(ck.HISTORY_EXCHANGES):                  # enough newer ones that the old one is no longer in the record shown
+        study.a_past(db, study.at(22, -1), f"2021-01-0{n + 1}", "Something else.")
 
     class Looks(study.Sonic):
         async def __call__(self, model, system, prompt, lookup=None):
@@ -317,7 +388,7 @@ def test_the_workers_call_for_a_lookup(tmp_path):
 
 
 def test_an_exchange_deleted_while_sonic_is_still_writing_is_not_written_back(db, monkeypatch):
-    kept = past(db, monkeypatch)                           # condition A: only the lookup ever shows it
+    kept = past(db, monkeypatch)                           # found by the lookup as well as shown up front
 
     class DeletedMeanwhile(study.Sonic):
         async def __call__(self, model, system, prompt, lookup=None):
@@ -414,7 +485,6 @@ def test_what_a_failed_turn_spent_is_still_counted(db, monkeypatch):
     monkeypatch.setattr(service.llm_usage, "usage_of", lambda reply: {"input": 7})
     monkeypatch.setattr(service, "_models", {})                    # no real model is ever made
     monkeypatch.setattr(service, "_make", lambda name: Model())
-    study.as_condition(monkeypatch, "A")
     study.on(db)
     now = study.at(22, 0, 30)
     study.home(db, now)

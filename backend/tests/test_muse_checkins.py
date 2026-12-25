@@ -619,6 +619,13 @@ def test_an_unanswered_check_in_does_not_hold_up_a_lookup(db):
     assert ml.next_request(db, key, later) == "c1"                         # and the check-in is offered once there is nothing else
 
 
+def test_history_keeps_how_a_long_exchange_ended(db):
+    messages = [{"n": n, "from": mc.SONIC if n % 2 else mc.MUSE, "text": f"turn {n} " + "x" * 2500, "at": NOW} for n in range(1, 5)]
+    assert mc.create(db, mc.new_record(USER, "d1", checkins.COMPLETED, "", NOW, messages=messages))
+    text, ids = mc.history(db, USER, "none")
+    assert "turn 4 " in text and "turn 1 " not in text and ids == [mc.record_id(USER, "d1")] and len(text) <= checkins.HISTORY_CHARS
+
+
 def test_the_longest_check_in_fits(db):
     now = NOW
     longest = [{"n": n, "from": mc.SONIC if n % 2 else mc.MUSE, "text": "x" * (sonnet_link.TEXT_CHARS if n % 2 else ml.REPLY_CHARS), "at": now} for n in range(1, 2 * mc.MESSAGES_EACH)]

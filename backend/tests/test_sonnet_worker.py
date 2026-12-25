@@ -4,6 +4,7 @@ import asyncio
 import http.client
 import importlib.util
 import json
+import logging
 import os
 import pathlib
 import subprocess
@@ -151,19 +152,35 @@ def over(client):
 
 
 @pytest.fixture()
-def home(db, server, project, tmp_path):
+def logged():
+    """What the worker itself logs (the server logs under the same name, so only its own file's lines are kept)."""
+    lines = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            if record.filename == "sonnet_worker.py":
+                lines.append(record.getMessage())
+
+    handler, before = Keep(), w.logger.level
+    w.logger.addHandler(handler)
+    w.logger.setLevel(logging.INFO)
+    yield lines
+    w.logger.removeHandler(handler)
+    w.logger.setLevel(before)
+
+
+@pytest.fixture()
+def home(db, server, project, tmp_path, logged):
     """A connected worker maker: home(sdk) gives (worker, key record)."""
     made = sl.create_key(db, "jack")
     key = sl.authenticate(db, made["key"])
     sl.check_in(db, key)
-    lines = []
-
     def build(sdk, daily=2.0):
         link = w.Link(URL, made["key"], send=over(server))
-        worker = w.Worker(link, sdk, project, tmp_path / "scratch", w.Ledger(tmp_path / "spend.json"), (w.PLAN_VARIABLE, "sk-ant-TEST"), daily=daily, out=lines.append)
+        worker = w.Worker(link, sdk, project, tmp_path / "scratch", w.Ledger(tmp_path / "spend.json"), (w.PLAN_VARIABLE, "sk-ant-TEST"), daily=daily)
         return worker
 
-    build.lines, build.key, build.secret = lines, key, made["key"]
+    build.lines, build.key, build.secret = logged, key, made["key"]
     return build
 
 
@@ -427,14 +444,14 @@ def test_a_key_that_no_longer_works_stops_the_worker_with_the_servers_words(db, 
     assert once(worker) == 1 and "not valid" in home.lines[-1] and home.secret not in home.lines[-1]
 
 
-def test_the_dry_run_makes_no_model_call(db, server, project, monkeypatch, capsys):
+def test_the_dry_run_makes_no_model_call(db, server, project, monkeypatch, capsys, logged):
     made = sl.create_key(db, "jack")
     monkeypatch.setenv("SONNET_LINK_KEY", made["key"])
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
     monkeypatch.setattr(w.Link.__init__, "__defaults__", (over(server),))
     assert w.main(["--url", URL, "--project", str(project), "--dry-run"]) == 0
-    shown = capsys.readouterr().out
+    shown = "\n".join(logged) + capsys.readouterr().out
     assert "4 files of proj would be readable" in shown and "nothing is waiting" in shown and made["key"] not in shown
 
 
@@ -756,3 +773,22 @@ def test_a_channel_turn_offered_the_search_may_call_it_and_nothing_else(db, home
 def test_the_workers_channel_tool_is_the_servers():
     assert (w.CHANNEL_LOOK_UP, w.CHANNEL_LOOK_UP_WORDS, w.LOOK_UP_PARAMETERS) == (ch.LOOK_UP, ch.LOOK_UP_WORDS, ch.DECLARATION["parameters"])
     assert ch.LOOK_UP in w.CHANNEL_SYSTEM_LOOK_UP
+
+
+def test_the_worker_logs_as_the_server_does_and_is_set_up_once(monkeypatch):
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    spare = logging.Logger("spare")
+    monkeypatch.setattr(w, "logger", spare)
+    w.setup_logging()
+    w.setup_logging()
+    (handler,) = spare.handlers
+    assert handler.formatter._fmt == "%(levelname)s - %(message)s" and spare.level == logging.INFO and not spare.propagate
+    monkeypatch.setenv("LOG_LEVEL", "warning")
+    quieter = logging.Logger("quieter")
+    monkeypatch.setattr(w, "logger", quieter)
+    w.setup_logging()
+    assert quieter.level == logging.WARNING
+
+
+def test_the_worker_logs_under_the_projects_name():
+    assert load_worker().logger.name == "SASS Logger"

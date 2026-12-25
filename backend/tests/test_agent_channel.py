@@ -237,6 +237,17 @@ def test_muse_can_start_and_addressing_decides_who_answers(db, counted):
     assert by_who["muse"]["instruction"] == ml.KINDS["channel"] and by_who["muse"]["prompt"] and len(done["calls"]) == 4
 
 
+def test_a_turn_home_sonnet_took_as_the_copy_is_labelled_on_the_channels_record(db, counted):
+    one = started(db, "sonnet", "sonic", "muse")
+    sent = {"system": "You are a copy.", "prompt": "p", "reply": "Hello.", "history": {"id": "abc", "taken": "then", "tokens": 7}, "plan": {"five_hour": 0.2, "seven_day": 0.1, "overage": False}}
+    sonnet_says(db, "Hello.", extra={"sent": sent})
+    tick(db, Sonic("PASS: enough"))
+    call = record(db, one)["calls"][0]
+    assert call["who"] == "sonnet" and call["history"] == sent["history"] and call["plan"] == sent["plan"]
+    (row,) = ch.export(db, USER)
+    assert row["calls"][0]["history"] == sent["history"]
+
+
 def test_when_all_three_pass_nothing_is_said_and_each_refusal_is_kept(db, counted):
     one = started(db, "sonic", "muse", "sonnet", sonic=Sonic("PASS: nothing yet"))
     muse_says(db, "PASS")
@@ -535,6 +546,13 @@ def many_old(db):
     for number in range(2, 6):
         old_thread(db, f"later{number}", f"something else {number}", f"2026-01-0{number}")
     return old
+
+
+def test_a_long_earlier_thread_is_shown_with_how_it_ended(db):
+    messages = [{"n": n, "from": "muse", "to": ["sonic", "sonnet"], "sat_out": [], "text": f"point {n} " + "x" * 2500, "at": "2026-01-01"} for n in range(1, 5)]
+    assert ch.create(db, ch.new_record(USER, "2026-01-01", "long", ch.COMPLETED, ch.RAN_OUT, at(1, -30), messages=messages))
+    text, ids = ch.history(db, USER, "none")
+    assert "point 4 " in text and "point 1 " not in text and ids == [ch.record_id(USER, "long")] and len(text) <= checkins.HISTORY_CHARS
 
 
 def test_the_search_reaches_threads_older_than_the_ones_shown(db):
@@ -884,6 +902,28 @@ def test_sonics_goodbye_counts_too(db):
     tick(db, Sonic("TO: Muse\nThat is me done.\nPASS"))
     turn = record(db, one)["turns"][1]
     assert (turn["who"], turn.get("left")) == ("sonic", True)
+
+
+def test_a_goodbye_worded_as_pass_after_this_counts_on_a_later_turn(db):
+    one = started(db, "muse")
+    muse_says(db, "Hello.")
+    tick(db, Sonic("TO: Muse\nThat is me done.\nPASS after this."))
+    kept = record(db, one)
+    assert (kept["messages"][1]["text"], kept["turns"][1].get("left")) == ("That is me done.", True)
+
+
+@pytest.mark.parametrize("says", [muse_says, sonnet_says])
+def test_an_opening_over_a_link_that_ends_pass_after_this_is_not_a_goodbye(db, says):
+    one = started(db, "muse" if says is muse_says else "sonnet")
+    says(db, "An idea to open with.\nPASS after this.")
+    tick(db, Sonic("PASS"))
+    kept = record(db, one)
+    assert "left" not in kept["turns"][0] and kept["messages"][0]["text"].endswith("PASS after this.")
+
+
+def test_sonics_opening_that_ends_pass_after_this_is_not_a_goodbye(db):
+    one = started(db, "sonic", sonic=Sonic("An idea to open with.\nPASS after this."))
+    assert "left" not in record(db, one)["turns"][0]
 
 
 # ---- the version label ----------------------------------------------------------------------------------------------------------------------------------

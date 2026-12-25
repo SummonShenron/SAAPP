@@ -201,7 +201,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if problem_used is not None:
         return await _decided(db, record, channel.SONIC, channel.BROKE, now, call={**call, "reply": ""}, usage=problem_used)
     outcome, text, to = channel.read_turn(words, channel.SONIC, not messages)
-    leaving = channel.goodbye(words, channel.SONIC)
+    leaving = channel.goodbye(words, channel.SONIC, not messages)
     reason = text if outcome == channel.PASSED else ""
     return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving)
 
@@ -270,7 +270,7 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
         if thread.get("status") in sonnet_link.OPEN_STATES:
             return record
         sent = (thread.get("calls") or [{}])[-1]
-        call = {"who": who, "model": thread.get("peer_model") or "", "system": sent.get("system") or "", "reply": ""}
+        call = {"who": who, "model": thread.get("peer_model") or "", "system": sent.get("system") or "", "reply": "", **{key: sent[key] for key in ("history", "plan") if sent.get(key)}}
         if thread.get("status") == sonnet_link.EXPIRED:
             return await _decided(db, record, who, channel.EXPIRED, now, call=call)
         replies = [m for m in thread.get("messages") or [] if m.get("from") == sonnet_link.SONNET]
@@ -279,7 +279,7 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
         raw = str(replies[-1].get("text") or "")
         call["reply"] = raw
     outcome, text, to = channel.read_turn(raw, who, opening)
-    leaving = channel.goodbye(raw, who)
+    leaving = channel.goodbye(raw, who, opening)
     return await _decided(db, record, who, outcome, now, text if outcome == channel.WROTE else "", to, text if outcome == channel.PASSED else "", call=call, leaving=leaving)
 
 

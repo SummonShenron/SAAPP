@@ -231,7 +231,7 @@ async def remove(db: Any, username: str, key: Optional[str]) -> int:
 async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], write: Write, now: datetime) -> Tuple[str, str, Dict[str, Any]]:
     """Sonic's turn: what it decided ("send", "pass" or "none"), its words, and what the record gains: the token counts, and exactly what Sonic was sent."""
     earlier = ""
-    if record.get("history_ids"):                      # only ever filled in condition B
+    if record.get("history_ids"):                      # empty only when there is nothing earlier
         earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
     system, prompt = checkins.system_prompt(bool(earlier)), checkins.build_prompt(earlier, messages)
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
@@ -325,8 +325,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     speaker = model_for(arm)
     record = checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, condition=condition, phase=checkins.phase(index), seed=settings["seed"], history_ids=[],
                                  sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **_made_by(settings))
-    if condition == "B":
-        _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
+    _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"
     current = await asyncio.to_thread(checkins.settings, db, username)          # the switch, read again: a switch-off before the record was there found nothing to stop
@@ -341,7 +340,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **asked)
     if kind == "pass":
         return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now, decision="pass", pass_reason=words, **asked)
-    shared = ""                                        # condition B: home Sonnet is shown the same record; read now, so one deleted while Sonic wrote is not in it
+    shared = ""                                        # home Sonnet is shown the same record; read now, so one deleted while Sonic wrote is not in it
     if record["history_ids"]:
         shared, _ = await asyncio.to_thread(checkins.history, db, username, record["_id"], record["history_ids"])
     thread_id = sonnet_link.new_thread_id()

@@ -106,13 +106,11 @@ def test_it_is_off_until_switched_on_and_the_seed_is_kept(db):
     assert ck.turned_on(db) == []
 
 
-def test_each_days_moment_is_in_waking_hours_and_each_pair_of_chances_has_one_of_each_condition():
+def test_each_days_moment_is_in_waking_hours_and_every_chance_is_one_that_shows_the_record():
     days = [f"day-{n}" for n in range(200)]
     hours = {ck.moment("seed", day)[0] for day in days}
     assert min(hours) == ck.FIRST_HOUR and max(hours) == ck.LAST_HOUR - 1
-    blocks = [tuple(ck.cell("seed", n) for n in (start, start + 1)) for start in range(0, 400, 2)]
-    assert all(sorted(block) == [("A", "haiku"), ("B", "haiku")] for block in blocks) and len(set(blocks)) == 2          # Haiku only, both conditions in every pair
-    assert blocks[:20] != [tuple(ck.cell("another", n) for n in (start, start + 1)) for start in range(0, 40, 2)]
+    assert {ck.cell(seed, n) for seed in ("seed", "another") for n in range(400)} == {("B", "haiku")}
     assert [ck.phase(n) for n in (0, 3, 4)] == ["pilot", "pilot", "main"]
 
 
@@ -249,29 +247,43 @@ def test_sonic_can_end_it_and_so_can_sonnet(db):
     assert tick(db, later, sonic) == ck.CONCLUDED and today(db, later)["ended_by"] == "peer" and len(sonic.asked) == 1
 
 
-def test_only_condition_b_is_shown_earlier_exchanges(db):
-    seed = on(db)["seed"]
-    shown = {}
-    for day in range(1, 9):
+def test_every_chance_shows_the_record_of_the_latest_exchanges(db):
+    on(db)
+    for day in range(1, 7):
         now = at(22, day, 30)
         home(db, now)
         sonic = Sonic(f"Question {day}?", "PASS")
         tick(db, now, sonic)
         record = today(db, now)
-        shown[day] = (record["condition"], record["sonic_arm"], sonic.asked[0][2], record["history_ids"])
-        assert sonic.asked[0][0] == {"flash": FLASH, "haiku": HAIKU}[record["sonic_arm"]] == record["sonic_model"]
+        assert record["condition"] == "B" and sonic.asked[0][0] == HAIKU == record["sonic_model"]
         sonnet_says(db, now, f"Answer {day}.")
         tick(db, now, sonic)
-        assert (ck.INVITATION in sonic.asked[1][2]) and (("Earlier exchanges" in sonic.asked[1][2]) == ("Earlier exchanges" in sonic.asked[0][2]))
-    assert [record["condition"] for record in sorted(db[ck.COLLECTION].find({"kind": "opportunity"}), key=lambda r: r["day"])] == [ck.cell(seed, n)[0] for n in range(8)]
-    for day, (condition, arm, prompt, ids) in shown.items():
-        mine = [f"Answer {before}." for before in range(1, day) if shown[before][1] == arm]
-        others = [f"Answer {before}." for before in range(1, day) if shown[before][1] != arm]
-        assert not any(words in prompt for words in others)
-        if condition == "A":
-            assert ids == [] and "Earlier exchanges" not in prompt and not any(words in prompt for words in mine)
-        else:
-            assert len(ids) == min(len(mine), ck.HISTORY_EXCHANGES) and all(words in prompt for words in mine[-ck.HISTORY_EXCHANGES:])
+        prompt, earlier = sonic.asked[0][2], [f"Answer {before}." for before in range(1, day)]
+        assert (ck.INVITATION in sonic.asked[1][2]) and (("Earlier exchanges" in sonic.asked[1][2]) == ("Earlier exchanges" in prompt))
+        assert len(record["history_ids"]) == min(len(earlier), ck.HISTORY_EXCHANGES) and all(words in prompt for words in earlier[-ck.HISTORY_EXCHANGES:])
+        assert not any(words in prompt for words in earlier[:-ck.HISTORY_EXCHANGES])
+
+
+@pytest.mark.parametrize("version,shown", [("0.7", True), (ck.PROTOCOL_VERSION, True), ("0.6", False)])
+def test_what_was_said_under_the_protocol_before_is_still_remembered(db, version, shown):
+    now = at(12)
+    old = a_past(db, now)
+    db[ck.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": version}})
+    assert (ck.history(db, USER, "none", arm="haiku")[1] == [old]) is shown
+    assert (ck.look_up(db, USER, "none", "haiku", "names")[1] == [old]) is shown
+
+
+def test_a_worded_goodbye_does_not_change_how_an_opening_is_read():
+    words = "What do you make of this?\nPASS after this."
+    assert ck.read_opening(words) == ("send", words)
+
+
+def test_history_keeps_how_a_long_exchange_ended(db):
+    now = at(12)
+    messages = [{"n": n, "from": "sonic" if n % 2 else "sonnet", "text": f"turn {n} " + "x" * 2500, "at": now} for n in range(1, 5)]
+    ck.create(db, ck.new_record(USER, "d1", ck.COMPLETED, "", now, messages=messages))
+    text, ids = ck.history(db, USER, "none")
+    assert "turn 4 " in text and "turn 1 " not in text and ids == [ck.record_id(USER, "d1")] and len(text) <= ck.HISTORY_CHARS
 
 
 def test_history_holds_only_answered_finished_exchanges_within_the_size_limit(db):
@@ -414,9 +426,7 @@ def as_condition(monkeypatch, letter, arm="haiku"):
     monkeypatch.setattr(ck, "cell", lambda seed, index: (letter, arm))
 
 
-@pytest.mark.parametrize("letter", ["A", "B"])
-def test_in_b_both_sides_are_shown_the_same_record_and_in_a_neither_is(db, monkeypatch, letter):
-    as_condition(monkeypatch, letter)
+def test_both_sides_are_shown_the_same_record(db):
     on(db)
     now = at(22, 0, 30)
     key = home(db, now)
@@ -426,15 +436,11 @@ def test_in_b_both_sides_are_shown_the_same_record_and_in_a_neither_is(db, monke
     view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
     record, _ = ck.history(db, USER, today(db, now)["_id"], arm="haiku")
     _, system, prompt = sonic.asked[0]
-    if letter == "B":
-        assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
-        assert system.endswith(ck.ABOUT_PEER_SHARED)
-    else:
-        assert "earlier" not in view and "The old names." not in prompt and system.endswith(ck.ABOUT_PEER)
+    assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
+    assert system.endswith(ck.ABOUT_PEER_SHARED)
 
 
-def test_b_with_nothing_earlier_is_told_of_no_record(db, monkeypatch):
-    as_condition(monkeypatch, "B")
+def test_with_nothing_earlier_neither_is_told_of_a_record(db):
     on(db)
     now = at(22, 0, 30)
     key = home(db, now)
@@ -466,14 +472,13 @@ def test_deleting_an_exchange_takes_the_copies_later_prompts_hold(db, monkeypatc
     assert [c["prompt"] for c in record["sonic_calls"] + record["peer_calls"]] == [sl.REMOVED] * 3 and record["messages"][1]["text"] == "Yes, the names."
 
 
-def test_deleting_an_exchange_leaves_records_that_never_showed_it(db, monkeypatch):
-    as_condition(monkeypatch, "A")
+def test_deleting_an_exchange_leaves_records_that_never_showed_it(db):
     on(db)
     now = at(22, 0, 30)
     home(db, now)
-    old = a_past(db, now)
     sonic = Sonic("PASS")
     tick(db, now, sonic)
+    old = a_past(db, now)                                   # made after the chance, so it was never shown in it
     ck.delete(db, USER, old)
     record = today(db, now)
     assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == sonic.asked[0][2]
@@ -711,13 +716,15 @@ def test_a_new_key_has_no_worker_that_can_take_a_check_in(db):
 
 
 @pytest.mark.parametrize("text,message,reason", [("Thanks, good talking.\n\nPASS", "Thanks, good talking.", ""), ("Bye.\nPASS: that is enough", "Bye.", "that is enough"),
-                                                 ("Bye.\n**PASS**", "Bye.", ""), ("Line one.\nLine two.\nPASS.", "Line one.\nLine two.", "")])
+                                                 ("Bye.\n**PASS**", "Bye.", ""), ("Line one.\nLine two.\nPASS.", "Line one.\nLine two.", ""),
+                                                 ("Right.\nPASS after this.", "Right.", ""), ("Right.\n**PASS from here**", "Right.", ""), ("Right.\nPASS on anything further.", "Right.", "")])
 def test_a_goodbye_with_pass_on_the_last_line_is_split(text, message, reason):
     assert ck.split_farewell(text) == (message, reason)
 
 
 @pytest.mark.parametrize("text", ["PASS", "PASS: quiet day", "PASS\nquiet day", "Do you ever\npass the salt?", "Think about it.\nPass, then fail: which teaches more?", "I would PASS on that.",
-                                  "Bye.\nPASSING by", "PASS: no\nPASS", "What is your first move with the ball?\nPass.", "Bye.\npass"])
+                                  "Bye.\nPASSING by", "PASS: no\nPASS", "Right.\nPASS after this unless someone breaks it.", "Right.\nPASS after this, but tell me if I am wrong.", "Right.\nPASS on that idea.",
+                                  "Right.\npass after this.", "PASS after this.", "What is your first move with the ball?\nPass.", "Bye.\npass"])
 def test_anything_else_is_not_taken_for_a_goodbye(text):
     assert ck.split_farewell(text) == (text, None)
 

@@ -89,9 +89,9 @@ def read_turn(text: Any, sender: str, opening: bool) -> Tuple[str, str, List[str
     return (PASSED, value, []) if kind == "pass" else (BROKE, "", [])
 
 
-def goodbye(text: Any, sender: str) -> Optional[str]:
+def goodbye(text: Any, sender: str, opening: bool = False) -> Optional[str]:
     """The reason (it may be "") when a message ends with PASS on a line of its own, which is how a goodbye is said: the sender is leaving the thread. None otherwise."""
-    return checkins.split_farewell(parse_to(text, sender)[1])[1]
+    return checkins.split_farewell(parse_to(text, sender)[1], worded=not opening)[1]
 
 
 # ---- whose turn ---------------------------------------------------------------------------------------------------------------------------------------
@@ -341,10 +341,7 @@ def history(db: Any, username: str, current: str, ids: Optional[List[str]] = Non
     """(earlier threads as text, their ids): the latest finished ones that hold a message, oldest first, within the study's limits. With `ids`, those again (a deleted one is left out). Blocking."""
     rows = _finished(db, username, current)
     rows = rows[-checkins.HISTORY_EXCHANGES:] if ids is None else [doc for doc in rows if doc["_id"] in ids]
-    blocks = [_block(doc) for doc in rows]
-    while len(blocks) > 1 and sum(len(text) for _, text in blocks) > checkins.HISTORY_CHARS:
-        blocks.pop(0)
-    return "\n\n".join(text for _, text in blocks)[:checkins.HISTORY_CHARS], [record for record, _ in blocks]
+    return checkin_tools.fit([_block(doc) for doc in rows], checkins.HISTORY_CHARS)
 
 
 def _drop_copies(db: Any, username: str, record: Dict[str, Any]) -> None:
