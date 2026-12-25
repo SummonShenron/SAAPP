@@ -233,7 +233,7 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
         if who == channel.MUSE:
             await asyncio.to_thread(muse_link.create_checkin, db, username, prompt, ref, now, (channel.LOOK_UP,), muse_link.CHANNEL)
         else:
-            await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHANNEL, sonnet_link.MESSAGE, prompt, now, "", ref, (channel.LOOK_UP,))
+            await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHANNEL, sonnet_link.MESSAGE, prompt, now, "", ref, (channel.LOOK_UP,), checkins.key_of(record["_id"]))
     except (muse_link.Refused, sonnet_link.Refused) as refused:     # the daily limit, one already waiting, or gone: the turn says which
         return await _decided(db, noted, who, channel.UNREACHABLE, now, reason=refused.message)
     if not await asyncio.to_thread(_still_wanted, db, username, record["_id"], ref, shown):

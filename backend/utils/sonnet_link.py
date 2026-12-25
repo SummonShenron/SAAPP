@@ -349,6 +349,7 @@ def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
     return {"thread_id": doc["_id"], "purpose": doc.get("purpose"), "opened_by": doc.get("opened_by"), "status": doc.get("status"), "waiting_on": doc.get("waiting_on"), "asker": doc.get("asker"),
             "rounds": _rounds(doc), "messages": messages, "error": doc.get("error") or "", "delivered": bool(doc.get("delivered")), "peer_model": doc.get("peer_model") or "",
             **({"calls": doc["calls"]} if doc.get("calls") else {}), **({"earlier": doc["earlier"]} if doc.get("earlier") else {}),
+            **({"conversation": doc["conversation"]} if doc.get("conversation") else {}),
             **({"tools": doc["tools"]} if doc.get("tools") else {}), **({"lookups": doc["lookups"]} if doc.get("lookups") else {})}
 
 
@@ -383,10 +384,11 @@ def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Dict[st
     return thread_id
 
 
-def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = ()) -> Dict[str, Any]:
+def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = (), conversation: str = "") -> Dict[str, Any]:
     """SONIC opens a thread: an `advice` brief for the advisor, or a `question` for a conversation. It waits for home-Sonnet and wakes a held `next`. Returns {"thread_id"}. Raises Refused: a purpose or
     kind off the list, words that are empty or too long, no home poller that checked in lately, one already open, or the day's limit reached. A check-in may carry `earlier`, the record of earlier exchanges that both
-    sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. Blocking."""
+    sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. A
+    channel turn may carry `conversation`, a mark shared by every turn of one conversation, so that a worker following the person's coding session keeps one copy of it throughout. Blocking."""
     now = now or _now()
     if purpose not in PURPOSES:
         raise Refused("bad_purpose", "a thread is for the advisor, a conversation or a second look")
@@ -401,7 +403,8 @@ def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now:
     ensure_room(db, username, purpose, now)
     return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now, thread_id,
                                   **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier and purpose == CHECKIN else {}),
-                                  **({"tools": [str(tool) for tool in tools]} if tools and purpose in (CHECKIN, CHANNEL) else {}))}
+                                  **({"tools": [str(tool) for tool in tools]} if tools and purpose in (CHECKIN, CHANNEL) else {}),
+                                  **({"conversation": str(conversation)[:64]} if conversation and purpose == CHANNEL else {}))}
 
 
 def open_from_home(db: Any, key: Dict[str, Any], text: Any, now: Optional[datetime] = None) -> Dict[str, Any]:

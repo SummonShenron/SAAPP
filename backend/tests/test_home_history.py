@@ -809,8 +809,16 @@ def test_only_a_message_of_yours_starts_a_private_stretch(tmp_path, row):
     assert "KEPTANSWER" in text and counts["private"] == 0
 
 
-def test_a_summary_that_quotes_a_private_message_loses_that_line(tmp_path):
-    said = "[private] I have been thinking about moving to Lisbon. Keep it between us."
+@pytest.mark.parametrize("stop", ["[Request interrupted by user]", "[Request interrupted by user for tool use]"])
+def test_pressing_stop_does_not_end_a_private_stretch(tmp_path, stop):
+    pressed = {"type": "user", "uuid": "3", "message": {"role": "user", "content": [{"type": "text", "text": stop}]}}          # saved with no origin
+    text, _ = copy_of(tmp_path, [mine("1", "[private] SECRETONE"), theirs("2", "SECRETTWO"), pressed, notice("4", "<task-notification> done"), theirs("5", "SECRETTHREE"), mine("6", "after words"), theirs("7", "an open answer")])
+    assert "SECRET" not in text and "after words" in text and "an open answer" in text
+
+
+@pytest.mark.parametrize("tag", ["[private]", "[Private]", "[PRIVATE]"])
+def test_a_summary_that_quotes_a_private_message_loses_that_line(tmp_path, tag):
+    said = f"{tag} I have been thinking about moving to Lisbon. Keep it between us."
     summary = 'This session is being continued.\n- "I have been thinking about moving to Lisbon. Keep it..."\n- "the build is green"'
     text, _ = copy_of(tmp_path, [{"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": summary}}, mine("2", said), mine("3", "fine")])
     assert "Lisbon" not in text and "the build is green" in text and "This session is being continued." in text
@@ -821,6 +829,36 @@ def test_a_private_message_from_before_the_summary_still_hides_what_answered_it(
                                  {"type": "system", "subtype": "compact_boundary", "uuid": "b", "compactMetadata": {"preservedMessages": {"allUuids": ["answer"]}}},
                                  {"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued"}}])
     assert "SECRETANSWER" not in text and "long before" not in text and "continued" in text
+
+
+def hung(row, parent):
+    return {**row, "parentUuid": parent}
+
+
+def with_kept(names, head, tail):
+    """A conversation whose last summary kept `names`, with the rows Claude Code saves between messages among them."""
+    listing = {"type": "attachment", "uuid": "a1", "parentUuid": "k1", "attachment": {"type": "skill_listing", "content": "x"}}
+    last = {"type": "attachment", "uuid": "a2", "parentUuid": "k2", "attachment": {"type": "mcp_instructions_delta"}}
+    about = {"trigger": "auto", "preservedSegment": {"headUuid": head, "anchorUuid": "s", "tailUuid": tail}, "preservedMessages": {"anchorUuid": "s", "uuids": names, "allUuids": [*names, "never-saved"]}}
+    return [mine("old", "long before"), hung(theirs("k1", "kept one"), "old"), listing, hung(mine("k2", "kept two"), "a1"), last,
+            {"type": "system", "subtype": "compact_boundary", "uuid": "b", "parentUuid": None, "logicalParentUuid": "a2", "compactMetadata": about},
+            {"type": "user", "uuid": "s", "parentUuid": "b", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued"}}]
+
+
+@pytest.mark.parametrize("names, head, tail", [(["k1", "a1", "k2", "a2"], "k1", "a2"), (["a1", "k2"], "a1", "k2"), (["k1", "a1", "k2"], "k1", "k2")])
+def test_the_summary_names_only_the_kept_messages_that_are_in_the_copy(tmp_path, names, head, tail):
+    """Checked by hand on 2026-12-25: when it names one that is missing, Claude Code loads none of them."""
+    text, _ = copy_of(tmp_path, with_kept(names, head, tail))
+    rows_ = {row["uuid"]: row for row in map(json.loads, text.splitlines())}
+    about, there = rows_["b"]["compactMetadata"], [name for name in names if name[0] == "k"]
+    assert about["preservedMessages"] == {"anchorUuid": "s", "uuids": there, "allUuids": there} and about["trigger"] == "auto"
+    assert about["preservedSegment"] == {"headUuid": there[0], "anchorUuid": "s", "tailUuid": there[-1]}
+    assert set(there) < set(rows_)
+
+
+def test_a_summary_none_of_whose_kept_messages_are_left_names_none(tmp_path):
+    text, _ = copy_of(tmp_path, with_kept(["a1"], "a1", "a1"))
+    assert "preserved" not in text and "This session is being continued" in text
 
 
 def test_the_pieces_looked_for_are_long_enough_not_to_match_by_chance():
@@ -903,6 +941,65 @@ def test_a_thread_already_open_keeps_what_it_loaded(db, home, following, project
 
     both(worker, lambda: first.append(base.checkin(db)), reply)
     assert made == [1] and len(sdk.clients) == 1 and len(sdk.clients[0].prompts) == 2
+
+
+def turn_of(db, conversation):
+    sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True)
+    return sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", conversation=conversation)["thread_id"]
+
+
+def copies_used(db, home_worker, project, second, between=lambda: None):
+    """The ids of the copies two channel turns were answered with, the first of conversation "one", when more was said in the coding conversation between them."""
+    first = []
+
+    def later():
+        more_said(project, "SINCETHEN")
+        between()
+        first.append(turn_of(db, second))
+
+    both(home_worker, lambda: first.append(turn_of(db, "one")), later)
+    return [thread(db, ident)["calls"][0]["history"]["id"] for ident in first]
+
+
+@pytest.mark.parametrize("second, same", [("one", True), ("two", False), ("", False)])
+def test_the_turns_of_one_channel_conversation_share_one_copy(db, home, following, project, second, same):
+    one, two = copies_used(db, following(FakeSDK(said("One.", 0.5), said("Two.", 0.5))), project, second)
+    assert (one == two) == same
+
+
+def test_a_word_added_during_a_channel_conversation_counts_from_its_next_turn(db, home, following, project):
+    sdk = FakeSDK(said("One.", 0.5), said("Two.", 0.5))
+    watched = Watched(sdk)
+    copies_used(db, following(sdk), project, "one", lambda: history.LEAVE_OUT.write_text("carried over\n", encoding="utf-8"))
+    assert "carried over" in held(watched, 0) and "carried over" not in held(watched, 1)
+
+
+def test_turns_with_no_conversation_named_as_from_an_older_server_each_get_a_new_copy(following):
+    worker = following(FakeSDK())
+    made, real = [], worker.refresh
+    worker.refresh = lambda: made.append(1) or real()
+    for _ in range(2):
+        worker.ready("")
+    assert len(made) == 2
+
+
+def test_a_copy_that_could_not_be_brought_up_to_date_is_tried_again_at_the_next_turn(following):
+    worker = following(FakeSDK())
+    real, tries = history.take, []
+
+    def take(*args, **kwargs):
+        tries.append(1)
+        if len(tries) == 1:
+            raise history.HistoryError("not just now")
+        return real(*args, **kwargs)
+
+    history.take = take
+    try:
+        for _ in range(3):
+            worker.ready("one")
+    finally:
+        history.take = real
+    assert len(tries) == 2
 
 
 def test_a_task_is_answered_without_looking_at_the_conversation(db, home, following):

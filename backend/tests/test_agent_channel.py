@@ -289,6 +289,15 @@ def test_a_worker_busy_for_a_few_minutes_still_gets_its_turn(db, minutes, outcom
     assert [t["outcome"] for t in turns[1:]] == ([outcome] if outcome else []) and (record(db, one)["pending"] or {}).get("who") == (None if outcome else "sonnet")
 
 
+def test_each_of_home_sonnets_turns_says_which_conversation_it_belongs_to(db):
+    one = started(db, "sonnet", "sonic")
+    marks = [sonnet_says(db, "TO: Sonic\nHello.")["conversation"]]
+    tick(db, Sonic("TO: Home Sonnet\nAnd you."))
+    tick(db)
+    marks.append(sonnet_says(db, "Fine.")["conversation"])
+    assert marks == [checkins.key_of(one["_id"])] * 2 and USER not in marks[0]
+
+
 def test_a_turn_nobody_answers_expires(db):
     one = started(db, "muse", "sonic")                        # both named: who is second is otherwise drawn from the date
     later = NOW + timedelta(minutes=ml.UNCLAIMED_MINUTES + 1)

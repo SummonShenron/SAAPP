@@ -468,6 +468,7 @@ class Worker:
         self.words: List[str] = []                    # the person's own list: nothing holding one is sent or searched for
         self.frozen: Optional[Path] = None            # this run's own copy of the conversation
         self.follow, self.delay = follow, delay_hours          # a saved conversation the copy is remade from before each thread
+        self.conversation = ""                        # the channel conversation the copy was last remade for: its later turns, each a thread of its own, keep that copy
         if follow:
             scratch.mkdir(parents=True, exist_ok=True)
             self.copy, self.frozen = None, scratch / history.SNAPSHOT
@@ -485,6 +486,7 @@ class Worker:
     def refresh(self) -> None:
         """A new filtered copy of the followed conversation, so that a thread starts from where that conversation is now. When one cannot be made or is too long, the last good one is kept; with none to keep,
         or with a list that cannot be read, it raises. Blocking."""
+        self.conversation = ""
         self.words = history.listed()          # first: a list that cannot be read stops the work, rather than leaving the old words in force
         problem, about, fresh = "", {}, self.scratch / "next"
         try:
@@ -504,6 +506,15 @@ class Worker:
             raise history.HistoryError(problem)
         else:
             logger.warning(f"The copy was not brought up to date, so the one from {str(self.copy.get('taken'))[:19]} is still used. {problem}")
+
+    def ready(self, conversation: str) -> None:
+        """Remakes the copy for a new thread, but for a later turn of the same channel conversation: that keeps the copy it began with, unless the person's list has changed since. Raises as `refresh`. Blocking."""
+        if conversation and conversation == self.conversation and history.listed() == self.words:
+            return
+        before = self.copy
+        self.refresh()
+        if self.copy is not before:                    # not brought up to date: the next turn tries again
+            self.conversation = conversation
 
     def _noted(self, plan: Dict[str, Any]) -> None:
         if plan:
@@ -598,7 +609,7 @@ class Worker:
         continuing = self.open is not None and self.open.thread_id == thread_id
         if self.follow and purpose in QUIET and not continuing:
             try:
-                await asyncio.to_thread(self.refresh)          # a new thread starts from the conversation as it is now; one already open keeps what it loaded
+                await asyncio.to_thread(self.ready, str(view.get("conversation") or ""))          # a new thread starts from the conversation as it is now; one already open keeps what it loaded
             except history.HistoryError as problem:
                 logger.error(str(problem))
                 return "not answered, " + await self._post(thread_id, token, "answer", "sonic", BROKEN, {"failed": True})

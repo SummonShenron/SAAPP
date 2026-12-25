@@ -30,6 +30,7 @@ SHORTEST_WORD = 3                                                    # a shorter
 PRIVATE_TAG = "[private]"                                            # in a message of the person's: it, and what answers it, stay out of the copy
 PIECE = 30                                                           # characters of a private message looked for elsewhere, such as a summary that quotes it
 BLANK = "[left out]"
+STOPPED = "[Request interrupted"                                     # how the row begins that is saved when the person presses stop: it has no origin, and they did not write it
 # The only records saved beside the messages that are carried: what was typed while the assistant was working, and the date. Every other kind is left behind, a new one included: among them are the saved
 # instructions and memory, attached and edited files, plans, and the old instructions and tool lists, which resumed would replace the copy's own.
 CARRIED = frozenset({"queued_command", "date"})
@@ -168,7 +169,7 @@ def typed(row: Dict[str, Any]) -> Optional[str]:
     origin = row.get("origin")
     if isinstance(origin, dict):
         return content if origin.get("kind") == "human" else None
-    return None if row.get("promptSource") or content.lstrip().startswith("<") else content          # older rows name no origin
+    return None if row.get("promptSource") or content.lstrip().startswith(("<", STOPPED)) else content          # older rows name no origin
 
 
 def _queued(row: Dict[str, Any]) -> str:
@@ -181,7 +182,7 @@ def _queued(row: Dict[str, Any]) -> str:
 
 def pieces(text: str) -> List[str]:
     """What of a private message is looked for in the rest of the copy, lower-cased: the start of each of its lines and sentences that is long enough not to match by chance."""
-    parts = (part.strip().casefold() for part in re.split(r"[\n.?!]+", text.replace(PRIVATE_TAG, "\n")))
+    parts = (part.strip().casefold() for part in re.split(r"[\n.?!]+", re.sub(re.escape(PRIVATE_TAG), "\n", text, flags=re.IGNORECASE)))
     return [part[:PIECE] for part in parts if len(part) >= 12]
 
 
@@ -205,6 +206,22 @@ def _blanked(row: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(row.get("attachment"), dict):
         row = {**row, "attachment": {"type": row["attachment"].get("type"), "prompt": BLANK}}
     return row
+
+
+def _relisted(row: Dict[str, Any], there: Set[Any]) -> Dict[str, Any]:
+    """The row that starts a summary, naming only the kept messages that are in the copy (`there`). Claude Code passes over all of them when one it names is missing."""
+    about = dict(row.get("compactMetadata") or {})
+    named, ends = about.get("preservedMessages"), about.get("preservedSegment")
+    if isinstance(named, dict):
+        named = {key: [one for one in value if one in there] if key in ("uuids", "allUuids") and isinstance(value, list) else value for key, value in named.items()}
+        about["preservedMessages"] = named
+        order = named.get("uuids") or named.get("allUuids") or []
+        if order and isinstance(ends, dict):
+            about["preservedSegment"] = {**ends, **{key: order[at] for key, at in (("headUuid", 0), ("tailUuid", -1)) if ends.get(key) not in there}}
+        elif not order:
+            about.pop("preservedMessages")
+            about.pop("preservedSegment", None)
+    return {**row, "compactMetadata": about}
 
 
 def sessions_of(project: Path) -> Path:
@@ -236,6 +253,7 @@ def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional
                         kept = {str(one).encode() for one in ((row.get("compactMetadata") or {}).get("preservedMessages") or {}).get("allUuids") or []}
     words = [*words, PRIVATE_TAG, *private] if private else list(words)
     written, chars, blanked, named, noted, hidden, hiding = 0, 0, [0], [0], set(), 0, False
+    there: Set[Any] = set()                              # the ids of the rows written so far
     dropped: Dict[str, Any] = {}                          # a removed row's id -> the id it hung from, so that the rows after it still join up
     with source.open("rb") as fh, target.open("w", encoding="utf-8", newline="\n") as out:
         for index, line in enumerate(fh):
@@ -271,6 +289,8 @@ def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional
             # the summary is of the whole conversation, not an answer to the private message: only its lines that quote one are blanked, further down
             if hiding and not (row.get("isCompactSummary") or row.get("subtype") == "compact_boundary"):
                 row = _blanked(row)
+            if row.get("subtype") == "compact_boundary":
+                row = _relisted(row, there)               # the messages it names stand before it
             row.pop("toolUseResult", None)                # a second copy of what a tool returned
             row.pop("wireToolInputs", None)               # and one of what a tool was given
             message = row.get("message")
@@ -282,6 +302,7 @@ def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional
             sent = [row["message"].get("content") if isinstance(row.get("message"), dict) else None, row.get("rendered")]
             chars += sum(len(json.dumps(one, ensure_ascii=False)) for one in sent if one)
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            there.add(row.get("uuid"))
             written += 1
     title = BLANK if any(word in title.casefold() for word in words) else _PRIVATE.sub(BLANK, title)
     return {"rows": written, "tokens": int(chars / CHARS_PER_TOKEN), "blanked": blanked[0], "listed": named[0], "private": hidden, "title": title}
