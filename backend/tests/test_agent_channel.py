@@ -969,3 +969,49 @@ def test_sonics_turn_is_dated_when_its_words_came_and_later_turns_after_it(db, m
     assert second - first == timedelta(seconds=30)
     assert [datetime.fromisoformat(turn["at"]) for turn in kept["turns"]] == [first, second]
     assert datetime.fromisoformat(kept["calls"][-1]["at"]) == second          # Muse is asked again after Sonic has answered
+
+
+# ---- a peer that carries the coding conversation, and the protocol before -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("carries", [True, False])
+def test_the_thread_says_whether_home_sonnet_carries_the_coding_conversation_and_sonic_is_told(db, carries):
+    muse(db)
+    sonnet_link.check_in(db, home(db), NOW, history=carries)
+    sonic = Sonic("TO: Home Sonnet\nHello.")
+    one = started(db, "sonic", "sonnet", sonic=sonic)
+    assert record(db, one)["peer_history"] is carries and (ch.CARRIES in sonic.asked[0][1]) is carries
+
+
+def test_a_turn_home_sonnet_cannot_take_for_the_plans_limits_says_why(db):
+    one = started(db, "muse", "sonnet")
+    sonnet_link.check_in(db, home(db), NOW, history=True, holding=True)          # it starts holding back while Muse is writing
+    muse_says(db, "TO: Home Sonnet\nHello.")
+    tick(db, Sonic("PASS"))
+    turn = next(t for t in record(db, one)["turns"] if t["who"] == "sonnet")
+    assert (turn["outcome"], turn["reason"]) == (ch.UNREACHABLE, service.HOLDING)
+
+
+def test_a_day_with_no_thread_notes_what_home_sonnet_was(db):
+    on(db)
+    muse(db, at(22, 0, 59))
+    sonnet_link.check_in(db, home(db, at(22, 0, 59)), at(22, 0, 59), history=True, holding=True)
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(23, 0, 0), lambda u: True, Sonic())) == ch.NO_PEER
+    (made,) = ch.export(db, USER)
+    assert made["peer_history"] is True and made["peer_holding"] is True
+
+
+def test_a_day_skipped_for_budget_notes_it_too(db):
+    on(db)
+    muse(db, at(22, 0, 59))
+    sonnet_link.check_in(db, home(db, at(22, 0, 59)), at(22, 0, 59), history=True)
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(22, 0, 59), lambda u: False, Sonic())) == ch.BUDGET
+    (made,) = ch.export(db, USER)
+    assert made["peer_history"] is True and "peer_holding" not in made
+
+
+def test_threads_from_the_protocol_before_are_still_remembered(db):
+    old = old_thread(db, "old", "the lighthouse keeper")
+    db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.1"}})
+    assert ch.PROTOCOL_VERSION == "channel-0.2" and ch.history(db, USER, "none")[1] == [old]
+    db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.0"}})
+    assert ch.history(db, USER, "none")[1] == []

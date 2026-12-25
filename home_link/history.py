@@ -283,7 +283,9 @@ def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional
                 if row.get(link) in dropped:
                     row[link] = dropped[row[link]]
             attachment = row.get("attachment")
-            if row.get("type") == "attachment" and not (isinstance(attachment, dict) and attachment.get("type") in CARRIED):
+            # rows Claude Code adds by itself, saved like messages: left behind too, but for the one that starts a summary
+            injected = bool(row.get("isMeta")) or (row.get("type") == "system" and row.get("subtype") != "compact_boundary")
+            if injected or row.get("type") == "attachment" and not (isinstance(attachment, dict) and attachment.get("type") in CARRIED):
                 dropped[row.get("uuid")] = row.get("parentUuid")
                 continue
             # the summary is of the whole conversation, not an answer to the private message: only its lines that quote one are blanked, further down
@@ -345,7 +347,7 @@ def take(project: Path, session: str = "", folder: Optional[Path] = None, now: O
     finally:
         if part.exists():
             part.unlink()
-    about = {"id": digest, "session": source.stem, "taken": now.isoformat(timespec="seconds"), "tokens": counts["tokens"], "blanked": counts["blanked"], "listed": counts["listed"], "private": counts["private"], "rows": counts["rows"], "title": counts["title"]}
+    about = {"id": digest, "session": source.stem, "taken": now.isoformat(timespec="seconds"), "as_of": (now - timedelta(hours=delay_hours)).isoformat(timespec="seconds"), "tokens": counts["tokens"], "blanked": counts["blanked"], "listed": counts["listed"], "private": counts["private"], "rows": counts["rows"], "title": counts["title"]}
     (folder / ABOUT).write_text(json.dumps(about), encoding="utf-8")
     return about
 

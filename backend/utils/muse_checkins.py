@@ -17,7 +17,8 @@ from backend.utils import checkin_tools, checkins, muse_link
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.1"
+PROTOCOL_VERSION = "muse-0.2"
+RECORD_PROTOCOLS = ("muse-0.1", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said under 0.1 is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take three messages of their Muse's allowance
 MESSAGES_EACH = 3
@@ -241,7 +242,7 @@ def _answered(db: Any, username: str, current: str) -> List[Dict[str, Any]]:
 
 def _finished(db: Any, username: str, current: str, arm_name: str) -> List[Dict[str, Any]]:
     """The finished exchanges of this model and protocol that Muse answered, oldest first: what a model may be shown, so it never sees another's words as its own."""
-    return [doc for doc in _answered(db, username, current) if doc.get("status") not in checkins.OPEN_STATES and str(doc.get("sonic_arm") or "") == arm_name and doc.get("protocol_version") == PROTOCOL_VERSION]
+    return [doc for doc in _answered(db, username, current) if doc.get("status") not in checkins.OPEN_STATES and str(doc.get("sonic_arm") or "") == arm_name and doc.get("protocol_version") in RECORD_PROTOCOLS]
 
 
 def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:

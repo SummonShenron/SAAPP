@@ -233,7 +233,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     earlier = ""
     if record.get("history_ids"):                      # empty only when there is nothing earlier
         earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
-    system, prompt = checkins.system_prompt(bool(earlier)), checkins.build_prompt(earlier, messages)
+    system, prompt = checkins.system_prompt(bool(earlier), bool(record.get("peer_history"))), checkins.build_prompt(earlier, messages)
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none
@@ -299,11 +299,11 @@ async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: MaySpen
         since = local_now(settings.get("tz"), sonnet_link._aware(settings.get("since")) or now)
         if since.date() == local.date() and since.hour >= checkins.CLOSE_HOUR:
             return "switched_on_too_late"
-        if await asyncio.to_thread(checkins.create, db, checkins.new_record(username, day, checkins.SKIPPED, checkins.NO_PEER, now, **_made_by(settings))):
+        if await asyncio.to_thread(checkins.create, db, checkins.new_record(username, day, checkins.SKIPPED, checkins.NO_PEER, now, **_made_by(settings), **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))):
             await asyncio.to_thread(_count, "checkin_no_peer")
         return checkins.NO_PEER
     if not await asyncio.to_thread(spend, username):
-        if await asyncio.to_thread(checkins.create, db, checkins.new_record(username, day, checkins.SKIPPED, checkins.BUDGET, now, **_made_by(settings))):
+        if await asyncio.to_thread(checkins.create, db, checkins.new_record(username, day, checkins.SKIPPED, checkins.BUDGET, now, **_made_by(settings), **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))):
             await asyncio.to_thread(_count, "checkin_budget")
         return checkins.BUDGET
     return await _invite(db, settings, day, day, checkins.SCHEDULED, now, write)
@@ -324,7 +324,8 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     condition, arm = checkins.cell(settings["seed"], index)
     speaker = model_for(arm)
     record = checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, condition=condition, phase=checkins.phase(index), seed=settings["seed"], history_ids=[],
-                                 sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **_made_by(settings))
+                                 sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **_made_by(settings),
+                                 **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))
     _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"

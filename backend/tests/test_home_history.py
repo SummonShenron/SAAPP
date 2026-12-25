@@ -212,7 +212,7 @@ def test_a_channel_turn_resumes_a_fork_of_the_copy_says_so_and_takes_the_copy_aw
     assert watched.seen == [{f"{SESSION}.jsonl": (folder / history.SNAPSHOT).read_bytes()}]
     assert not list(watched.folders[0].rglob("*.jsonl")) and (folder / history.SNAPSHOT).exists()
     call = thread(db, first[0])["calls"][0]
-    assert call["history"] == {"id": about["id"], "taken": about["taken"], "tokens": about["tokens"]} and call["system"] == options.system_prompt
+    assert call["history"] == {"id": about["id"], "taken": about["taken"], "tokens": about["tokens"], "as_of": about["as_of"]} and call["system"] == options.system_prompt
 
 
 def test_without_a_copy_nothing_is_resumed_and_nothing_is_labelled(db, home):
@@ -785,7 +785,7 @@ def test_a_private_message_and_everything_until_the_next_one_of_yours_is_left_ou
         theirs("9", "an open answer"),
     ])
     assert "SECRET" not in text and all(there in text for there in ("before words", "after words", "an open answer"))
-    assert counts["private"] == 1 and [json.loads(line)["uuid"] for line in text.splitlines()] == [str(n) for n in range(1, 10)]
+    assert counts["private"] == 1 and [json.loads(line)["uuid"] for line in text.splitlines()] == ["1", "2", "3", "4", "5", "7", "8", "9"]          # 6, added by itself, is left behind
 
 
 @pytest.mark.parametrize("starts", [
@@ -1104,3 +1104,98 @@ def test_a_private_stretch_that_runs_into_a_summary_keeps_the_summary_and_hides_
                                  {"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued"}},
                                  theirs("after", "SECRETCARRYON")])
     assert "SECRETOUTPUT" not in text and "SECRETCARRYON" not in text and "This session is being continued" in text and "Conversation compacted" in text
+
+
+# ---- rows added by Claude Code itself --------------------------------------------------------------------------------------------------------------------
+
+def test_rows_claude_code_adds_by_itself_are_left_behind_and_the_rest_still_joins_up(tmp_path):
+    text, _ = copy_of(tmp_path, [
+        hung(mine("1", "a question"), None),
+        hung({"type": "user", "uuid": "2", "isMeta": True, "message": {"role": "user", "content": "<system-reminder>INJECTEDNOTE</system-reminder>"}}, "1"),
+        hung({"type": "system", "subtype": "local_command", "uuid": "3", "content": "COMMANDOUTPUT"}, "2"),
+        hung({"type": "system", "subtype": "informational", "uuid": "4", "content": "NOTICEWORDS"}, "3"),
+        hung(theirs("5", "an answer"), "4"),
+    ])
+    rows_ = [json.loads(line) for line in text.splitlines()]
+    assert [(row["uuid"], row["parentUuid"]) for row in rows_] == [("1", None), ("5", "1")]
+    assert not any(word in text for word in ("INJECTEDNOTE", "COMMANDOUTPUT", "NOTICEWORDS"))
+
+
+# ---- the date the words go up to -------------------------------------------------------------------------------------------------------------------------
+
+def test_under_a_delay_the_copy_is_dated_by_what_it_holds(tmp_path, monkeypatch, project, short):
+    now = datetime.now(timezone.utc)
+    saved(short, monkeypatch, project, name="d", more=[mine("late", "kept", timestamp=(now - timedelta(days=9)).isoformat())])
+    about = history.take(project, "d", folder=tmp_path / "snap", now=now, delay_hours=48)
+    assert about["as_of"] == (now - timedelta(hours=48)).isoformat(timespec="seconds") and about["taken"] == now.isoformat(timespec="seconds")
+    assert w._dated(about) == about["as_of"] and w._dated({"taken": "t"}) == "t" and w._dated({}) == ""
+
+
+@pytest.mark.parametrize("channel, says, not_said", [(True, "one of them, Muse, keeps its own memory", "another AI assistant, Sonic, and kept"),
+                                                    (False, "another AI assistant, Sonic, and kept", "one of them, Muse")])
+def test_the_copy_is_told_who_reads_it_and_the_date_it_goes_up_to(tmp_path, channel, says, not_said):
+    copy = {"session": "s", "taken": "2001-02-03T00:00:00+00:00", "as_of": "1999-08-07T00:00:00+00:00"}
+    options = w.make_options(FakeSDK(), tmp_path, tmp_path, ("x", "y"), "m", 1.0, 2, checkin=True, channel=channel, copy=copy)
+    assert says in options.system_prompt and not_said not in options.system_prompt and "1999-08-07" in options.system_prompt and "2001-02-03" not in options.system_prompt
+
+
+def test_the_server_keeps_the_date_the_copy_goes_up_to():
+    assert sl._told({"history": {"id": "i", "taken": "t", "tokens": 5, "as_of": "a" * 80}})["history"]["as_of"] == "a" * 40
+    assert "as_of" not in sl._told({"history": {"id": "i", "taken": "t", "tokens": 5}})["history"]
+
+
+# ---- a list that changed -----------------------------------------------------------------------------------------------------------------------------
+
+def test_after_the_list_changes_a_copy_that_cannot_be_made_again_is_not_used(db, home, following, project, monkeypatch, logged):
+    sdk = FakeSDK(said("One.", 0.5), said("Two.", 0.5), said("Three.", 0.5))
+    worker = following(sdk)
+    real, threads = history.take, []
+
+    def cannot():
+        history.LEAVE_OUT.write_text("carried over\n", encoding="utf-8")
+
+        def take(*args, **kwargs):
+            raise history.HistoryError("It is too long now.")
+
+        monkeypatch.setattr(history, "take", take)
+        threads.append(turn_of(db, "one"))
+
+    both(worker, lambda: threads.append(turn_of(db, "one")), cannot, lambda: threads.append(turn_of(db, "one")))
+    assert len(sdk.clients) == 1                             # neither later turn was answered: the old copy holds what was listed, and it stays refused
+    assert all(thread(db, ident)["status"] == sl.FAILED for ident in threads[1:]) and any("Your list has changed" in line for line in logged)
+    monkeypatch.setattr(history, "take", real)
+    worker.ready("")
+    assert worker.copied_words == worker.words == history.listed()
+
+
+# ---- what the server is told about the worker --------------------------------------------------------------------------------------------------------
+
+def the_key(db):
+    return sl._live_keys(db, "jack")[0]
+
+
+def asked(db, worker):
+    """One round of a running worker: a task is waiting, since it goes on asking until there is one."""
+    base.ask_talk(db)
+    once(worker)
+
+
+def test_a_worker_with_the_history_says_so_and_one_without_takes_it_back(db, home, following):
+    asked(db, following(FakeSDK(said("Done.", 0.01))))
+    assert the_key(db)["history"] is True and the_key(db)["holding"] is False
+    assert sl.peer_state(db, "jack") == {"peer_history": True}
+    asked(db, home(FakeSDK(said("Done.", 0.01))))
+    assert the_key(db)["history"] is False and sl.peer_state(db, "jack") == {"peer_history": False}
+
+
+def test_a_worker_holding_back_for_the_plan_says_so_and_is_not_offered_quiet_turns(db, home, following):
+    worker = following(FakeSDK(said("One.", 0.01), said("Two.", 0.02), said("Three.", 0.03)))
+    asked(db, worker)
+    assert sl.checkin_ready(db, "jack") and sl.channel_ready(db, "jack")
+    worker.plan = w.read_plan(signal(0.9, 0.2))
+    asked(db, worker)
+    assert the_key(db)["holding"] is True and not sl.checkin_ready(db, "jack") and not sl.channel_ready(db, "jack")
+    assert sl.peer_state(db, "jack") == {"peer_history": True, "peer_holding": True}
+    worker.plan = {}
+    asked(db, worker)
+    assert the_key(db)["holding"] is False and sl.checkin_ready(db, "jack")

@@ -193,7 +193,7 @@ def create_key(db: Any, username: str, now: Optional[datetime] = None) -> Dict[s
     """A new key for the person, replacing any they had (the old one stops at once, in the same write). Returns {"key", "key_id"}; the key is shown here and never again. Blocking."""
     now = now or _now()
     key_id, secret = _key_id(username), secrets.token_urlsafe(32)
-    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None, "checkin_seen_at": None, "channel_seen_at": None}}, upsert=True)
+    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None, "checkin_seen_at": None, "channel_seen_at": None, "history": False, "holding": False}}, upsert=True)
     return {"key": f"{key_id}.{secret}", "key_id": key_id}
 
 
@@ -209,10 +209,15 @@ def authenticate(db: Any, presented: Any, now: Optional[datetime] = None) -> Opt
     return doc
 
 
-def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False) -> None:
+def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, history: Optional[bool] = None, holding: Optional[bool] = None) -> None:
     """The home WORKER is there: it asked to be given work, or took some (`sonnet_say.py`, which uses the same key to send or to look, does neither). Writes `last_seen_at`, at most every
-    LAST_SEEN_EVERY_SECONDS. Blocking."""
+    LAST_SEEN_EVERY_SECONDS. `history`: it answers quiet turns as a copy of the person's coding conversation. `holding`: it is leaving quiet turns for now, for the plan's limits. None leaves either as it was.
+    Blocking."""
     now = now or _now()
+    for name, value in (("history", history), ("holding", holding)):
+        if value is not None and bool(key.get(name)) != value:
+            db[KEYS].update_one({"_id": key["_id"]}, {"$set": {name: value}})
+            key[name] = value
     seen = _aware(key.get("last_seen_at"))
     if seen is None or (now - seen).total_seconds() >= LAST_SEEN_EVERY_SECONDS:
         db[KEYS].update_one({"_id": key["_id"]}, {"$set": {"last_seen_at": now}})
@@ -230,13 +235,24 @@ def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, check
 def checkin_ready(db: Any, username: str, now: Optional[datetime] = None) -> bool:
     """Whether a home worker that can take check-ins asked for work within CONNECTED_SECONDS. An older worker never says so, and would answer one with the project open. Blocking."""
     now = now or _now()
-    return any((_aware(doc.get("checkin_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CONNECTED_SECONDS) for doc in _live_keys(db, username))
+    return any(not doc.get("holding") and (_aware(doc.get("checkin_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CONNECTED_SECONDS) for doc in _live_keys(db, username))
 
 
 def channel_ready(db: Any, username: str, now: Optional[datetime] = None, within: int = CONNECTED_SECONDS) -> bool:
     """Whether a home worker that can take channel turns asked for work within CONNECTED_SECONDS. An older worker would answer one with the project open. Blocking."""
     now = now or _now()
-    return any((_aware(doc.get("channel_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=within) for doc in _live_keys(db, username))
+    return any(not doc.get("holding") and (_aware(doc.get("channel_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=within) for doc in _live_keys(db, username))
+
+
+def peer_state(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, bool]:
+    """What a study record notes about the home worker on offer: `peer_history`, whether it carries the coding conversation, and `peer_holding`, when it is there but leaving quiet turns for the plan's limits.
+    {} when no worker has been there within CHANNEL_AROUND_SECONDS. Blocking."""
+    now = now or _now()
+    there = [doc for doc in _live_keys(db, username) if (_aware(doc.get("last_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CHANNEL_AROUND_SECONDS)]
+    if not there:
+        return {}
+    able = [doc for doc in there if not doc.get("holding")]
+    return {"peer_history": any(doc.get("history") for doc in able or there), **({} if able else {"peer_holding": True})}
 
 
 def is_connected(db: Any, username: str, now: Optional[datetime] = None) -> bool:
@@ -664,6 +680,8 @@ def _told(sent: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(copy, dict):
         tokens = copy.get("tokens")
         found["history"] = {"id": str(copy.get("id") or "")[:20], "taken": str(copy.get("taken") or "")[:40], "tokens": tokens if isinstance(tokens, int) and _within(tokens, 10**9) else 0}
+        if copy.get("as_of"):                         # the date its words go up to, earlier than `taken` under a delay
+            found["history"]["as_of"] = str(copy["as_of"])[:40]
     if isinstance(plan, dict):
         used = {name: round(float(plan[name]), 4) for name in ("five_hour", "seven_day") if _within(plan.get(name), 100)}
         if used:
@@ -754,7 +772,7 @@ def notify(username: str) -> None:
             pass                                      # that call's loop has gone away; the call ends by itself
 
 
-async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS, checkins: bool = False, channel: bool = False) -> Optional[str]:
+async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS, checkins: bool = False, channel: bool = False, history: bool = False, holding: bool = False) -> Optional[str]:
     """What the endpoint behind `next` does: the id of a thread waiting for home-Sonnet now, or held for up to `wait` seconds until one is saved. One database read when it arrives and one when it wakes. Raises
     Refused("too_many_held") when too many are already held."""
     global _held
@@ -767,7 +785,7 @@ async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS
     _waiters.setdefault(username, []).append(entry)         # before the first read, so a thread saved between the read and the wait is not missed
     try:
         if wait > 0:                                        # the worker waiting for work; `--check` and a dry run only look
-            await asyncio.to_thread(check_in, db, key, None, checkins, channel)
+            await asyncio.to_thread(check_in, db, key, None, checkins, channel, history, holding)
         found = await asyncio.to_thread(next_thread, db, key, None, checkins, channel)
         if found or wait <= 0:
             return found

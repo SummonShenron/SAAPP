@@ -168,6 +168,7 @@ def test_over_budget_is_recorded_and_sonic_is_not_asked(db, fixed_models_and_cou
     sonic = Sonic()
     assert tick(db, now, sonic, spend=lambda username: False) == ck.BUDGET and sonic.asked == []
     assert (today(db, now)["status"], today(db, now)["end_reason"]) == (ck.SKIPPED, ck.BUDGET) and {"checkin_budget": 1} in fixed_models_and_counts
+    assert today(db, now)["peer_history"] is False                                 # what the worker on offer was is noted on these days too
 
 
 # ---- the exchange -----------------------------------------------------------------------------------------------------------------------------------
@@ -1407,3 +1408,33 @@ def test_a_server_that_does_not_take_them_never_looks(monkeypatch):
 
     asyncio.run(go())
     assert looked == []
+
+
+# ---- a peer that carries the coding conversation ------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("carries", [True, False])
+def test_sonic_is_told_when_its_peer_carries_the_coding_conversation_and_the_record_says_so(db, carries):
+    on(db)
+    now = at(22, 1, 30)
+    sl.check_in(db, home(db, now), now, history=carries)
+    sonic = Sonic("Hello.")
+    tick(db, now, sonic)
+    system, record = sonic.asked[0][1], today(db, now)
+    assert record["peer_history"] is carries and (ck.CARRIES in system) is carries and ("remembers nothing" in system) is not carries
+    assert ck.export(db, USER)[0]["peer_history"] is carries                  # it is in what is downloaded
+
+
+def test_with_a_record_shown_both_are_said_of_a_peer_with_the_conversation():
+    both_said = ck.system_prompt(True, True)
+    assert ck.CARRIES in both_said and "the same record of your earlier exchanges" in both_said and "remembers nothing" not in both_said
+    assert ck.system_prompt(True) != both_said and ck.ABOUT_PEER_SHARED in ck.system_prompt(True)
+
+
+def test_a_day_missed_because_the_worker_was_holding_back_says_so(db):
+    on(db)
+    late = at(ck.CLOSE_HOUR, 1, 30)
+    sl.check_in(db, home(db, late), late, history=True, holding=True)
+    sonic = Sonic()
+    assert tick(db, late, sonic) == ck.NO_PEER and sonic.asked == []
+    record = today(db, late)
+    assert record["peer_holding"] is True and record["peer_history"] is True
