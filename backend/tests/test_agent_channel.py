@@ -237,6 +237,17 @@ def test_muse_can_start_and_addressing_decides_who_answers(db, counted):
     assert by_who["muse"]["instruction"] == ml.KINDS["channel"] and by_who["muse"]["prompt"] and len(done["calls"]) == 4
 
 
+def test_a_turn_home_sonnet_took_as_the_copy_is_labelled_on_the_channels_record(db, counted):
+    one = started(db, "sonnet", "sonic", "muse")
+    sent = {"system": "You are a copy.", "prompt": "p", "reply": "Hello.", "history": {"id": "abc", "taken": "then", "tokens": 7}, "plan": {"five_hour": 0.2, "seven_day": 0.1, "overage": False}}
+    sonnet_says(db, "Hello.", extra={"sent": sent})
+    tick(db, Sonic("PASS: enough"))
+    call = record(db, one)["calls"][0]
+    assert call["who"] == "sonnet" and call["history"] == sent["history"] and call["plan"] == sent["plan"]
+    (row,) = ch.export(db, USER)
+    assert row["calls"][0]["history"] == sent["history"]
+
+
 def test_when_all_three_pass_nothing_is_said_and_each_refusal_is_kept(db, counted):
     one = started(db, "sonic", "muse", "sonnet", sonic=Sonic("PASS: nothing yet"))
     muse_says(db, "PASS")
@@ -278,12 +289,21 @@ def test_a_worker_busy_for_a_few_minutes_still_gets_its_turn(db, minutes, outcom
     assert [t["outcome"] for t in turns[1:]] == ([outcome] if outcome else []) and (record(db, one)["pending"] or {}).get("who") == (None if outcome else "sonnet")
 
 
+def test_each_of_home_sonnets_turns_says_which_conversation_it_belongs_to(db):
+    one = started(db, "sonnet", "sonic")
+    marks = [sonnet_says(db, "TO: Sonic\nHello.")["conversation"]]
+    tick(db, Sonic("TO: Home Sonnet\nAnd you."))
+    tick(db)
+    marks.append(sonnet_says(db, "Fine.")["conversation"])
+    assert marks == [checkins.key_of(one["_id"])] * 2 and USER not in marks[0]
+
+
 def test_a_turn_nobody_answers_expires(db):
-    one = started(db, "muse")
+    one = started(db, "muse", "sonic")                        # both named: who is second is otherwise drawn from the date
     later = NOW + timedelta(minutes=ml.UNCLAIMED_MINUTES + 1)
     home(db, later)
     tick(db, Sonic("PASS"), later)
-    assert record(db, one)["turns"][0]["outcome"] == ch.EXPIRED and record(db, one)["turns"][1]["who"] in ("sonic", "sonnet")
+    assert record(db, one)["turns"][0]["outcome"] == ch.EXPIRED and record(db, one)["turns"][1]["who"] == "sonic"
 
 
 def test_a_home_session_that_failed_is_not_taken_as_something_sonnet_said(db, counted):
@@ -535,6 +555,20 @@ def many_old(db):
     for number in range(2, 6):
         old_thread(db, f"later{number}", f"something else {number}", f"2026-01-0{number}")
     return old
+
+
+def test_the_shown_record_says_how_many_threads_it_leaves_out(db):
+    many_old(db)
+    text, ids = ch.history(db, USER, "none")
+    assert len(ids) == 3 and text.startswith("(2 other earlier threads are not shown here.")
+    assert ch.history(db, USER, "none", ids) == (text, ids)
+
+
+def test_a_long_earlier_thread_is_shown_with_how_it_ended(db):
+    messages = [{"n": n, "from": "muse", "to": ["sonic", "sonnet"], "sat_out": [], "text": f"point {n} " + "x" * 2500, "at": "2026-01-01"} for n in range(1, 5)]
+    assert ch.create(db, ch.new_record(USER, "2026-01-01", "long", ch.COMPLETED, ch.RAN_OUT, at(1, -30), messages=messages))
+    text, ids = ch.history(db, USER, "none")
+    assert "point 4 " in text and "point 1 " not in text and ids == [ch.record_id(USER, "long")] and len(text) <= checkins.HISTORY_CHARS
 
 
 def test_the_search_reaches_threads_older_than_the_ones_shown(db):
@@ -879,11 +913,33 @@ def test_a_goodbye_over_a_link_is_recorded_and_the_others_are_shown_it(db, who, 
 
 
 def test_sonics_goodbye_counts_too(db):
-    one = started(db, "muse")                                  # an opening with PASS in it is a refusal, so the goodbye comes on a later turn
+    one = started(db, "muse", "sonic")                                  # an opening with PASS in it is a refusal, so the goodbye comes on a later turn
     muse_says(db, "Hello.")
     tick(db, Sonic("TO: Muse\nThat is me done.\nPASS"))
     turn = record(db, one)["turns"][1]
     assert (turn["who"], turn.get("left")) == ("sonic", True)
+
+
+def test_a_goodbye_worded_as_pass_after_this_counts_on_a_later_turn(db):
+    one = started(db, "muse", "sonic")
+    muse_says(db, "Hello.")
+    tick(db, Sonic("TO: Muse\nThat is me done.\nPASS after this."))
+    kept = record(db, one)
+    assert (kept["messages"][1]["text"], kept["turns"][1].get("left")) == ("That is me done.", True)
+
+
+@pytest.mark.parametrize("says", [muse_says, sonnet_says])
+def test_an_opening_over_a_link_that_ends_pass_after_this_is_not_a_goodbye(db, says):
+    one = started(db, "muse" if says is muse_says else "sonnet")
+    says(db, "An idea to open with.\nPASS after this.")
+    tick(db, Sonic("PASS"))
+    kept = record(db, one)
+    assert "left" not in kept["turns"][0] and kept["messages"][0]["text"].endswith("PASS after this.")
+
+
+def test_sonics_opening_that_ends_pass_after_this_is_not_a_goodbye(db):
+    one = started(db, "sonic", sonic=Sonic("An idea to open with.\nPASS after this."))
+    assert "left" not in record(db, one)["turns"][0]
 
 
 # ---- the version label ----------------------------------------------------------------------------------------------------------------------------------
@@ -913,3 +969,49 @@ def test_sonics_turn_is_dated_when_its_words_came_and_later_turns_after_it(db, m
     assert second - first == timedelta(seconds=30)
     assert [datetime.fromisoformat(turn["at"]) for turn in kept["turns"]] == [first, second]
     assert datetime.fromisoformat(kept["calls"][-1]["at"]) == second          # Muse is asked again after Sonic has answered
+
+
+# ---- a peer that carries the coding conversation, and the protocol before -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("carries", [True, False])
+def test_the_thread_says_whether_home_sonnet_carries_the_coding_conversation_and_sonic_is_told(db, carries):
+    muse(db)
+    sonnet_link.check_in(db, home(db), NOW, history=carries)
+    sonic = Sonic("TO: Home Sonnet\nHello.")
+    one = started(db, "sonic", "sonnet", sonic=sonic)
+    assert record(db, one)["peer_history"] is carries and (ch.CARRIES in sonic.asked[0][1]) is carries
+
+
+def test_a_turn_home_sonnet_cannot_take_for_the_plans_limits_says_why(db):
+    one = started(db, "muse", "sonnet")
+    sonnet_link.check_in(db, home(db), NOW, history=True, holding=True)          # it starts holding back while Muse is writing
+    muse_says(db, "TO: Home Sonnet\nHello.")
+    tick(db, Sonic("PASS"))
+    turn = next(t for t in record(db, one)["turns"] if t["who"] == "sonnet")
+    assert (turn["outcome"], turn["reason"]) == (ch.UNREACHABLE, service.HOLDING)
+
+
+def test_a_day_with_no_thread_notes_what_home_sonnet_was(db):
+    on(db)
+    muse(db, at(22, 0, 59))
+    sonnet_link.check_in(db, home(db, at(22, 0, 59)), at(22, 0, 59), history=True, holding=True)
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(23, 0, 0), lambda u: True, Sonic())) == ch.NO_PEER
+    (made,) = ch.export(db, USER)
+    assert made["peer_history"] is True and made["peer_holding"] is True
+
+
+def test_a_day_skipped_for_budget_notes_it_too(db):
+    on(db)
+    muse(db, at(22, 0, 59))
+    sonnet_link.check_in(db, home(db, at(22, 0, 59)), at(22, 0, 59), history=True)
+    assert asyncio.run(service.offer(db, ch.settings(db, USER), at(22, 0, 59), lambda u: False, Sonic())) == ch.BUDGET
+    (made,) = ch.export(db, USER)
+    assert made["peer_history"] is True and "peer_holding" not in made
+
+
+def test_threads_from_the_protocol_before_are_still_remembered(db):
+    old = old_thread(db, "old", "the lighthouse keeper")
+    db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.1"}})
+    assert ch.PROTOCOL_VERSION == "channel-0.2" and ch.history(db, USER, "none")[1] == [old]
+    db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.0"}})
+    assert ch.history(db, USER, "none")[1] == []

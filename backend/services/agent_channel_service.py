@@ -23,6 +23,7 @@ logger = logging.getLogger("SASS Logger")
 NOT_ON = "Switch the shared channel on first."
 NO_MUSE = "Your Muse has not checked in lately. Check that its hook is still running."
 NO_WORKER = "Home Sonnet is not there. Start the home worker (a new enough one) first."
+HOLDING = "Home Sonnet was holding back for your plan's limits."
 STILL_GOING = "A thread is still going. Wait for it to finish."
 ENOUGH = f"That is {channel.MANUAL_PER_DAY} threads started by hand in 24 hours, the most for now."
 MOST_AT_ONCE = 24                        # turns decided in one look: more than a thread can hold, so a mistake cannot loop
@@ -184,7 +185,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if record is None:
         return None
     messages = record.get("messages") or []
-    system, prompt = channel.system_prompt(), channel.prompt_for(channel.SONIC, earlier, messages)
+    system, prompt = channel.system_prompt(bool(record.get("peer_history"))), channel.prompt_for(channel.SONIC, earlier, messages)
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION)
     words, used, problem_used = "", {}, None
@@ -201,7 +202,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if problem_used is not None:
         return await _decided(db, record, channel.SONIC, channel.BROKE, now, call={**call, "reply": ""}, usage=problem_used)
     outcome, text, to = channel.read_turn(words, channel.SONIC, not messages)
-    leaving = channel.goodbye(words, channel.SONIC)
+    leaving = channel.goodbye(words, channel.SONIC, not messages)
     reason = text if outcome == channel.PASSED else ""
     return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving)
 
@@ -221,7 +222,8 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
     else:
         there = await asyncio.to_thread(sonnet_link.channel_ready, db, username, now, sonnet_link.CHANNEL_AROUND_SECONDS)
     if not there:
-        return await _decided(db, record, who, channel.UNREACHABLE, now)
+        holding = who == channel.SONNET and (await asyncio.to_thread(sonnet_link.peer_state, db, username, now)).get("peer_holding")
+        return await _decided(db, record, who, channel.UNREACHABLE, now, reason=HOLDING if holding else "")
     prompt = channel.prompt_for(who, earlier, record.get("messages") or [])
     ref = uuid.uuid4().hex[:16] if who == channel.MUSE else sonnet_link.new_thread_id()
     told = {"instruction": muse_link.KINDS[muse_link.CHANNEL], "rules": muse_link.CHANNEL_RULES} if who == channel.MUSE else {"instruction": sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]}
@@ -233,7 +235,7 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
         if who == channel.MUSE:
             await asyncio.to_thread(muse_link.create_checkin, db, username, prompt, ref, now, (channel.LOOK_UP,), muse_link.CHANNEL)
         else:
-            await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHANNEL, sonnet_link.MESSAGE, prompt, now, "", ref, (channel.LOOK_UP,))
+            await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHANNEL, sonnet_link.MESSAGE, prompt, now, "", ref, (channel.LOOK_UP,), checkins.key_of(record["_id"]))
     except (muse_link.Refused, sonnet_link.Refused) as refused:     # the daily limit, one already waiting, or gone: the turn says which
         return await _decided(db, noted, who, channel.UNREACHABLE, now, reason=refused.message)
     if not await asyncio.to_thread(_still_wanted, db, username, record["_id"], ref, shown):
@@ -270,7 +272,7 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
         if thread.get("status") in sonnet_link.OPEN_STATES:
             return record
         sent = (thread.get("calls") or [{}])[-1]
-        call = {"who": who, "model": thread.get("peer_model") or "", "system": sent.get("system") or "", "reply": ""}
+        call = {"who": who, "model": thread.get("peer_model") or "", "system": sent.get("system") or "", "reply": "", **{key: sent[key] for key in ("history", "plan") if sent.get(key)}}
         if thread.get("status") == sonnet_link.EXPIRED:
             return await _decided(db, record, who, channel.EXPIRED, now, call=call)
         replies = [m for m in thread.get("messages") or [] if m.get("from") == sonnet_link.SONNET]
@@ -279,7 +281,7 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
         raw = str(replies[-1].get("text") or "")
         call["reply"] = raw
     outcome, text, to = channel.read_turn(raw, who, opening)
-    leaving = channel.goodbye(raw, who)
+    leaving = channel.goodbye(raw, who, opening)
     return await _decided(db, record, who, outcome, now, text if outcome == channel.WROTE else "", to, text if outcome == channel.PASSED else "", call=call, leaving=leaving)
 
 
@@ -371,7 +373,7 @@ async def start(db: Any, settings: Dict[str, Any], day: str, key: str, trigger: 
     username = settings["username"]
     order = channel.opening_order(settings["seed"], key)
     record = channel.new_record(username, day, key, channel.OPEN, "", now, trigger=trigger, order=order, queue=list(order), sonic_model=shared.model_for(channel.SPEAKS_AS_SONIC),
-                                prompt_version=channel.prompt_version(), **shared._made_by(settings))
+                                prompt_version=channel.prompt_version(), **shared._made_by(settings), **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))
     _, record["history_ids"] = await asyncio.to_thread(channel.history, db, username, record["_id"])
     if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"
@@ -397,11 +399,11 @@ async def offer(db: Any, settings: Dict[str, Any], now: datetime, spend: shared.
         since = local_now(settings.get("tz"), sonnet_link._aware(settings.get("since")) or now)
         if since.date() == local.date() and since.hour >= checkins.CLOSE_HOUR:
             return "switched_on_too_late"
-        if await asyncio.to_thread(channel.create, db, channel.new_record(username, day, day, channel.SKIPPED, channel.NO_PEER, now, **shared._made_by(settings))):
+        if await asyncio.to_thread(channel.create, db, channel.new_record(username, day, day, channel.SKIPPED, channel.NO_PEER, now, **shared._made_by(settings), **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))):
             await asyncio.to_thread(_count, "channel_no_peer")
         return channel.NO_PEER
     if not await asyncio.to_thread(spend, username):
-        if await asyncio.to_thread(channel.create, db, channel.new_record(username, day, day, channel.SKIPPED, channel.BUDGET, now, **shared._made_by(settings))):
+        if await asyncio.to_thread(channel.create, db, channel.new_record(username, day, day, channel.SKIPPED, channel.BUDGET, now, **shared._made_by(settings), **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))):
             await asyncio.to_thread(_count, "channel_budget")
         return channel.BUDGET
     return await start(db, settings, day, day, checkins.SCHEDULED, now, spend, write)

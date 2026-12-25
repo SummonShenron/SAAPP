@@ -17,7 +17,8 @@ from backend.utils import checkin_tools, checkins, muse_link
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.1"
+PROTOCOL_VERSION = "muse-0.2"
+RECORD_PROTOCOLS = ("muse-0.1", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said under 0.1 is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take three messages of their Muse's allowance
 MESSAGES_EACH = 3
@@ -241,12 +242,12 @@ def _answered(db: Any, username: str, current: str) -> List[Dict[str, Any]]:
 
 def _finished(db: Any, username: str, current: str, arm_name: str) -> List[Dict[str, Any]]:
     """The finished exchanges of this model and protocol that Muse answered, oldest first: what a model may be shown, so it never sees another's words as its own."""
-    return [doc for doc in _answered(db, username, current) if doc.get("status") not in checkins.OPEN_STATES and str(doc.get("sonic_arm") or "") == arm_name and doc.get("protocol_version") == PROTOCOL_VERSION]
+    return [doc for doc in _answered(db, username, current) if doc.get("status") not in checkins.OPEN_STATES and str(doc.get("sonic_arm") or "") == arm_name and doc.get("protocol_version") in RECORD_PROTOCOLS]
 
 
 def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
     return [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {checkins.key_of(doc['_id'])}):",
-                                    *(f"  {m.get('n')}. {'Sonic' if m.get('from') == SONIC else 'Muse'}: {m.get('text')}" for m in doc.get("messages") or [])])) for doc in rows]
+                                    *(checkin_tools.record_line(m.get('n'), f"{'Sonic' if m.get('from') == SONIC else 'Muse'}: {m.get('text')}") for m in doc.get("messages") or [])])) for doc in rows]
 
 
 def look_up(db: Any, username: str, current: str, arm_name: str, query: Any) -> Tuple[str, List[str]]:
@@ -261,13 +262,12 @@ def look_up(db: Any, username: str, current: str, arm_name: str, query: Any) -> 
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None, arm_name: str = "") -> Tuple[str, List[str]]:
     """(the earlier exchanges as text, the record ids in it): the latest of `_finished`, oldest first, within the study's limit. With `ids`, those records again (one deleted meanwhile is left out). Blocking."""
     if ids is None:
-        rows = _finished(db, username, current, arm_name)[-checkins.HISTORY_EXCHANGES:]
+        finished = _finished(db, username, current, arm_name)
+        rows = finished[-checkins.HISTORY_EXCHANGES:]
     else:
         rows = [doc for doc in _answered(db, username, current) if doc["_id"] in ids]
-    blocks = _blocks(rows)
-    while len(blocks) > 1 and sum(len(text) for _, text in blocks) > checkins.HISTORY_CHARS:
-        blocks.pop(0)
-    return "\n\n".join(text for _, text in blocks)[:checkins.HISTORY_CHARS], [record for record, _ in blocks]
+        finished = _finished(db, username, current, str(rows[0].get("sonic_arm") or "")) if rows else []          # the arm those were shown under
+    return checkin_tools.fit(_blocks(rows), checkins.HISTORY_CHARS, [doc["_id"] for doc in finished])
 
 
 def system_prompt(shared: bool = False) -> str:

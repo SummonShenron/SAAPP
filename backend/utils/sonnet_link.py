@@ -193,7 +193,7 @@ def create_key(db: Any, username: str, now: Optional[datetime] = None) -> Dict[s
     """A new key for the person, replacing any they had (the old one stops at once, in the same write). Returns {"key", "key_id"}; the key is shown here and never again. Blocking."""
     now = now or _now()
     key_id, secret = _key_id(username), secrets.token_urlsafe(32)
-    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None, "checkin_seen_at": None, "channel_seen_at": None}}, upsert=True)
+    db[KEYS].update_one({"_id": key_id}, {"$set": {"username": username, "secret_hash": _hash(secret), "gen": uuid.uuid4().hex, "created_at": now, "revoked": False, "last_seen_at": None, "checkin_seen_at": None, "channel_seen_at": None, "history": False, "holding": False}}, upsert=True)
     return {"key": f"{key_id}.{secret}", "key_id": key_id}
 
 
@@ -209,10 +209,15 @@ def authenticate(db: Any, presented: Any, now: Optional[datetime] = None) -> Opt
     return doc
 
 
-def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False) -> None:
+def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, history: Optional[bool] = None, holding: Optional[bool] = None) -> None:
     """The home WORKER is there: it asked to be given work, or took some (`sonnet_say.py`, which uses the same key to send or to look, does neither). Writes `last_seen_at`, at most every
-    LAST_SEEN_EVERY_SECONDS. Blocking."""
+    LAST_SEEN_EVERY_SECONDS. `history`: it answers quiet turns as a copy of the person's coding conversation. `holding`: it is leaving quiet turns for now, for the plan's limits. None leaves either as it was.
+    Blocking."""
     now = now or _now()
+    for name, value in (("history", history), ("holding", holding)):
+        if value is not None and bool(key.get(name)) != value:
+            db[KEYS].update_one({"_id": key["_id"]}, {"$set": {name: value}})
+            key[name] = value
     seen = _aware(key.get("last_seen_at"))
     if seen is None or (now - seen).total_seconds() >= LAST_SEEN_EVERY_SECONDS:
         db[KEYS].update_one({"_id": key["_id"]}, {"$set": {"last_seen_at": now}})
@@ -230,13 +235,24 @@ def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, check
 def checkin_ready(db: Any, username: str, now: Optional[datetime] = None) -> bool:
     """Whether a home worker that can take check-ins asked for work within CONNECTED_SECONDS. An older worker never says so, and would answer one with the project open. Blocking."""
     now = now or _now()
-    return any((_aware(doc.get("checkin_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CONNECTED_SECONDS) for doc in _live_keys(db, username))
+    return any(not doc.get("holding") and (_aware(doc.get("checkin_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CONNECTED_SECONDS) for doc in _live_keys(db, username))
 
 
 def channel_ready(db: Any, username: str, now: Optional[datetime] = None, within: int = CONNECTED_SECONDS) -> bool:
     """Whether a home worker that can take channel turns asked for work within CONNECTED_SECONDS. An older worker would answer one with the project open. Blocking."""
     now = now or _now()
-    return any((_aware(doc.get("channel_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=within) for doc in _live_keys(db, username))
+    return any(not doc.get("holding") and (_aware(doc.get("channel_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=within) for doc in _live_keys(db, username))
+
+
+def peer_state(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, bool]:
+    """What a study record notes about the home worker on offer: `peer_history`, whether it carries the coding conversation, and `peer_holding`, when it is there but leaving quiet turns for the plan's limits.
+    {} when no worker has been there within CHANNEL_AROUND_SECONDS. Blocking."""
+    now = now or _now()
+    there = [doc for doc in _live_keys(db, username) if (_aware(doc.get("last_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CHANNEL_AROUND_SECONDS)]
+    if not there:
+        return {}
+    able = [doc for doc in there if not doc.get("holding")]
+    return {"peer_history": any(doc.get("history") for doc in able or there), **({} if able else {"peer_holding": True})}
 
 
 def is_connected(db: Any, username: str, now: Optional[datetime] = None) -> bool:
@@ -349,6 +365,7 @@ def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
     return {"thread_id": doc["_id"], "purpose": doc.get("purpose"), "opened_by": doc.get("opened_by"), "status": doc.get("status"), "waiting_on": doc.get("waiting_on"), "asker": doc.get("asker"),
             "rounds": _rounds(doc), "messages": messages, "error": doc.get("error") or "", "delivered": bool(doc.get("delivered")), "peer_model": doc.get("peer_model") or "",
             **({"calls": doc["calls"]} if doc.get("calls") else {}), **({"earlier": doc["earlier"]} if doc.get("earlier") else {}),
+            **({"conversation": doc["conversation"]} if doc.get("conversation") else {}),
             **({"tools": doc["tools"]} if doc.get("tools") else {}), **({"lookups": doc["lookups"]} if doc.get("lookups") else {})}
 
 
@@ -383,10 +400,11 @@ def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Dict[st
     return thread_id
 
 
-def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = ()) -> Dict[str, Any]:
+def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = (), conversation: str = "") -> Dict[str, Any]:
     """SONIC opens a thread: an `advice` brief for the advisor, or a `question` for a conversation. It waits for home-Sonnet and wakes a held `next`. Returns {"thread_id"}. Raises Refused: a purpose or
     kind off the list, words that are empty or too long, no home poller that checked in lately, one already open, or the day's limit reached. A check-in may carry `earlier`, the record of earlier exchanges that both
-    sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. Blocking."""
+    sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. A
+    channel turn may carry `conversation`, a mark shared by every turn of one conversation, so that a worker following the person's coding session keeps one copy of it throughout. Blocking."""
     now = now or _now()
     if purpose not in PURPOSES:
         raise Refused("bad_purpose", "a thread is for the advisor, a conversation or a second look")
@@ -401,7 +419,8 @@ def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now:
     ensure_room(db, username, purpose, now)
     return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now, thread_id,
                                   **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier and purpose == CHECKIN else {}),
-                                  **({"tools": [str(tool) for tool in tools]} if tools and purpose in (CHECKIN, CHANNEL) else {}))}
+                                  **({"tools": [str(tool) for tool in tools]} if tools and purpose in (CHECKIN, CHANNEL) else {}),
+                                  **({"conversation": str(conversation)[:64]} if conversation and purpose == CHANNEL else {}))}
 
 
 def open_from_home(db: Any, key: Dict[str, Any], text: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -649,6 +668,27 @@ def forget_shown(db: Any, username: str, thread_id: str) -> None:
     db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"calls": calls, **({"lookups": looked} if looked else {})}})
 
 
+def _within(value: Any, most: float) -> bool:
+    """A number from 0 to `most`. Not-a-number and infinity are not: either would be saved and then break the download, and a number too large for a float or the database raises. True and false are not numbers."""
+    return type(value) in (int, float) and 0 <= value <= most
+
+
+def _told(sent: Dict[str, Any]) -> Dict[str, Any]:
+    """Two things a newer worker adds for the study, each kept only in the expected shape: that it answered as a frozen copy of the coding conversation, and how full the person's plan then was."""
+    found: Dict[str, Any] = {}
+    copy, plan = sent.get("history"), sent.get("plan")
+    if isinstance(copy, dict):
+        tokens = copy.get("tokens")
+        found["history"] = {"id": str(copy.get("id") or "")[:20], "taken": str(copy.get("taken") or "")[:40], "tokens": tokens if isinstance(tokens, int) and _within(tokens, 10**9) else 0}
+        if copy.get("as_of"):                         # the date its words go up to, earlier than `taken` under a delay
+            found["history"]["as_of"] = str(copy["as_of"])[:40]
+    if isinstance(plan, dict):
+        used = {name: round(float(plan[name]), 4) for name in ("five_hour", "seven_day") if _within(plan.get(name), 100)}
+        if used:
+            found["plan"] = {**used, "overage": plan.get("overage") is True}
+    return found
+
+
 def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     """For a check-in: what the home worker says it sent home Sonnet, added to the thread word for word for the study. {} when it sent nothing."""
     sent = body.get("sent")
@@ -656,6 +696,7 @@ def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str
         return {}
     entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": str(sent.get("prompt") or "")[:SENT_PROMPT_CHARS],
              "tool_version": str(sent.get("tool_version") or "")[:80], "at": now.isoformat()}
+    entry.update(_told(sent))
     if "reply" in sent:                               # what came back, before the worker took END off; an older worker does not send it
         entry["reply"] = str(sent.get("reply") or "")[:SENT_PROMPT_CHARS]
     if doc.get("scrubbed"):                           # an exchange it was shown has been deleted since: its words are not written back
@@ -731,7 +772,7 @@ def notify(username: str) -> None:
             pass                                      # that call's loop has gone away; the call ends by itself
 
 
-async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS, checkins: bool = False, channel: bool = False) -> Optional[str]:
+async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS, checkins: bool = False, channel: bool = False, history: bool = False, holding: bool = False) -> Optional[str]:
     """What the endpoint behind `next` does: the id of a thread waiting for home-Sonnet now, or held for up to `wait` seconds until one is saved. One database read when it arrives and one when it wakes. Raises
     Refused("too_many_held") when too many are already held."""
     global _held
@@ -744,7 +785,7 @@ async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS
     _waiters.setdefault(username, []).append(entry)         # before the first read, so a thread saved between the read and the wait is not missed
     try:
         if wait > 0:                                        # the worker waiting for work; `--check` and a dry run only look
-            await asyncio.to_thread(check_in, db, key, None, checkins, channel)
+            await asyncio.to_thread(check_in, db, key, None, checkins, channel, history, holding)
         found = await asyncio.to_thread(next_thread, db, key, None, checkins, channel)
         if found or wait <= 0:
             return found

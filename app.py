@@ -3336,11 +3336,11 @@ async def sonnet_cancel(thread_id: str, current_user = Depends(get_member_user))
 
 
 @app.get("/api/sonnet/next")
-async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), checkin: bool = Query(False), lookup: bool = Query(False), channel: bool = Query(False), key = Depends(get_sonnet_key)):
+async def sonnet_next(wait: int = Query(sonnet_link.HOLD_SECONDS, ge=0, le=sonnet_link.MAX_WAIT_SECONDS), checkin: bool = Query(False), lookup: bool = Query(False), channel: bool = Query(False), history: bool = Query(False), holding: bool = Query(False), key = Depends(get_sonnet_key)):
     """The home poller asks "anything for me?": the id of a thread waiting for it (not claimed), or null after up to `wait` seconds."""
     try:
         # A check-in goes only to a worker that can give it the lookup tool: an older one would answer without it, and the exchange would be recorded as having had it.
-        return {"thread_id": await sonnet_link.wait_for_work(sonnet_gate.db_or_503(), key, wait, checkins=checkin and lookup, channel=channel)}
+        return {"thread_id": await sonnet_link.wait_for_work(sonnet_gate.db_or_503(), key, wait, checkins=checkin and lookup, channel=channel, history=history, holding=holding)}
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 

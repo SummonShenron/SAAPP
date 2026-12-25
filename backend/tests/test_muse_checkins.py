@@ -235,6 +235,17 @@ def test_when_sonic_says_goodbye_muse_may_answer_once(db):
     assert (record["ended_by"], record["pass_reason"], len(record["messages"])) == ("sonic", "done", 4)
 
 
+def test_muses_goodbye_worded_as_pass_after_this_is_sent_without_that_line_and_ends_it(db):
+    muse(db)
+    on(db)
+    tick(db, Sonic("Hello."))
+    muse_says(db, "That is all for now.\nPASS after this.")
+    sonic = Sonic()
+    assert tick(db, sonic) == checkins.CONCLUDED and sonic.asked == []
+    record = today(db)
+    assert (record["ended_by"], record["messages"][-1]["text"]) == ("peer", "That is all for now.")
+
+
 def test_a_refusal_posted_as_failed_keeps_what_muse_said(db, counted):
     muse(db)
     on(db)
@@ -298,6 +309,17 @@ def test_each_model_is_shown_only_its_own_earlier_exchanges_with_muse(db, monkey
     asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, same))
     assert "The parser is fine." in same.asked[0][2] and mc.SHARED.strip() in same.asked[0][1]
     assert "The parser is fine." in muse_says(db, "Yes.")["target"]             # Muse is shown the same record
+
+
+def test_muses_record_says_how_many_exchanges_it_leaves_out(db, monkeypatch):
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
+    for n in range(5):
+        one_exchange(db, NOW + timedelta(minutes=n), f"Opening {n}.", f"Reply {n}.")
+    text, ids = mc.history(db, USER, "none", arm_name="flash")
+    assert len(ids) == 3 and text.startswith("(2 other earlier exchanges are not shown here.")
+    assert mc.history(db, USER, "none", ids) == (text, ids)
 
 
 def test_sonic_is_haiku_with_muse_and_the_first_two_are_pilot():
@@ -619,6 +641,13 @@ def test_an_unanswered_check_in_does_not_hold_up_a_lookup(db):
     assert ml.next_request(db, key, later) == "c1"                         # and the check-in is offered once there is nothing else
 
 
+def test_history_keeps_how_a_long_exchange_ended(db):
+    messages = [{"n": n, "from": mc.SONIC if n % 2 else mc.MUSE, "text": f"turn {n} " + "x" * 2500, "at": NOW} for n in range(1, 5)]
+    assert mc.create(db, mc.new_record(USER, "d1", checkins.COMPLETED, "", NOW, messages=messages))
+    text, ids = mc.history(db, USER, "none")
+    assert "turn 4 " in text and "turn 1 " not in text and ids == [mc.record_id(USER, "d1")] and len(text) <= checkins.HISTORY_CHARS
+
+
 def test_the_longest_check_in_fits(db):
     now = NOW
     longest = [{"n": n, "from": mc.SONIC if n % 2 else mc.MUSE, "text": "x" * (sonnet_link.TEXT_CHARS if n % 2 else ml.REPLY_CHARS), "at": now} for n in range(1, 2 * mc.MESSAGES_EACH)]
@@ -711,3 +740,14 @@ def test_a_check_in_put_back_waits_past_muses_next_look(db):
     assert ml.next_request(db, muse(db, lapsed), lapsed) == "c1"
     after = lapsed + timedelta(minutes=16)
     assert ml.next_request(db, muse(db, after), after) == "c1"
+
+
+def test_exchanges_from_the_protocol_before_are_remembered_but_the_pilot_is_counted_afresh(db, monkeypatch):
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
+    one_exchange(db, NOW, "About the parser.", "The parser is fine.")
+    (made,) = [doc for doc in list(db[mc.COLLECTION].docs.values()) if doc.get("messages")]
+    assert mc.PROTOCOL_VERSION == "muse-0.2" == made["protocol_version"] and mc.invited_count(db, USER) == 1
+    db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.1"}})
+    assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0] and mc.invited_count(db, USER) == 0

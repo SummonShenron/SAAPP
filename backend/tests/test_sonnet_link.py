@@ -959,3 +959,32 @@ def test_each_of_the_two_claim_checks_holds_on_its_own(db, monkeypatch):
     assert sl.post_from_home(db, key, thread_id, {"kind": "answer", "text": "late", "claim_token": "stale"}, T0) == {"ok": True, "kept": False}, "the save itself"
     assert sl.finish(db, key, thread_id, T0, token="stale") == {"ok": True, "kept": False}
     assert db[sl.THREADS].docs[thread_id]["status"] == sl.WORKING and len(db[sl.THREADS].docs[thread_id]["messages"]) == 1
+
+
+# ---- what a study record notes about the worker -------------------------------------------------------------------------------------------------------
+
+def test_what_is_noted_about_the_worker_comes_from_those_there_lately(db):
+    now = datetime.now(timezone.utc)
+    assert sl.peer_state(db, "jack", now) == {}
+    key = sl.authenticate(db, sl.create_key(db, "jack", now)["key"])
+    assert sl.peer_state(db, "jack", now) == {}                               # a key alone is no worker
+    sl.check_in(db, key, now, history=True)
+    assert sl.peer_state(db, "jack", now) == {"peer_history": True}
+    sl.check_in(db, key, now)                                                 # a claim says neither, and changes neither
+    assert sl.peer_state(db, "jack", now) == {"peer_history": True}
+    sl.check_in(db, key, now, holding=True)
+    assert sl.peer_state(db, "jack", now) == {"peer_history": True, "peer_holding": True}
+    assert sl.peer_state(db, "jack", now + timedelta(seconds=sl.CHANNEL_AROUND_SECONDS + 1)) == {}
+    sl.create_key(db, "jack", now)                                            # a new key is a new worker
+    assert db[sl.KEYS].find_one({"username": "jack"})["history"] is False
+
+
+def test_the_worker_can_take_back_what_it_said_and_is_offered_nothing_quiet_while_holding(db):
+    now = datetime.now(timezone.utc)
+    key = sl.authenticate(db, sl.create_key(db, "jack", now)["key"])
+    sl.check_in(db, key, now, checkins=True, channel=True, history=True, holding=True)
+    assert not sl.checkin_ready(db, "jack", now) and not sl.channel_ready(db, "jack", now)
+    sl.check_in(db, sl._live_keys(db, "jack")[0], now, checkins=True, channel=True, history=False, holding=False)
+    assert sl.checkin_ready(db, "jack", now) and sl.channel_ready(db, "jack", now)
+    assert sl.peer_state(db, "jack", now) == {"peer_history": False}
+

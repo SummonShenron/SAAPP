@@ -8,7 +8,7 @@ Pure but for `Lookup`, which counts one turn's calls and keeps what was asked an
 """
 import asyncio
 import re
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
 
 LOOK_UP = "look_up_check_ins"
 ALLOWED = (LOOK_UP,)
@@ -29,6 +29,112 @@ NO_SUCH_TOOL = "There is no such tool."
 
 Search = Callable[[str], Tuple[str, List[str]]]
 
+# ---- fitting a long record ------------------------------------------------------------------------------------------------------------------------------
+# A record is a heading line and its messages. How an exchange ended is what the next one follows from, so a record too long to show loses its start, never its end.
+
+LEFT_OUT = "  (earlier messages are left out)"
+SKIPPED = "  (...)"
+# where a message starts: "  3. Sonic: " or "  3. Muse (to everyone): ". Only `record_line` writes one: a message's own further lines are indented past it.
+_MESSAGE = re.compile(r"\n(?=  \d{1,2}\. (?:Sonic|Sonnet|Muse|Home Sonnet|Someone)(?: \(to [^)\n]*\))?: )")
+
+
+def record_line(n: Any, said: str) -> str:
+    """One message in a record, `said` being "Speaker: words". Its further lines are indented past where a message starts, so words inside it cannot pass for another speaker's turn."""
+    return f"  {n}. " + "\n     ".join(said.splitlines())
+
+
+def _split(text: str) -> Tuple[str, List[str]]:
+    head, *messages = _MESSAGE.split(text)
+    return head, messages
+
+
+def keep_end(text: str, limit: int) -> str:
+    """`text` within `limit`: its heading, then as many whole last messages as fit."""
+    if len(text) <= limit:
+        return text
+    head, messages = _split(text)
+    if not messages:
+        return text[len(text) - limit:]
+    room = limit - len(head) - len(LEFT_OUT) - 2
+    kept: List[str] = []
+    for message in reversed(messages):
+        cost = len(message) + (1 if kept else 0)
+        if cost > room:
+            break
+        kept.insert(0, message)
+        room -= cost
+    return "\n".join([head, LEFT_OUT, *(kept or [messages[-1][max(len(messages[-1]) - room, 0):]])])
+
+
+def _not_shown(count: int, noun: str) -> str:
+    """Says there is more than what is shown, so that a model does not take the record for all there was. It asks for words: a search without any returns the newest again."""
+    many = count > 1
+    return f"({count} other earlier {noun}{'s are' if many else ' is'} not shown here. Searching the record for a few words can find {'them' if many else 'it'}.)"
+
+
+def fit(blocks: List[Tuple[str, str]], limit: int, finished: Sequence[str] = (), noun: str = "exchange") -> Tuple[str, List[str]]:
+    """(the record shown up front, the ids in it) from `blocks`, (record id, text) oldest first: whole older records are dropped first, and one still too long keeps its end. `finished` are the ids of every
+    record the search reaches: when some are not shown, a first line says how many, within the same `limit`."""
+
+    def within(room: int) -> Tuple[str, List[str]]:
+        kept = list(blocks)
+        while len(kept) > 1 and len("\n\n".join(text for _, text in kept)) > room:
+            kept.pop(0)
+        return keep_end("\n\n".join(text for _, text in kept), room), [record for record, _ in kept]
+
+    text, ids = within(limit)
+    if not text or not set(finished) - set(ids):
+        return text, ids
+    text, ids = within(limit - len(_not_shown(len(finished), noun)) - 2)
+    return f"{_not_shown(len(set(finished) - set(ids)), noun)}\n\n{text}", ids
+
+
+def _latest(found: List[Tuple[str, str]]) -> Tuple[List[str], List[str]]:
+    """Whole records, newest first, while they fit; the newest is always shown, its end kept."""
+    shown, ids, used = [], [], 0
+    for record, text in found:
+        if shown and used + len(text) + 2 > RESULT_CHARS:
+            break
+        shown.append(keep_end(text, RESULT_CHARS))
+        ids.append(record)
+        used += len(shown[-1]) + 2
+    return shown, ids
+
+
+def _matching(found: List[Tuple[str, str]], words: List[str]) -> Tuple[List[str], List[str]]:
+    """For records too long to show whole: the messages that hold the words, those holding most of them first, so that a long newer record does not hide the line asked for in an older one.
+    `found` is newest first."""
+    split = [_split(text) for _, text in found]
+    ranked = sorted((-sum(_holds(word, message.lower()) for word in set(words)), which, -place) for which, (_, messages) in enumerate(split) for place, message in enumerate(messages))
+    chosen: Dict[int, Dict[int, str]] = {}
+    used = 0
+    for score, which, place in ranked:
+        if not score:
+            break
+        head, messages = split[which]
+        message = messages[-place]
+        around = 0 if which in chosen else len(head) + len(SKIPPED) + 3          # its heading, the mark after its last line shown, the gap between records
+        cost = len(message) + len(SKIPPED) + 2 + around
+        if used + cost > RESULT_CHARS:
+            if chosen:
+                continue
+            at = min((message.lower().find(word) for word in words if word in message.lower()), default=0)          # one message longer than everything: the part with the word
+            room = RESULT_CHARS - around - len(SKIPPED) - 2
+            start = max(0, min(at - room // 2, len(message) - room))
+            message, cost = message[start:start + room], RESULT_CHARS
+        chosen.setdefault(which, {})[-place] = message
+        used += cost
+    shown, ids = [], []
+    for which in sorted(chosen):
+        head, messages = split[which]
+        lines, last = [head], -1
+        for place in sorted(chosen[which]):
+            lines += ([SKIPPED] if place != last + 1 else []) + [chosen[which][place]]
+            last = place
+        shown.append("\n".join(lines + ([SKIPPED] if last != len(messages) - 1 else [])))
+        ids.append(found[which][0])
+    return shown, ids
+
 
 def _holds(word: str, text: str) -> bool:
     """A longer word may sit inside another ("parser" finds "parsers"); a short one has to stand alone, or "no" would find "know"."""
@@ -36,7 +142,8 @@ def _holds(word: str, text: str) -> bool:
 
 
 def search(blocks: List[Tuple[str, str]], query: Any) -> Tuple[str, List[str]]:
-    """(what the model is shown, the record ids in it) from `blocks`, (record id, text) oldest first: those holding any word of the query (all of them for none), newest first, within RESULT_CHARS."""
+    """(what the model is shown, the record ids in it) from `blocks`, (record id, text) oldest first: those holding any word of the query (all of them for none), newest first, within RESULT_CHARS.
+    When the ones holding the words are too long to show whole, it is their messages with the words that are shown."""
     asked = re.findall(r"\w+", str(query or "").lower()[:QUERY_CHARS])
     words = [word for word in asked if len(word) > 2] or asked       # "a" or "of" beside longer words says nothing; "PR" or "no" alone is the whole question
     if not blocks:
@@ -44,13 +151,10 @@ def search(blocks: List[Tuple[str, str]], query: Any) -> Tuple[str, List[str]]:
     found = [(record, text) for record, text in reversed(blocks) if not words or any(_holds(word, text.lower()) for word in words)]
     if not found:
         return NOTHING, []
-    shown, ids, used = [], [], 0
-    for record, text in found:
-        if shown and used + len(text) > RESULT_CHARS:
-            break
-        shown.append(text[:RESULT_CHARS])
-        ids.append(record)
-        used += len(text)
+    too_long = len("\n\n".join(text for _, text in found)) > RESULT_CHARS
+    shown, ids = _matching(found, words) if words and too_long else ([], [])
+    if not shown:                                  # they fit, or nothing was asked, or the words are only in a heading
+        shown, ids = _latest(found)
     return "\n\n".join([HEADER, *shown]), ids
 
 

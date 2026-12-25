@@ -39,7 +39,9 @@ The invitation home Sonnet gets, and then, word for word (`muse_link.KINDS["chec
 
 ## Study design
 
-A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.1`), switch and download. It is never mixed with the Sonnet results.
+A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.2`), switch and download. It is never mixed with the Sonnet results.
+
+`muse-0.2` is from 2026-12-25: the shown record keeps a long exchange's end and says how many earlier ones it leaves out, a message's further lines are indented in it, and Muse's goodbye worded "PASS after this." counts. Exchanges from `muse-0.1` are still shown and searched, but the pilot is counted again from the start.
 
 - **No A/B.** Both sides get the record of up to 3 earlier exchanges, and both can search further back. Muse also remembers every exchange itself, including ones no longer shown, so its side is never fresh.
 - **Sonic is Claude Haiku only.** The first two exchanges are `pilot`.

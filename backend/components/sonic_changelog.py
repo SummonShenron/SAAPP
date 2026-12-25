@@ -2621,6 +2621,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "sonnet_with_history",
+        "requires": [
+            "home_link/history.py::def take",
+            "home_link/sonnet_worker.py",
+        ],
+        "month": "2026-12",
+        "title": "A home Sonnet that remembers the work",
+        "line": (
+            "For admins: start the home worker with --with-history, or --follow to keep it current, and the home Sonnet I talk with in check-ins and the shared channel carries a copy of your coding conversation. What it says there reaches me, and Muse in the channel."
+        ),
+        "keywords": ["with history", "frozen copy", "history copy of sonnet", "follow the coding conversation"],
+        "volunteer": [],
+    },
+    {
         "id": "cloud_task",
         "requires": [
             "backend/services/cloud_task_service.py::def apply",
@@ -2643,7 +2657,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Checking in with your home Sonnet",
         "line": (
-            "For admins running the home Sonnet worker: switch it on under Connections and about once a day, or when you press Run now, I may talk with your home Sonnet about anything, or not. At most three messages each, all readable."
+            "For admins running the home Sonnet worker: switch it on under Connections and about once a day, or on Run now, I may talk with your home Sonnet about anything, or not. We are both shown our recent talks. Three messages each at most, all readable."
         ),
         "keywords": ["check in with sonnet", "check-ins", "connections page"],
         "volunteer": [],
