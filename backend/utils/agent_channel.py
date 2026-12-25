@@ -316,7 +316,7 @@ def _finished(db: Any, username: str, current: str) -> List[Dict[str, Any]]:
 
 
 def _block(doc: Dict[str, Any]) -> Tuple[str, str]:
-    return doc["_id"], "\n".join([f"Thread of {doc.get('day')}:", *(f"  {m.get('n')}. {_line(m)}" for m in doc.get("messages") or [])])
+    return doc["_id"], "\n".join([f"Thread of {doc.get('day')}:", *(checkin_tools.record_line(m.get('n'), _line(m)) for m in doc.get("messages") or [])])
 
 
 def look_up(db: Any, username: str, current: str, query: Any, keep: bool = False) -> Tuple[str, List[str]]:

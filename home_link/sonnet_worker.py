@@ -292,7 +292,8 @@ def read_plan(raw: Any) -> Dict[str, Any]:
     for name in ("five_hour", "seven_day"):
         window = windows.get(name) if isinstance(windows.get(name), dict) else {}
         used, resets = window.get("utilization"), window.get("resetsAt")
-        if isinstance(used, (int, float)) and isinstance(resets, (int, float)):
+        # bounded, not only typed: not-a-number or infinity would raise here and lose the reply being read
+        if isinstance(used, (int, float)) and isinstance(resets, (int, float)) and 0 <= used <= 100 and 0 <= resets <= 1e12:
             found[name], found[f"{name}_resets"] = float(used), int(resets)
     if found:
         found["overage"] = raw.get("isUsingOverage") is True

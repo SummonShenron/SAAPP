@@ -649,15 +649,20 @@ def forget_shown(db: Any, username: str, thread_id: str) -> None:
     db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"calls": calls, **({"lookups": looked} if looked else {})}})
 
 
+def _within(value: Any, most: float) -> bool:
+    """A number from 0 to `most`. Not-a-number and infinity are not: either would be saved and then break the download, and a number too large for a float or the database raises."""
+    return isinstance(value, (int, float)) and 0 <= value <= most
+
+
 def _told(sent: Dict[str, Any]) -> Dict[str, Any]:
     """Two things a newer worker adds for the study, each kept only in the expected shape: that it answered as a frozen copy of the coding conversation, and how full the person's plan then was."""
     found: Dict[str, Any] = {}
     copy, plan = sent.get("history"), sent.get("plan")
     if isinstance(copy, dict):
         tokens = copy.get("tokens")
-        found["history"] = {"id": str(copy.get("id") or "")[:20], "taken": str(copy.get("taken") or "")[:40], "tokens": tokens if isinstance(tokens, int) else 0}
+        found["history"] = {"id": str(copy.get("id") or "")[:20], "taken": str(copy.get("taken") or "")[:40], "tokens": tokens if isinstance(tokens, int) and _within(tokens, 10**9) else 0}
     if isinstance(plan, dict):
-        used = {name: round(float(plan[name]), 4) for name in ("five_hour", "seven_day") if isinstance(plan.get(name), (int, float))}
+        used = {name: round(float(plan[name]), 4) for name in ("five_hour", "seven_day") if _within(plan.get(name), 100)}
         if used:
             found["plan"] = {**used, "overage": plan.get("overage") is True}
     return found

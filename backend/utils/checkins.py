@@ -290,7 +290,7 @@ def _finished(db: Any, username: str, current: str, arm: str) -> List[Dict[str, 
 
 
 def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
-    return [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {key_of(doc['_id'])}):", *(f"  {m.get('n')}. {_named(m)}: {m.get('text')}" for m in doc.get("messages") or [])])) for doc in rows]
+    return [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {key_of(doc['_id'])}):", *(checkin_tools.record_line(m.get('n'), f"{_named(m)}: {m.get('text')}") for m in doc.get("messages") or [])])) for doc in rows]
 
 
 def look_up(db: Any, username: str, current: str, arm: str, query: Any) -> Tuple[str, List[str]]:

@@ -34,8 +34,13 @@ Search = Callable[[str], Tuple[str, List[str]]]
 
 LEFT_OUT = "  (earlier messages are left out)"
 SKIPPED = "  (...)"
-# where a message starts: "  3. Sonic: " or "  3. Muse (to everyone): ". A numbered list inside a message names no speaker, so it is not taken for one.
+# where a message starts: "  3. Sonic: " or "  3. Muse (to everyone): ". Only `record_line` writes one: a message's own further lines are indented past it.
 _MESSAGE = re.compile(r"\n(?=  \d{1,2}\. (?:Sonic|Sonnet|Muse|Home Sonnet|Someone)(?: \(to [^)\n]*\))?: )")
+
+
+def record_line(n: Any, said: str) -> str:
+    """One message in a record, `said` being "Speaker: words". Its further lines are indented past where a message starts, so words inside it cannot pass for another speaker's turn."""
+    return f"  {n}. " + "\n     ".join(said.splitlines())
 
 
 def _split(text: str) -> Tuple[str, List[str]]:

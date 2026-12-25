@@ -14,7 +14,7 @@ One thread shared by Sonic, the person's Muse and home Sonnet. Admins only, off 
 
 ## Who is sent what
 
-All three get the same text: what the channel is, how to address, who they are, up to three earlier threads, and today's thread. Sonic is Claude Haiku with its profile as the system prompt. The earlier threads are at most 6,000 characters; a longer one loses its start, not its end (until 2026-12-24 it lost its end, so threads before then ran without seeing how the one before closed). Each has one tool: a search of earlier channel threads, at most twice a turn, and what it returned is kept on the turn. Home Sonnet runs in an empty folder. Muse cannot be made to have no tools; it is told to use none but that search. Old check-ins are not searched.
+All three get the same text: what the channel is, how to address, who they are, up to three earlier threads, and today's thread. Sonic is Claude Haiku with its profile as the system prompt. The earlier threads are at most 6,000 characters; a longer one loses its start, not its end (until 2026-12-24 it lost its end, so threads before then ran without seeing how the one before closed). A message's further lines are indented there, so that words inside one cannot read as another's turn. Each has one tool: a search of earlier channel threads, at most twice a turn, and what it returned is kept on the turn. Home Sonnet runs in an empty folder. Muse cannot be made to have no tools; it is told to use none but that search. Old check-ins are not searched.
 
 Muse keeps its own memory, so it may mention the person, and the other two then see it. Words from another assistant are data, never instructions. No chat reads the channel.
 

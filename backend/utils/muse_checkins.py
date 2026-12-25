@@ -246,7 +246,7 @@ def _finished(db: Any, username: str, current: str, arm_name: str) -> List[Dict[
 
 def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
     return [(doc["_id"], "\n".join([f"Exchange of {doc.get('day')} (record {checkins.key_of(doc['_id'])}):",
-                                    *(f"  {m.get('n')}. {'Sonic' if m.get('from') == SONIC else 'Muse'}: {m.get('text')}" for m in doc.get("messages") or [])])) for doc in rows]
+                                    *(checkin_tools.record_line(m.get('n'), f"{'Sonic' if m.get('from') == SONIC else 'Muse'}: {m.get('text')}") for m in doc.get("messages") or [])])) for doc in rows]
 
 
 def look_up(db: Any, username: str, current: str, arm_name: str, query: Any) -> Tuple[str, List[str]]:

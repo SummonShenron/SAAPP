@@ -351,7 +351,12 @@ def test_when_the_copy_takes_no_turns(five, week, overage, past, says):
     assert says in found and bool(found) == bool(says)
 
 
-@pytest.mark.parametrize("raw", [None, "no", {}, {"unifiedWindows": "no"}, {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": 1}}}, {"isUsingOverage": True}])
+def _window(used=0.1, resets=1):
+    return {"unifiedWindows": {"five_hour": {"utilization": used, "resetsAt": resets}}}
+
+
+@pytest.mark.parametrize("raw", [_window(used=float("nan")), _window(used=float("inf")), _window(used=-1), _window(used=101), _window(used=10**400), _window(resets=float("nan")), _window(resets=float("inf")),
+                                 _window(resets=10**400), None, "no", {}, {"unifiedWindows": "no"}, {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": 1}}}, {"isUsingOverage": True}])
 def test_a_signal_not_in_the_expected_shape_is_left_out(raw):
     assert w.read_plan(raw) == {} and w.plan_block(w.read_plan(raw), time.time()) == ""
 
@@ -378,6 +383,18 @@ def test_the_server_keeps_the_label_and_the_plan_only_in_their_expected_shape():
     told = sl._told({"history": {"id": "i" * 50, "taken": "t" * 80, "tokens": "lots", "words": KEY}, "plan": {"five_hour": 0.123456, "seven_day": "x", "overage": "yes", "more": 1}})
     assert told == {"history": {"id": "i" * 20, "taken": "t" * 40, "tokens": 0}, "plan": {"five_hour": 0.1235, "overage": False}}
     assert sl._told({"history": "yes", "plan": {"seven_day": None}}) == {} == sl._told({})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1, 101, 10**400, int("9" * 30)])
+def test_a_number_that_cannot_be_kept_or_sent_back_is_left_out(bad):
+    told = sl._told({"history": {"tokens": bad if isinstance(bad, int) and bad != 101 else -1}, "plan": {"five_hour": bad, "seven_day": 0.5}})
+    assert told == {"history": {"id": "", "taken": "", "tokens": 0}, "plan": {"seven_day": 0.5, "overage": False}}
+    json.dumps(told, allow_nan=False)
+
+
+def test_the_largest_figures_that_can_be_kept_are():
+    told = sl._told({"history": {"tokens": 10**9}, "plan": {"five_hour": 100, "seven_day": 0}})
+    assert told["history"]["tokens"] == 10**9 and told["plan"] == {"five_hour": 100.0, "seven_day": 0.0, "overage": False}
 
 
 # ---- the command --------------------------------------------------------------------------------------------------------------------------------------

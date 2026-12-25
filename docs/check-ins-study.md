@@ -142,7 +142,7 @@ Sonic speaks with **Claude Haiku**. Home Sonnet is Claude Sonnet, so the two are
 
 From protocol 0.8 nothing is varied: **every chance shows both sides the same record** (still marked `condition: B`, so it lines up with 0.7). Until 0.7 half the chances, marked `A`, showed neither side anything up front.
 
-The record is, in the same words for both, up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters (when one exchange alone is longer, its start is left out; until 2026-12-24 it was its end). It is drawn from 0.7 and 0.8. **It holds only exchanges where Sonic was the same model**, so Haiku is never shown what Flash wrote as its own words. With nothing earlier to show, `history_ids` is empty and Sonic is told of no record.
+The record is, in the same words for both, up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters (when one exchange alone is longer, its start is left out; until 2026-12-24 it was its end). It is drawn from 0.7 and 0.8. **It holds only exchanges where Sonic was the same model**, so Haiku is never shown what Flash wrote as its own words. With nothing earlier to show, `history_ids` is empty and Sonic is told of no record. A message's further lines are indented in the record (from 2026-12-24), so that words inside one cannot read as another speaker's turn.
 
 The first four chances of a protocol are labelled `pilot`. The Connections page does not show which model Sonic was; the downloaded data does.
 
