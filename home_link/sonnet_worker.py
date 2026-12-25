@@ -80,6 +80,7 @@ DAILY_BUDGET = 2.00
 PREVIEW_QUESTION = 'Another assistant, Sonic, writes to you: "Hello. You have worked on me with the person for a while. What is one thing from that work that you think I should know?"'
 # A turn answered as the frozen copy of the coding conversation (--with-history) loads all of it: the first one costs about a dollar, so it has its own limits.
 HISTORY_LIMITS = Limits(1.50, 3, 240)
+OWN_ROOM = 0.25                       # of a thread's limit, what is left for the reply itself once the copy is loaded
 HISTORY_DAILY_BUDGET = 5.00
 FIVE_HOUR_CEILING, WEEK_CEILING = 0.80, 0.95          # with the plan this full, the copy takes no turns, so that it does not stop the person's own work
 MIN_LEFT = 0.05                                       # below this much of the day's budget no session is started
@@ -136,7 +137,7 @@ TALK_REPLY = ONE_REPLY + " Only if Jack alone can settle something, start the re
 
 OUT_OF_BUDGET = "Home Sonnet has reached its limit for today, so I did not look at this."
 UNFINISHED = "I could not finish this one: a time, cost or usage limit was reached, or the sign-in at home was refused."
-WITHHELD = "I could not send that one: it looked as if it held a key, a password or an address."
+WITHHELD = "I could not send that one: it looked as if it held something that is not to leave this computer."
 BROKEN = "I could not answer this one: the session at home failed."
 
 
@@ -283,6 +284,15 @@ class Ledger:
 
 
 # ---- the plan's use -----------------------------------------------------------------------------------------------------------------------------------
+
+def oversize(tokens: int) -> str:
+    """Why a copy of this many tokens cannot be used, or "". Its first reply would pass what a thread may spend: paid for, and then posted as failed, every time."""
+    cost = history.first_reply_dollars(tokens)
+    if cost <= HISTORY_LIMITS.budget - OWN_ROOM:
+        return ""
+    return (f"The copy is about {tokens:,} tokens: its first reply alone would cost about ${cost:.2f}, and a thread may spend ${HISTORY_LIMITS.budget:.2f}. "
+            "Run /compact in that conversation, then take the snapshot again.")
+
 
 def read_plan(raw: Any) -> Dict[str, Any]:
     """The 5-hour and weekly use from a rate limit event's raw fields, which the SDK does not describe and could change: anything not as expected is left out."""
@@ -452,6 +462,12 @@ class Worker:
         self._sign_in, self.model, self.daily = sign_in, model, daily
         self.open: Optional[Session] = None
         self.copy, self.snapshot_folder, self.plan_path = copy, snapshot_folder or history.SNAPSHOT_DIR, plan_path
+        self.words: List[str] = []                    # the person's own list: nothing holding one is sent or searched for
+        self.frozen: Optional[Path] = None            # this run's own copy of the conversation
+        if copy:
+            scratch.mkdir(parents=True, exist_ok=True)
+            self.frozen, self.words = scratch / history.SNAPSHOT, history.listed()
+            history.pin(copy, self.snapshot_folder, self.frozen)
         self.plan: Dict[str, Any] = {}
         if plan_path is not None:
             with contextlib.suppress(OSError, ValueError):
@@ -466,8 +482,8 @@ class Worker:
                     self.plan_path.write_text(json.dumps(plan), encoding="utf-8")
 
     def blocked(self) -> str:
-        """Why the copy takes no turns just now, or "" (always, without a copy)."""
-        return plan_block(self.plan, time.time()) if self.copy else ""
+        """Why the copy takes no turns just now, or "" (always, without a copy, and with an API key, which the plan's limits do not touch)."""
+        return plan_block(self.plan, time.time()) if self.copy and self._sign_in[0] != API_VARIABLE else ""
 
     async def close(self) -> None:
         session, self.open = self.open, None
@@ -496,13 +512,13 @@ class Worker:
             if copy:
                 saved = config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder.resolve()))          # where Claude Code looks for the conversations of that folder
                 saved.mkdir(parents=True, exist_ok=True)
-                await asyncio.to_thread(shutil.copyfile, self.snapshot_folder / history.SNAPSHOT, saved / f"{copy['session']}.jsonl")
+                await asyncio.to_thread(shutil.copyfile, self.frozen, saved / f"{copy['session']}.jsonl")
 
             async def look_up(query: str) -> str:
                 session = self.open
                 token = session.token if session is not None and session.thread_id == thread_id else ""
-                if copy and history.looks_private(query):
-                    return "That search was not run: it looked as if it held a key, a password or an address."
+                if copy and history.looks_private(query, self.words):
+                    return "That search was not run: it looked as if it held something that is not to leave this computer."
                 try:
                     return await asyncio.to_thread(self.link.lookup, thread_id, token, query)
                 except LinkError:
@@ -620,7 +636,7 @@ class Worker:
         if not failure and not ok:
             logger.warning("  the session did not finish: a limit was reached, or the sign-in was refused.")
             failure = UNFINISHED
-        if not failure and copy and history.looks_private(reply):
+        if not failure and copy and history.looks_private(reply, self.words):
             logger.warning("  a reply was held back: it looked as if it held a key, a password or an address.")
             failure, reply, ok = WITHHELD, "", False          # not kept for the study either
         kind, to, words = parse_reply(reply, purpose) if not failure else ("answer", "sonic", failure)
@@ -751,6 +767,9 @@ def run_preview(args: argparse.Namespace) -> int:
     if copy is None:
         logger.error("There is no frozen copy yet. Make one with --take-snapshot first.")
         return 1
+    if oversize(int(copy.get("tokens") or 0)):
+        logger.error(oversize(int(copy.get("tokens") or 0)))
+        return 1
     daily = args.daily_budget if args.daily_budget is not None else HISTORY_DAILY_BUDGET
     scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
     try:
@@ -761,8 +780,8 @@ def run_preview(args: argparse.Namespace) -> int:
         worker = Worker(None, sdk, Path(args.project).resolve(), scratch, Ledger(HERE / "spend.json"), sign_in, args.model, daily, copy=copy, plan_path=HERE / "plan.json")
         logger.info("Asking the frozen copy one question. Nothing is sent to Sonic or Muse.")
         reply, cost = asyncio.run(worker.preview(args.preview))
-        if history.looks_private(reply):
-            logger.warning("The answer looked as if it held a key, a password or an address, so it is not shown. In a real turn it would not be sent.")
+        if history.looks_private(reply, worker.words):
+            logger.warning("The answer looked as if it held a key, a password, an address or a word on your list, so it is not shown. In a real turn it would not be sent.")
         else:
             show(f"\nAsked:\n{args.preview}\n\nThe copy answered:\n{reply or '(nothing)'}\n")
         plan = worker.plan
@@ -772,7 +791,7 @@ def run_preview(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         logger.info("Stopped.")
         return 0
-    except (WorkerError, say.SayError) as problem:
+    except (WorkerError, say.SayError, history.HistoryError) as problem:
         logger.error(str(problem))
         return 1
     except Exception as problem:                          # the SDK's own words could hold anything: only the kind of error is shown
@@ -796,12 +815,20 @@ def main(argv: List[str]) -> int:
         show(f"Froze the conversation \"{about['title'] or '(no name)'}\" ({about['session']}). If that is not the one you meant, run this again with --session and its id.")
         logger.info(f"It is about {about['tokens']:,} tokens, {about['blanked']} things that looked private blanked. The first reply of a thread costs about "
               f"${history.first_reply_dollars(about['tokens']):.2f} at API prices. The copy stays on this computer, in the .saapp-home-link folder of your user folder.")
+        logger.info(f"{about['listed']} lines were left out for your list." if about["listed"] else
+                    "No line was left out for a list of your own: to keep a word or topic out, put it on a line of leave-out.txt in that folder and take the snapshot again.")
+        if oversize(about["tokens"]):
+            logger.error(oversize(about["tokens"]))
+            return 1
         return 0
     if args.preview is not None:
         return run_preview(args)
     copy = history.load() if args.with_history else None
     if args.with_history and copy is None:
         logger.error("There is no frozen copy yet. Make one with --take-snapshot, then start with --with-history.")
+        return 1
+    if copy and oversize(int(copy.get("tokens") or 0)):
+        logger.error(oversize(int(copy.get("tokens") or 0)))
         return 1
     daily = args.daily_budget if args.daily_budget is not None else HISTORY_DAILY_BUDGET if copy else DAILY_BUDGET
     scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
@@ -835,7 +862,7 @@ def main(argv: List[str]) -> int:
     except KeyboardInterrupt:
         logger.info("Stopped.")
         return 0
-    except (WorkerError, LinkError, say.SayError) as problem:
+    except (WorkerError, LinkError, say.SayError, history.HistoryError) as problem:
         logger.error(str(problem))
         return 1
     finally:

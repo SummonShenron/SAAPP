@@ -213,9 +213,17 @@ The copy's system prompt, in place of the ones above (with a sentence about the 
 
 The first prompt of each thread begins "This is a new conversation, separate from the work above."
 
-**What the copy holds** (`home_link/history.py`): the live part of one saved conversation (from its last summary), with reasoning, pictures, attached files, saved instructions and tool lists left out, past tool calls written as words, and anything shaped like a key, password or email address blanked. A reply or search that looks like one is not sent. Shapes catch the usual forms, not every secret, and nothing filters what is merely personal. The copy stays in `~/.saapp-home-link/history` on the person's computer.
+**What the copy holds** (`home_link/history.py`): the live part of one saved conversation (from its last summary).
 
-**Cost.** Loading the copy is most of it: at about 120,000 tokens, roughly $0.50 at API prices for a first reply (an estimate; measured $0.39 at 108,000), and far less while it is still cached. Limits: $1.50 a thread, $5 a day. The worker takes no check-ins or channel turns while the 5-hour window is 80% used, the week 95%, or usage credits are being spent, going by the last reply it saw.
+- **Left out:** reasoning, pictures, and every record saved beside the messages except what was typed while the assistant was working and the date. That drops saved instructions and memory, attached and edited files, plans and tool lists. Tool calls that read or write Claude Code's memory notes are dropped with what they returned.
+- **Kept, as words:** the messages, the summary, and the other tool calls and results.
+- **Blanked:** anything shaped like a key, password or email address, and every line holding a word or phrase on the person's own list. A reply or search that matches either is not sent.
+
+The list is `leave-out.txt` in the `.saapp-home-link` folder of your user folder, one word or phrase to a line (three characters or more). It is read when the copy is taken and again when the worker starts, so take the copy again after changing it.
+
+Shapes catch the usual forms, not every secret. Nothing recognizes a personal remark: the summary of a long conversation can hold one, and only the list, or the copy's own instruction not to pass personal things on, stands in the way. The copy stays in `~/.saapp-home-link/history` on the person's computer, and a running worker keeps the one it started with.
+
+**Cost.** Loading the copy is most of it: at about 120,000 tokens, roughly $0.50 at API prices for a first reply (an estimate; measured $0.39 at 108,000), and far less while it is still cached. Limits: $1.50 a thread, $5 a day. The worker takes no check-ins or channel turns while the 5-hour window is 80% used, the week 95%, or usage credits are being spent, going by the last reply it saw. With `--api-key` the plan's limits do not apply. A copy over about 312,000 tokens is refused, since its first reply would pass the thread's limit: run `/compact` in that conversation and take it again.
 
 ```powershell
 home_link\.venv\Scripts\python.exe home_link\sonnet_worker.py --project . --take-snapshot

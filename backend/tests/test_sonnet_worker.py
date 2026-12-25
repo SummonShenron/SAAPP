@@ -175,9 +175,9 @@ def home(db, server, project, tmp_path, logged):
     made = sl.create_key(db, "jack")
     key = sl.authenticate(db, made["key"])
     sl.check_in(db, key)
-    def build(sdk, daily=2.0):
+    def build(sdk, daily=2.0, scratch=None, sign_in=None, **more):
         link = w.Link(URL, made["key"], send=over(server))
-        worker = w.Worker(link, sdk, project, tmp_path / "scratch", w.Ledger(tmp_path / "spend.json"), (w.PLAN_VARIABLE, "sk-ant-TEST"), daily=daily)
+        worker = w.Worker(link, sdk, project, scratch or tmp_path / "scratch", w.Ledger(tmp_path / "spend.json"), sign_in or (w.PLAN_VARIABLE, "sk-ant-TEST"), daily=daily, **more)
         return worker
 
     build.lines, build.key, build.secret = logged, key, made["key"]

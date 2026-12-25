@@ -1,5 +1,6 @@
 """The frozen copy of a coding conversation (home_link/history.py) and the home worker answering as it (--with-history). A made-up saved conversation, a fake SDK and an in-memory database: no model,
 no network, and nothing of the person's own conversations is read. The secret-shaped strings are put together as the tests run, so that none sits in this public repository."""
+import asyncio
 import json
 import os
 import pathlib
@@ -18,6 +19,13 @@ from backend.utils import sonnet_link as sl
 db, project, server, home, fresh, logged = base.db, base.project, base.server, base.home, base.fresh, base.logged          # the worker tests' own fixtures
 
 history = w.history
+
+
+@pytest.fixture(autouse=True)
+def no_list_of_ones_own(tmp_path, monkeypatch):
+    """The person's real list is never read here; a test makes its own by writing this file."""
+    monkeypatch.setattr(history, "LEAVE_OUT", tmp_path / "leave-out.txt")
+NOTES_PATH = "C:\\Users\\someone\\.claude\\projects\\C--code\\memory\\about_them.md"
 KEY = "sk-ant-" + "A1b2" * 10
 MAIL = "someone" + "@" + "example.com"
 APP_KEY = "Ab1_" * 10 + "Ab1"                      # as long as the app's own keys
@@ -46,7 +54,13 @@ def rows():
         assistant("a2", [picture, {"type": "text", "text": "done"}], wireToolInputs={"t": {"command": "the wire copy"}}),
         note("h1", "a2", "prompt_snapshot"),
         note("h2", "h1", "task_status"),
-        {"type": "attachment", "uuid": "at", "parentUuid": "h2", "attachment": {"type": "queued_command", "blocks": [picture]}, "rendered": [{"content": f"address {MAIL}"}]},
+        # what is really saved beside a conversation: the instructions and memory notes, attached and edited files, a plan, and a kind nobody has seen yet
+        note("h3", "h2", "instructions", files=[{"path": NOTES_PATH, "content": "MEMORYWORDS"}]),
+        note("h4", "h3", "file"),
+        note("h5", "h4", "plan_file_reference", planContent="PLANWORDS"),
+        note("h6", "h5", "edited_text_file", snippet="SNIPPETWORDS"),
+        note("h7", "h6", "a_kind_added_later"),
+        {"type": "attachment", "uuid": "at", "parentUuid": "h7", "attachment": {"type": "queued_command", "blocks": [picture]}, "rendered": [{"content": f"address {MAIL}"}]},
         {"type": "api-request-blob", "message": "a whole request, kept by the program", "hash": "x"},
         {"type": "summary", "summary": "a short title"},
     ]
@@ -72,7 +86,7 @@ def frozen(tmp_path, monkeypatch, project, short):
 def test_the_copy_is_the_live_part_without_reasoning_pictures_or_anything_shaped_like_a_secret(frozen):
     about, folder = frozen
     text = (folder / history.SNAPSHOT).read_text(encoding="utf-8")
-    for gone in ("dropped, though", "a private thought", "sidechain words", "PICTUREBYTES", KEY, MAIL, "toolUseResult", "wireToolInputs", "the wire copy", "prompt_snapshot words", "task_status words", "a whole request"):
+    for gone in ("dropped, though", "a private thought", "sidechain words", "PICTUREBYTES", KEY, MAIL, "toolUseResult", "wireToolInputs", "the wire copy", "prompt_snapshot words", "MEMORYWORDS", "the file words", "PLANWORDS", "SNIPPETWORDS", "a_kind_added_later", "task_status words", "a whole request"):
         assert gone not in text, gone
     for there in ("carried over by the summary", "This session is being continued", "(used the tool Bash:", "(the tool returned: the output", "(reasoning left out)", "(a picture or file, left out)", "done"):
         assert there in text, there
@@ -159,10 +173,9 @@ def short():
 @pytest.fixture()
 def copying(home, frozen, tmp_path, short):
     """copying(sdk) gives a worker that answers as the frozen copy."""
-    def build(sdk, daily=5.0, **more):
+    def build(sdk, daily=5.0, sign_in=None, **more):
         about, folder = frozen
-        worker = home(sdk, daily=daily)
-        worker.copy, worker.snapshot_folder, worker.plan_path, worker.scratch = about, folder, tmp_path / "plan.json", short / "w"
+        worker = home(sdk, daily=daily, scratch=short / "w", sign_in=sign_in, copy=about, snapshot_folder=folder, plan_path=tmp_path / "plan.json")
         for name, value in more.items():
             setattr(worker, name, value)
         return worker
@@ -291,7 +304,7 @@ def test_a_session_that_cannot_start_leaves_no_copy_of_the_conversation(db, home
     worker = copying(sdk)
     first = []
     both(worker, lambda: first.append(base.channel_turn(db)))
-    assert thread(db, first[0])["status"] == sl.FAILED and not list(worker.scratch.rglob("*.jsonl"))
+    assert thread(db, first[0])["status"] == sl.FAILED and not list((worker.scratch / "config").rglob("*.jsonl"))
 
 
 def test_every_thread_as_the_copy_works_in_the_same_folder_so_the_history_stays_cached(db, home, copying):
@@ -338,7 +351,7 @@ def test_the_plans_use_is_kept_with_the_turn_and_remembered(db, home, frozen, tm
     both(worker, lambda: first.append(base.channel_turn(db)))
     assert thread(db, first[0])["calls"][0]["plan"] == {"five_hour": 0.16, "seven_day": 0.12, "overage": False}
     assert json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))["five_hour"] == 0.16 and worker.blocked() == ""
-    again = w.Worker(worker.link, worker.sdk, worker.project, worker.scratch, worker.ledger, ("x", "y"), copy=frozen[0], plan_path=tmp_path / "plan.json")
+    again = w.Worker(worker.link, worker.sdk, worker.project, worker.scratch, worker.ledger, ("x", "y"), copy=frozen[0], snapshot_folder=frozen[1], plan_path=tmp_path / "plan.json")
     assert again.plan == worker.plan
 
 
@@ -485,6 +498,12 @@ def test_a_preview_answer_that_looks_private_is_not_shown(previewing, capsys, lo
     assert leak not in capsys.readouterr().out and leak not in "\n".join(logged) and any("not shown" in line for line in logged)
 
 
+def test_a_preview_answer_holding_a_listed_word_is_not_shown(previewing, capsys, logged):
+    history.LEAVE_OUT.write_text("gardening\n", encoding="utf-8")
+    assert previewing(FakeSDK(said("They like Gardening.", 0.6))) == 0
+    assert "Gardening" not in capsys.readouterr().out + "\n".join(logged) and any("not shown" in line for line in logged)
+
+
 def test_the_preview_waits_when_the_plan_is_nearly_full(previewing, tmp_path, logged):
     (tmp_path / "plan.json").write_text(json.dumps(w.read_plan(signal(0.9, 0.2))), encoding="utf-8")
     sdk = FakeSDK()
@@ -507,3 +526,206 @@ def test_the_preview_needs_a_copy_first(tmp_path, monkeypatch, logged):
     monkeypatch.setattr(history, "SNAPSHOT_DIR", tmp_path / "none")
     monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: pytest.fail("not reached"))
     assert w.main(["--preview"]) == 1 and "--take-snapshot" in logged[-1]
+
+
+# ---- what a past tool call was given ------------------------------------------------------------------------------------------------------------------
+
+def built(tmp_path, *messages, words=()):
+    """The copy made from these (role, content) messages, as text."""
+    source, target = tmp_path / "in.jsonl", tmp_path / "out.jsonl"
+    source.write_text("".join(json.dumps({"type": role, "uuid": f"u{n}", "message": {"role": role, "content": content}}) + "\n" for n, (role, content) in enumerate(messages)), encoding="utf-8")
+    counts = history.build(source, target, words)
+    return target.read_text(encoding="utf-8"), counts
+
+
+def call(name, given, ident="t"):
+    return [{"type": "tool_use", "id": ident, "name": name, "input": given}]
+
+
+SECRETS = [KEY, "ghp_" + "a1" * 12, "AKIA" + "A" * 16, APP_KEY, "hunter2" * 3, "c0rrectHorse!"]
+WRITTEN = ["a\n{}", "a\t{}", "a\r{}", '"token": "{}"', 'password = "{}"', "password = '{}'", "{}"]
+
+
+@pytest.mark.parametrize("secret, around", [(KEY, "a\n{}"), (KEY, "a\t{}"), (SECRETS[1], "a\n{}"), (SECRETS[2], "a\r{}"), (APP_KEY, "a\t{}"), (APP_KEY, "a\n{}"), (SECRETS[4], '"token": "{}"'),
+                                            (SECRETS[5], 'password = "{}"'), (SECRETS[5], "password = '{}'")])
+def test_a_secret_is_blanked_wherever_a_call_or_its_result_holds_it(tmp_path, secret, around):
+    words = around.format(secret)
+    for messages in ([("assistant", call("Write", {"content": words}))], [("assistant", call("Write", {"nested": [{"content": words}]}))],
+                     [("user", [{"type": "tool_result", "tool_use_id": "t", "content": words}])], [("user", words)],
+                     [("assistant", call("Write", {"content": json.dumps({"copied": words})}))], [("user", json.dumps(words))]):
+        text, counts = built(tmp_path, *messages)
+        assert secret not in text and counts["blanked"] >= 1, messages
+
+
+@pytest.mark.parametrize("words, secret", [("Authorization: Bearer\n" + "abc123" * 4, "abc123abc123"), ('password =\n"c0rrect!"', "c0rrect!"), ("token:\n" + "a1b2" * 6, "a1b2a1b2")])
+def test_a_secret_on_the_line_after_its_name_is_blanked_inside_a_call(tmp_path, words, secret):
+    text, _ = built(tmp_path, ("assistant", call("Write", {"content": words})))
+    assert secret not in text
+
+
+def test_a_call_whose_input_is_a_key_and_value_is_blanked_too(tmp_path):
+    text, _ = built(tmp_path, ("assistant", call("Set", {"api_key": "a1b2" * 6, "password": "c0rrect!"})))
+    assert "a1b2a1b2" not in text and "c0rrect!" not in text
+
+
+@pytest.mark.parametrize("text", ["password: str", '<input type="password" name="password" />', 'const password = ""', "password = os.environ['PASSWORD']", "def check(password, hashed):",
+                                  "getElementById('password').value = typed", "PASSWORD=$x"])
+def test_code_that_names_a_password_without_holding_one_is_left_alone(text):
+    assert not history.looks_private(text)
+
+
+@pytest.mark.parametrize("text", ['password = "correct-horse-battery"', "passwd: 'Summer2026!'", '{\\"password\\": \\"letmein-now\\"}', "DB_PASSWORD=plainwords"])
+def test_a_password_with_no_digit_or_only_a_few_letters_is_blanked(text):
+    assert history.looks_private(text)
+
+
+@pytest.mark.parametrize("given", [{"file_path": NOTES_PATH, "content": "NOTEWORDS"}, {"command": "cd /c/Users/someone/.claude/projects/C--code/memory && cat x.md # NOTEWORDS"},
+                                   {"path": "somewhere/MEMORY.md", "new_string": "NOTEWORDS"}])
+def test_calls_on_the_saved_notes_are_left_out_with_what_they_returned(tmp_path, given):
+    text, _ = built(tmp_path, ("assistant", call("Edit", given, "n") + call("Read", {"file_path": "app.py"}, "other")),
+                    ("user", [{"type": "tool_result", "tool_use_id": "n", "content": "NOTEWORDS back"}, {"type": "tool_result", "tool_use_id": "other", "content": "APPWORDS"}]))
+    assert "NOTEWORDS" not in text and "used the tool Edit on saved notes" in text and "saved notes, left out" in text
+    assert "APPWORDS" in text and "app.py" in text
+
+
+def test_sonics_own_memory_file_is_still_part_of_the_work(tmp_path):
+    text, _ = built(tmp_path, ("assistant", call("Read", {"file_path": ".sonic/memory.md"})), ("assistant", "the memory folder of the app"))
+    assert ".sonic/memory.md" in text and "left out" not in text
+
+
+# ---- the person's own list ----------------------------------------------------------------------------------------------------------------------------
+
+def test_every_line_holding_a_listed_word_is_blanked_and_nothing_else(tmp_path):
+    text, counts = built(tmp_path, ("user", "keep this line\nabout my Gardening habit\nand this"), ("assistant", call("Write", {"content": "one\ngardening two"})),
+                         ("assistant", [{"type": "text", "text": "You said GARDENING."}]), words=("gardening", "user", "text", "message"))
+    assert "ardening" not in text and "ARDENING" not in text and "keep this line" in text and "and this" in text
+    rows_ = [json.loads(line) for line in text.splitlines()]
+    assert [row["type"] for row in rows_] == ["user", "assistant", "assistant"] and [row["message"]["role"] for row in rows_] == ["user", "assistant", "assistant"]
+    assert [row["uuid"] for row in rows_] == ["u0", "u1", "u2"] and rows_[2]["message"]["content"][0]["type"] == "text" and counts["listed"] >= 3
+
+
+def test_the_list_leaves_a_rows_own_bookkeeping_alone(tmp_path):
+    row = {"type": "user", "uuid": "gardening-1", "sessionId": "gardening-2", "cwd": "C:/gardening", "message": {"role": "user", "content": "about gardening"}}
+    source, target = tmp_path / "in.jsonl", tmp_path / "out.jsonl"
+    source.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    history.build(source, target, ("gardening",))
+    assert json.loads(target.read_text(encoding="utf-8")) == {**row, "message": {"role": "user", "content": history.BLANK}}
+
+
+def test_a_listed_word_is_taken_from_the_summary_the_attached_record_and_the_name(tmp_path, monkeypatch, project, short):
+    saved(short, monkeypatch, project, more=[{"type": "attachment", "uuid": "q", "attachment": {"type": "queued_command", "prompt": "ZEBRA in the prompt"}, "rendered": [{"content": "a ZEBRA too"}]},
+                                             {"type": "summary", "summary": "the zebra summary"}, {"type": "custom-title", "customTitle": "Zebra talk"}])
+    history.LEAVE_OUT.write_text("zebra\n", encoding="utf-8")
+    about = history.take(project, folder=tmp_path / "snap")
+    text = (tmp_path / "snap" / history.SNAPSHOT).read_text(encoding="utf-8")
+    assert "zebra" not in text.lower() and about["listed"] == 3 and about["title"] == history.BLANK
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_the_list_is_read_however_windows_saved_it(encoding):
+    history.LEAVE_OUT.write_text("  Gardening \n\nab\nnew topic\n", encoding=encoding)
+    assert history.listed() == ["gardening", "new topic"]
+
+
+def test_with_no_list_nothing_is_listed():
+    assert history.listed() == []
+
+
+@pytest.mark.parametrize("unreadable", [b"caf\xe9 words", None])
+def test_a_list_that_cannot_be_read_stops_the_copy_being_made(tmp_path, monkeypatch, project, short, unreadable):
+    saved(short, monkeypatch, project)
+    history.LEAVE_OUT.write_bytes(unreadable) if unreadable else history.LEAVE_OUT.mkdir()
+    with pytest.raises(history.HistoryError):
+        history.take(project, folder=tmp_path / "snap")
+    assert not (tmp_path / "snap" / history.SNAPSHOT).exists()
+
+
+def test_a_reply_or_search_holding_a_listed_word_is_not_sent(db, home, frozen, tmp_path, copying):
+    history.LEAVE_OUT.write_text("gardening\n", encoding="utf-8")
+    sdk, answers = with_tools(FakeSDK(said("They like Gardening.", 0.9))), []
+
+    async def search(client):
+        answers.append(await client.options.mcp_servers["sonic"].tools[0].handler({"query": "their gardening"}))
+
+    sdk.on_question = search
+    worker = copying(sdk)
+    assert worker.words == ["gardening"]
+    sent, first = [], []
+    worker.link.lookup = lambda *args: sent.append(args) or "found"
+
+    def turn():
+        sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True)
+        first.append(sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", tools=("look_up_threads",))["thread_id"])
+
+    both(worker, turn)
+    assert sent == [] and "not run" in answers[0]["content"][0]["text"]
+    kept = json.dumps(thread(db, first[0]), default=str)
+    assert "Gardening" not in kept and thread(db, first[0])["status"] == sl.FAILED
+
+
+def test_the_same_reply_is_sent_when_the_word_is_not_listed(db, home, frozen, tmp_path, copying):
+    worker = copying(FakeSDK(said("They like Gardening.", 0.9)))
+    first = []
+    both(worker, lambda: first.append(base.channel_turn(db)))
+    assert "Gardening" in json.dumps(thread(db, first[0]), default=str)
+
+
+# ---- the copy a running worker holds ------------------------------------------------------------------------------------------------------------------
+
+def test_a_snapshot_taken_while_the_worker_runs_does_not_take_its_place(db, home, frozen, tmp_path, monkeypatch, project, short, copying):
+    about, folder = frozen
+    sdk = FakeSDK(said("ok", 0.9))
+    watched = Watched(sdk)
+    worker = copying(sdk)
+    saved(short, monkeypatch, project, name="other", more=[{"type": "user", "uuid": "z", "message": {"role": "user", "content": "THE OTHER CONVERSATION"}}])
+    newer = history.take(project, "other", folder=folder)
+    assert newer["id"] != about["id"]
+    session = asyncio.run(worker._start("0" * 16, w.HISTORY_LIMITS, 5.0, channel=True))
+    (held,) = session.saved.glob("*.jsonl")
+    assert held.name == f"{SESSION}.jsonl" and "THE OTHER CONVERSATION" not in held.read_text(encoding="utf-8") and session.copy == about
+
+
+def test_a_copy_that_changed_as_the_worker_started_is_refused(frozen, home, short):
+    about, folder = frozen
+    (folder / history.SNAPSHOT).write_text("{}\n", encoding="utf-8")
+    with pytest.raises(history.HistoryError):
+        home(FakeSDK(), scratch=short / "w", copy=about, snapshot_folder=folder)
+
+
+# ---- the plan's limits and an API key -----------------------------------------------------------------------------------------------------------------
+
+def test_the_plans_limits_do_not_hold_an_api_key_back(tmp_path, copying):
+    (tmp_path / "plan.json").write_text(json.dumps(w.read_plan(signal(0.99, 0.97))), encoding="utf-8")
+    assert copying(FakeSDK()).blocked()
+    assert copying(FakeSDK(), sign_in=(w.API_VARIABLE, "sk-ant-TEST")).blocked() == ""
+
+
+# ---- a copy too long to use ---------------------------------------------------------------------------------------------------------------------------
+
+def test_the_size_a_copy_may_be():
+    assert w.oversize(312_500) == "" and "compact" in w.oversize(312_501) and "$1.50" in w.oversize(400_000)
+
+
+@pytest.mark.parametrize("command", [["--with-history"], ["--preview"]])
+def test_a_copy_too_long_to_use_is_refused_before_anything_is_asked(tmp_path, monkeypatch, logged, command):
+    monkeypatch.setattr(history, "load", lambda folder=None: {"id": "x", "session": "y", "taken": "z", "tokens": 400_000})
+    monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: pytest.fail("not reached"))
+    assert w.main(["--url", base.URL, *command]) == 1 and "/compact" in logged[-1]
+
+
+@pytest.mark.parametrize("tokens, code", [(1000, 0), (400_000, 1)])
+def test_taking_a_snapshot_says_what_the_list_did_and_whether_the_copy_is_usable(monkeypatch, capsys, logged, tokens, code):
+    monkeypatch.setattr(history, "take", lambda project, session: {"title": "t", "session": "s", "tokens": tokens, "blanked": 0, "listed": 4 if code else 0})
+    assert w.main(["--take-snapshot"]) == code
+    told = "\n".join(logged)
+    assert ("4 lines were left out for your list" in told) == bool(code) and ("leave-out.txt" in told) == (not code) and ("/compact" in told) == bool(code)
+
+
+def test_a_bad_list_is_said_and_nothing_starts(tmp_path, monkeypatch, logged, frozen):
+    history.LEAVE_OUT.write_bytes(b"caf\xe9")
+    monkeypatch.setattr(history, "SNAPSHOT_DIR", frozen[1])
+    monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: ("key", (w.PLAN_VARIABLE, "sk-ant-TEST")))
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", FakeSDK())
+    monkeypatch.setattr(w, "HERE", tmp_path)
+    for command in (["--url", base.URL, "--with-history"], ["--preview"]):
+        assert w.main(command) == 1 and "could not be read" in logged[-1]
