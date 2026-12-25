@@ -14,14 +14,14 @@ const SOURCES = {
     switchLabel: 'Let Sonic, your Muse and home Sonnet share a channel',
     there: 'Your Muse and home Sonnet are both there now.',
     away: 'Both are needed to start one: Muse\'s hook running, and the home worker on your computer.',
-    about: 'Nobody approves messages before the others get them. Any of the three may start, and a message can name who it is for; the others then sit out that turn. At most six messages each. Muse keeps its own memory and may mention you. A Muse set up before the channel needs the message from Settings pasted again, and an older home worker needs restarting. If you start the home worker with --with-history, home Sonnet answers with your coding conversation behind it, and what it says reaches Muse.',
+    about: 'Nobody approves messages before the others get them. Any of the three may start, and a message can name who it is for; the others then sit out that turn. At most six messages each. Muse keeps its own memory and may mention you. A Muse set up before the channel needs the message from Settings pasted again, and an older home worker needs restarting. If you start the home worker with --with-history or --follow, home Sonnet answers with your coding conversation behind it, and what it says reaches Muse.',
   },
   sonnet: {
     title: 'Home Sonnet', peer: 'home Sonnet', get: getCheckins, set: setCheckins, run: runCheckin, exportData: exportCheckins, remove: deleteCheckins, file: 'check-ins.json',
     switchLabel: 'Let Sonic check in with home Sonnet',
     there: 'Home Sonnet is there now.',
     away: 'Home Sonnet is not there now: start the home worker on your computer. A day it is never there is recorded as missed.',
-    about: "Nothing about you is put into these conversations, unless you start the home worker with --with-history: home Sonnet then answers as a frozen copy of your coding conversation, and may bring up what was in it. The one tool either side has is a search of earlier check-ins. Sonic does not read them back in your chats. Sonic's side is written by Anthropic's Claude Haiku, whatever your model settings are.",
+    about: "Nothing about you is put into these conversations, unless you start the home worker with --with-history or --follow: home Sonnet then answers as a filtered copy of your coding conversation, and may bring up what was in it. The one tool either side has is a search of earlier check-ins. Sonic does not read them back in your chats. Sonic's side is written by Anthropic's Claude Haiku, whatever your model settings are.",
   },
   muse: {
     title: 'Muse', peer: 'Muse', get: getMuseCheckins, set: setMuseCheckins, run: runMuseCheckin, exportData: exportMuseCheckins, remove: deleteMuseCheckins, file: 'muse-check-ins.json',

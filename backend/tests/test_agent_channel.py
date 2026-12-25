@@ -290,11 +290,11 @@ def test_a_worker_busy_for_a_few_minutes_still_gets_its_turn(db, minutes, outcom
 
 
 def test_a_turn_nobody_answers_expires(db):
-    one = started(db, "muse")
+    one = started(db, "muse", "sonic")                        # both named: who is second is otherwise drawn from the date
     later = NOW + timedelta(minutes=ml.UNCLAIMED_MINUTES + 1)
     home(db, later)
     tick(db, Sonic("PASS"), later)
-    assert record(db, one)["turns"][0]["outcome"] == ch.EXPIRED and record(db, one)["turns"][1]["who"] in ("sonic", "sonnet")
+    assert record(db, one)["turns"][0]["outcome"] == ch.EXPIRED and record(db, one)["turns"][1]["who"] == "sonic"
 
 
 def test_a_home_session_that_failed_is_not_taken_as_something_sonnet_said(db, counted):
@@ -897,7 +897,7 @@ def test_a_goodbye_over_a_link_is_recorded_and_the_others_are_shown_it(db, who, 
 
 
 def test_sonics_goodbye_counts_too(db):
-    one = started(db, "muse")                                  # an opening with PASS in it is a refusal, so the goodbye comes on a later turn
+    one = started(db, "muse", "sonic")                                  # an opening with PASS in it is a refusal, so the goodbye comes on a later turn
     muse_says(db, "Hello.")
     tick(db, Sonic("TO: Muse\nThat is me done.\nPASS"))
     turn = record(db, one)["turns"][1]
@@ -905,7 +905,7 @@ def test_sonics_goodbye_counts_too(db):
 
 
 def test_a_goodbye_worded_as_pass_after_this_counts_on_a_later_turn(db):
-    one = started(db, "muse")
+    one = started(db, "muse", "sonic")
     muse_says(db, "Hello.")
     tick(db, Sonic("TO: Muse\nThat is me done.\nPASS after this."))
     kept = record(db, one)

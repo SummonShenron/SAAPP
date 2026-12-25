@@ -4,6 +4,11 @@ The copy is the live part of one saved conversation: everything from its last su
 or tools differ), past tool calls are written out as words (those on the saved notes about the person are left out), pictures are dropped, and of the records saved beside the messages only those in CARRIED
 stay, so saved instructions, memory and attached files do not. Anything shaped like a key, a password or an email address is blanked, and so is every line holding a word on the person's own list (LEAVE_OUT).
 
+A message of the person's with PRIVATE_TAG in it is left out, with everything up to their next message. Summaries quote messages, so lines holding a piece of a private one are blanked wherever they are;
+a summary that says it in other words is not caught.
+
+The copy can be made again before each thread from one conversation (--follow), up to some hours behind it (--delay-hours).
+
 It is kept OUTSIDE the project (this repository is public), under the user's home folder, and is never sent to Sonic. What leaves is only what home Sonnet writes in reply, and `looks_private` is asked of
 that first. Blanking by shape catches the usual forms, not every secret, and nothing here can tell a personal remark from any other sentence: the list is for what the person can name.
 """
@@ -13,7 +18,7 @@ import json
 import os
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -22,6 +27,8 @@ SNAPSHOT, ABOUT = "snapshot.jsonl", "snapshot.json"
 SESSIONS_ROOT = Path.home() / ".claude" / "projects"
 LEAVE_OUT = Path.home() / ".saapp-home-link" / "leave-out.txt"      # words or phrases the person does not want carried, one to a line
 SHORTEST_WORD = 3                                                    # a shorter entry would blank nearly every line
+PRIVATE_TAG = "[private]"                                            # in a message of the person's: it, and what answers it, stay out of the copy
+PIECE = 30                                                           # characters of a private message looked for elsewhere, such as a summary that quotes it
 BLANK = "[left out]"
 # The only records saved beside the messages that are carried: what was typed while the assistant was working, and the date. Every other kind is left behind, a new one included: among them are the saved
 # instructions and memory, attached and edited files, plans, and the old instructions and tool lists, which resumed would replace the copy's own.
@@ -146,37 +153,110 @@ def plain(block: Any, counted: List[int], noted: Set[Any]) -> Any:
     return block
 
 
+def typed(row: Dict[str, Any]) -> Optional[str]:
+    """The words of a message the person typed, or None for anything else: a tool's result, a summary, a notice the program added."""
+    if row.get("type") != "user" or row.get("isMeta") or row.get("isCompactSummary") or row.get("isSidechain"):
+        return None
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        if any(isinstance(block, dict) and block.get("type") == "tool_result" for block in content):
+            return None
+        content = "\n".join(str(block.get("text") or "") for block in content if isinstance(block, dict) and block.get("type") == "text")
+    if not isinstance(content, str):
+        return None
+    origin = row.get("origin")
+    if isinstance(origin, dict):
+        return content if origin.get("kind") == "human" else None
+    return None if row.get("promptSource") or content.lstrip().startswith("<") else content          # older rows name no origin
+
+
+def _queued(row: Dict[str, Any]) -> str:
+    """What was typed while the assistant was still working, which is saved beside the messages."""
+    attachment = row.get("attachment")
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return ""
+    return json.dumps([attachment.get("prompt"), row.get("rendered")], ensure_ascii=False)
+
+
+def pieces(text: str) -> List[str]:
+    """What of a private message is looked for in the rest of the copy, lower-cased: the start of each of its lines and sentences that is long enough not to match by chance."""
+    parts = (part.strip().casefold() for part in re.split(r"[\n.?!]+", text.replace(PRIVATE_TAG, "\n")))
+    return [part[:PIECE] for part in parts if len(part) >= 12]
+
+
+def _when(row: Dict[str, Any]) -> Optional[datetime]:
+    try:
+        moment = datetime.fromisoformat(str(row.get("timestamp")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _blanked(row: Dict[str, Any]) -> Dict[str, Any]:
+    """`row` with what it says taken out, its place among the others kept."""
+    if row.get("type") == "system" and "content" in row:
+        row = {**row, "content": BLANK}
+    message = row.get("message")
+    if isinstance(message, dict):
+        row = {**row, "message": {**message, "content": [_words(BLANK)] if isinstance(message.get("content"), list) else BLANK}}
+    if "rendered" in row:
+        row = {**row, "rendered": [{"content": BLANK}]}
+    if isinstance(row.get("attachment"), dict):
+        row = {**row, "attachment": {"type": row["attachment"].get("type"), "prompt": BLANK}}
+    return row
+
+
 def sessions_of(project: Path) -> Path:
     """Where Claude Code keeps the saved conversations of `project`."""
     return SESSIONS_ROOT / re.sub(r"[^A-Za-z0-9]", "-", str(project))
 
 
-def build(source: Path, target: Path, words: Sequence[str] = ()) -> Dict[str, Any]:
-    """Writes the live part of the conversation at `source` to `target`. Returns counts, none of them holding any of it."""
+def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional[datetime] = None) -> Dict[str, Any]:
+    """Writes the live part of the conversation at `source` to `target`, as it stood at `until` if given. Returns counts, none of them holding any of it."""
     boundary, kept, title = None, set(), ""
+    private: List[str] = []                               # pieces of the messages marked private, wherever in the file they are
     with source.open("rb") as fh:
         for index, line in enumerate(fh):
             if b'"custom-title"' in line or b'"ai-title"' in line:          # the name it has in the app, so the person can tell which was taken
                 with contextlib.suppress(ValueError, AttributeError):
                     row = json.loads(line)
                     title = str(row.get("customTitle") or row.get("aiTitle") or title)[:80]
+            if PRIVATE_TAG.encode() in line.lower():
+                with contextlib.suppress(ValueError, AttributeError):
+                    row = json.loads(line)
+                    said = typed(row) or _queued(row)
+                    if PRIVATE_TAG in said.casefold():
+                        private.extend(pieces(said))
             if b'"compact_boundary"' in line:
                 row = json.loads(line)
-                if row.get("subtype") == "compact_boundary" and not row.get("isSidechain"):
+                if row.get("subtype") == "compact_boundary" and not row.get("isSidechain") and not (until and (_when(row) or until) > until):
                     boundary = index
                     kept = {str(one).encode() for one in ((row.get("compactMetadata") or {}).get("preservedMessages") or {}).get("allUuids") or []}
-    written, chars, blanked, named, noted = 0, 0, [0], [0], set()
+    words = [*words, PRIVATE_TAG, *private] if private else list(words)
+    written, chars, blanked, named, noted, hidden, hiding = 0, 0, [0], [0], set(), 0, False
     dropped: Dict[str, Any] = {}                          # a removed row's id -> the id it hung from, so that the rows after it still join up
     with source.open("rb") as fh, target.open("w", encoding="utf-8", newline="\n") as out:
         for index, line in enumerate(fh):
             after = boundary is None or index >= boundary
-            if not after and not any(found in kept for found in _UUID.findall(line)):
-                continue                                  # looked at before it is read: a long conversation has tens of thousands of these
+            # looked at before it is read (a long conversation has tens of thousands), except where a private stretch could begin or end
+            if not after and not hiding and PRIVATE_TAG.encode() not in line.lower() and not any(found in kept for found in _UUID.findall(line)):
+                continue
             try:
                 row = json.loads(line)
             except ValueError:
                 continue                                  # a half-written last line
-            if not isinstance(row, dict) or row.get("isSidechain") or (not after and str(row.get("uuid")).encode() not in kept):
+            if not isinstance(row, dict) or row.get("isSidechain"):
+                continue
+            if until and (_when(row) or until) > until:
+                break                                     # everything from here on is too recent
+            said = typed(row)
+            if said is not None:
+                hiding = PRIVATE_TAG in said.casefold()
+                hidden += hiding
+            elif PRIVATE_TAG in _queued(row).casefold():
+                hiding, hidden = True, hidden + 1
+            if not after and str(row.get("uuid")).encode() not in kept:
                 continue
             if not row.get("uuid") and row.get("type") != "summary":
                 continue                                  # Claude Code's own bookkeeping, not the conversation: it holds whole requests, which cannot be checked
@@ -187,6 +267,9 @@ def build(source: Path, target: Path, words: Sequence[str] = ()) -> Dict[str, An
             if row.get("type") == "attachment" and not (isinstance(attachment, dict) and attachment.get("type") in CARRIED):
                 dropped[row.get("uuid")] = row.get("parentUuid")
                 continue
+            # the summary is of the whole conversation, not an answer to the private message: only its lines that quote one are blanked, further down
+            if hiding and not (row.get("isCompactSummary") or row.get("subtype") == "compact_boundary"):
+                row = _blanked(row)
             row.pop("toolUseResult", None)                # a second copy of what a tool returned
             row.pop("wireToolInputs", None)               # and one of what a tool was given
             message = row.get("message")
@@ -195,12 +278,12 @@ def build(source: Path, target: Path, words: Sequence[str] = ()) -> Dict[str, An
             row = scrub(unpictured(row), blanked)         # every field: what is sent for an attachment sits beside it, not in it
             if words:
                 row = without(row, words, named)
-            said = [row["message"].get("content") if isinstance(row.get("message"), dict) else None, row.get("rendered")]
-            chars += sum(len(json.dumps(one, ensure_ascii=False)) for one in said if one)
+            sent = [row["message"].get("content") if isinstance(row.get("message"), dict) else None, row.get("rendered")]
+            chars += sum(len(json.dumps(one, ensure_ascii=False)) for one in sent if one)
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
             written += 1
     title = BLANK if any(word in title.casefold() for word in words) else _PRIVATE.sub(BLANK, title)
-    return {"rows": written, "tokens": int(chars / CHARS_PER_TOKEN), "blanked": blanked[0], "listed": named[0], "title": title}
+    return {"rows": written, "tokens": int(chars / CHARS_PER_TOKEN), "blanked": blanked[0], "listed": named[0], "private": hidden, "title": title}
 
 
 def _digest(path: Path) -> str:
@@ -214,7 +297,7 @@ def pin(about: Dict[str, Any], folder: Path, target: Path) -> None:
         raise HistoryError("The frozen copy changed while this was starting. Start it again.")
 
 
-def take(project: Path, session: str = "", folder: Optional[Path] = None, now: Optional[datetime] = None) -> Dict[str, Any]:
+def take(project: Path, session: str = "", folder: Optional[Path] = None, now: Optional[datetime] = None, delay_hours: float = 0) -> Dict[str, Any]:
     """Freezes a copy of one saved conversation of `project` (the one used most recently, or `session`), replacing any copy taken before. Returns what is written beside it."""
     folder = folder or SNAPSHOT_DIR
     saved = sessions_of(project)
@@ -231,13 +314,16 @@ def take(project: Path, session: str = "", folder: Optional[Path] = None, now: O
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / (SNAPSHOT + ".part")
     try:
-        counts = build(source, part, words)
+        now = now or datetime.now(timezone.utc)
+        counts = build(source, part, words, now - timedelta(hours=delay_hours) if delay_hours else None)
+        if not counts["rows"]:
+            raise HistoryError("There is nothing in that conversation old enough to copy." if delay_hours else "There is nothing in that conversation to copy.")
         digest = _digest(part)
         os.replace(part, folder / SNAPSHOT)
     finally:
         if part.exists():
             part.unlink()
-    about = {"id": digest, "session": source.stem, "taken": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"), "tokens": counts["tokens"], "blanked": counts["blanked"], "listed": counts["listed"], "rows": counts["rows"], "title": counts["title"]}
+    about = {"id": digest, "session": source.stem, "taken": now.isoformat(timespec="seconds"), "tokens": counts["tokens"], "blanked": counts["blanked"], "listed": counts["listed"], "private": counts["private"], "rows": counts["rows"], "title": counts["title"]}
     (folder / ABOUT).write_text(json.dumps(about), encoding="utf-8")
     return about
 

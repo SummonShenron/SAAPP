@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -715,7 +716,7 @@ def test_a_copy_too_long_to_use_is_refused_before_anything_is_asked(tmp_path, mo
 
 @pytest.mark.parametrize("tokens, code", [(1000, 0), (400_000, 1)])
 def test_taking_a_snapshot_says_what_the_list_did_and_whether_the_copy_is_usable(monkeypatch, capsys, logged, tokens, code):
-    monkeypatch.setattr(history, "take", lambda project, session: {"title": "t", "session": "s", "tokens": tokens, "blanked": 0, "listed": 4 if code else 0})
+    monkeypatch.setattr(history, "take", lambda project, session, delay_hours=0: {"title": "t", "session": "s", "tokens": tokens, "blanked": 0, "listed": 4 if code else 0, "private": 0})
     assert w.main(["--take-snapshot"]) == code
     told = "\n".join(logged)
     assert ("4 lines were left out for your list" in told) == bool(code) and ("leave-out.txt" in told) == (not code) and ("/compact" in told) == bool(code)
@@ -729,3 +730,265 @@ def test_a_bad_list_is_said_and_nothing_starts(tmp_path, monkeypatch, logged, fr
     monkeypatch.setattr(w, "HERE", tmp_path)
     for command in (["--url", base.URL, "--with-history"], ["--preview"]):
         assert w.main(command) == 1 and "could not be read" in logged[-1]
+
+
+# ---- messages marked private --------------------------------------------------------------------------------------------------------------------------
+
+def ago(hours):
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def mine(uuid, content, **more):
+    return {"type": "user", "uuid": uuid, "origin": {"kind": "human"}, "promptSource": "sdk", "message": {"role": "user", "content": content}, **more}
+
+
+def theirs(uuid, content, **more):
+    return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": content}, **more}
+
+
+def copy_of(tmp_path, rows_, words=(), until=None):
+    source, target = tmp_path / "in.jsonl", tmp_path / "out.jsonl"
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows_), encoding="utf-8")
+    counts = history.build(source, target, words, until)
+    return target.read_text(encoding="utf-8"), counts
+
+
+def notice(uuid, content):
+    return {"type": "user", "uuid": uuid, "origin": {"kind": "task-notification"}, "promptSource": "system", "message": {"role": "user", "content": content}}
+
+
+def test_a_private_message_and_everything_until_the_next_one_of_yours_is_left_out(tmp_path):
+    text, counts = copy_of(tmp_path, [
+        mine("1", "before words"),
+        mine("2", "[Private] SECRETONE"),
+        theirs("3", [{"type": "text", "text": "SECRETTWO"}, {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "SECRETTHREE"}}]),
+        {"type": "user", "uuid": "4", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "SECRETFOUR"}]}},
+        notice("5", "<task-notification> SECRETFIVE"),
+        {"type": "user", "uuid": "6", "isMeta": True, "message": {"role": "user", "content": "SECRETSIX"}},
+        theirs("7", "SECRETSEVEN"),
+        mine("8", "after words"),
+        theirs("9", "an open answer"),
+    ])
+    assert "SECRET" not in text and all(there in text for there in ("before words", "after words", "an open answer"))
+    assert counts["private"] == 1 and [json.loads(line)["uuid"] for line in text.splitlines()] == [str(n) for n in range(1, 10)]
+
+
+@pytest.mark.parametrize("starts", [
+    {"type": "user", "uuid": "q", "message": {"role": "user", "content": "[private] from an older version, with no origin"}},
+    {"type": "attachment", "uuid": "q", "attachment": {"type": "queued_command", "prompt": "[private] typed while it was working"}, "rendered": [{"content": "[private] typed while it was working"}]},
+    mine("q", [{"type": "text", "text": "[private] in a block"}]),
+])
+def test_the_tag_counts_however_the_message_was_saved(tmp_path, starts):
+    text, counts = copy_of(tmp_path, [mine("1", "before"), starts, theirs("3", "SECRETANSWER")])
+    assert "SECRETANSWER" not in text and "older version" not in text and "was working" not in text and "in a block" not in text and counts["private"] == 1
+
+
+@pytest.mark.parametrize("row", [
+    {"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued. They spoke of the [private] tag."}},
+    notice("s", "<task-notification> mentions [private]"),
+    {"type": "user", "uuid": "s", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "code with [private] in it"}]}},
+    theirs("s", "Put [private] in a message."),
+])
+def test_only_a_message_of_yours_starts_a_private_stretch(tmp_path, row):
+    text, counts = copy_of(tmp_path, [mine("1", "before"), row, theirs("3", "KEPTANSWER")])
+    assert "KEPTANSWER" in text and counts["private"] == 0
+
+
+def test_a_summary_that_quotes_a_private_message_loses_that_line(tmp_path):
+    said = "[private] I have been thinking about moving to Lisbon. Keep it between us."
+    summary = 'This session is being continued.\n- "I have been thinking about moving to Lisbon. Keep it..."\n- "the build is green"'
+    text, _ = copy_of(tmp_path, [{"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": summary}}, mine("2", said), mine("3", "fine")])
+    assert "Lisbon" not in text and "the build is green" in text and "This session is being continued." in text
+
+
+def test_a_private_message_from_before_the_summary_still_hides_what_answered_it(tmp_path):
+    text, _ = copy_of(tmp_path, [mine("tagged", "[private] long before"), theirs("answer", "SECRETANSWER"),
+                                 {"type": "system", "subtype": "compact_boundary", "uuid": "b", "compactMetadata": {"preservedMessages": {"allUuids": ["answer"]}}},
+                                 {"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued"}}])
+    assert "SECRETANSWER" not in text and "long before" not in text and "continued" in text
+
+
+def test_the_pieces_looked_for_are_long_enough_not_to_match_by_chance():
+    assert history.pieces("[private] ok. yes! A much longer sentence that goes on and on past thirty characters\nand another line here") == ["a much longer sentence that go", "and another line here"]
+
+
+# ---- a delay ------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_delay_leaves_out_what_is_newer_even_a_newer_summary(tmp_path):
+    rows_ = [mine("1", "OLDWORDS", timestamp=ago(10)),
+             {"type": "system", "subtype": "compact_boundary", "uuid": "b", "timestamp": ago(1), "compactMetadata": {"preservedMessages": {"allUuids": []}}},
+             {"type": "user", "uuid": "s", "isCompactSummary": True, "timestamp": ago(1), "message": {"role": "user", "content": "NEWSUMMARY"}},
+             mine("2", "NEWWORDS", timestamp=ago(0.5))]
+    text, _ = copy_of(tmp_path, rows_, until=datetime.now(timezone.utc) - timedelta(hours=3))
+    assert "OLDWORDS" in text and "NEWSUMMARY" not in text and "NEWWORDS" not in text
+    now, _ = copy_of(tmp_path, rows_)
+    assert "OLDWORDS" not in now and "NEWSUMMARY" in now and "NEWWORDS" in now
+
+
+def test_taking_a_copy_with_a_delay_and_with_nothing_old_enough(tmp_path, monkeypatch, project, short):
+    saved(short, monkeypatch, project, name="d", more=[mine("late", "JUSTNOW", timestamp=ago(0.1))])
+    about = history.take(project, "d", folder=tmp_path / "snap", delay_hours=2)
+    assert "JUSTNOW" not in (tmp_path / "snap" / history.SNAPSHOT).read_text(encoding="utf-8") and about["private"] == 0
+    folder = history.sessions_of(project)
+    (folder / "young.jsonl").write_text(json.dumps(mine("1", "x", timestamp=ago(0.1))) + "\n", encoding="utf-8")
+    with pytest.raises(history.HistoryError, match="old enough"):
+        history.take(project, "young", folder=tmp_path / "snap", delay_hours=2)
+    assert history.load(tmp_path / "snap")["id"] == about["id"]          # the copy that was there is untouched
+
+
+# ---- following a conversation --------------------------------------------------------------------------------------------------------------------------
+
+def more_said(project, words, name=SESSION):
+    with (history.sessions_of(project) / f"{name}.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(mine(f"m-{words}", words)) + "\n")
+
+
+@pytest.fixture()
+def following(home, frozen, tmp_path, short, project):
+    """following(sdk) gives a worker that follows the made-up conversation; there is no frozen copy for it to use."""
+    def build(sdk, **more):
+        shutil.rmtree(frozen[1])
+        return home(sdk, daily=5.0, scratch=short / "w", plan_path=tmp_path / "plan.json", follow=SESSION, **more)
+    return build
+
+
+def held(watched, turn):
+    (only,) = watched.seen[turn].values()
+    return only.decode("utf-8")
+
+
+def test_each_new_thread_starts_from_the_conversation_as_it_is_then(db, home, following, project, logged):
+    sdk = FakeSDK(said("One.", 0.5), said("Two.", 0.5))
+    watched = Watched(sdk)
+    worker = following(sdk)
+    first = []
+
+    def later():
+        more_said(project, "SINCETHEN")
+        first.append(base.channel_turn(db))
+
+    both(worker, lambda: first.append(base.channel_turn(db)), later)
+    assert "SINCETHEN" not in held(watched, 0) and "SINCETHEN" in held(watched, 1)
+    one, two = (thread(db, ident)["calls"][0] for ident in first)
+    assert one["history"]["id"] != two["history"]["id"]
+    assert "as it stood on" in one["system"] and "may have gone on since" in one["system"] and "frozen on" not in one["system"] and "not going on" not in one["system"]
+    assert any("Copy brought up to date" in line for line in logged)
+
+
+def test_a_thread_already_open_keeps_what_it_loaded(db, home, following, project):
+    sdk = FakeSDK(said("The names.", 1.0), said("Bye.\nEND", 1.03))
+    worker = following(sdk)
+    made, first = [], []
+    real = worker.refresh
+    worker.refresh = lambda: made.append(1) or real()
+
+    def reply():
+        more_said(project, "MIDTHREAD")
+        sl.post_checkin(db, "jack", first[0], "Why those?")
+
+    both(worker, lambda: first.append(base.checkin(db)), reply)
+    assert made == [1] and len(sdk.clients) == 1 and len(sdk.clients[0].prompts) == 2
+
+
+def test_a_task_is_answered_without_looking_at_the_conversation(db, home, following):
+    sdk = FakeSDK(said("Done.", 0.1))
+    worker = following(sdk)
+    worker.refresh = lambda: pytest.fail("a task needs no copy")
+    both(worker, lambda: base.ask_talk(db))
+    assert not hasattr(sdk.clients[0].options, "resume")
+
+
+@pytest.mark.parametrize("break_it, words", [
+    (lambda project: (history.sessions_of(project) / f"{SESSION}.jsonl").unlink(), "no saved conversation"),
+    (lambda project: more_said(project, "x " * 500_000), "Run /compact"),
+])
+def test_when_a_new_copy_cannot_be_made_the_last_good_one_is_used(db, home, following, project, logged, break_it, words):
+    sdk = FakeSDK(said("One.", 0.5))
+    watched = Watched(sdk)
+    worker = following(sdk)
+    before = worker.copy["id"]
+    break_it(project)
+    first = []
+    both(worker, lambda: first.append(base.channel_turn(db)))
+    assert thread(db, first[0])["calls"][0]["history"]["id"] == before and "carried over by the summary" in held(watched, 0)
+    assert any("still used" in line and words in line for line in logged)
+
+
+def test_a_list_that_cannot_be_read_stops_the_turn_rather_than_using_the_old_words(db, home, following, logged):
+    sdk = FakeSDK()
+    worker = following(sdk)
+    history.LEAVE_OUT.write_bytes(b"caf\xe9")
+    first = []
+    both(worker, lambda: first.append(base.channel_turn(db)))
+    assert sdk.clients == [] and thread(db, first[0])["status"] == sl.FAILED and any("could not be read" in line for line in logged)
+
+
+def test_a_word_added_to_the_list_is_gone_from_the_next_thread(db, home, following):
+    sdk = FakeSDK(said("Hello.", 0.5))
+    watched = Watched(sdk)
+    worker = following(sdk)
+    history.LEAVE_OUT.write_text("carried over\n", encoding="utf-8")
+    both(worker, lambda: base.channel_turn(db))
+    assert "carried over" not in held(watched, 0) and worker.words == ["carried over"]
+
+
+@pytest.mark.parametrize("flags, delay", [(["--follow", SESSION], 0), (["--follow", SESSION, "--delay-hours", "4"], 4.0), (["--with-history", "--follow", SESSION], 0)])
+def test_follow_needs_no_frozen_copy_and_has_the_history_budget(frozen, monkeypatch, project, logged, flags, delay):
+    seen = {}
+
+    def stop(*args, **kwargs):
+        seen.update(kwargs, daily=args[7])
+        raise w.WorkerError("far enough")
+
+    monkeypatch.setattr(history, "load", lambda folder=None: pytest.fail("no frozen copy is looked for"))
+    monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: ("key", (w.PLAN_VARIABLE, "sk-ant-TEST")))
+    monkeypatch.setattr(w, "Worker", stop)
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", FakeSDK())
+    assert w.main(["--url", base.URL, "--project", str(project), *flags]) == 1
+    assert (seen["follow"], seen["delay_hours"], seen["daily"], seen["copy"]) == (SESSION, delay, w.HISTORY_DAILY_BUDGET, None)
+
+
+@pytest.mark.parametrize("hours", ["-1", "nonsense", "nan", "1e9"])
+def test_a_delay_that_makes_no_sense_is_refused(hours):
+    with pytest.raises(SystemExit):
+        w.arguments(["--delay-hours", hours])
+
+
+def test_following_something_that_is_not_there_starts_nothing(tmp_path, monkeypatch, project, short, logged):
+    saved(short, monkeypatch, project)
+    monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: ("key", (w.PLAN_VARIABLE, "sk-ant-TEST")))
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", FakeSDK())
+    monkeypatch.setattr(w, "HERE", tmp_path)
+    assert w.main(["--url", base.URL, "--project", str(project), "--follow", "nothing-here"]) == 1
+    assert "no saved conversation nothing-here" in logged[-1]
+
+
+def test_the_preview_can_ask_a_copy_of_the_followed_conversation(previewing, frozen, project, capsys):
+    shutil.rmtree(frozen[1])
+    more_said(project, "SINCETHEN")
+    sdk = FakeSDK(said("I see it.", 0.6))
+    watched = Watched(sdk)
+    assert previewing(sdk, "--follow", SESSION, "--project", str(project)) == 0
+    assert "SINCETHEN" in held(watched, 0) and "as it stood on" in sdk.clients[0].options.system_prompt and "I see it." in capsys.readouterr().out
+
+
+def test_following_takes_no_notice_of_an_old_frozen_copy_however_long(previewing, project, monkeypatch):
+    monkeypatch.setattr(history, "load", lambda folder=None: {"id": "x", "session": "y", "taken": "z", "tokens": 400_000})
+    sdk = FakeSDK(said("Fine.", 0.6))
+    assert previewing(sdk, "--follow", SESSION, "--project", str(project)) == 0 and sdk.clients[0].options.resume == SESSION
+
+
+def test_taking_a_snapshot_takes_the_delay_and_says_what_was_private(monkeypatch, logged):
+    seen = []
+    monkeypatch.setattr(history, "take", lambda project, session, delay_hours=0: seen.append(delay_hours) or {"title": "t", "session": "s", "tokens": 10, "blanked": 0, "listed": 0, "private": 3})
+    assert w.main(["--take-snapshot", "--delay-hours", "6"]) == 0
+    assert seen == [6.0] and "3 messages of yours marked private" in "\n".join(logged)
+
+
+def test_a_private_stretch_that_runs_into_a_summary_keeps_the_summary_and_hides_what_the_program_noted(tmp_path):
+    text, _ = copy_of(tmp_path, [mine("tagged", "[private] the last thing typed"),
+                                 {"type": "system", "subtype": "local_command", "uuid": "c", "content": "SECRETOUTPUT"},
+                                 {"type": "system", "subtype": "compact_boundary", "uuid": "b", "content": "Conversation compacted", "compactMetadata": {"preservedMessages": {"allUuids": ["tagged", "c"]}}},
+                                 {"type": "user", "uuid": "s", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued"}},
+                                 theirs("after", "SECRETCARRYON")])
+    assert "SECRETOUTPUT" not in text and "SECRETCARRYON" not in text and "This session is being continued" in text and "Conversation compacted" in text

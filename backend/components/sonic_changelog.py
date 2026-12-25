@@ -2629,9 +2629,9 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "A home Sonnet that remembers the work",
         "line": (
-            "For admins: start the home worker with --with-history and the home Sonnet I talk with in check-ins and the shared channel carries a frozen copy of your coding conversation. What it says there reaches me, and Muse in the channel."
+            "For admins: start the home worker with --with-history, or --follow to keep it current, and the home Sonnet I talk with in check-ins and the shared channel carries a copy of your coding conversation. What it says there reaches me, and Muse in the channel."
         ),
-        "keywords": ["with history", "frozen copy", "history copy of sonnet"],
+        "keywords": ["with history", "frozen copy", "history copy of sonnet", "follow the coding conversation"],
         "volunteer": [],
     },
     {
