@@ -306,10 +306,12 @@ def look_up(db: Any, username: str, current: str, arm: str, query: Any) -> Tuple
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None, arm: str = "") -> Tuple[str, List[str]]:
     """(the earlier exchanges as text, the record ids in it) shown to both sides: the latest of `_finished`, oldest first, within HISTORY_CHARS. With `ids`, those records again (one deleted meanwhile is left out). Blocking."""
     if ids is None:
-        rows = _finished(db, username, current, arm)[-HISTORY_EXCHANGES:]
+        finished = _finished(db, username, current, arm)
+        rows = finished[-HISTORY_EXCHANGES:]
     else:
         rows = [doc for doc in _records(db, username) if doc["_id"] != current and doc["_id"] in ids and _peer_spoke(doc)]
-    return checkin_tools.fit(_blocks(rows), HISTORY_CHARS)
+        finished = _finished(db, username, current, str(rows[0].get("sonic_arm") or "")) if rows else []          # the arm those were shown under
+    return checkin_tools.fit(_blocks(rows), HISTORY_CHARS, [doc["_id"] for doc in finished])
 
 
 def _named(message: Dict[str, Any]) -> str:

@@ -339,9 +339,9 @@ def look_up(db: Any, username: str, current: str, query: Any, keep: bool = False
 
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None) -> Tuple[str, List[str]]:
     """(earlier threads as text, their ids): the latest finished ones that hold a message, oldest first, within the study's limits. With `ids`, those again (a deleted one is left out). Blocking."""
-    rows = _finished(db, username, current)
-    rows = rows[-checkins.HISTORY_EXCHANGES:] if ids is None else [doc for doc in rows if doc["_id"] in ids]
-    return checkin_tools.fit([_block(doc) for doc in rows], checkins.HISTORY_CHARS)
+    finished = _finished(db, username, current)
+    rows = finished[-checkins.HISTORY_EXCHANGES:] if ids is None else [doc for doc in finished if doc["_id"] in ids]
+    return checkin_tools.fit([_block(doc) for doc in rows], checkins.HISTORY_CHARS, [doc["_id"] for doc in finished], "thread")
 
 
 def _drop_copies(db: Any, username: str, record: Dict[str, Any]) -> None:

@@ -8,7 +8,7 @@ Pure but for `Lookup`, which counts one turn's calls and keeps what was asked an
 """
 import asyncio
 import re
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
 
 LOOK_UP = "look_up_check_ins"
 ALLOWED = (LOOK_UP,)
@@ -66,12 +66,27 @@ def keep_end(text: str, limit: int) -> str:
     return "\n".join([head, LEFT_OUT, *(kept or [messages[-1][max(len(messages[-1]) - room, 0):]])])
 
 
-def fit(blocks: List[Tuple[str, str]], limit: int) -> Tuple[str, List[str]]:
-    """(the record shown up front, the ids in it) from `blocks`, (record id, text) oldest first: whole older records are dropped first, and one still too long keeps its end."""
-    kept = list(blocks)
-    while len(kept) > 1 and len("\n\n".join(text for _, text in kept)) > limit:
-        kept.pop(0)
-    return keep_end("\n\n".join(text for _, text in kept), limit), [record for record, _ in kept]
+def _not_shown(count: int, noun: str) -> str:
+    """Says there is more than what is shown, so that a model does not take the record for all there was. It asks for words: a search without any returns the newest again."""
+    many = count > 1
+    return f"({count} other earlier {noun}{'s are' if many else ' is'} not shown here. Searching the record for a few words can find {'them' if many else 'it'}.)"
+
+
+def fit(blocks: List[Tuple[str, str]], limit: int, finished: Sequence[str] = (), noun: str = "exchange") -> Tuple[str, List[str]]:
+    """(the record shown up front, the ids in it) from `blocks`, (record id, text) oldest first: whole older records are dropped first, and one still too long keeps its end. `finished` are the ids of every
+    record the search reaches: when some are not shown, a first line says how many, within the same `limit`."""
+
+    def within(room: int) -> Tuple[str, List[str]]:
+        kept = list(blocks)
+        while len(kept) > 1 and len("\n\n".join(text for _, text in kept)) > room:
+            kept.pop(0)
+        return keep_end("\n\n".join(text for _, text in kept), room), [record for record, _ in kept]
+
+    text, ids = within(limit)
+    if not text or not set(finished) - set(ids):
+        return text, ids
+    text, ids = within(limit - len(_not_shown(len(finished), noun)) - 2)
+    return f"{_not_shown(len(set(finished) - set(ids)), noun)}\n\n{text}", ids
 
 
 def _latest(found: List[Tuple[str, str]]) -> Tuple[List[str], List[str]]:

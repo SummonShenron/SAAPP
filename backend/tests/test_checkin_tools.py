@@ -122,6 +122,24 @@ def test_whole_older_records_are_dropped_before_any_is_cut():
     assert tools.fit([], 10) == ("", [])
 
 
+def test_a_record_that_leaves_some_out_says_how_many():
+    blocks = [talk("a", "x" * 300), talk("b", "y" * 300)]
+    text, ids = tools.fit(blocks[1:], 1000, ["z", "a", "b"])
+    assert ids == ["b"] and text == f"(2 other earlier exchanges are not shown here. Searching the record for a few words can find them.)\n\n{blocks[1][1]}"
+    assert tools.fit(blocks[1:], 1000, ["a", "b"], "thread")[0].startswith("(1 other earlier thread is not shown here. Searching the record for a few words can find it.)\n\n")
+    assert tools.fit(blocks, 1000, ["a", "b"]) == tools.fit(blocks, 1000)             # all of them shown: nothing is added
+    assert tools.fit([], 10, ["a"]) == ("", [])
+
+
+def test_the_line_about_what_is_left_out_is_within_the_limit_too():
+    blocks = [talk("a", "x" * 300), talk("b", "y" * 300)]
+    joined = "\n\n".join(text for _, text in blocks)
+    text, ids = tools.fit(blocks, len(joined), ["z", "a", "b"])              # both would fit, but the line about the third needs room, so the older goes and is counted
+    assert ids == ["b"] and text.startswith("(2 other earlier") and len(text) <= len(joined)
+    text, ids = tools.fit(blocks[1:], 200, ["a", "b"])
+    assert ids == ["b"] and text.startswith("(1 other earlier") and text.endswith("yyy") and len(text) <= 200
+
+
 def test_a_long_newer_record_does_not_hide_the_line_asked_for_in_an_older_one():
     half = "f" * (tools.RESULT_CHARS // 2 - 60)                                   # two of these fit, but not beside the older line
     old = talk("old", "a lower bar for openers", "agreed")

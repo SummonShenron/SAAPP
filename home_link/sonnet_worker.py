@@ -305,7 +305,7 @@ def read_plan(raw: Any) -> Dict[str, Any]:
         window = windows.get(name) if isinstance(windows.get(name), dict) else {}
         used, resets = window.get("utilization"), window.get("resetsAt")
         # bounded, not only typed: not-a-number or infinity would raise here and lose the reply being read
-        if isinstance(used, (int, float)) and isinstance(resets, (int, float)) and 0 <= used <= 100 and 0 <= resets <= 1e12:
+        if type(used) in (int, float) and type(resets) in (int, float) and 0 <= used <= 100 and 0 <= resets <= 1e12:
             found[name], found[f"{name}_resets"] = float(used), int(resets)
     if found:
         found["overage"] = raw.get("isUsingOverage") is True
@@ -447,7 +447,7 @@ class Session:
             if stopped.is_set():
                 await self.client.interrupt()
             if signal is not None and isinstance(message, signal):
-                self.plan = read_plan(getattr(message.rate_limit_info, "raw", None)) or self.plan
+                self.plan = read_plan(getattr(getattr(message, "rate_limit_info", None), "raw", None)) or self.plan
             if isinstance(message, sdk.AssistantMessage):
                 texts = [block.text for block in message.content if isinstance(block, sdk.TextBlock)] or texts
             elif isinstance(message, sdk.ResultMessage):

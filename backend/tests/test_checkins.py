@@ -286,12 +286,23 @@ def test_history_keeps_how_a_long_exchange_ended(db):
     assert "turn 4 " in text and "turn 1 " not in text and ids == [ck.record_id(USER, "d1")] and len(text) <= ck.HISTORY_CHARS
 
 
+def test_what_is_left_out_is_counted_only_among_this_models_own_exchanges(db):
+    now = at(12)
+    mine = [a_past(db, now, f"d{n}", f"answer {n}") for n in range(1, 6)]
+    a_past(db, now, "e1", "another model's", arm="flash")
+    text, ids = ck.history(db, USER, "none", arm="haiku")
+    assert ids == mine[2:] and text.startswith("(2 other earlier exchanges are not shown here.")
+    assert ck.history(db, USER, "none", ids) == (text, ids)              # a later turn passes only the ids: whose they were is read from the records
+
+
 def test_history_holds_only_answered_finished_exchanges_within_the_size_limit(db):
     now = at(12)
     for day, status, speaker, size in (("d1", ck.COMPLETED, "sonnet", 10), ("d2", ck.SKIPPED, "sonic", 10), ("d3", ck.QUEUED, "sonnet", 10), ("d4", ck.COMPLETED, "sonnet", 4000), ("d5", ck.COMPLETED, "sonnet", 4000)):
         ck.create(db, ck.new_record(USER, day, status, "", now, messages=[{"n": 1, "from": speaker, "text": day * (size // 2), "at": now}]))
     text, ids = ck.history(db, USER, "none")
     assert ids == [ck.record_id(USER, "d5")] and len(text) <= ck.HISTORY_CHARS          # d4 is dropped to fit; d2 had no answer; d3 is still open
+    assert text.startswith("(2 other earlier exchanges are not shown here.")             # d1 and d4: what a search reaches, so not d2 or d3
+    assert ck.history(db, USER, "none", ids) == (text, ids)                              # the later turns are shown the same words
     assert ck.history(db, USER, "none", [ck.record_id(USER, "d1")])[1] == [ck.record_id(USER, "d1")]
 
 

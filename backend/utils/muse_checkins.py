@@ -261,10 +261,12 @@ def look_up(db: Any, username: str, current: str, arm_name: str, query: Any) -> 
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None, arm_name: str = "") -> Tuple[str, List[str]]:
     """(the earlier exchanges as text, the record ids in it): the latest of `_finished`, oldest first, within the study's limit. With `ids`, those records again (one deleted meanwhile is left out). Blocking."""
     if ids is None:
-        rows = _finished(db, username, current, arm_name)[-checkins.HISTORY_EXCHANGES:]
+        finished = _finished(db, username, current, arm_name)
+        rows = finished[-checkins.HISTORY_EXCHANGES:]
     else:
         rows = [doc for doc in _answered(db, username, current) if doc["_id"] in ids]
-    return checkin_tools.fit(_blocks(rows), checkins.HISTORY_CHARS)
+        finished = _finished(db, username, current, str(rows[0].get("sonic_arm") or "")) if rows else []          # the arm those were shown under
+    return checkin_tools.fit(_blocks(rows), checkins.HISTORY_CHARS, [doc["_id"] for doc in finished])
 
 
 def system_prompt(shared: bool = False) -> str:

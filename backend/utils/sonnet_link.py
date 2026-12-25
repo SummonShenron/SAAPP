@@ -650,8 +650,8 @@ def forget_shown(db: Any, username: str, thread_id: str) -> None:
 
 
 def _within(value: Any, most: float) -> bool:
-    """A number from 0 to `most`. Not-a-number and infinity are not: either would be saved and then break the download, and a number too large for a float or the database raises."""
-    return isinstance(value, (int, float)) and 0 <= value <= most
+    """A number from 0 to `most`. Not-a-number and infinity are not: either would be saved and then break the download, and a number too large for a float or the database raises. True and false are not numbers."""
+    return type(value) in (int, float) and 0 <= value <= most
 
 
 def _told(sent: Dict[str, Any]) -> Dict[str, Any]:

@@ -235,6 +235,17 @@ def test_when_sonic_says_goodbye_muse_may_answer_once(db):
     assert (record["ended_by"], record["pass_reason"], len(record["messages"])) == ("sonic", "done", 4)
 
 
+def test_muses_goodbye_worded_as_pass_after_this_is_sent_without_that_line_and_ends_it(db):
+    muse(db)
+    on(db)
+    tick(db, Sonic("Hello."))
+    muse_says(db, "That is all for now.\nPASS after this.")
+    sonic = Sonic()
+    assert tick(db, sonic) == checkins.CONCLUDED and sonic.asked == []
+    record = today(db)
+    assert (record["ended_by"], record["messages"][-1]["text"]) == ("peer", "That is all for now.")
+
+
 def test_a_refusal_posted_as_failed_keeps_what_muse_said(db, counted):
     muse(db)
     on(db)
@@ -298,6 +309,17 @@ def test_each_model_is_shown_only_its_own_earlier_exchanges_with_muse(db, monkey
     asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, same))
     assert "The parser is fine." in same.asked[0][2] and mc.SHARED.strip() in same.asked[0][1]
     assert "The parser is fine." in muse_says(db, "Yes.")["target"]             # Muse is shown the same record
+
+
+def test_muses_record_says_how_many_exchanges_it_leaves_out(db, monkeypatch):
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
+    for n in range(5):
+        one_exchange(db, NOW + timedelta(minutes=n), f"Opening {n}.", f"Reply {n}.")
+    text, ids = mc.history(db, USER, "none", arm_name="flash")
+    assert len(ids) == 3 and text.startswith("(2 other earlier exchanges are not shown here.")
+    assert mc.history(db, USER, "none", ids) == (text, ids)
 
 
 def test_sonic_is_haiku_with_muse_and_the_first_two_are_pilot():

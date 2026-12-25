@@ -229,10 +229,11 @@ def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional
                     if PRIVATE_TAG in said.casefold():
                         private.extend(pieces(said))
             if b'"compact_boundary"' in line:
-                row = json.loads(line)
-                if row.get("subtype") == "compact_boundary" and not row.get("isSidechain") and not (until and (_when(row) or until) > until):
-                    boundary = index
-                    kept = {str(one).encode() for one in ((row.get("compactMetadata") or {}).get("preservedMessages") or {}).get("allUuids") or []}
+                with contextlib.suppress(ValueError, AttributeError):          # the last line may be half written: the pass below leaves it out too
+                    row = json.loads(line)
+                    if row.get("subtype") == "compact_boundary" and not row.get("isSidechain") and not (until and (_when(row) or until) > until):
+                        boundary = index
+                        kept = {str(one).encode() for one in ((row.get("compactMetadata") or {}).get("preservedMessages") or {}).get("allUuids") or []}
     words = [*words, PRIVATE_TAG, *private] if private else list(words)
     written, chars, blanked, named, noted, hidden, hiding = 0, 0, [0], [0], set(), 0, False
     dropped: Dict[str, Any] = {}                          # a removed row's id -> the id it hung from, so that the rows after it still join up

@@ -548,6 +548,13 @@ def many_old(db):
     return old
 
 
+def test_the_shown_record_says_how_many_threads_it_leaves_out(db):
+    many_old(db)
+    text, ids = ch.history(db, USER, "none")
+    assert len(ids) == 3 and text.startswith("(2 other earlier threads are not shown here.")
+    assert ch.history(db, USER, "none", ids) == (text, ids)
+
+
 def test_a_long_earlier_thread_is_shown_with_how_it_ended(db):
     messages = [{"n": n, "from": "muse", "to": ["sonic", "sonnet"], "sat_out": [], "text": f"point {n} " + "x" * 2500, "at": "2026-01-01"} for n in range(1, 5)]
     assert ch.create(db, ch.new_record(USER, "2026-01-01", "long", ch.COMPLETED, ch.RAN_OUT, at(1, -30), messages=messages))

@@ -103,6 +103,12 @@ def test_a_half_written_last_line_is_passed_over_and_no_part_file_is_left(tmp_pa
     assert history.take(project, folder=tmp_path / "snap")["rows"] == 8 and sorted(p.name for p in (tmp_path / "snap").iterdir()) == [history.ABOUT, history.SNAPSHOT]
 
 
+@pytest.mark.parametrize("last", ['{"type": "system", "subtype": "compact_boundary", "uu', '["compact_boundary"]', '{"compact_boundary": 1, "compactMetadata": "x", "subtype": "compact_boundary", "compact'])
+def test_a_half_written_compaction_is_passed_over_too(tmp_path, monkeypatch, project, short, last):
+    saved(short, monkeypatch, project, extra=last)
+    assert history.take(project, folder=tmp_path / "snap")["rows"] == 8
+
+
 def test_the_conversation_used_last_is_taken_unless_one_is_named_and_its_name_is_said(tmp_path, monkeypatch, project, short):
     folder = saved(short, monkeypatch, project)
     saved(short, monkeypatch, project, name="bigger", more=[{"type": "user", "uuid": "z", "message": {"role": "user", "content": "x" * 5000}}])
@@ -370,9 +376,18 @@ def _window(used=0.1, resets=1):
 
 
 @pytest.mark.parametrize("raw", [_window(used=float("nan")), _window(used=float("inf")), _window(used=-1), _window(used=101), _window(used=10**400), _window(resets=float("nan")), _window(resets=float("inf")),
-                                 _window(resets=10**400), None, "no", {}, {"unifiedWindows": "no"}, {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": 1}}}, {"isUsingOverage": True}])
+                                 _window(resets=10**400), _window(used=True), _window(resets=True), None, "no", {}, {"unifiedWindows": "no"}, {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": 1}}}, {"isUsingOverage": True}])
 def test_a_signal_not_in_the_expected_shape_is_left_out(raw):
     assert w.read_plan(raw) == {} and w.plan_block(w.read_plan(raw), time.time()) == ""
+
+
+def test_a_signal_without_its_details_does_not_lose_the_reply(db, home, frozen, tmp_path, copying):
+    sdk = signalling(FakeSDK(said("Hello.", 0.9)), None)
+    sdk.RateLimitEvent.__init__ = lambda self: None          # the event arrives with nothing on it
+    worker = copying(sdk)
+    first = []
+    both(worker, lambda: first.append(base.channel_turn(db)))
+    assert thread(db, first[0])["messages"][-1]["text"] == "Hello." and worker.plan == {}
 
 
 def test_with_the_window_nearly_full_quiet_turns_wait_and_tasks_are_still_taken(db, home, frozen, tmp_path, copying):
@@ -399,7 +414,7 @@ def test_the_server_keeps_the_label_and_the_plan_only_in_their_expected_shape():
     assert sl._told({"history": "yes", "plan": {"seven_day": None}}) == {} == sl._told({})
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1, 101, 10**400, int("9" * 30)])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1, 101, 10**400, int("9" * 30), True])
 def test_a_number_that_cannot_be_kept_or_sent_back_is_left_out(bad):
     told = sl._told({"history": {"tokens": bad if isinstance(bad, int) and bad != 101 else -1}, "plan": {"five_hour": bad, "seven_day": 0.5}})
     assert told == {"history": {"id": "", "taken": "", "tokens": 0}, "plan": {"seven_day": 0.5, "overage": False}}
