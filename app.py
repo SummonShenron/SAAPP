@@ -4284,7 +4284,8 @@ async def runner_next(wait: int = Query(runner_jobs.POLL_SECONDS, ge=0, le=30), 
     deadline = asyncio.get_running_loop().time() + wait
     while True:
         answer = await asyncio.to_thread(runner_jobs.api_next, db, key)
-        if answer["job"] or answer["update"] or answer["add_project"] or answer["remove_project"] or answer.get("share_files") or asyncio.get_running_loop().time() >= deadline:
+        asked = answer["job"] or answer["update"] or answer["add_project"] or answer["remove_project"] or answer.get("share_files") or answer.get("sonnet")          # each is given once: not to be held
+        if asked or asyncio.get_running_loop().time() >= deadline:
             return answer
         await asyncio.sleep(1.0)
 

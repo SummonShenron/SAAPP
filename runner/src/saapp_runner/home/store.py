@@ -75,12 +75,44 @@ def save(changes: Dict[str, Any]) -> Dict[str, Any]:
     data = load()
     for name, value in changes.items():
         data[name] = seal(value) if name in SECRETS and value else value
+    _write(path(), data)
+    return data
+
+
+def _write(target: Path, data: Dict[str, Any]) -> None:
     home().mkdir(parents=True, exist_ok=True)
-    part = path().with_name("sonnet.json.part")
+    part = target.with_name(target.name + ".part")
     part.write_text(json.dumps(data), encoding="utf-8")
     _private(part, 0o600)
-    os.replace(part, path())
+    os.replace(part, target)
+
+
+def pending_path() -> Path:
+    return home() / "sonnet.next.json"
+
+
+def hold(changes: Dict[str, Any]) -> None:
+    """What was chosen in the window, set aside until there is a key to go with it: until then what was connected before stays as it was, and is what gets reported."""
+    _write(pending_path(), {name: seal(value) if name in SECRETS and value else value for name, value in changes.items()})
+
+
+def promote(changes: Dict[str, Any]) -> Dict[str, Any]:
+    """The held choices become the kept ones, with `changes` over them."""
+    try:
+        held = json.loads(pending_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = {}
+    data = {**load(), **(held if isinstance(held, dict) else {}), **{name: seal(value) if name in SECRETS and value else value for name, value in changes.items()}}
+    _write(path(), data)
+    discard()
     return data
+
+
+def discard() -> None:
+    try:
+        pending_path().unlink()
+    except FileNotFoundError:
+        pass
 
 
 def secret(name: str) -> Optional[str]:
@@ -95,7 +127,7 @@ def secret(name: str) -> Optional[str]:
 
 
 def forget() -> None:
-    for one in (path(), path().with_name("sonnet.json.part")):
+    for one in (path(), pending_path(), path().with_name("sonnet.json.part"), pending_path().with_name("sonnet.next.json.part")):
         try:
             one.unlink()
         except FileNotFoundError:

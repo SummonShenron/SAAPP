@@ -87,13 +87,18 @@ def chosen(**over):
 
 
 def test_what_was_chosen_is_checked_before_it_is_kept():
-    assert setup_window.settings_from(chosen(), PROJECTS, SESSIONS, False) == {"project": "p2", "follow": "abc-123", "delay_hours": 3.0, "token": TOKEN}
-    assert setup_window.settings_from(chosen(token="", follow="", delay="5"), PROJECTS, SESSIONS, True) == {"project": "p2", "follow": "", "delay_hours": 0.0}
+    yes = lambda root: True
+    assert setup_window.settings_from(chosen(), PROJECTS, SESSIONS, False, yes) == {"project": "p2", "follow": "abc-123", "delay_hours": 3.0, "token": TOKEN}
+    assert setup_window.settings_from(chosen(token="", follow="", delay="5"), PROJECTS, SESSIONS, True, yes) == {"project": "p2", "follow": "", "delay_hours": 0.0}
+    asked = []
+    with pytest.raises(ValueError, match="Git cannot list"):
+        setup_window.settings_from(chosen(), PROJECTS, SESSIONS, True, lambda root: asked.append(root) or False)
+    assert asked == ["/work/two"]
     for values, has_token, words in [(chosen(token=""), False, "token first"), (chosen(token="two words"), True, "does not look like a token"), (chosen(token="x" * 501), True, "does not look like"),
                                      (chosen(project=""), True, "Choose a project"), (chosen(project="p9"), True, "Choose a project"), (chosen(follow="other"), True, "not one of this project's"),
                                      (chosen(delay="soon"), True, "a number"), (chosen(delay="-1"), True, "0 or more"), (chosen(delay="nan"), True, "0 or more"), (chosen(delay="9000"), True, "0 or more")]:
         with pytest.raises(ValueError, match=words):
-            setup_window.settings_from(values, PROJECTS, SESSIONS, has_token)
+            setup_window.settings_from(values, PROJECTS, SESSIONS, has_token, yes)
 
 
 def test_the_window_keeps_the_choice_and_answers_with_nothing_that_was_typed(sealing):
@@ -103,11 +108,15 @@ def test_the_window_keeps_the_choice_and_answers_with_nothing_that_was_typed(sea
         seen.append(given)
         return chosen()
 
-    answer = setup_window.run_window(PROJECTS, ui=ui, recent=lambda root: SESSIONS if root == pathlib.Path("/work/two") else [])
+    yes = lambda root: True
+    answer = setup_window.run_window(PROJECTS, ui=ui, recent=lambda root: SESSIONS if root == pathlib.Path("/work/two") else [], readable=yes)
     assert answer == {"result": "connected"} and seen[0]["has_token"] is False
-    assert store.secret("token") == TOKEN and store.load()["project"] == "p2" and store.load()["follow"] == "abc-123"
-    assert setup_window.run_window(PROJECTS, ui=lambda **given: chosen(token=""), recent=lambda root: SESSIONS) == {"result": "connected"}          # the saved token is kept
-    assert store.secret("token") == TOKEN
+    assert store.load() == {} and TOKEN not in store.pending_path().read_text(encoding="utf-8")          # set aside, and sealed
+    store.promote({"key": KEY})
+    assert store.secret("token") == TOKEN and store.load()["project"] == "p2" and store.load()["follow"] == "abc-123" and not store.pending_path().exists()
+    assert setup_window.run_window(PROJECTS, ui=lambda **given: chosen(token=""), recent=lambda root: SESSIONS, readable=yes) == {"result": "connected"}          # the saved token is kept
+    store.promote({})
+    assert store.secret("token") == TOKEN and store.secret("key") == KEY
 
 
 def test_cancel_no_window_and_a_bad_choice_keep_nothing(sealing):
@@ -118,6 +127,20 @@ def test_cancel_no_window_and_a_bad_choice_keep_nothing(sealing):
     assert setup_window.run_window(PROJECTS, ui=broken, recent=lambda root: []) == {"result": "no_window"}
     assert setup_window.run_window(PROJECTS, ui=lambda **given: chosen(follow="made-up"), recent=lambda root: []) == {"result": "error"}
     assert not store.path().exists()
+
+
+def test_only_a_folder_git_can_list_is_taken(tmp_path, monkeypatch):
+    plain, repo = tmp_path / "plain", tmp_path / "repo"
+    plain.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert setup_window.git_can_list(str(repo)) and not setup_window.git_can_list(str(plain))
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(setup_window.subprocess, "run", missing)
+    assert not setup_window.git_can_list(str(repo))
 
 
 # ---- the part that looks after it --------------------------------------------------------------------------------------------------------------
@@ -172,7 +195,7 @@ class World:
 
     def person_connects(self, follow=""):
         """What the window does when the person presses Connect in it."""
-        store.save({"token": TOKEN, "project": projects.project_id(self.root), "follow": follow, "delay_hours": 2.0 if follow else 0.0})
+        store.hold({"token": TOKEN, "project": projects.project_id(self.root), "follow": follow, "delay_hours": 2.0 if follow else 0.0})
         self.windows[-1].code = "connected"
 
 
@@ -192,7 +215,7 @@ class WindowAnswer:
 def connected(world, follow=""):
     home = world.make()
     home.instruct({"id": "r1", "action": "connect"})
-    store.save({"token": TOKEN, "project": projects.project_id(world.root), "follow": follow, "delay_hours": 2.0 if follow else 0.0})
+    store.hold({"token": TOKEN, "project": projects.project_id(world.root), "follow": follow, "delay_hours": 2.0 if follow else 0.0})
     home._window = WindowAnswer("connected")
     home.tick()
     return home
@@ -210,7 +233,7 @@ def test_the_key_is_fetched_only_after_the_persons_yes_and_the_worker_gets_both_
     assert len(world.windows) == 1
 
     home._window = WindowAnswer("connected")
-    store.save({"token": TOKEN, "project": projects.project_id(project), "follow": "abc", "delay_hours": 2.0})
+    store.hold({"token": TOKEN, "project": projects.project_id(project), "follow": "abc", "delay_hours": 2.0})
     home.tick()
     assert world.asked == ["r1"] and home.state == "running" and not home.busy
     started = world.workers[0]
@@ -376,6 +399,104 @@ def test_without_being_told_it_asks_whether_this_computer_can_keep_a_secret(monk
     home = manage.HomeSonnet("https://sonic.example", lambda request_id: KEY, lambda line: None, roots=lambda: [project])
     home.instruct({"id": "r1", "action": "connect"})
     assert home.code == "not_windows"
+
+
+def left_behind():
+    """A scratch folder as a killed worker leaves it, with a file Windows marks read only."""
+    folder = manage.scratch_path() / "history"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "snapshot.jsonl").write_text("made-up conversation", encoding="utf-8")
+    os.chmod(folder / "snapshot.jsonl", 0o400)
+
+
+@pytest.mark.parametrize("ending", ["stop", "forget", "shutdown", "change", "crash"])
+def test_the_copies_are_deleted_however_the_worker_ends(sealing, project, ending):
+    world = World(project)
+    home = connected(world)
+    left_behind()
+    if ending == "shutdown":
+        home.shutdown()
+    elif ending == "change":
+        home.instruct({"id": "r2", "action": "connect"})
+        store.hold({"token": TOKEN, "project": projects.project_id(project)})
+        home._window = WindowAnswer("connected")
+        home.tick()
+    elif ending == "crash":
+        fall(world, home)
+    else:
+        home.instruct({"id": "r2", "action": ending})
+    assert not manage.scratch_path().exists()
+
+
+def test_the_folder_of_another_worker_still_going_is_left_alone(sealing, project):
+    world = World(project)
+    home = connected(world)
+    left_behind()
+    fall(world, home, code=manage.ALREADY_RUNNING)
+    assert manage.scratch_path().exists()
+    home.shutdown()          # nothing of this runner's own is running
+    assert manage.scratch_path().exists()
+    home.instruct({"id": "r2", "action": "forget"})          # forget means everything
+    assert not manage.scratch_path().exists()
+
+
+def test_each_runner_has_a_scratch_folder_of_its_own_and_tells_the_worker(project, monkeypatch, tmp_path):
+    first = manage.scratch_path()
+    assert worker.arguments(manage.worker_command("https://s.example", project)[3:]).scratch == str(first)
+    monkeypatch.setenv("SAAPP_RUNNER_HOME", str(tmp_path / "another"))
+    assert manage.scratch_path() != first and manage.scratch_path().name.startswith(worker.SCRATCH_PREFIX)
+
+
+def test_a_project_taken_off_the_runner_stops_being_read(sealing, project):
+    world = World(project)
+    listed = [project]
+
+    def roots():
+        if listed is None:
+            raise OSError("cannot be read")
+        return list(listed)
+
+    home = world.make(roots=roots)
+    home.instruct({"id": "r1", "action": "connect"})
+    world.person_connects()
+    home._window = WindowAnswer("connected")
+    home.tick()
+    kept, listed = listed, None
+    home.tick()
+    assert world.killed == [] and home.state == "running"          # a list that cannot be read removes nothing
+    listed = kept
+    home.tick()
+    assert world.killed == []
+    listed = []
+    home.tick()
+    assert world.killed == [world.workers[0]] and (home.state, home.code) == ("needs_setup", "no_project")
+
+
+@pytest.mark.parametrize("how", ["no key", "cancelled", "a newer one"])
+def test_a_change_that_does_not_happen_leaves_what_was_kept_and_reported(sealing, project, tmp_path, how):
+    other = tmp_path / "other"
+    other.mkdir()
+    world = World(project)
+    home = world.make(roots=lambda: [project, other])
+    home.instruct({"id": "r1", "action": "connect"})
+    world.person_connects(follow="abc")
+    home._window = WindowAnswer("connected")
+    home.tick()
+    before = store.load()
+    home.instruct({"id": "r2", "action": "connect"})
+    store.hold({"project": projects.project_id(other), "follow": "", "delay_hours": 0.0})
+    if how == "no key":
+        world.key_error = RuntimeError("500")
+        home._window = WindowAnswer("connected")
+        home.tick()
+        assert (home.state, home.code) == ("running", "no_key")
+    elif how == "cancelled":
+        home._window = WindowAnswer("declined")
+        home.tick()
+    else:
+        home.instruct({"id": "r3", "action": "connect"})
+    assert store.load() == before and not store.pending_path().exists() and world.killed == []
+    assert home.report()["project"] == "myapp" and home.report()["history"] is True
 
 
 def test_unknown_requests_are_ignored(sealing, project):
@@ -691,6 +812,71 @@ def test_a_started_runner_looks_after_home_sonnet_only_where_it_can(monkeypatch,
     assert cli.main(["start"]) == 1
     home = made[0]["home"]
     assert (isinstance(home, manage.HomeSonnet) and home.server == "https://sonic.example") if can else home is None
+
+
+def test_the_worker_uses_the_folder_it_is_given_and_leaves_nothing(monkeypatch, tmp_path):
+    scratch, seen = tmp_path / "given", []
+    scratch.mkdir()
+    (scratch / "left-over").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(worker, "remove_left_behind", lambda *args: None)
+    monkeypatch.setattr(worker, "setup_logging", lambda: None)
+    monkeypatch.setattr(worker, "read_keys", lambda *args, **kwargs: (KEY, None))
+    monkeypatch.setattr(worker, "snapshot", lambda source, target: seen.append((target, sorted(one.name for one in target.parent.iterdir()))) or 1)
+    monkeypatch.setattr(worker.Link, "next", lambda self, **kwargs: None)
+    assert worker.main(["--dry-run", "--url", "https://sonic.example", "--project", str(tmp_path), "--scratch", str(scratch)]) == 0
+    assert seen == [(scratch / "checkout", [])] and not scratch.exists()
+
+
+@pytest.mark.parametrize("status, ends", [(401, True), (403, False), (500, False)])
+def test_only_a_dead_key_stops_the_worker_for_good(monkeypatch, tmp_path, status, ends):
+    import asyncio
+
+    class Link:
+        calls = 0
+
+        def next(self, **kwargs):
+            Link.calls += 1
+            if Link.calls > 2:
+                raise KeyboardInterrupt
+            raise worker.LinkError(status, "refused")
+
+    async def no_wait(seconds):
+        return None
+
+    async def inline(call, *args, **kwargs):
+        return call(*args, **kwargs)
+
+    going = worker.Worker(Link(), None, tmp_path, tmp_path / "scratch", worker.Ledger(tmp_path / "spend.json"), None, "model", 1.0)
+    monkeypatch.setattr(worker.asyncio, "sleep", no_wait)
+    monkeypatch.setattr(worker.asyncio, "to_thread", inline)
+    run = going.run()
+    try:
+        if ends:
+            assert asyncio.run(run) == worker.KEY_REFUSED and Link.calls == 1
+        else:
+            with pytest.raises(KeyboardInterrupt):
+                asyncio.run(run)
+            assert Link.calls == 3
+    finally:
+        run.close()
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_no_update_while_home_sonnet_is_installing_or_asking(busy):
+    updated = []
+
+    class Offering(Server):
+        def next_job(self, wait=25):
+            super().next_job(wait)
+            self.update_to = "9.9.9" if self.polls == 1 else None
+            return None
+
+    server, home = Offering(None), Home()
+    home.busy = busy
+    runner = Runner(server, None, None, say=lambda line: None, poll_wait=0, roots_provider=lambda: [], home=home, updater=lambda offered: updated.append(offered) or (False, ""))
+    with pytest.raises(KeyboardInterrupt):
+        runner.serve()
+    assert bool(updated) is not busy
 
 
 # ---- the runner's loop and its calls -----------------------------------------------------------------------------------------------------------

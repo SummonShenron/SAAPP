@@ -227,7 +227,8 @@ class Runner:
                 self.home.instruct(about_home)
                 self._check_home()
             acted = True
-        if offered and self.updater is not None and self._dialog is None and not acted:
+        connecting = self.home is not None and self.home.busy          # an update would close its window, or install beside its install
+        if offered and self.updater is not None and self._dialog is None and not acted and not connecting:
             self._update_to(offered)
             acted = True
         return acted

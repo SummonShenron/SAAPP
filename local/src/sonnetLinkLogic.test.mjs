@@ -145,3 +145,10 @@ test('a runner list that failed once stops saying so when it loads again', () =>
   const card = read('components', 'SonnetSettingsCard.tsx');
   assert.match(card, /setRunners\(\(await listRunners\(\)\)\.runners\);\n      setRunnersError\(''\);/);
 });
+
+test('a change that did not take says so, beside what still runs', () => {
+  assert.equal(homeRunnerLine(runner({ sonnet: home({ state: 'running', project: 'saapp', code: 'no_key' }) })),
+    'Running, reading saapp. The last change did not take: The runner could not get its key. Connect it again.');
+  assert.match(homeRunnerLine(runner({ sonnet: home({ state: 'stopped', code: 'error' }) })), /^Stopped\. The last change did not take: something went wrong there\.$/);
+  assert.equal(homeRunnerLine(runner({ sonnet: home({ state: 'running', code: '' }) })), 'Running.');
+});

@@ -1,4 +1,5 @@
 """The server's half of connecting home Sonnet from Settings (backend/utils/runner_jobs.py, sonnet_access.py; docs/home-sonnet-in-runner-plan.md): what a runner is asked, what it may say, and when it gets a key."""
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -253,6 +254,15 @@ def test_connect_from_the_page_to_a_key_in_the_runners_hands(client, db):
     hello(db, record, sonnet={"state": "running"})
     assert client.post("/api/sonnet/disconnect").status_code == 200
     assert sl.authenticate(db, answer.json()["key"]) is None and rj.instruction_for(db, record)["sonnet"]["action"] == "forget"
+
+
+def test_the_held_poll_hands_it_over_at_once(client, db):
+    """The poll is held open until there is something to say, and a request is marked as given when it is read: one not passed on at once is lost."""
+    record, headers = as_runner(db)
+    made = client.post(f"/api/runner/runners/{record['_id']}/sonnet", json={"action": "connect"}).json()
+    started = time.monotonic()
+    answer = client.get("/api/runner/next?wait=4", headers=headers).json()
+    assert answer["sonnet"] == {"id": made["id"], "action": "connect"} and time.monotonic() - started < 3
 
 
 def test_the_key_call_needs_a_runners_own_key(client, db):

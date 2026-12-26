@@ -6,8 +6,11 @@ conversation and the project's folder name, never text from the worker.
 """
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -16,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 from .. import projects as project_list
 from ..config import home
 from ..execute import kill_tree, no_window
+from ..service import service_id
 from . import store
 
 SDK_VERSION = "0.2.201"          # the one the worker was written against (home_link/requirements.txt: a test holds them together)
@@ -48,6 +52,26 @@ def sdk_installed() -> bool:
 
 def log_path() -> Path:
     return home() / "sonnet.log"
+
+
+def scratch_path() -> Path:
+    """Where the worker the runner starts keeps its copies of the project and of the conversation. One known place, so the runner can delete it after ending a worker, which then cannot do it itself."""
+    return Path(tempfile.gettempdir()) / f"sonnet-worker-{service_id()}"
+
+
+def clear_scratch() -> None:
+    def writable(function: Any, target: str, _problem: Any) -> None:          # a copied file keeps "read only", which Windows will not delete
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            function(target)
+        except OSError:
+            pass
+
+    for _ in range(10):
+        shutil.rmtree(scratch_path(), onerror=writable)
+        if not scratch_path().exists():
+            return
+        time.sleep(0.2)          # what was just ended may not have let go yet
 
 
 def _open_log() -> Any:
@@ -101,7 +125,7 @@ def start_window() -> Window:
 
 
 def worker_command(server: str, root: Path, follow: str = "", delay_hours: float = 0) -> List[str]:
-    command = [console_python(), "-m", "saapp_runner.home", "--managed", "--url", server, "--project", str(root)]
+    command = [console_python(), "-m", "saapp_runner.home", "--managed", "--url", server, "--project", str(root), "--scratch", str(scratch_path())]
     if follow:
         command += ["--follow", follow] + (["--delay-hours", f"{delay_hours:g}"] if delay_hours else [])
     return command
@@ -131,6 +155,7 @@ class HomeSonnet:
         self._installing: Any = None
         self._window: Any = None
         self._request = ""                  # the connect request being worked on
+        self._project = ""                  # which project the running worker was started on
         self._since = 0.0                   # when the install, the window or the worker started
         self._falls, self._try_at = 0, 0.0
         self._finished: List[Dict[str, str]] = []          # what became of requests, for the next hello
@@ -181,6 +206,7 @@ class HomeSonnet:
                 self._cancel_setup("error")
                 self._end_worker()
                 store.forget()
+                clear_scratch()
                 self.state, self.code = "off", ""
                 self.say("Home Sonnet was disconnected in SAAPP: it was stopped and what this computer kept for it was deleted.")
             self._finished.append({"id": request_id, "result": "done"})
@@ -266,7 +292,7 @@ class HomeSonnet:
         request_id = self._request
         try:
             key = self._fetch_key(request_id)          # only now, after the person's yes here
-            store.save({"key": key, "enabled": True})
+            store.promote({"key": key, "enabled": True})
         except Exception:
             self._give_up("no_key")
             return
@@ -278,6 +304,7 @@ class HomeSonnet:
 
     def _give_up(self, code: str, result: str = "error") -> None:
         """A connect that did not happen. What was connected before carries on."""
+        store.discard()
         if self._request:
             self._finished.append({"id": self._request, "result": result})
             self._request = ""
@@ -293,6 +320,7 @@ class HomeSonnet:
             self._kill(self._installing)
         if self._window is not None:
             self._window.cancel()
+        store.discard()
         if self._request and result:
             self._finished.append({"id": self._request, "result": result})
         self._installing, self._window, self._request = None, None, ""
@@ -304,6 +332,13 @@ class HomeSonnet:
             return list(self._roots())
         except Exception:
             return []
+
+    def _project_gone(self) -> bool:
+        try:
+            roots = list(self._roots())
+        except Exception:          # a list that cannot be read just now says nothing about what was removed
+            return False
+        return all(project_list.project_id(one) != self._project for one in roots)
 
     def _start(self) -> None:
         kept = store.load()
@@ -318,7 +353,7 @@ class HomeSonnet:
         else:
             command = worker_command(self.server, root, str(kept.get("follow") or ""), float(kept.get("delay_hours") or 0))
             try:
-                self._worker, self._since = self._worker_start(command, key, token), self._now()
+                self._worker, self._since, self._project = self._worker_start(command, key, token), self._now(), str(kept.get("project"))
             except OSError:
                 self.state, self.code = "failed", "crashed"
                 return
@@ -331,8 +366,14 @@ class HomeSonnet:
             return
         done = self._worker.poll()
         if done is None:
+            if self._project_gone():
+                self._end_worker()
+                self.state, self.code = "needs_setup", "no_project"
+                self.say("Home Sonnet stopped: the project it was reading is no longer on this runner. Connect it again in SAAPP.")
             return
         ran, self._worker = self._now() - self._since, None
+        if done != ALREADY_RUNNING:          # then the folder is the other one's
+            clear_scratch()
         if done == KEY_REFUSED:
             self.state, self.code = "needs_setup", "key_refused"
             store.save({"enabled": False})
@@ -355,5 +396,8 @@ class HomeSonnet:
     def _end_worker(self) -> None:
         worker, self._worker = self._worker, None
         if worker is not None:
+            alive = worker.poll() is None
             self._kill(worker)
+            if alive:
+                clear_scratch()          # killed, so it did not tidy up after itself
         self._try_at = 0.0

@@ -753,7 +753,7 @@ class Worker:
                 thread_id = await asyncio.to_thread(self.link.next, quiet=not why, history=bool(self.follow or self.copy), holding=bool(why))
                 view = await asyncio.to_thread(self.link.claim, thread_id) if thread_id else None
             except LinkError as problem:
-                if problem.status in (401, 403):
+                if problem.status == 401:          # the key is dead. A 403 can be the server failing for a moment to tell who is an admin: it is waited out like any other
                     logger.error(problem.words)
                     return KEY_REFUSED
                 if problem.status != 409:             # 409: someone else took it, or it was stopped between the two calls
@@ -874,6 +874,7 @@ def arguments(argv: List[str]) -> argparse.Namespace:
                         help="ask the frozen copy one question and show its answer here, then stop; Sonic and Muse are sent nothing. It uses your plan like a real turn")
     parser.add_argument("--once", action="store_true", help="answer one thread, then stop")
     parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)          # started by the runner: the key and the sign-in come on standard input
+    parser.add_argument("--scratch", default="", help=argparse.SUPPRESS)                  # and the runner names the folder for its copies, so it can delete it
     parser.add_argument("--dry-run", action="store_true", help="copy the project and check the link; no model call")
     return parser.parse_args(argv)
 
@@ -955,7 +956,12 @@ def main(argv: List[str]) -> int:
         logger.error(oversize(int(copy.get("tokens") or 0)))
         return 1
     daily = args.daily_budget if args.daily_budget is not None else HISTORY_DAILY_BUDGET if copy or args.follow else DAILY_BUDGET
-    scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
+    if args.scratch:
+        scratch = Path(args.scratch)
+        shutil.rmtree(scratch, ignore_errors=True)          # anything left by one that was cut off; only one runs at a time (__main__.py)
+        scratch.mkdir(parents=True, exist_ok=True)
+    else:
+        scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
     try:
         url = say.base_url({"SONNET_LINK_URL": args.url or os.environ.get("SONNET_LINK_URL", "")})
         project = Path(args.project).resolve()

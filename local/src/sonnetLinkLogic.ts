@@ -68,14 +68,16 @@ export function homeRunnerLine(runner: RunnerInfo): string {
   if (!runner.connected) return 'This runner is not running right now.';
   const home = runner.sonnet;
   if (!home) return "This computer's runner can't run it (Windows only for now).";
+  // a change that did not take leaves what was connected before as it was, with the reason still attached
+  const kept = (home.state === 'running' || home.state === 'stopped') && home.code && home.code !== 'restarting' ? ` The last change did not take: ${WHY[home.code] ?? 'something went wrong there.'}` : '';
   switch (home.state) {
     case 'off': return 'Not set up on this computer.';
     case 'installing': return 'Installing what it needs. This happens once and can take a few minutes.';
     case 'asking': return 'A window on that computer is waiting for you to finish connecting.';
     case 'running':
       if (home.code === 'restarting') return 'It stopped and is being started again.';
-      return `Running${home.project ? `, reading ${home.project}` : ''}${home.history ? ', with a saved conversation' : ''}.`;
-    case 'stopped': return 'Stopped.';
+      return `Running${home.project ? `, reading ${home.project}` : ''}${home.history ? ', with a saved conversation' : ''}.${kept}`;
+    case 'stopped': return `Stopped.${kept}`;
     default: return WHY[home.code] ?? 'Something went wrong there. Connect it again.';
   }
 }

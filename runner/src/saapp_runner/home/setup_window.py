@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from ..execute import no_window
 from . import history, store
 
 TITLE = "SAAPP runner: connect home Sonnet"
@@ -21,11 +22,20 @@ TOKEN_NOTE = "Your Claude sign-in token (from \"claude setup-token\"). It is kep
 SAVED_NOTE = "A token is already saved. Leave this empty to keep it."
 
 
+def git_can_list(root: str) -> bool:
+    """Whether the worker could copy this folder (worker.snapshot lists it with git): a folder that is not a git project, or a computer without git, would connect and then answer nothing."""
+    try:
+        subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True, timeout=60, **no_window())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def session_label(one: Dict[str, Any]) -> str:
     return f"{one.get('title') or '(no name)'}   [{one.get('when', '')}]   {one['id'][:8]}"
 
 
-def settings_from(values: Dict[str, Any], projects: List[Dict[str, str]], sessions: List[Dict[str, Any]], has_token: bool) -> Dict[str, Any]:
+def settings_from(values: Dict[str, Any], projects: List[Dict[str, str]], sessions: List[Dict[str, Any]], has_token: bool, readable: Callable[[str], bool] = git_can_list) -> Dict[str, Any]:
     """What to keep from what the person chose. ValueError, with words for them, when it cannot be used. `values`: token, project (an id), follow (a conversation id or ""), delay (hours)."""
     token = str(values.get("token") or "").strip()
     if token and (any(not 33 <= ord(letter) <= 126 for letter in token) or len(token) > 500):
@@ -35,6 +45,8 @@ def settings_from(values: Dict[str, Any], projects: List[Dict[str, str]], sessio
     project = next((one for one in projects if one["id"] == values.get("project")), None)
     if project is None:
         raise ValueError("Choose a project. If there is none, add one under Run checks on your machine first.")
+    if not readable(project["root"]):
+        raise ValueError("Git cannot list that folder, so its code could not be read. Choose a project that is a git repository, and check that git is installed.")
     follow = str(values.get("follow") or "")
     if follow and not any(one["id"] == follow for one in sessions):
         raise ValueError("That conversation is not one of this project's.")
@@ -47,7 +59,8 @@ def settings_from(values: Dict[str, Any], projects: List[Dict[str, str]], sessio
     return {"project": project["id"], "follow": follow, "delay_hours": delay if follow else 0.0, **({"token": token} if token else {})}
 
 
-def run_window(projects: List[Dict[str, str]], ui: Optional[Callable[..., Optional[Dict[str, Any]]]] = None, recent: Callable[[Path], List[Dict[str, Any]]] = history.recent) -> Dict[str, str]:
+def run_window(projects: List[Dict[str, str]], ui: Optional[Callable[..., Optional[Dict[str, Any]]]] = None, recent: Callable[[Path], List[Dict[str, Any]]] = history.recent,
+               readable: Callable[[str], bool] = git_can_list) -> Dict[str, str]:
     """Shows the window, keeps what was chosen and says how it ended. `ui` stands in for tkinter in tests."""
     kept = store.load()
     has_token = store.secret("token") is not None
@@ -59,7 +72,7 @@ def run_window(projects: List[Dict[str, str]], ui: Optional[Callable[..., Option
         return {"result": "declined"}
     project = next((one for one in projects if one["id"] == values.get("project")), None)
     try:
-        store.save(settings_from(values, projects, recent(Path(project["root"])) if project else [], has_token))
+        store.hold(settings_from(values, projects, recent(Path(project["root"])) if project else [], has_token, readable))
     except (ValueError, OSError, store.StoreError):
         return {"result": "error"}
     return {"result": "connected"}
