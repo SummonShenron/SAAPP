@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { POLL_QUIET_MS, POLL_WAITING_MS, connectionLine, keyLabel, pollInterval, setupCommands, threadsLine } from './sonnetLinkLogic.ts';
+import { POLL_QUIET_MS, POLL_WAITING_MS, SONNET_RUNNER_SINCE, connectionLine, homeBusy, homeRequestLine, homeRunnerActions, homeRunnerLine, keyLabel, pollInterval, setupCommands, threadsLine } from './sonnetLinkLogic.ts';
+import { requestsToShow } from './runnerLogic.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (...parts) => fs.readFileSync(path.join(here, ...parts), 'utf8').replace(/\r\n/g, '\n');
@@ -47,10 +48,10 @@ test('the set-up lines hold the address and never the key, and use what the home
   assert.equal(lines[0], "$env:SONNET_LINK_URL = 'https://saapp.example.com'");
   assert.equal(setupCommands("https://x.example/a'b")[0].command, "$env:SONNET_LINK_URL = 'https://x.example/a''b'", 'a quote cannot end the string early');
   assert.match(lines[1], /Read-Host 'Key' -AsSecureString/);
-  const say = read('..', '..', 'home_link', 'sonnet_say.py');
+  const say = read('..', '..', 'runner', 'src', 'saapp_runner', 'home', 'say.py');
   for (const name of ['SONNET_LINK_URL', 'SONNET_LINK_KEY']) assert.ok(say.includes(`env.get("${name}")`) && lines.join('\n').includes(`$env:${name} =`), name);
   assert.ok(say.includes('"--check"') && lines[2] === 'python home_link\\sonnet_say.py --check');
-  const worker = read('..', '..', 'home_link', 'sonnet_worker.py');
+  const worker = read('..', '..', 'runner', 'src', 'saapp_runner', 'home', 'worker.py');
   assert.ok(lines[3].endsWith('pip install -r home_link\\requirements.txt') && read('..', '..', 'home_link', 'requirements.txt').includes('claude-agent-sdk=='));
   assert.ok(lines[4].endsWith('claude_agent_sdk\\_bundled\\claude.exe setup-token'), 'the sign-in program the SDK ships');
   assert.equal(lines[5], 'home_link\\.venv\\Scripts\\python.exe home_link\\sonnet_worker.py');
@@ -79,4 +80,63 @@ test('the key is kept only in the page state and every help id has a tip', async
   assert.ok(card.includes('setupCommands(BASE_URL)') && card.includes('Shown this once.'));
   const { HELP_TIPS } = await import('./components/helpTips.ts');
   for (const id of ['sonnet.card', 'sonnet.key']) assert.ok(id in HELP_TIPS, id);
+});
+
+// the shape backend/utils/runner_jobs.py public_runner() sends for one runner, as far as this card reads it
+const home = (over = {}) => ({ state: 'off', code: '', history: false, project: '', ...over });
+const runner = (over = {}) => ({ id: 'r', name: 'laptop', version: '0.3.0', connected: true, requests: [], sonnet: home(), ...over });
+const actions = one => homeRunnerActions(one).map(button => button.action);
+
+test('a computer that cannot run it says why and offers nothing', () => {
+  for (const [over, words] of [[{ version: '0.2.8' }, /Update this runner/], [{ connected: false }, /not running right now/], [{ sonnet: null }, /Windows only/]]) {
+    assert.match(homeRunnerLine(runner(over)), words);
+    assert.deepEqual(actions(runner(over)), []);
+  }
+});
+
+test('each state has its sentence and only the buttons that make sense', () => {
+  for (const [sonnet, words, expected] of [
+    [home(), /Not set up/, ['connect']],
+    [home({ state: 'installing' }), /Installing/, []],
+    [home({ state: 'asking' }), /window on that computer/, []],
+    [home({ state: 'running', project: 'saapp', history: true }), /^Running, reading saapp, with a saved conversation\.$/, ['stop', 'connect']],
+    [home({ state: 'running' }), /^Running\.$/, ['stop', 'connect']],
+    [home({ state: 'running', code: 'restarting' }), /started again/, ['stop', 'connect']],
+    [home({ state: 'stopped' }), /^Stopped\.$/, ['start', 'connect']],
+    [home({ state: 'failed', code: 'crashed' }), /keeps stopping/, ['start', 'connect']],
+    [home({ state: 'needs_setup', code: 'key_refused' }), /no longer accepted/, ['connect']],
+    [home({ state: 'failed', code: 'something new' }), /Something went wrong/, ['connect']],
+  ]) {
+    assert.match(homeRunnerLine(runner({ sonnet })), words, sonnet.state);
+    assert.deepEqual(actions(runner({ sonnet })), expected, sonnet.state + ' ' + sonnet.code);
+  }
+});
+
+test('every reason the server keeps has words of its own, apart from the ones that are ordinary', () => {
+  const codes = read('..', '..', 'backend', 'utils', 'runner_jobs.py').match(/^SONNET_CODES = \(([^)]*)\)/m)[1].match(/[a-z_]+/g);
+  const ordinary = ['declined', 'error', 'not_installed', 'not_connected', 'restarting'];
+  for (const code of codes.filter(one => !ordinary.includes(one))) assert.ok(!/Something went wrong/.test(homeRunnerLine(runner({ sonnet: home({ state: 'failed', code }) }))), code);
+  assert.ok(read('..', '..', 'backend', 'utils', 'runner_jobs.py').includes(`SONNET_SINCE = (${SONNET_RUNNER_SINCE.split('.').join(', ')})`), 'the page and the server name the same first version');
+});
+
+const ask = (state, over = {}) => ({ id: 'q', name: 'home Sonnet', state, kind: 'sonnet', action: 'connect', ...over });
+
+test('the last thing asked is reported while it matters, and the page looks again quickly until it is settled', () => {
+  assert.equal(homeRequestLine(runner()), '');
+  assert.match(homeRequestLine(runner({ requests: [ask('waiting')] })), /pick that up/);
+  assert.match(homeRequestLine(runner({ requests: [ask('waiting'), ask('declined')] })), /You cancelled/);
+  assert.match(homeRequestLine(runner({ requests: [ask('expired')] })), /Nobody answered/);
+  assert.equal(homeRequestLine(runner({ requests: [ask('connected'), { id: 'f', name: 'x', state: 'declined' }] })), '', "a folder's request is not this card's");
+  for (const busy of [runner({ requests: [ask('waiting')] }), runner({ requests: [ask('asked')] }), runner({ sonnet: home({ state: 'installing' }) }), runner({ sonnet: home({ state: 'asking' }) })]) assert.equal(homeBusy([runner(), busy]), true);
+  assert.equal(homeBusy([runner({ requests: [ask('done')], sonnet: home({ state: 'running' }) })]), false);
+});
+
+test("the runner card does not list this card's requests", () => {
+  assert.deepEqual(requestsToShow([ask('declined'), { id: 'f', name: 'x', state: 'declined' }]).map(one => one.id), ['f']);
+});
+
+test('the call to a runner goes to the route the server has, and by hand stays underneath', () => {
+  assert.ok(read('api.ts').includes('`/api/runner/runners/${encodeURIComponent(id)}/sonnet`') && read('..', '..', 'app.py').includes('@app.post("/api/runner/runners/{runner_id}/sonnet")'));
+  const card = read('components', 'SonnetSettingsCard.tsx');
+  assert.ok(card.indexOf('homeRunnerActions(runner)') < card.indexOf('Set it up by hand instead') && card.indexOf('Set it up by hand instead') < card.indexOf('setupCommands(BASE_URL)'));
 });

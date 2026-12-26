@@ -567,12 +567,10 @@ def test_only_a_check_in_keeps_what_was_sent_and_it_is_bounded(db):
 
 
 def test_the_study_page_shows_every_instruction_as_the_code_has_it():
-    import importlib.util
+    import importlib
     root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location("sonnet_worker_words", root / "home_link" / "sonnet_worker.py")
-    worker = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = worker
-    spec.loader.exec_module(worker)
+    sys.path.insert(0, str(root / "runner" / "src"))
+    worker = importlib.import_module("saapp_runner.home.worker")
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
                   checkin_tools.DESCRIPTION):

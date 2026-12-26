@@ -3283,7 +3283,9 @@ async def sonnet_make_key(current_user = Depends(get_member_user)):
 @app.post("/api/sonnet/disconnect")
 async def sonnet_disconnect(current_user = Depends(get_member_user)):
     """Revokes their key and stops every open thread. Open to them even if the link has since been switched off for their account."""
-    await asyncio.to_thread(sonnet_link.disconnect, sonnet_gate.db_or_503(), current_user.get("sub"))
+    db = sonnet_gate.db_or_503()
+    await asyncio.to_thread(sonnet_link.disconnect, db, current_user.get("sub"))
+    await asyncio.to_thread(runner_jobs.forget_sonnet, db, current_user.get("sub"))          # a runner that runs it stops and deletes what it kept
     return {"has_key": False, "connected": False}
 
 
@@ -4195,6 +4197,10 @@ class RunnerProjectRequest(BaseModel):
     name: str = ""                  # the project's folder NAME (never a path): the runner asks the person to choose the folder in a dialog on their own computer
 
 
+class RunnerSonnetRequest(BaseModel):
+    action: str = ""                # connect, start, stop or forget (backend/utils/runner_jobs.py request_sonnet)
+
+
 class RunnerSettingsRequest(BaseModel):
     project_id: str = ""            # which of the runner's projects the checks and the fake-key choice are for (none: only the runner's own setting, auto_update, changes)
     disabled: List[str] = []        # names of that project's checks the person turned off
@@ -4405,6 +4411,30 @@ async def update_runner(runner_id: str, current_user = Depends(get_member_user))
     if info is None:
         raise HTTPException(status_code=404, detail="No runner of yours has that id.")
     return {"update": info}
+
+
+@app.post("/api/runner/runners/{runner_id}/sonnet")
+async def ask_runner_sonnet(runner_id: str, body: RunnerSonnetRequest, current_user = Depends(get_member_user)):
+    """The person connects, starts, stops or forgets home Sonnet on a runner of theirs. Connecting only asks: the runner shows a window on that computer, and nothing starts unless they say yes there."""
+    username = await sonnet_gate.person(current_user)
+    try:
+        made = await asyncio.to_thread(runner_jobs.request_sonnet, _runner_db_or_503(), username, runner_id, body.action)
+    except runner_jobs.RunnerError as problem:
+        raise _runner_http_error(problem)
+    if made is None:
+        raise HTTPException(status_code=404, detail="No runner of yours has that id.")
+    return made
+
+
+@app.post("/api/runner/sonnet-key")
+async def runner_sonnet_key(body: Dict[str, Any], key = Depends(get_runner_key)):
+    """The runner fetches home Sonnet's key, after the person said yes on their computer (only against their open request to connect it)."""
+    if not await asyncio.to_thread(sonnet_gate.allowed, key["username"]):
+        raise HTTPException(status_code=403, detail=sonnet_access.NOT_AVAILABLE)
+    try:
+        return {"key": await asyncio.to_thread(sonnet_access.key_for_runner, _runner_db_or_503(), key, (body or {}).get("request_id"))}
+    except runner_jobs.RunnerError as problem:
+        raise _runner_http_error(problem)
 
 
 @app.delete("/api/runner/keys/{key_id}")

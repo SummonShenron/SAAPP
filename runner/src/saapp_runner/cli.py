@@ -29,6 +29,8 @@ from . import projects, runlog, service, update
 from . import status as status_codes
 from .client import Client, ServerError, Unreachable
 from .config import ConfigError, append_project, command_shown, config_path, credentials_path, load_credentials, save_credentials
+from .home import manage as home_manage
+from .home import store as home_store
 from .lock import InstanceLock
 from .loop import Runner
 from .presets import detect as detect_checks, scan
@@ -133,6 +135,15 @@ def cmd_share_dialog(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sonnet_setup(args: argparse.Namespace) -> int:
+    """The window where home Sonnet is connected. Run by the runner in its own process (home/setup_window.py); prints one line of JSON, which holds nothing typed."""
+    from .home import setup_window
+
+    listed = [{"id": projects.project_id(root), "name": root.name, "root": str(root)} for root in projects.load() if root.is_dir()]
+    print(json.dumps(setup_window.run_window(listed)))
+    return 0
+
+
 def cmd_unshare_files(args: argparse.Namespace) -> int:
     """Takes back the files this runner sent to SAAPP (a folder the browser connected is left alone)."""
     credentials = load_credentials()
@@ -232,7 +243,8 @@ def _serve(args: argparse.Namespace, client: Client, say, stop, background: bool
         say("It runs only these, only after you press Run in SAAPP (turn any of them off in SAAPP's settings). Press Ctrl+C to stop.")
     runner = Runner(client, None, say=say, stop=stop, timeout=args.timeout, roots_provider=projects.load, launch="service" if background else "hand", updater=update.attempt,
                     picker=picker_module.new_picker(), asker=confirm_module.new_asker(), restarter=service.restart_soon, browser_finder=browser_module.find_browser,
-                    sharer=sharing.Sharing(client, say, share_dialog.new_starter()))
+                    sharer=sharing.Sharing(client, say, share_dialog.new_starter()),
+                    home=home_manage.HomeSonnet(client.server, client.sonnet_key, say) if home_store.available() else None)
     if not runner.hello():
         return 1
     say("Connected. Waiting for checks you approve in SAAPP...")
@@ -320,6 +332,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     share.add_argument("--name", required=True)
     share.add_argument("--root", required=True)
     share.add_argument("--summary", default="")
+    sub.add_parser("sonnet-setup", help=argparse.SUPPRESS)
     sub.add_parser("unshare-files", help="take back the files this runner sent to SAAPP so Sonic could read a project (a folder you connected in the browser is left alone)")
     mcp = sub.add_parser("mcp", help="serve this computer's projects, checks and the command language to an MCP client (Claude Desktop, Claude Code...) over stdio")
     mcp.add_argument("--timeout", type=float, default=300, help="seconds one call may run (default 300)")
@@ -335,7 +348,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sub.add_parser(name, help=text)
     args = parser.parse_args(argv)
     return {"pair": cmd_pair, "init": cmd_init, "start": cmd_start, "install-service": cmd_install_service, "uninstall-service": cmd_uninstall_service, "status": cmd_status, "add-project": cmd_add_project,
-            "remove-project": cmd_remove_project, "projects": cmd_projects, "pick-folder": cmd_pick_folder, "share-dialog": cmd_share_dialog, "unshare-files": cmd_unshare_files, "confirm-command": cmd_confirm_command, "mcp": cmd_mcp, "start-link": cmd_start_link}[args.command](args)
+            "remove-project": cmd_remove_project, "projects": cmd_projects, "pick-folder": cmd_pick_folder, "share-dialog": cmd_share_dialog, "sonnet-setup": cmd_sonnet_setup, "unshare-files": cmd_unshare_files, "confirm-command": cmd_confirm_command, "mcp": cmd_mcp, "start-link": cmd_start_link}[args.command](args)
 
 
 if __name__ == "__main__":

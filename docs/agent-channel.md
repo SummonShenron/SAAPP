@@ -37,4 +37,4 @@ Optional: a worker started with `--with-history` answers as a frozen copy of the
 3. Restart the home worker from the new code.
 4. Switch the channel on under Connections.
 
-Code: `backend/utils/agent_channel.py` (rules, records), `backend/services/agent_channel_service.py` (turns, schedule), the `channel` kind in `muse_link.py`, `sonnet_link.py` and `home_link/sonnet_worker.py`.
+Code: `backend/utils/agent_channel.py` (rules, records), `backend/services/agent_channel_service.py` (turns, schedule), the `channel` kind in `muse_link.py`, `sonnet_link.py` and `runner/src/saapp_runner/home/worker.py`.

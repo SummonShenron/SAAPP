@@ -55,6 +55,15 @@ A runner serves any number of project folders, and **a folder gets onto the list
 
 Each project has its own checks, its own on/off choices and its own fake-key setting in SAAPP. When you chat with a folder connected, Sonic's check goes to the project with that folder's name.
 
+## Home Sonnet (0.3.0 and newer, Windows)
+
+For an admin of SAAPP: under Settings, Home Sonnet, press **Connect** beside a computer. The first time, the runner installs `claude-agent-sdk` into its own environment. It then opens a window on that computer, where you give your Claude sign-in token (from `claude setup-token`), choose which of the runner's projects code questions may read, and, if you want, one saved conversation to carry into check-ins. Nothing starts until you press Connect in that window.
+
+- The token and the link key are kept in `.saapp-runner/sonnet.json`, encrypted to your Windows account. A program running as you could still recover them. The token is never sent to SAAPP.
+- The runner keeps it running, stops it when the runner stops, and writes what it did to `.saapp-runner/sonnet.log`.
+- **Stop** and **Start** in Settings need no window. **Disconnect** there revokes the key, and a running runner deletes what it saved.
+- It uses your Claude plan's limits, the same ones your own sessions use.
+
 ## Running it by itself at login
 
 `install-service` makes one entry per computer in your own account, never an administrator's: a Task Scheduler task on Windows (no console window, runs on battery, starts at login and again every five minutes whenever it is not running), a LaunchAgent on macOS, a `systemd --user` unit on Linux. The entry runs the same thing you would type (`python -m saapp_runner start --service`) and holds no key and no folder.

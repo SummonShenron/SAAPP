@@ -133,7 +133,7 @@ export function runnerProjectOffer(runners: RunnerInfo[] | null, folderStatus: s
   if (live.some(r => (r.projects ?? []).some(p => p.name.toLowerCase() === wanted))) return null;
   const runner = live[0];
   // Only the asks to ADD a project: a request to send a project's files (kind 'files') carries the project's name too and says nothing about whether the runner knows the folder.
-  const last = [...(runner.requests ?? [])].reverse().find(r => r.kind !== 'files' && r.name.toLowerCase() === wanted);
+  const last = [...(runner.requests ?? [])].reverse().find(r => !r.kind && r.name.toLowerCase() === wanted);
   let kind: RunnerProjectKind = 'offer';
   if (last) kind = last.state === 'waiting' || last.state === 'asked' ? 'waiting' : last.state === 'added' || last.state === 'shared' ? 'offer' : last.state;
   return { kind, runnerId: runner.id, runnerName: runner.name, folderName: name };

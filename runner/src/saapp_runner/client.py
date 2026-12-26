@@ -43,6 +43,7 @@ class Client:
         self.add_project: Optional[Dict[str, str]] = None
         self.remove_project: Optional[str] = None
         self.share_files: Optional[Dict[str, str]] = None       # a request to ask the person whether to send a project's files: {"id", "project_id", "name"}; names and ids, never a path
+        self.sonnet: Optional[Dict[str, str]] = None            # about home Sonnet (home/manage.py): {"id", "action"}, the action one of a few words
 
     def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 40) -> Dict[str, Any]:
         headers = {"Content-Type": "application/json", "User-Agent": f"saapp-runner/{__version__}"}
@@ -68,14 +69,24 @@ class Client:
     def pair(self, code: str) -> Dict[str, Any]:
         return self._call("POST", "/api/runner/pair", {"code": code})
 
-    def hello(self, projects: List[Dict[str, Any]], status: str = "", launch: str = "", request_results: Optional[List[Dict[str, str]]] = None, browser: str = "") -> Dict[str, Any]:
+    def hello(self, projects: List[Dict[str, Any]], status: str = "", launch: str = "", request_results: Optional[List[Dict[str, str]]] = None, browser: str = "",
+              sonnet: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Introduces the runner: the PROJECTS it serves (each with an id, a name, a status code and its checks, which say whether their program can be found on this computer, and the servers it
         can keep running), its own status (a code, never free text), how it was started ("service" at login, "hand"), what became of the projects SAAPP asked for, and which browser it found for
         looking at pages ("chrome", "edge", "chromium" or "custom"; only the name, never a path)."""
         body: Dict[str, Any] = {"version": __version__, "projects": projects, "status": status, "launch": launch, "request_results": request_results or []}
         if browser:
             body["browser"] = browser
+        if sonnet is not None:
+            body["sonnet"] = sonnet          # how home Sonnet stands here: a state, a reason code, whether it carries a conversation, the project's folder name
         return self._call("POST", "/api/runner/hello", body)
+
+    def sonnet_key(self, request_id: str) -> str:
+        """A key for home Sonnet, which the server gives only while the person's request to connect it is open. Asked for only after they said yes on this computer."""
+        key = self._call("POST", "/api/runner/sonnet-key", {"request_id": request_id}).get("key")
+        if not isinstance(key, str) or not key:
+            raise ServerError(502, "the server sent no key.")
+        return key
 
     def next_job(self, wait: int = 25) -> Optional[Dict[str, Any]]:
         answer = self._call("GET", f"/api/runner/next?wait={int(wait)}", timeout=wait + 15)
@@ -86,6 +97,8 @@ class Client:
         share = answer.get("share_files")
         self.share_files = ({"id": str(share["id"]), "project_id": str(share["project_id"]), "name": str(share.get("name") or "project")}
                             if isinstance(share, dict) and share.get("id") and share.get("project_id") else None)
+        home = answer.get("sonnet")
+        self.sonnet = {"id": str(home["id"]), "action": str(home["action"])} if isinstance(home, dict) and home.get("id") and home.get("action") else None
         return answer.get("job")
 
     def workspace_sync(self, body: Dict[str, Any]) -> Dict[str, Any]:
