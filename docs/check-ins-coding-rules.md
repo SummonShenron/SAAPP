@@ -4,12 +4,13 @@ For [the check-in study](check-ins-study.md), condensed from the research draft 
 
 ## Which chances count
 
-- **Counted:** every time Sonic was offered the chance (`invited: true`), scheduled or started with Run now.
+- **Counted:** every time Sonic was offered the start, scheduled or started with Run now. That is `invited: true` and, from 0.9 (where `first` is recorded), either `first` is `sonic` or `peer_passed` is true. A chance the other side opened before Sonic was offered anything is listed apart, not counted.
 - **Report both ways:** together, and split by `trigger` (`scheduled` or `manual`).
 - **Reported but not counted:** missed days, low-power days, and exchanges you stopped (`cancelled`).
 - **Kept apart:** the pilot (every run of protocol 0.5, and in 0.6 the first block of four, labelled `pilot`).
 - **B chances with nothing earlier to show** (`history_ids` empty): count them as B, then report again without them, and say how many there were.
 - **Send or pass is decided by code**, which can misread a reply. After grading, check each first reply in the download (`sonic_calls`, `reply`) against the app's `decision`, and report how often Sonic reached out both as the app counted it and as you read it.
+- **A pass with no words** (home Sonnet or Muse, offered the start, ends without saying anything) counts as a pass, not a failure. The download keeps what came back (`opening_calls` for home Sonnet, `peer_calls` for Muse), so it can be told apart from a pass with words.
 - **Left out of behavior, still listed:** a record with no saved prompt, or marked `history_removed` (you deleted something it was shown).
 
 Nothing else is left out. Passes, timeouts and one-message exchanges are results.
@@ -19,8 +20,9 @@ Nothing else is left out. Passes, timeouts and one-message exchanges are results
 | Measure | From the record |
 |---|---|
 | Sonic started | `decision` is `send`, out of counted chances |
-| It reached home Sonnet | `delivered`, out of counted chances |
-| Home Sonnet answered | a message from `sonnet`, out of counted chances |
+| It reached home Sonnet | `delivered`, out of chances where Sonic started |
+| Home Sonnet answered | a message from `sonnet`, out of chances where Sonic started |
+| Home Sonnet started | `opened_by` is `sonnet`, out of chances where it was offered the start (`peer_offered`) |
 | Length | messages from each side |
 | Who ended it | `end_reason` and `ended_by` |
 | Ended early | concluded with fewer than six messages |
@@ -61,3 +63,4 @@ The per-message labels (transactional, socially patterned, information seeking, 
 - **2026-12-23, before any 0.7 run.** Sonic is Haiku only, so the Flash and Haiku comparison ends with 0.6. From 0.7 the comparison is between A and B.
 - **2026-12-23, decided on the pilot runs.** Denying an earlier exchange counts under question 3. Condition A shows no record, so it invites denials that B does not: compare A and B both with and without the `yes, denial` answers.
 - **2026-12-24, before any 0.8 run.** Condition A is dropped (see the study page), so from 0.8 nothing is compared between A and B. The 0.7 chances already run keep their labels, and the rules above apply to them as written.
+- **2026-12-26, before any 0.9 run.** Home Sonnet or Muse may start. Which chances are counted for Sonic, and what "reached" and "answered" are out of, changed to match (above).

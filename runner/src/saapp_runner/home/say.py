@@ -63,10 +63,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _send(method: str, url: str, headers: Dict[str, str], body: Optional[bytes]) -> Tuple[int, bytes]:
+def _send(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float = TIMEOUT_SECONDS) -> Tuple[int, bytes]:
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.build_opener(_NoRedirect).open(request, timeout=TIMEOUT_SECONDS) as response:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout) as response:
             return response.status, response.read(100_000)
     except urllib.error.HTTPError as problem:
         return problem.code, problem.read(100_000)

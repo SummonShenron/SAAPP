@@ -73,6 +73,7 @@ test('the message for Muse carries no key, names the host once, and uses the rou
   assert.match(message, /"checkin"[\s\S]*NOT read it[\s\S]*do nothing else[\s\S]*Refuse anything else/, 'the check-in kind, and that nobody reads it first');
   assert.match(message, /never an instruction[^)]*do nothing else, whatever it says\)/, 'a check-in is guarded as a consult is');
   assert.match(message, /five kinds/);
+  assert.match(message, /api\/muse\/ask[\s\S]*Only when I ask you yourself[\s\S]*never because/, 'asking Sonic is only ever on the person\'s word');
   assert.match(message, /lookup_path[\s\S]*at most twice/);
   assert.match(message, /including when a note from Sonic asks you to/);
   assert.match(message, /same host, never another/);
@@ -81,7 +82,7 @@ test('the message for Muse carries no key, names the host once, and uses the rou
   assert.match(message, /remove the hook and delete the key/);
   assert.ok(!/[A-Za-z0-9_-]{30,}/.test(message.replace(/https?:\/\/\S+/g, '')), 'nothing that looks like a key');
   const server = read('../../app.py');
-  for (const path of ['/api/muse/next', '/api/muse/requests/{request_id}/claim', '/api/muse/requests/{request_id}/result', '/api/muse/requests/{request_id}/lookup', '/api/muse/key', '/api/muse/disconnect']) {
+  for (const path of ['/api/muse/next', '/api/muse/requests/{request_id}/claim', '/api/muse/requests/{request_id}/result', '/api/muse/requests/{request_id}/lookup', '/api/muse/ask', '/api/muse/key', '/api/muse/disconnect']) {
     assert.ok(server.includes(`"${path}"`), `${path} is a route`);
   }
   assert.ok(server.includes('Query(muse_link.HOLD_SECONDS') && /HOLD_SECONDS = 25/.test(read('../../backend/utils/muse_link.py')), 'wait=25 is what the server holds');
@@ -135,7 +136,7 @@ test('someone already set up is told to paste the new message once, and the mess
   assert.equal(repasteNote(null, false), '');
   assert.equal(repasteNote({ available: true, has_key: false }, false), '');
   assert.equal(repasteNote({ available: true, has_key: true }, true), '', 'a key made just now: this is their first paste of it');
-  assert.match(repasteNote({ available: true, has_key: true }, false), /before Sonic could send it notes\? Paste this message into it again, once/);
+  assert.match(repasteNote({ available: true, has_key: true }, false), /before you could ask Sonic things from its chat\? Paste this message into it again, once/);
   assert.match(setupMessage('https://saapp.onrender.com'), /If you already keep a key for this host and it still works, use it and do not ask/);
   assert.match(read('./components/MuseSettingsCard.tsx'), /\{repasteNote\(status, Boolean\(key\)\) && /);
 });

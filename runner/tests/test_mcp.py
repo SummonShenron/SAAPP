@@ -130,7 +130,7 @@ def test_the_tool_list_is_what_the_server_offers_with_object_schemas_and_hints_a
     server = server_for([root])
     start(server)
     tools = {tool["name"]: tool for tool in rpc(server, "tools/list")["result"]["tools"]}
-    assert set(tools) == {"list_projects", "run_check", "look", "run_command"}
+    assert set(tools) == {"list_projects", "run_check", "look", "run_command", "ask_sonic"}
     for tool in tools.values():
         assert tool["inputSchema"]["type"] == "object" and tool["description"] and tool["title"] and tool["inputSchema"]["additionalProperties"] is False
         assert set(tool["annotations"]) == {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
@@ -412,7 +412,7 @@ def test_a_real_client_session_over_stdio(child):
     process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
     process.stdin.flush()
     tools = talk({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
-    assert {t["name"] for t in tools} == {"list_projects", "run_check", "look", "run_command"}
+    assert {t["name"] for t in tools} == {"list_projects", "run_check", "look", "run_command", "ask_sonic"}
     listed = talk({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_projects", "arguments": {}}})
     assert listed["result"]["isError"] is False and "myapp" in listed["result"]["content"][0]["text"]
     looked = talk({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "look", "arguments": {"line": "cat README.md | head -1"}}})

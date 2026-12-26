@@ -80,9 +80,9 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, muse_checkins, muse_link, sonnet_access, sonnet_link
+from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, muse_checkins, muse_link, peer_asks, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
-from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service
+from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service, peer_ask_service
 from backend.utils import sonic_folder as sonic_folder_utils
 from backend.utils import training_pairs, ab_picks, training_ratings
 from backend.utils import memory_milestones
@@ -3242,6 +3242,15 @@ async def muse_result(request_id: str, body: Dict[str, Any] = Body(...), key = D
         raise _muse_http_error(refused)
 
 
+@app.post("/api/muse/ask")
+async def muse_ask_sonic(body: Dict[str, Any] = Body(...), key = Depends(get_muse_key)):
+    """The person asked Muse, in its chat, to ask Sonic something. Sonic answers here, in words only (backend/utils/peer_asks.py)."""
+    try:
+        return {"reply": await peer_ask_service.answer(_muse_db_or_503(), key["username"], peer_asks.MUSE, body.get("text"))}
+    except peer_asks.Refused as refused:
+        raise HTTPException(status_code=refused.status, detail=refused.message)
+
+
 # ---- The link to the person's home Sonnet (docs/sonic-sonnet-link-plan.md, backend/utils/sonnet_link.py) ---------------------------------------------------------------------
 # The home poller calls next / claim / open / messages / finish with the key Settings made; the person's own calls (status, key, inbox, notes) are signed in. Admins only. Nothing here is logged.
 
@@ -3375,6 +3384,15 @@ async def sonnet_open(body: Dict[str, Any] = Body(...), key = Depends(get_sonnet
         return await asyncio.to_thread(sonnet_link.open_from_home, sonnet_gate.db_or_503(), key, body.get("text"))
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
+
+
+@app.post("/api/sonnet/ask")
+async def sonnet_ask_sonic(body: Dict[str, Any] = Body(...), key = Depends(get_sonnet_key)):
+    """The person asked, in a coding window at home, to ask Sonic something. Sonic answers here, in words only (backend/utils/peer_asks.py)."""
+    try:
+        return {"reply": await peer_ask_service.answer(sonnet_gate.db_or_503(), key["username"], peer_asks.SONNET, body.get("text"))}
+    except peer_asks.Refused as refused:
+        raise HTTPException(status_code=refused.status, detail=refused.message)
 
 
 @app.post("/api/sonnet/threads/{thread_id}/messages")

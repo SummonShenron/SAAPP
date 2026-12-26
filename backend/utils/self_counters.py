@@ -222,12 +222,15 @@ _PLAIN_KEYS = _PLAIN_KEYS + MUSE_KEYS
 # memory, and second looks at a change asked for or not possible. Counts only.
 SONNET_KEYS = ("sonnet_asked", "sonnet_answered", "sonnet_slow", "sonnet_refused", "sonnet_read", "sonnet_turn_not_remembered", "sonnet_look_asked", "sonnet_look_skipped")
 _PLAIN_KEYS = _PLAIN_KEYS + SONNET_KEYS
+# The other way round: a question the person had home Sonnet or Muse pass to Sonic (backend/services/peer_ask_service.py): answered, refused at the day's limit, not answered, or turned away in low-power mode.
+PEER_ASK_KEYS = tuple(f"{peer}_ask_{outcome}" for peer in ("sonnet", "muse") for outcome in ("answered", "refused", "failed", "budget"))
+_PLAIN_KEYS = _PLAIN_KEYS + PEER_ASK_KEYS
 # Sonic answering from its check-ins and group chats (backend/utils/agent_talks.py): a reply given the record, and one kept out of memory. Counts only.
 _PLAIN_KEYS = _PLAIN_KEYS + ("talks_recalled", "talks_turn_not_remembered")
 # Cloud tasks (backend/services/cloud_task_service.py): the card to start one and how it ended, and the reports sent back or refused. Counts only.
 CLOUD_TASK_KEYS = ("cloud_task_shown", "cloud_task_applied", "cloud_task_declined", "cloud_task_failed", "cloud_task_timeout", "cloud_task_refused", "cloud_task_typed", "cloud_report_received", "cloud_report_refused")
 _PLAIN_KEYS = _PLAIN_KEYS + CLOUD_TASK_KEYS
-CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer")
+CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer", "checkin_peer_opened", "checkin_peer_passed")
 # The same for check-ins with their Muse (backend/services/muse_checkin_service.py).
 CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS

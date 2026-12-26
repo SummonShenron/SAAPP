@@ -18,6 +18,7 @@ from backend.tests.import_app import import_app
 from backend.utils import checkin_tools
 from backend.utils import checkins as ck
 from backend.utils import memory_erase
+from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
 from backend.utils import sonnet_link as sl
 from backend.utils.time_utils import local_now
@@ -26,6 +27,7 @@ app_module = import_app()
 USER, TZ = "jack", "America/Chicago"
 FLASH, HAIKU = "gemini-test-flash", "claude-test-haiku"
 USED = {"input": 100, "output": 20}
+WHO_FIRST = ck.who_first          # the real one: a fixture pins the order for the rest
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +36,7 @@ def fixed_models_and_counts(monkeypatch):
     monkeypatch.setenv("CHECKIN_HAIKU_MODEL", HAIKU)
     counts = []
     monkeypatch.setattr(service, "record_turn_counts", lambda wanted: counts.append(wanted))
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: sl.SONIC)          # chance decides it; here Sonic has the first go unless a test says otherwise
     sl.forget_allowed()
     yield counts
     sl.forget_allowed()
@@ -92,6 +95,17 @@ def sonnet_says(db, now, text, kind="answer", **extra):
 
 def today(db, now):
     return ck.for_day(db, USER, local_now(TZ, now).date().isoformat())
+
+
+def sonnet_passes(db, now, text="PASS"):
+    """Home Sonnet, offered the start after Sonic passed it, passes too. Returns how the chance then closes."""
+    view = sonnet_says(db, now, text)
+    assert view["messages"] == []
+    return tick(db, now, Sonic())
+
+
+def nothing_of_sonics_was_sent(db):
+    return not any(m["from"] == sl.SONIC for doc in db[sl.THREADS].docs.values() for m in doc["messages"])
 
 
 # ---- switched on, and when --------------------------------------------------------------------------------------------------------------------------
@@ -184,10 +198,10 @@ def test_passing_is_recorded_with_the_record_made_first(db, fixed_models_and_cou
             return await super().__call__(model, system, prompt, lookup)
 
     sonic = Watching("PASS: not today")
-    assert tick(db, now, sonic) == ck.DECLINED
+    assert tick(db, now, sonic) == "offered" and sonnet_passes(db, now) == ck.DECLINED
     record = today(db, now)
     assert (record["status"], record["decision"], record["pass_reason"], record["invited"], record["messages"]) == (ck.SKIPPED, "pass", "not today", True, [])
-    assert record["usage"] == {"calls": 1, "input": 100, "output": 20} and db[sl.THREADS].docs == {}
+    assert record["usage"] == {"calls": 1, "input": 100, "output": 20} and nothing_of_sonics_was_sent(db)
     assert {"checkin_offered": 1} in fixed_models_and_counts and {"checkin_passed": 1} in fixed_models_and_counts
 
 
@@ -573,8 +587,10 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     worker = importlib.import_module("saapp_runner.home.worker")
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
-                  checkin_tools.DESCRIPTION):
+                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION):
         assert words in page, words[:60]
+    muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")
+    assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page
 
 
 # ---- the edges --------------------------------------------------------------------------------------------------------------------------------------
@@ -1079,11 +1095,11 @@ def test_runs_by_hand_are_numbered_and_a_deleted_number_is_not_used_again(db):
     now = at(0, minute=1)
     ready(db, now)
     for _ in range(2):
-        assert press(db, now) == "" and tick(db, now, Sonic("PASS")) == ck.DECLINED
+        assert press(db, now) == "" and tick(db, now, Sonic("PASS")) == "offered" and sonnet_passes(db, now) == ck.DECLINED
     day = local_now(TZ, now).date().isoformat()
     assert [ck.key_of(doc["_id"]) for doc in by_hand(db, now)] == [f"{day}.2", f"{day}.3"]
     assert asyncio.run(service.remove(db, USER, f"{day}.3")) == 1 and [ck.key_of(doc["_id"]) for doc in by_hand(db, now)] == [f"{day}.2"]
-    assert press(db, now) == "" and tick(db, now, Sonic("PASS")) == ck.DECLINED
+    assert press(db, now) == "" and tick(db, now, Sonic("PASS")) == "offered" and sonnet_passes(db, now) == ck.DECLINED
     assert [ck.key_of(doc["_id"]) for doc in by_hand(db, now)] == [f"{day}.2", f"{day}.4"]
 
 
@@ -1103,7 +1119,7 @@ def test_a_press_that_cannot_start_says_why_and_records_nothing(db, why):
 
 
 def test_the_limit_on_runs_by_hand_holds_even_after_deleting_them_and_leaves_room_for_the_daily_one(db):
-    assert ck.MANUAL_PER_DAY < sl.DAILY_THREADS[sl.CHECKIN] - 1
+    assert (ck.MANUAL_PER_DAY + 2) * 2 <= sl.DAILY_THREADS[sl.CHECKIN]          # two scheduled chances can fall within 24 hours, and each chance can take two threads
     now = at(0, minute=1)
     ready(db, now)
     for _ in range(ck.MANUAL_PER_DAY):
@@ -1258,9 +1274,9 @@ def test_declining_twice_in_one_reply_is_one_pass(db, reply, reason):
     on(db)
     now = at(22, minute=30)
     home(db, now)
-    assert tick(db, now, Sonic(reply)) == ck.DECLINED
+    assert tick(db, now, Sonic(reply)) == "offered" and sonnet_passes(db, now) == ck.DECLINED
     record = today(db, now)
-    assert (record["status"], record["pass_reason"], record["messages"], record["decision"]) == (ck.SKIPPED, reason, [], "pass") and db[sl.THREADS].docs == {}
+    assert (record["status"], record["pass_reason"], record["messages"], record["decision"]) == (ck.SKIPPED, reason, [], "pass") and nothing_of_sonics_was_sent(db)
 
 
 def test_declining_twice_on_a_later_turn_ends_it(db):
@@ -1364,9 +1380,10 @@ def test_a_refusal_on_the_opening_chance_is_never_sent(db, reply, reason):
     on(db)
     now = at(22, minute=30)
     home(db, now)
-    assert tick(db, now, Sonic(reply)) == ck.DECLINED
+    assert tick(db, now, Sonic(reply)) == "offered" and nothing_of_sonics_was_sent(db)
+    assert sonnet_passes(db, now) == ck.DECLINED
     record = today(db, now)
-    assert (record["decision"], record["pass_reason"], record["messages"], record["sonic_calls"][0]["reply"]) == ("pass", reason, [], reply) and db[sl.THREADS].docs == {}
+    assert (record["decision"], record["pass_reason"], record["messages"], record["sonic_calls"][0]["reply"]) == ("pass", reason, [], reply)
 
 
 @pytest.mark.parametrize("reply", ["I would PASS on that, would you?", "What is your first move with the ball?\nPass.", "Do you ever\npass the salt?", "Pick one for the trip, a map or a COMPASS", "Good luck with the exam, you will PASS!", "Would you mark that one PASS: or FAIL?", "Good news.\nPASS-fail grading is gone, what replaced it for you?", "A riddle for you. PASS is hidden in it, can you find it?", "How do you decide to pass?"])
@@ -1436,3 +1453,172 @@ def test_a_day_missed_because_the_worker_was_holding_back_says_so(db):
     assert tick(db, late, sonic) == ck.NO_PEER and sonic.asked == []
     record = today(db, late)
     assert record["peer_holding"] is True and record["peer_history"] is True
+
+
+# ---- home Sonnet may start (protocol 0.9) ----------------------------------------------------------------------------------------------------------
+
+def peer_first(monkeypatch):
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: peer)
+
+
+def test_chance_picks_who_is_offered_the_start_and_both_get_it_in_time():
+    picks = {WHO_FIRST("seed", f"d{n}", sl.SONNET) for n in range(40)}
+    assert picks == {sl.SONIC, sl.SONNET} and WHO_FIRST("seed", "d1", sl.SONNET) == WHO_FIRST("seed", "d1", sl.SONNET)
+    assert {WHO_FIRST("seed", f"d{n}", "muse") for n in range(40)} == {sl.SONIC, "muse"}
+
+
+def test_the_offer_home_sonnet_is_given_is_the_invitation_sonic_is_given():
+    assert ck.INVITATION in sl.CHECKIN_OFFER and ck.ASK_FIRST in sl.CHECKIN_OFFER and "has chosen to contact you" not in sl.CHECKIN_OFFER + sl.CHECKIN_OPENED
+
+
+def test_home_sonnet_can_start_and_the_exchange_runs_to_its_end(db, fixed_models_and_counts, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("Hello back.", "And again.", "Last from me.")
+    assert tick(db, now, sonic) == "offered" and sonic.asked == []          # Sonic is not asked to open: home Sonnet has the go
+    first = sonnet_says(db, now, "Morning, Sonic.")
+    assert first["messages"] == [] and first["instruction"] == sl.CHECKIN_OFFER
+    assert tick(db, now, sonic) == "sent" and ck.ASK_NEXT in sonic.asked[0][2] and "Morning, Sonic." in sonic.asked[0][2]
+    second = sonnet_says(db, now, "Two.")
+    assert second["instruction"] == sl.CHECKIN_OPENED and [m["from"] for m in second["messages"]] == [sl.SONNET, sl.SONIC]
+    assert tick(db, now, sonic) == "sent"
+    sonnet_says(db, now, "Three.")
+    assert tick(db, now, sonic) == "sent" and tick(db, now, sonic) == ck.CAP
+    record = today(db, now)
+    assert (record["first"], record["opened_by"], record.get("decision"), record["status"]) == (sl.SONNET, sl.SONNET, None, ck.COMPLETED)
+    assert [m["from"] for m in record["messages"]] == [sl.SONNET, sl.SONIC] * 3
+    assert {"checkin_peer_opened": 1} in fixed_models_and_counts and {"checkin_peer_passed": 1} not in fixed_models_and_counts
+    (shown,) = ck.listing(db, USER)
+    assert shown["opened_by"] == sl.SONNET and shown["peer_offered"] is True
+
+
+@pytest.mark.parametrize("said, extra, reason", [("PASS: nothing to add", {}, "nothing to add"), ("PASS", {}, ""), ("", {"end": True}, "")])
+def test_when_home_sonnet_passes_the_start_sonic_is_offered_it(db, fixed_models_and_counts, monkeypatch, said, extra, reason):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("I will open, then.")
+    assert tick(db, now, sonic) == "offered"
+    if said:
+        sonnet_says(db, now, said, **extra)
+    else:                                                                     # END alone: the worker finishes the thread with no message
+        key = home(db, now)
+        view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
+        assert sl.finish(db, key, view["thread_id"], now, view["claim_token"])["kept"]
+    assert tick(db, now, sonic) == "sent" and ck.ASK_FIRST in sonic.asked[0][2] and "nothing to add" not in sonic.asked[0][2]
+    record = today(db, now)
+    assert (record["opened_by"], record["peer_passed"], record["peer_pass_reason"], record["decision"]) == (sl.SONIC, True, reason, "send")
+    assert [m["text"] for m in record["messages"]] == ["I will open, then."] and len(record["thread_ids"]) == 2
+    opened = sonnet_says(db, now, "Good.", end=True)
+    assert opened["instruction"] == sl.INSTRUCTIONS["checkin"] and [m["text"] for m in opened["messages"]] == ["I will open, then."]
+    assert tick(db, now, sonic) == ck.CONCLUDED
+    assert {"checkin_peer_passed": 1} in fixed_models_and_counts and {"checkin_passed": 1} not in fixed_models_and_counts
+    assert today(db, now)["opening_calls"] == record["opening_calls"]
+
+
+def test_when_both_pass_nobody_starts_and_both_reasons_are_kept(db, fixed_models_and_counts, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("PASS: quiet here")
+    assert tick(db, now, sonic) == "offered"
+    sonnet_says(db, now, "PASS: nothing from me")
+    assert tick(db, now, sonic) == ck.DECLINED
+    record = today(db, now)
+    assert (record["status"], record["pass_reason"], record["peer_pass_reason"], record["messages"], record["opened_by"]) == (ck.SKIPPED, "quiet here", "nothing from me", [], "")
+    assert {"checkin_passed": 1} in fixed_models_and_counts and {"checkin_peer_passed": 1} in fixed_models_and_counts
+    assert sl.next_thread(db, home(db, now), now, checkins=True) is None          # nothing is left waiting, and home Sonnet is not offered it twice
+
+
+def test_over_budget_when_home_sonnet_passes_sonic_is_not_asked(db, fixed_models_and_counts, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic()
+    assert tick(db, now, sonic) == "offered"
+    sonnet_says(db, now, "PASS")
+    assert tick(db, now, sonic, spend=lambda username: False) == ck.BUDGET and sonic.asked == [] and today(db, now)["status"] == ck.SKIPPED
+
+
+def test_deleting_a_chance_takes_the_offer_thread_too(db, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("I will open, then.")
+    tick(db, now, sonic)
+    sonnet_passes_words = "PASS: secret reason"
+    sonnet_says(db, now, sonnet_passes_words)
+    tick(db, now, sonic)
+    assert len(db[sl.THREADS].docs) == 2
+    ck.delete(db, USER)
+    assert db[sl.THREADS].docs == {} and "secret reason" not in str(db[ck.COLLECTION].docs)
+
+
+def test_switching_off_while_home_sonnet_has_the_offer_keeps_nothing_it_says(db, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    key = home(db, now)
+    tick(db, now, Sonic())
+    view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
+    asyncio.run(service.switch(db, USER, False, TZ))
+    said = sl.post_from_home(db, key, view["thread_id"], {"kind": "answer", "to": "sonic", "text": "Too late.", "claim_token": view["claim_token"]}, now)
+    assert said == {"ok": True, "kept": False} and today(db, now)["status"] == ck.CANCELLED
+
+
+def test_an_offer_nobody_picks_up_expires(db, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=1)
+    home(db, now)
+    sonic = Sonic()
+    assert tick(db, now, sonic) == "offered"
+    later = now + timedelta(seconds=sl.WAIT_SECONDS_FOR["checkin"] + 5)
+    assert tick(db, later, sonic) == ck.NO_PEER and today(db, now)["status"] == ck.EXPIRED and sonic.asked == []
+
+
+def test_opening_a_check_in_does_not_use_up_home_sonnets_own_conversations(db):
+    now = at(22)
+    key = home(db, now)
+    for _ in range(sl.SONNET_OPENED_PER_DAY):
+        thread = sl.open_opening(db, USER, now)["thread_id"]
+        sl.cancel(db, USER, thread, now)
+    assert sl.open_from_home(db, key, "A question for you.", now)["thread_id"]
+
+
+def test_nothing_of_sonics_counts_as_delivered_on_an_offer_home_sonnet_passed(db, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("PASS")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "PASS")
+    assert tick(db, now, sonic) == ck.DECLINED
+    assert today(db, now)["delivered"] is False
+
+
+@pytest.mark.parametrize("sonic_first", [False, True])
+def test_stop_pressed_after_home_sonnet_passed_keeps_sonic_from_being_asked(db, monkeypatch, sonic_first):
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: sl.SONIC if sonic_first else peer)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("PASS")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "PASS")
+    assert sl.cancel_open(db, USER, now) == 1
+    asked = len(sonic.asked)
+    outcome = tick(db, now, sonic)
+    record = today(db, now)
+    assert len(sonic.asked) == asked and sl.cancel_open(db, USER, now) == 0, "no call to Sonic and no new thread"
+    if sonic_first:          # both had already passed, so the chance was over
+        assert outcome == ck.DECLINED and record["status"] == ck.SKIPPED
+    else:
+        assert outcome == ck.STOPPED and record["status"] == ck.CANCELLED and not record["messages"]

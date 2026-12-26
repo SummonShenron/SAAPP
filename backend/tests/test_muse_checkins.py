@@ -33,6 +33,7 @@ def counted(monkeypatch):
     monkeypatch.setenv("CHECKIN_HAIKU_MODEL", HAIKU)
     counts = []
     monkeypatch.setattr(service, "record_turn_counts", lambda wanted: counts.append(wanted))
+    monkeypatch.setattr(checkins, "who_first", lambda seed, key, peer: "sonic")          # chance decides it; here Sonic has the first go unless a test says otherwise
     ml.forget_allowed()
     sonnet_link.forget_allowed()
     yield counts
@@ -99,6 +100,12 @@ def muse_says(db, reply, now=NOW, end=False, status="found", look=None):
 
 def today(db, now=NOW):
     return mc.for_day(db, USER, local_now(TZ, now).date().isoformat())
+
+
+def muse_passes(db, now=NOW, reply="PASS"):
+    """Muse, offered the start after Sonic passed it, passes too. Returns how the chance then closes."""
+    muse_says(db, reply, now)
+    return tick(db, Sonic(), now)
 
 
 def one_exchange(db, now, opening="Hello Muse.", reply="Hello Sonic."):
@@ -193,9 +200,12 @@ def test_three_messages_each_then_the_cap(db, counted):
 def test_sonic_passing_sends_muse_nothing(db, counted):
     muse(db)
     on(db)
-    assert tick(db, Sonic("PASS: nothing today")) == checkins.DECLINED
+    assert tick(db, Sonic("PASS: nothing today")) == "offered"
+    (offer,) = requests(db)
+    assert offer["target"] == mc.NOTHING_YET and offer["opening"] == "offered"          # nothing of Sonic's goes with the offer
+    assert muse_passes(db) == checkins.DECLINED
     record = today(db)
-    assert (record["status"], record["pass_reason"], requests(db)) == (checkins.SKIPPED, "nothing today", [])
+    assert (record["status"], record["pass_reason"], record["messages"]) == (checkins.SKIPPED, "nothing today", [])
     assert {"muse_checkin_passed": 1} in counted
 
 
@@ -304,6 +314,7 @@ def test_each_model_is_shown_only_its_own_earlier_exchanges_with_muse(db, monkey
     other = Sonic("PASS")
     asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, other))
     assert other.asked[0][0] == HAIKU and "The parser is fine." not in other.asked[0][2]
+    muse_passes(db)
     monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
     same = Sonic("Following up.")
     asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, same))
@@ -748,6 +759,108 @@ def test_exchanges_from_the_protocol_before_are_remembered_but_the_pilot_is_coun
     monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
     one_exchange(db, NOW, "About the parser.", "The parser is fine.")
     (made,) = [doc for doc in list(db[mc.COLLECTION].docs.values()) if doc.get("messages")]
-    assert mc.PROTOCOL_VERSION == "muse-0.2" == made["protocol_version"] and mc.invited_count(db, USER) == 1
+    assert mc.PROTOCOL_VERSION == "muse-0.3" == made["protocol_version"] and mc.invited_count(db, USER) == 1
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.1"}})
     assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0] and mc.invited_count(db, USER) == 0
+
+
+# ---- Muse may start (protocol muse-0.3) ------------------------------------------------------------------------------------------------------------
+
+def muse_first(monkeypatch):
+    monkeypatch.setattr(checkins, "who_first", lambda seed, key, peer: peer)
+
+
+def test_muse_can_start_and_each_side_writes_three(db, counted, monkeypatch):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic("Hello back.", "And again.", "Last from me.")
+    assert tick(db, sonic) == "offered" and sonic.asked == []
+    first = muse_says(db, "Morning, Sonic.")
+    assert first["instruction"] == ml.CHECKIN_OFFERED and first["target"] == mc.NOTHING_YET and first["kind"] == ml.CHECKIN
+    assert tick(db, sonic) == "sent" and checkins.ASK_NEXT in sonic.asked[0][2] and "Morning, Sonic." in sonic.asked[0][2]
+    second = muse_says(db, "Two.")
+    assert second["instruction"] == ml.CHECKIN_OPENED and "Morning, Sonic." in second["target"] and mc.NOTHING_YET not in second["target"]
+    assert tick(db, sonic) == "sent"
+    muse_says(db, "Three.")
+    assert tick(db, sonic) == checkins.CAP          # Muse has written its three: Sonic's third ends it, and is not sent for a fourth
+    record = today(db)
+    assert [m["from"] for m in record["messages"]] == [mc.MUSE, mc.SONIC] * 3 and len(requests(db)) == 3
+    assert (record["first"], record["opened_by"], record.get("decision"), record["status"]) == (mc.MUSE, mc.MUSE, None, checkins.COMPLETED)
+    assert {"muse_checkin_peer_opened": 1} in counted and mc.listing(db, USER)[0]["opened_by"] == mc.MUSE
+
+
+@pytest.mark.parametrize("reply, end, status, reason", [("PASS: nothing to add", False, "found", "nothing to add"), ("", True, "found", "")])
+def test_when_muse_passes_the_start_sonic_is_offered_it(db, counted, monkeypatch, reply, end, status, reason):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic("I will open, then.")
+    assert tick(db, sonic) == "offered"
+    muse_says(db, reply, end=end, status=status)
+    assert tick(db, sonic) == "sent" and checkins.ASK_FIRST in sonic.asked[0][2]
+    record = today(db)
+    assert (record["opened_by"], record["peer_passed"], record["peer_pass_reason"], record["decision"]) == (mc.SONIC, True, reason, "send")
+    assert muse_says(db, "Good.", end=True)["instruction"] == ml.KINDS[ml.CHECKIN]
+    assert {"muse_checkin_peer_passed": 1} in counted and {"muse_checkin_passed": 1} not in counted
+
+
+def test_when_muse_and_sonic_both_pass_nobody_starts(db, counted, monkeypatch):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic("PASS: quiet here")
+    tick(db, sonic)
+    muse_says(db, "PASS: nothing from me")
+    assert tick(db, sonic) == checkins.DECLINED
+    record = today(db)
+    assert (record["status"], record["pass_reason"], record["peer_pass_reason"], record["messages"]) == (checkins.SKIPPED, "quiet here", "nothing from me", [])
+    assert len(requests(db)) == 1 and {"muse_checkin_peer_passed": 1} in counted and {"muse_checkin_passed": 1} in counted
+
+
+def test_muse_saying_nothing_to_the_offer_without_ending_is_a_failed_day(db, monkeypatch):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic()
+    tick(db, sonic)
+    muse_says(db, "")
+    assert tick(db, sonic) == checkins.ERROR and today(db)["status"] == checkins.FAILED and sonic.asked == []
+
+
+def test_over_budget_when_muse_passes_sonic_is_not_asked(db, monkeypatch):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic()
+    tick(db, sonic)
+    muse_says(db, "PASS")
+    assert tick(db, sonic, spend=lambda username: False) == checkins.BUDGET and sonic.asked == []
+
+
+def test_muses_offer_is_in_the_words_sonic_is_given():
+    assert checkins.INVITATION in ml.CHECKIN_OFFERED and "has chosen to contact you" not in ml.CHECKIN_OFFERED + ml.CHECKIN_OPENED
+    assert "do not open apps or connectors" in ml.CHECKIN_OFFERED and "do not open apps or connectors" in ml.CHECKIN_OPENED
+
+
+def test_only_a_check_in_is_ever_worded_as_an_opening(db):
+    muse(db)
+    ml.create_checkin(db, USER, "target", "r1", NOW, [], ml.CHANNEL, "offered")
+    assert "opening" not in db[ml.REQUESTS].docs["r1"]
+    ml.create_checkin(db, USER, "target", "r2", NOW, [], ml.CHECKIN, "offered")
+    assert db[ml.REQUESTS].docs["r2"]["opening"] == "offered"
+
+
+def test_nothing_of_sonics_counts_as_delivered_on_an_offer_muse_passed(db, monkeypatch):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic("PASS")
+    tick(db, sonic)
+    muse_says(db, "PASS")
+    assert tick(db, sonic) == checkins.DECLINED
+    assert today(db)["delivered"] is False
+
+
+def test_the_days_limit_leaves_room_for_an_offer_on_every_chance():
+    assert (mc.MANUAL_PER_DAY + 2) * (sonnet_link.MAX_MESSAGES[sonnet_link.CHECKIN] // 2 + 1) <= ml.CHECKIN_DAILY_REQUESTS

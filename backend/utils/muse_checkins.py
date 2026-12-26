@@ -17,10 +17,10 @@ from backend.utils import checkin_tools, checkins, muse_link
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.2"
-RECORD_PROTOCOLS = ("muse-0.1", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said under 0.1 is still remembered
+PROTOCOL_VERSION = "muse-0.3"                              # 0.3: Muse may start
+RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
-MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take three messages of their Muse's allowance
+MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3
 SONIC, MUSE = "sonic", "muse"
 
@@ -185,6 +185,7 @@ def listing(db: Any, username: str, limit: int = 200) -> List[Dict[str, Any]]:
     """What the Connections page shows, newest first. Not the model or the phase: the person reads and codes these, and knowing which is which would colour it. Blocking."""
     return [{"id": doc["_id"], "key": checkins.key_of(doc["_id"]), "manual": doc.get("trigger") == checkins.MANUAL, "day": doc.get("day"), "status": doc.get("status"), "end_reason": doc.get("end_reason") or "",
              "decision": doc.get("decision") or "", "pass_reason": doc.get("pass_reason") or "", "peer_pass_reason": doc.get("peer_pass_reason") or "",
+             "opened_by": doc.get("opened_by") or "", "peer_offered": bool(doc.get("peer_offered")),
              "messages": [{"n": m.get("n"), "from": m.get("from"), "text": m.get("text"), "at": checkins._iso(m.get("at"))} for m in doc.get("messages") or []]}
             for doc in reversed(_records(db, username)[-limit:])]
 
@@ -292,12 +293,15 @@ def build_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
+NOTHING_YET = "Nothing has been said yet today."          # ends `target` when Muse is offered the start
+
+
 def peer_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
     """What Muse is handed as `target`: the record and today's messages. Its instructions are fixed words in backend/utils/muse_link.py."""
-    return "\n\n".join(_parts(MUSE, earlier, messages, secrets.token_hex(4)))
+    return "\n\n".join([*_parts(MUSE, earlier, messages, secrets.token_hex(4)), *([] if messages else [NOTHING_YET])])
 
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word either side is given, kept on each record."""
-    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, checkin_tools.DESCRIPTION]
+    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]

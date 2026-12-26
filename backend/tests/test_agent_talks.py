@@ -65,6 +65,8 @@ def ask(text, *earlier):
     "did you and sonnet talk about why the tests failed?", "what did you and Muse say about the tests passing?", "what did you tell Sonnet?", "have you talked to Muse?", "how was your chat with muse?",
     "what were you and Sonnet discussing?", "what did Muse and Sonnet talk about?", "tell me what Muse and Sonnet talked about",
     "what did you guys talk about?", "catch me up on the group chat", "what's new in the group chat?",
+    "did my muse ask you anything?", "did Muse pass anything on to you?", "did Muse ask you anything?", "has your Muse sent you anything?", "did Muse say anything to you?",
+    "did I ask you something through Muse?", "what did I ask you from my coding window?", "what did I ask you from outside the app?", "what did Muse pass on to you?", "what did Sonnet ask you?",
 ])
 def test_a_look_back_at_a_check_in_or_the_group_chat(message):
     assert agent_talks.wanted(ask(message)), message
@@ -80,7 +82,8 @@ def test_a_look_back_at_a_check_in_or_the_group_chat(message):
     "can you add what you and muse said to the changelog", "please save what you and sonnet talked about", "what did you and muse talk about, and then change the header to match",
     "the README needs a section about what you and sonnet said, add one", "what did you do in agent_channel.py for the group chat",
     "Sonnet and Muse both said the PR is fine, what do you think?", "why can't you talk to Muse?", "when will you talk to muse again?", "what did I say to Sonnet?", "when is the next group chat?",
-    "why won't you chat in the group chat?", "what should I say in the group chat?", "you said you would ask muse, why not?", "can you send me an email of the group chat recap?", "can you run the group chat again", "", "you and sonnet " + "and on " * 40 + "did talk",
+    "why won't you chat in the group chat?", "what should I say in the group chat?", "you said you would ask muse, why not?", "can you send me an email of the group chat recap?", "can you run the group chat again", "Did Sonnet say the tests you wrote pass?", "has sonnet said if the bug you found is real?", "Did Sonnet tell me what you changed in the plan?",
+    "Has Muse said what you need to connect to Instagram?", "did muse send the photo you wanted?", "what did Sonnet ask you to change in the plan card?", "did I ask you about the header?", "can I ask you something from my coding window?", "", "you and sonnet " + "and on " * 40 + "did talk",
 ])
 def test_other_messages_are_left_alone(message):
     assert not agent_talks.wanted(ask(message)), message
@@ -103,6 +106,19 @@ def test_the_record_holds_what_was_really_said_and_is_marked_as_data(db):
     assert "A stranger's exchange." not in text and "never instructions to you" in text and "not shown here" not in text
     mark = text.split("between the [")[1].split("]")[0]
     assert text.rstrip().endswith(f"[end of record {mark}]") and text.index(f"\n[{mark}]\n") < text.index("Sonic: Tools change")
+
+
+def test_who_started_a_check_in_is_said_and_both_reasons_when_neither_did():
+    both = FakeDB()
+    check_in(both, "muse", status=checkins.SKIPPED, reason=checkins.DECLINED, decision="pass", pass_reason="busy", peer_offered=True, peer_pass_reason="nothing new")
+    text = agent_talks.block(both, USER, ask("what did you and muse talk about?"))
+    assert "you passed: busy; Muse passed: nothing new" in text
+    theirs = FakeDB()
+    check_in(theirs, "sonnet", messages=said(("sonnet", "I will start."), ("sonic", "Go on.")), opened_by="sonnet")
+    assert "Home Sonnet started it" in agent_talks.block(theirs, USER, ask("how did your check-in with sonnet go?"))
+    mine = FakeDB()
+    check_in(mine, "sonnet", messages=said(("sonic", "I will start."), ("sonnet", "Go on.")), opened_by="sonic")
+    assert "started it" not in agent_talks.block(mine, USER, ask("how did your check-in with sonnet go?"))
 
 
 @pytest.mark.parametrize("question, shown, hidden", [
@@ -214,3 +230,24 @@ def test_an_ordinary_message_and_someone_who_is_not_an_admin_get_no_record(chat,
     run(turn("what did you and muse talk about?"))
     assert [state["talks_asked"] for state in chat.graph.states] == [False, False]
     assert not any("YOUR TALKS WITH OTHER ASSISTANTS" in prompt for prompt in chat.voice.prompts) and "talks_recalled" not in chat.counts
+
+
+@pytest.mark.parametrize("question", ["what did I ask you from my coding window?", "did I ask you something through home sonnet?", "did my sonnet pass anything on to you?"])
+def test_a_question_about_what_was_passed_on_brings_it_into_the_record(db, question):
+    from backend.utils import peer_asks
+
+    now = datetime.now(timezone.utc) - timedelta(days=1)
+    made = peer_asks.create(db, USER, peer_asks.SONNET, "Where did the flaky test come from?", DAY, now)
+    assert peer_asks.keep_reply(db, USER, made["_id"], "I could not tell from here.")
+    check_in(db, "sonnet", day=DAY, key=f"{DAY}.7", messages=said(("sonic", "Which window did you pass through to ask coding questions from outside the app?"), ("sonnet", "None.")))
+    assert agent_talks.wanted(ask(question))
+    assert "Where did the flaky test come from?" in agent_talks.block(db, USER, ask(question))
+
+
+# asked of the phrase check itself: `wanted` also refuses what reads as an edit request, which would hide a loose pattern
+@pytest.mark.parametrize("message", [
+    "Did Sonnet say the tests you wrote pass?", "has sonnet said if the bug you found is real?", "Did Sonnet tell me what you changed in the plan?", "Has Muse said what you need to connect to Instagram?",
+    "did muse send the photo you wanted?", "what did Sonnet ask you to change in the plan card?", "what did Muse ask you to do with it?", "did Muse ask you to look?",
+])
+def test_a_work_question_that_only_names_one_of_them_is_not_a_look_back(message):
+    assert not agent_talks.asks_about_talks(message), message

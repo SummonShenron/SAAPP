@@ -230,3 +230,18 @@ Still open:
 - Sign-in and billing, checked again 2026-12-22 (this corrects the 12-21 note, which said an API key was required). The worker as built uses an API key. The restriction in the docs is on developers offering claude.ai login in their products or routing other people's requests through a subscription (https://code.claude.com/docs/en/legal-and-compliance); a person's own script signed in with their own plan is neither allowed nor forbidden in so many words. Anthropic's support page says the Agent SDK and `claude -p` signed in with a Claude plan draw from the subscription limits, and that Max, Ultra and Team plans include monthly API credits that cover an API key from the linked Console organization (https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). `claude setup-token` makes a token documented for scripts. A subscription sign-in would only ever be the owner's own account, never for another Sonic user. **Jack is on Pro (no included API credits), so the worker signs in with the plan** (built 2026-12-22); `--api-key` bills a key instead. Not tried with a real token.
 - Cold-start and warm-reply times for a headless session. Phase 0 measures them.
 - Whether Render tolerates the held `next` poll. Muse's hook depends on it too, and that has not been tried live either.
+
+## Asking Sonic from outside the app (built 2026-12-26)
+
+The mirror of `consult_sonnet` and `ask_muse`: the person says "ask Sonic ..." in a coding window or in Muse's chat, and gets Sonic's answer there.
+
+| | From a coding window | From Muse |
+| --- | --- | --- |
+| How | the runner's MCP tool `ask_sonic`, or `saapp-runner ask-sonic "..."` (runner 0.4.0) | Muse sends it when asked (step 9 of its setup message, pasted again once) |
+| Route | `POST /api/sonnet/ask` | `POST /api/muse/ask` |
+| Key | the home Sonnet link's, read by the runner | the Muse key |
+
+- Sonic answers in the same request: one Claude Haiku call (`backend/services/peer_ask_service.py`), charged to the person, not answered in low-power mode. At most 20 a day from each of the two; one Sonic did not answer is dropped and not counted.
+- **No tools and none of the person's saved memory.** It sees its own voice, earlier asks from that peer and earlier check-ins with that peer, which may mention the person. The server cannot tell that the person really asked (whoever holds the key can call), which is why.
+- This is separate from the older rule that a conversation home Sonnet OPENS as a thread goes to the person first: that is still so for the `say` script.
+- Kept 30 days in `saapp_peer_asks`, erased by Clear All. Ask Sonic "did Muse ask you anything?" and it answers from that record.
