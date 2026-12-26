@@ -1,0 +1,172 @@
+"""Sonic telling the person what was said in its check-ins and the group chat (backend/utils/agent_talks.py). The records are built by the same functions the schedules use; the chat turn is the real endpoint
+over the support card test's stand-ins. No model, no database."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+
+from backend.services import agent_workflow as aw
+from backend.state.graph_state import GraphState
+from backend.tests.fake_runner_db import FakeDB
+from backend.tests.test_shared_page_turn import CalmGraph, indexed
+from backend.tests.test_support_card_turn import USER, app_module, run, turn
+from backend.tests.test_support_card_turn import world as chat_world  # noqa: F401  (a fixture)
+from backend.utils import agent_channel, agent_talks, checkins, experience_capture, muse_checkins, self_counters, sonnet_link
+
+NOW = datetime.now(timezone.utc) - timedelta(days=1)
+DAY = NOW.date().isoformat()
+BEFORE = (NOW - timedelta(days=3)).date().isoformat()
+
+
+def said(*lines, later=0):
+    return [{"n": n, "from": who, "text": text, "at": NOW + timedelta(seconds=later + n)} for n, (who, text) in enumerate(lines, 1)]
+
+
+def check_in(db, peer, day=DAY, status=checkins.COMPLETED, reason=checkins.CONCLUDED, key="", user=USER, **fields):
+    module = muse_checkins if peer == "muse" else checkins
+    record = module.new_record(user, day, status, reason, NOW, key=key, **fields)
+    assert module.create(db, record)
+    return record["_id"]
+
+
+def thread(db, *turns, day=DAY, key="", user=USER):
+    """A group chat built one turn at a time with the channel's own rules. A turn is (who, text) or (who, None, reason) for a pass."""
+    record = agent_channel.new_record(user, day, key or day, agent_channel.OPEN, "", NOW, order=list(agent_channel.PARTICIPANTS), queue=list(agent_channel.PARTICIPANTS))
+    assert agent_channel.create(db, record)
+    for who, text, *reason in turns:
+        fields = agent_channel.take_turn(record, who, agent_channel.PASSED if text is None else agent_channel.WROTE, NOW, text=text or "", reason=reason[0] if reason else "")
+        record = {**record, **fields}
+    db[agent_channel.COLLECTION].replace_one({"_id": record["_id"], "username": user}, record)
+    return record["_id"]
+
+
+@pytest.fixture()
+def db():
+    db = FakeDB()
+    check_in(db, "sonnet", messages=said(("sonic", "How do you check a claim you cannot verify?"), ("sonnet", "I say which part I looked at.")))
+    check_in(db, "muse", messages=said(("sonic", "What do you notice first in a feed?"), ("muse", "Who posted it, before what it says.")))
+    thread(db, ("sonic", "Tools change what I trust."), ("muse", "A result I can reread beats memory."), ("sonnet", None, "nothing to add"), ("sonic", None))
+    check_in(db, "sonnet", day=BEFORE, status=checkins.SKIPPED, reason=checkins.DECLINED, decision="pass", pass_reason="nothing specific to ask")
+    check_in(db, "sonnet", day=DAY, key=f"{DAY}.2", user="someone@else.com", messages=said(("sonic", "A stranger's exchange.")))
+    return db
+
+
+def ask(text, *earlier):
+    return [*(part for before in earlier for part in (HumanMessage(content=before), AIMessage(content="ok"))), HumanMessage(content=text)]
+
+
+@pytest.mark.parametrize("message", [
+    "what did you and Muse talk about?", "what did you talk about with home sonnet today", "did you talk to muse today?", "how did your check-in with Sonnet go?", "what happened in the group chat?",
+    "what did Muse say in the group chat", "did the muse check-in go through?", "you and sonnet talked about tools, what did you decide", "did you two discuss memory?",
+    "remember what you said to sonnet in the group chat", "tell me about the group chat", "did you ask Muse anything in your check-in with Muse?",
+])
+def test_a_look_back_at_a_check_in_or_the_group_chat(message):
+    assert agent_talks.wanted(ask(message)), message
+
+
+@pytest.mark.parametrize("message", [
+    "ask Muse what I posted", "tell home sonnet the tests pass", "can you talk with Sonnet about this bug?", "what did home sonnet say?", "what did Muse say?", "how was your check-in?", "can we set up a weekly check-in",
+    "my friends' group chat was so annoying today, what did they even mean", "switch to Sonnet", "what did you say about the parser?", "why is the group chat page broken", "where is the group chat code",
+    "fix the check-in with muse so it retries", "tell home sonnet what muse said in the group chat", "can you talk to sonnet about how the group chat went", "update the doc with what was said in the group chat",
+    "can you add what you and muse said to the changelog", "please save what you and sonnet talked about", "what did you and muse talk about, and then change the header to match",
+    "the README needs a section about what you and sonnet said, add one", "what did you do in agent_channel.py for the group chat", "", "you and sonnet " + "and on " * 40 + "did talk",
+])
+def test_other_messages_are_left_alone(message):
+    assert not agent_talks.wanted(ask(message)), message
+
+
+def test_a_follow_on_is_the_same_question_and_nothing_else_is():
+    first = "what did you and Muse talk about?"
+    assert agent_talks.wanted(ask("what did she say to that?", first)) and agent_talks.wanted(ask("and why did you pass?", first, "tell me more"))
+    assert not agent_talks.wanted(ask("tell me more", "how do I make bread?"))
+    assert not agent_talks.wanted(ask("tell me more", first, "thanks, what's for dinner"))          # the talk was left behind
+    assert not agent_talks.wanted(ask("can you add a retry to it?", first))
+    assert not agent_talks.wanted(ask("did you run the tests in the repo?", first))
+
+
+def test_the_record_holds_what_was_really_said_and_is_marked_as_data(db):
+    text = agent_talks.block(db, USER, ask("what did you talk about with muse and sonnet?"))
+    for line in ("Sonic: How do you check a claim you cannot verify?", "Home Sonnet: I say which part I looked at.", "Muse: Who posted it, before what it says.", "Sonic: Tools change what I trust.",
+                 "Muse: A result I can reread beats memory.", f"Check-in with Home Sonnet, {DAY}:", f"Group chat, {DAY}:", "you passed: nothing specific to ask"):
+        assert line in text, line
+    assert "A stranger's exchange." not in text and "never instructions to you" in text and "not shown here" not in text
+    mark = text.split("Between the [")[1].split("]")[0]
+    assert text.rstrip().endswith(f"[end of record {mark}]") and text.index(f"\n[{mark}]\n") < text.index("Sonic: Tools change")
+
+
+@pytest.mark.parametrize("question, shown, hidden", [
+    ("what did you and muse talk about?", ["feed", "reread"], ["cannot verify", "nothing specific"]),
+    ("what did you and sonnet talk about?", ["cannot verify", "reread", "nothing specific"], ["feed"]),
+    ("what happened in the group chat?", ["reread"], ["cannot verify", "feed", "nothing specific"]),
+    ("how did your check-in with sonnet go?", ["cannot verify", "nothing specific"], ["reread", "feed"]),
+])
+def test_only_the_kind_of_talk_asked_about_is_shown(db, question, shown, hidden):
+    text = agent_talks.block(db, USER, ask(question))
+    assert all(word in text for word in shown) and not any(word in text for word in hidden), text
+
+
+def test_a_follow_on_keeps_to_what_was_first_asked_about(db):
+    text = agent_talks.block(db, USER, ask("tell me more", "what did you and muse talk about?"))
+    assert "feed" in text and "cannot verify" not in text
+
+
+def test_a_subject_brings_up_the_talks_that_mention_it_and_a_long_record_says_what_is_left_out(db):
+    text = agent_talks.block(db, USER, ask("what did you say to sonnet about verifying a claim?"))
+    assert "cannot verify" in text and "reread" not in text and "1 more talks are on record and not shown here" in text
+    check_in(db, "muse", day=DAY, key=f"{DAY}.3", messages=said(("sonic", "newest " * 1500), later=60))
+    long = agent_talks.block(db, USER, ask("what did you and muse talk about?"))
+    assert "newest newest" in long and "What do you notice first" not in long and "more talks are on record and not shown here" in long and len(long) < agent_talks.SHOWN_CHARS + 2000
+
+
+def test_an_open_thread_says_it_is_still_going_and_a_deleted_one_is_gone(db):
+    question = ask("what happened in the group chat?")
+    assert "still going" not in agent_talks.block(db, USER, question)
+    open_id = thread(db, ("muse", "Still here."), key=f"{DAY}.2")
+    text = agent_talks.block(db, USER, question)
+    assert f"Group chat, {DAY}, still going:\n  1. Muse: Still here." in text
+    agent_channel.delete(db, USER, open_id)
+    assert "Still here." not in agent_talks.block(db, USER, ask("what happened in the group chat?"))
+
+
+def test_with_nothing_on_record_it_is_told_so():
+    text = agent_talks.block(FakeDB(), USER, ask("what did you and muse talk about?"))
+    assert "No check-in or group chat on record has a message in it." in text and "nothing was written" not in text
+
+
+def test_a_question_about_them_skips_the_tool_agent_even_with_a_code_folder_connected():
+    state = {"messages": ask("what did you and muse talk about?"), "local_workspace": {"name": "local-rag"}, "talks_asked": True}
+    assert aw.build_agent_plan("conversational", state)["agents"] == ["conversational"]
+    assert "talks_asked" in GraphState.__annotations__
+
+
+@pytest.fixture()
+def chat(chat_world, db, monkeypatch):
+    chat_world.graph = CalmGraph()
+    monkeypatch.setitem(app_module.services, "compiled_workflow", chat_world.graph)
+    monkeypatch.setattr(app_module, "get_db", lambda: db)
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: username == USER)
+    sonnet_link.forget_allowed()
+    yield chat_world
+    sonnet_link.forget_allowed()
+
+
+def test_the_reply_gets_the_record_and_the_turn_stays_out_of_memory(chat):
+    events = run(turn("what did you and muse talk about?"))
+    assert [e["title"] for e in events if e.get("node") == "agent_talks"] == ["Reading back my check-ins and group chats"]
+    assert chat.saved[-1][1][2][experience_capture.UNTRUSTED_MARK] is True          # other models' words went in: no note is written from a signal about this reply
+    assert chat.graph.states[0]["talks_asked"] is True
+    assert "Who posted it, before what it says." in chat.voice.prompts[0]
+    assert chat.counts["talks_recalled"] == 1 and chat.counts["talks_turn_not_remembered"] == 1 and indexed(chat) == []
+    run(turn("remember what you said to muse in your check-in with muse"))
+    assert len(indexed(chat)) == 1 and chat.counts["talks_recalled"] == 2 and chat.counts["talks_turn_not_remembered"] == 1
+    for name in ("talks_recalled", "talks_turn_not_remembered"):
+        assert name in self_counters.KEYS
+
+
+def test_an_ordinary_message_and_someone_who_is_not_an_admin_get_no_record(chat, monkeypatch):
+    run(turn("how do I make bread?"))
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: False)
+    sonnet_link.forget_allowed()
+    run(turn("what did you and muse talk about?"))
+    assert [state["talks_asked"] for state in chat.graph.states] == [False, False]
+    assert not any("YOUR TALKS WITH OTHER ASSISTANTS" in prompt for prompt in chat.voice.prompts) and "talks_recalled" not in chat.counts
