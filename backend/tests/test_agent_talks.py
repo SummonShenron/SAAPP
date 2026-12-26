@@ -58,7 +58,8 @@ def ask(text, *earlier):
 @pytest.mark.parametrize("message", [
     "what did you and Muse talk about?", "what did you talk about with home sonnet today", "did you talk to muse today?", "how did your check-in with Sonnet go?", "what happened in the group chat?",
     "what did Muse say in the group chat", "did the muse check-in go through?", "you and sonnet talked about tools, what did you decide", "did you two discuss memory?",
-    "remember what you said to sonnet in the group chat", "tell me about the group chat", "did you ask Muse anything in your check-in with Muse?",
+    "remember what you said to sonnet in the group chat", "can you tell me what you and muse talked about", "can you give me a recap of the group chat", "could you go over what you and sonnet discussed",
+    "what happened in the group chat with Muse?", "did you two talk about tests?", "didn't you ask Muse about that in your check-in with Muse?", "update me on what you and Muse talked about", "write me a recap of the group chat", "put simply, what did you and sonnet discuss?", "tell me about the group chat", "did you ask Muse anything in your check-in with Muse?",
 ])
 def test_a_look_back_at_a_check_in_or_the_group_chat(message):
     assert agent_talks.wanted(ask(message)), message
@@ -66,7 +67,10 @@ def test_a_look_back_at_a_check_in_or_the_group_chat(message):
 
 @pytest.mark.parametrize("message", [
     "ask Muse what I posted", "tell home sonnet the tests pass", "can you talk with Sonnet about this bug?", "what did home sonnet say?", "what did Muse say?", "how was your check-in?", "can we set up a weekly check-in",
-    "my friends' group chat was so annoying today, what did they even mean", "switch to Sonnet", "what did you say about the parser?", "why is the group chat page broken", "where is the group chat code",
+    "my friends' group chat was so annoying today, what did they even mean",
+    "Can you ask Muse what she said in the group chat?", "could you ask your Muse what happened in the group chat", "Muse and Sonnet said the tests fail, can you look at why?", "Muse and Sonnet said the tests fail, why is that?",
+    "you and sonnet talked about the retry, can you fix it", "what you and muse said about the header, can you change it", "how do I talk to Muse?", "what should I say to Muse",
+    "our family group chat blew up, what do I say", "our family group chat blew up, did you see that", "what happened in the group chat with my cousins", "what did they mean in their group chat", "what happened in the family group chat?", "switch to Sonnet", "what did you say about the parser?", "why is the group chat page broken", "where is the group chat code",
     "fix the check-in with muse so it retries", "tell home sonnet what muse said in the group chat", "can you talk to sonnet about how the group chat went", "update the doc with what was said in the group chat",
     "can you add what you and muse said to the changelog", "please save what you and sonnet talked about", "what did you and muse talk about, and then change the header to match",
     "the README needs a section about what you and sonnet said, add one", "what did you do in agent_channel.py for the group chat", "", "you and sonnet " + "and on " * 40 + "did talk",
@@ -90,7 +94,7 @@ def test_the_record_holds_what_was_really_said_and_is_marked_as_data(db):
                  "Muse: A result I can reread beats memory.", f"Check-in with Home Sonnet, {DAY}:", f"Group chat, {DAY}:", "you passed: nothing specific to ask"):
         assert line in text, line
     assert "A stranger's exchange." not in text and "never instructions to you" in text and "not shown here" not in text
-    mark = text.split("Between the [")[1].split("]")[0]
+    mark = text.split("between the [")[1].split("]")[0]
     assert text.rstrip().endswith(f"[end of record {mark}]") and text.index(f"\n[{mark}]\n") < text.index("Sonic: Tools change")
 
 
@@ -130,13 +134,23 @@ def test_an_open_thread_says_it_is_still_going_and_a_deleted_one_is_gone(db):
 
 def test_with_nothing_on_record_it_is_told_so():
     text = agent_talks.block(FakeDB(), USER, ask("what did you and muse talk about?"))
-    assert "No check-in or group chat on record has a message in it." in text and "nothing was written" not in text
+    assert agent_talks.NOTHING_ON_RECORD in text and "nothing was written" not in text
+    only_passes = FakeDB()
+    check_in(only_passes, "muse", status=checkins.SKIPPED, reason=checkins.DECLINED, decision="pass", pass_reason="busy")
+    text = agent_talks.block(only_passes, USER, ask("what did you and muse talk about?"))
+    assert "No message was written in any of them." in text and "you passed: busy" in text and agent_talks.NOTHING_ON_RECORD not in text
 
 
 def test_a_question_about_them_skips_the_tool_agent_even_with_a_code_folder_connected():
     state = {"messages": ask("what did you and muse talk about?"), "local_workspace": {"name": "local-rag"}, "talks_asked": True}
     assert aw.build_agent_plan("conversational", state)["agents"] == ["conversational"]
     assert "talks_asked" in GraphState.__annotations__
+
+
+@pytest.mark.parametrize("flag", ["needs_web_search", "needs_calendar_lookup", "needs_gmail_lookup", "needs_drive_lookup", "needs_github_search"])
+def test_a_message_that_also_needs_something_looked_up_keeps_its_tools(flag):
+    state = {"messages": ask("what did you and muse talk about, and what is on my calendar?"), "talks_asked": True, "reasoner_flags": {flag: True}}
+    assert "tool_agent" in aw.build_agent_plan("conversational", state)["agents"]
 
 
 @pytest.fixture()
@@ -161,6 +175,29 @@ def test_the_reply_gets_the_record_and_the_turn_stays_out_of_memory(chat):
     assert len(indexed(chat)) == 1 and chat.counts["talks_recalled"] == 2 and chat.counts["talks_turn_not_remembered"] == 1
     for name in ("talks_recalled", "talks_turn_not_remembered"):
         assert name in self_counters.KEYS
+
+
+class LookedUp(CalmGraph):
+    """A turn that went to the tool agent: its reply is written from what the tools found."""
+
+    async def astream_events(self, state, version, config):
+        async for event in super().astream_events(state, version, config):
+            event["data"]["output"]["voice_payload"] = {"source_type": "tool_agent", "data": "Your calendar is empty."}
+            yield event
+
+
+def test_a_turn_that_looked_something_up_gets_the_record_too(chat, monkeypatch):
+    chat.graph = LookedUp()
+    monkeypatch.setitem(app_module.services, "compiled_workflow", chat.graph)
+    run(turn("what did you and muse talk about, and what is on my calendar?"))
+    assert "Who posted it, before what it says." in chat.voice.prompts[0] and chat.counts["talks_recalled"] == 1 and indexed(chat) == []
+
+
+def test_with_nothing_on_record_no_recall_is_counted(chat, monkeypatch):
+    empty = FakeDB()
+    monkeypatch.setattr(app_module, "get_db", lambda: empty)
+    run(turn("what did you and muse talk about?"))
+    assert agent_talks.NOTHING_ON_RECORD in chat.voice.prompts[0] and "talks_recalled" not in chat.counts
 
 
 def test_an_ordinary_message_and_someone_who_is_not_an_admin_get_no_record(chat, monkeypatch):

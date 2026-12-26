@@ -210,9 +210,12 @@ async def _turn(monkeypatch, decisions, *, branch="feat/x", groups=None):
 
     async def fake_run(**kwargs):
         for decision in decisions:
+            instead = None
             if kwargs["is_unsafe"](decision):
-                raise _UnsafeActionRequested(decision, [])
-            seen["observation"] = await kwargs["act"](decision)
+                instead = await kwargs["instead_of_approval"](decision)
+                if instead is None:
+                    raise _UnsafeActionRequested(decision, [])
+            seen["observation"] = instead if instead is not None else await kwargs["act"](decision)
         return {"final_answer": "done", "attempts": [], "show_work": False}
 
     monkeypatch.setattr(aw.native_loop, "run", fake_run)
@@ -689,33 +692,37 @@ def test_the_tool_agent_answers_a_merge_request_with_a_card_and_merges_nothing(w
     assert world.merge_calls == [] and out["pending_action"]["details"]["number"] == 1
 
 
+@pytest.mark.parametrize("groups", [[], ["Global_Admins"]])
+def test_with_no_pull_request_yet_there_is_no_card_and_the_model_is_sent_the_normal_route(world, monkeypatch, groups):
+    """It used to show an admin one card that opened the pull request and squash-merged it in one press, with no checks (a real merge to the live branch, 2026-12-26)."""
+    monkeypatch.setattr(aw, "_draft_create_pr", lambda state: pytest.fail("the old card is not drafted"))
+    out, seen = run(_turn(monkeypatch, [merge_decision(head="feat/pushed", base="main")], groups=groups))
+    assert out.get("pending_action") is None and out["relevance_grade"] != "hitl_approval_required"
+    said = seen["observation"]
+    assert said.startswith("ERROR: There is no open pull request from 'feat/pushed' into 'main'") and "Nothing was merged and no card was shown" in said
+    assert "call propose_commit with open_pull_request true" in said and "call open_pull_request" in said and "propose_git_commit" not in said          # no runner on this turn
+    assert world.pulls == [] and world.merge_calls == []
+
+
+def test_with_their_runner_connected_that_route_is_the_commit_on_their_machine():
+    words = cf.no_pull_request_yet("There is no open pull request from 'x' in a/b.", with_runner=True)
+    assert "propose_git_commit with open_pull_request true" in words and "merge_after true" in words and "only once the checks pass" in words and "propose_commit" not in words
+    assert "call open_pull_request" in words and words.startswith("ERROR: There is no open pull request from 'x'")
+
+
 def test_a_merge_request_that_cannot_be_drafted_says_so_and_never_claims_merging_is_impossible(world, monkeypatch):
-    out, _ = run(_turn(monkeypatch, [merge_decision(head="not-a-branch")], groups=[]))                 # not an admin: the older one-step route is not open to them
-    assert out["relevance_grade"] == "conversational" and out["pending_action"] is None and out["content_to_format"].startswith("There is no open pull request")
-    assert "limited to admins" in out["content_to_format"] and "no approval card exists" in out["content_to_format"] and "say that merging is something you cannot do" in out["content_to_format"]
+    out, _ = run(_turn(monkeypatch, [merge_decision(pr_number=99)]))
+    assert out["relevance_grade"] == "conversational" and out["pending_action"] is None and "could not find" in out["content_to_format"]
+    assert "no approval card exists" in out["content_to_format"] and "say that merging is something you cannot do" in out["content_to_format"]
 
 
-def test_with_no_pull_request_yet_an_admin_gets_the_older_open_and_merge_card_as_it_always_worked(world, monkeypatch):
-    seen = {}
-
-    def old_draft(state):
-        seen.update(head=state["head_branch"], base=state["base_branch"], repo=state["repo"])
-        details = {"title": "feat: x", "body": "b", "head_branch": state["head_branch"], "base_branch": state["base_branch"], "repo": state["repo"]}
-        return details, f"Ready to create a Pull Request for `{state['repo']}`:\n- **Title:** feat: x\n- **Base Branch:** `{state['base_branch']}` <- `{state['head_branch']}`"
-
-    monkeypatch.setattr(aw, "_draft_create_pr", old_draft)
-    out, _ = run(_turn(monkeypatch, [merge_decision(head="feat/pushed", base="main")], groups=["Global_Admins"]))
-    assert seen == {"head": "feat/pushed", "base": "main", "repo": "SummonShenron/SAAPP"}
-    assert out["relevance_grade"] == "hitl_approval_required" and out["pending_action"]["action_type"] == "create_pr" and out["pending_action"]["details"]["head_branch"] == "feat/pushed"
-    card = out["content_to_format"]
-    assert card.startswith("**Approval Required**") and "Ready to create a Pull Request" in card and "opens this pull request and merges it into `main` in one step (squash)" in card
-    assert aw.WRITE_ACTIONS["create_pr"]["card_marker"] in card and world.pulls == [] and world.merge_calls == []
-
-
-def test_the_older_route_that_cannot_make_a_card_says_why_without_a_card(world, monkeypatch):
-    monkeypatch.setattr(aw, "_draft_create_pr", lambda state: (None, "I couldn't compare `main` with `x` on GitHub, so I haven't drafted a pull request."))
-    out, _ = run(_turn(monkeypatch, [merge_decision(head="x")], groups=["Global_Admins"]))
-    assert out["pending_action"] is None and out["content_to_format"].startswith("I couldn't compare") and "no approval card exists" in out["content_to_format"]
+def test_approving_an_old_open_a_pull_request_card_opens_it_and_merges_nothing(monkeypatch):
+    made = type("R", (), {"status_code": 201, "json": lambda self: {"html_url": "https://github.com/x/y/pull/7", "number": 7}, "text": ""})()
+    monkeypatch.setattr(aw, "resolve_github_token", lambda *a, **k: "t")
+    monkeypatch.setattr(aw.requests, "post", lambda *a, **k: made)
+    monkeypatch.setattr(aw.requests, "put", lambda *a, **k: pytest.fail("nothing is merged by this card"))
+    said = aw._execute_create_pr(USER, {"repo": "x/y", "title": "t", "body": "b", "head_branch": "feat", "base_branch": "main"})
+    assert said.startswith("**Pull Request #7 Created.** Nothing was merged.") and "/pull/7" in said
 
 
 def test_a_turn_that_read_outside_text_will_not_merge_in_the_same_message(world, monkeypatch):
@@ -723,6 +730,12 @@ def test_a_turn_that_read_outside_text_will_not_merge_in_the_same_message(world,
     monkeypatch.setattr(aw, "_UNTRUSTED_CONTENT_TOOLS", frozenset({"list_repo_tree"}))
     out, _ = run(_turn(monkeypatch, [{"tool_action": "list_repo_tree", "args": {}}, merge_decision(pr_number=1)]))
     assert out["pending_action"] is None and "Ask me to merge in a new message" in out["content_to_format"]
+
+
+def test_after_outside_text_a_branch_with_no_pull_request_gets_the_refusal_not_the_way_to_merge_it(world, monkeypatch):
+    monkeypatch.setattr(aw, "_UNTRUSTED_CONTENT_TOOLS", frozenset({"list_repo_tree"}))
+    out, seen = run(_turn(monkeypatch, [{"tool_action": "list_repo_tree", "args": {}}, merge_decision(head="feat/pushed")]))
+    assert out["pending_action"] is None and "Ask me to merge in a new message" in out["content_to_format"] and "normal route" not in str(seen.get("observation"))
 
 
 def test_merge_requests_are_recognised_routed_to_the_tool_agent_and_the_tool_is_offered():

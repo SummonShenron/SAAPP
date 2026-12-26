@@ -1897,10 +1897,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # A piece Sonic has really read whose meaning overlaps what they just said (backend/utils/relevant_findings.py): takes the turn's one proactive slot ahead of a memory
             # callback, so a real overlap is not lost to a routine follow-up. Never for a guest or under a safety context.
             talks_block = ""
-            if source_type == "conversational" and final_state.get("talks_asked") and risk_level == RISK_NONE and not meeting_context:
+            if final_state.get("talks_asked") and risk_level == RISK_NONE and not meeting_context:          # whatever route the turn took: one that also looked something up gets the record too
                 talks_block = await asyncio.to_thread(agent_talks.block, get_db(), username, messages_state)
                 prompt = prompt + talks_block
-                tally(turn_counts, "talks_recalled")
+                if agent_talks.NOTHING_ON_RECORD not in talks_block:
+                    tally(turn_counts, "talks_recalled")
                 yield f"data: {json.dumps({'event': 'node_progress', 'node': 'agent_talks', 'title': 'Reading back my check-ins and group chats', 'detail': 'Answering from the saved record.'})}\n\n"
             finding_offer = None
             if source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context and not talks_block and not shelf_utils.asks_what_reading(question):

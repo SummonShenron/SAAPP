@@ -28,7 +28,7 @@ Optional: a worker started with `--with-history` answers as a frozen copy of the
 
 ## Sonic recalling the talks
 
-In chat, an admin can ask what was said ("what did you and Muse talk about?", "what happened in the group chat?"). `backend/utils/agent_talks.py` decides that in code, the turn goes to plain conversation, and the saved check-ins and threads are put in that reply's prompt, marked as other models' words. It only reads: nothing goes to memory or `memory.md`, and the turn is kept out of chat memory unless the message asks to remember. No check-in or channel turn is built from a chat, so the study sees no difference.
+In chat, an admin can ask what was said ("what did you and Muse talk about?", "what happened in the group chat?"). `backend/utils/agent_talks.py` decides that in code, the turn goes to plain conversation (or, when the message also needs something looked up, keeps its tools), and the saved check-ins and threads are put in that reply's prompt, marked as other models' words. It only reads: nothing goes to memory or `memory.md`, and the turn is kept out of chat memory unless the message asks to remember. No check-in or channel turn is built from a chat, so the study sees no difference.
 
 Limits: a phrasing the code does not recognise gets an ordinary reply (naming Muse, Sonnet or the group chat helps); long talks show their end; deleting a thread does not take back a reply that already quoted it.
 

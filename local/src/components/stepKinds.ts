@@ -56,7 +56,7 @@ const NODE_KIND: Readonly<Record<string, StepKind>> = {
   github_search: 'search',
   // what is put into the prompt before the answer is written (apps/app.py's own steps): saved context and lessons are injected, an attachment's text is added
   user_memory: 'inject', self_correction_guardrail: 'inject', earlier_attachments: 'add', attachment_context: 'add',
-  user_memory_recall: 'database', goal_nudge_checkin: 'chat',
+  user_memory_recall: 'database', goal_nudge_checkin: 'chat', agent_talks: 'chat',
 };
 
 /** A table's own entry for a name, never something every object has ("toString", "constructor"): those are not kinds. */

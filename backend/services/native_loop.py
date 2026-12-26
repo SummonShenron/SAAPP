@@ -320,6 +320,7 @@ async def run(
     environment_note: str = "",
     required_action: Optional[Dict[str, Any]] = None,
     is_unsafe: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    instead_of_approval: Optional[Callable[[Dict[str, Any]], Awaitable[Optional[str]]]] = None,          # words to give back in place of the approval card, or None to show the card
     plan_budget: Any = None,
     leanings: str = "",
     plan_feed: Optional[Callable[[], Awaitable[str]]] = None,
@@ -505,12 +506,15 @@ async def run(
             except Exception:
                 logger.debug("[native_loop] could not emit a trace step.", exc_info=True)
         decision = {"tool_action": name, "args": args, "purpose": f"Run {name}"}
+        instead = None
         if is_unsafe is not None and is_unsafe(decision):
-            raise _UnsafeActionRequested(decision, list(attempts))      # a draft-and-confirm tool: the caller builds the approval card, as after the old loop
+            instead = await instead_of_approval(decision) if instead_of_approval is not None else None
+            if instead is None:
+                raise _UnsafeActionRequested(decision, list(attempts))      # a draft-and-confirm tool: the caller builds the approval card, as after the old loop
         started = time.monotonic()
         try:
             with memory_watch.in_flight(f"tool:{name}"):      # a high-memory line in the log names what was running (backend/utils/memory_watch.py)
-                result = _observation_text(await act(decision))
+                result = instead if instead is not None else _observation_text(await act(decision))
         except Exception as exc:
             logger.warning("[native_loop] tool %s failed: %s", name, type(exc).__name__)
             result = f"ERROR: {name} failed ({type(exc).__name__})."
