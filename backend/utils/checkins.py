@@ -250,8 +250,9 @@ def export(db: Any, username: str) -> List[Dict[str, Any]]:
         for name in ("history_ids", "looked_up"):
             if name in row:
                 row[name] = [key_of(record) for record in row[name]]
-        if "peer_lookups" in row:
-            row["peer_lookups"] = [{**one, "ids": [key_of(record) for record in one.get("ids") or []]} for one in row["peer_lookups"]]
+        for name in ("peer_lookups", "opening_lookups"):
+            if name in row:
+                row[name] = [{**one, "ids": [key_of(record) for record in one.get("ids") or []]} for one in row[name]]
         row["created_at"], row["updated_at"] = _iso(doc.get("created_at")), _iso(doc.get("updated_at"))
         row["messages"] = [{**m, "at": _iso(m.get("at"))} for m in doc.get("messages") or []]
         out.append(row)

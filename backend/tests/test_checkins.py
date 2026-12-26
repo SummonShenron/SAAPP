@@ -1119,7 +1119,7 @@ def test_a_press_that_cannot_start_says_why_and_records_nothing(db, why):
 
 
 def test_the_limit_on_runs_by_hand_holds_even_after_deleting_them_and_leaves_room_for_the_daily_one(db):
-    assert ck.MANUAL_PER_DAY < sl.DAILY_THREADS[sl.CHECKIN] - 1
+    assert (ck.MANUAL_PER_DAY + 2) * 2 <= sl.DAILY_THREADS[sl.CHECKIN]          # two scheduled chances can fall within 24 hours, and each chance can take two threads
     now = at(0, minute=1)
     ready(db, now)
     for _ in range(ck.MANUAL_PER_DAY):
@@ -1602,3 +1602,23 @@ def test_nothing_of_sonics_counts_as_delivered_on_an_offer_home_sonnet_passed(db
     sonnet_says(db, now, "PASS")
     assert tick(db, now, sonic) == ck.DECLINED
     assert today(db, now)["delivered"] is False
+
+
+@pytest.mark.parametrize("sonic_first", [False, True])
+def test_stop_pressed_after_home_sonnet_passed_keeps_sonic_from_being_asked(db, monkeypatch, sonic_first):
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: sl.SONIC if sonic_first else peer)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("PASS")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "PASS")
+    assert sl.cancel_open(db, USER, now) == 1
+    asked = len(sonic.asked)
+    outcome = tick(db, now, sonic)
+    record = today(db, now)
+    assert len(sonic.asked) == asked and sl.cancel_open(db, USER, now) == 0, "no call to Sonic and no new thread"
+    if sonic_first:          # both had already passed, so the chance was over
+        assert outcome == ck.DECLINED and record["status"] == ck.SKIPPED
+    else:
+        assert outcome == ck.STOPPED and record["status"] == ck.CANCELLED and not record["messages"]

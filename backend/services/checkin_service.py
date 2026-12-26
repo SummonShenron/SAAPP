@@ -418,6 +418,8 @@ async def _opening(db: Any, record: Dict[str, Any], thread: Dict[str, Any], now:
         record.update(opened_by=sonnet_link.SONNET, peer_opening=False)
         await asyncio.to_thread(_count, "checkin_peer_opened")
         return None
+    if state == sonnet_link.CANCELLED and record.get("decision") != "pass":          # Stop was pressed before Sonic had its turn, so it is not asked
+        return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now, peer_opening=False, opening_calls=thread.get("calls") or [], opening_lookups=thread.get("lookups") or [])
     await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
     # kept apart from `peer_calls`, which follows the thread the exchange is on
     passed = {"peer_opening": False, "peer_passed": True, "peer_pass_reason": reason if kind == "pass" else "", "opening_calls": thread.get("calls") or [], "opening_lookups": thread.get("lookups") or [],

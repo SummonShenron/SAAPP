@@ -528,3 +528,22 @@ def test_words_beside_a_lookup_that_is_never_answered_are_not_the_message(monkey
     with pytest.raises(RuntimeError) as failed:
         asyncio.run(service.write_as_sonic("m", "s", "p", tools.Lookup(lambda query: ("x", []))))
     assert failed.value.used["input"] == 10 * (tools.MAX_LOOKUPS + 2)
+
+
+def test_the_download_does_not_name_the_person_in_what_home_sonnet_looked_up_before_passing(db, monkeypatch, counted):
+    kept = past(db, monkeypatch)
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: peer)
+    study.on(db)
+    now = study.at(22, 0, 30)
+    study.home(db, now)
+    study.tick(db, now, study.Sonic())
+    record = ck.open_record(db, USER)
+    key = study.home(db, now)
+    view = sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now)
+    service.peer_lookup(db, key, view["thread_id"], view["claim_token"], "parser", now)
+    body = {"kind": "answer", "to": "sonic", "text": "PASS", "claim_token": view["claim_token"], "model": "claude-sonnet-test"}
+    sl.post_from_home(db, key, view["thread_id"], body, now)
+    study.tick(db, now, study.Sonic("PASS"))
+    (row,) = [r for r in ck.export(db, USER) if r.get("opening_lookups")]
+    assert row["opening_lookups"][0]["ids"] == [kept.rsplit(":", 1)[-1]] and f"{USER}:" not in str(row)
+    assert record["_id"].endswith(row["id"])

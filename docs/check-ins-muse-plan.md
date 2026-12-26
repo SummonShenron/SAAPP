@@ -57,7 +57,7 @@ A separate group: its own collection (`muse_checkin_interactions`), numbering, p
 - **No A/B.** Both sides get the record of up to 3 earlier exchanges, and both can search further back. Muse also remembers every exchange itself, including ones no longer shown, so its side is never fresh.
 - **Sonic is Claude Haiku only.** The first two exchanges are `pilot`.
 - It is descriptive: what happens when the other side has a life of its own.
-- Run now: at most 10 in 24 hours. Muse is sent at most 36 check-in messages a day, apart from lookups.
+- Run now: at most 10 in 24 hours. Muse is sent at most 48 check-in messages a day, apart from lookups (a chance can take four: the offer of the start and three more).
 
 If Muse has not checked in for 40 minutes, Sonic's chance waits for it; a day it stays away until 23:00 is recorded as missed, so when chances happen depends a little on when Muse is running. A lookup or note goes ahead of a check-in, so on a busy day a check-in can run out of time: an `expired` record is not Muse declining. A refusal is kept: `PASS` as `peer_passed`, a failed post as `peer_error`.
 

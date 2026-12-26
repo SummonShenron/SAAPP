@@ -32,11 +32,16 @@ _SPEAKING = r"(?:talk|chat|discuss|say|ask|tell|speak|decide|agree|mention|bring
 # "did you talk to Muse", "what were you and Sonnet discussing", "what did Muse and Sonnet say". Counts when a peer is named, or both of them ("you two").
 _DID = re.compile(rf"\b(?:did|didn'?t|were|weren'?t|have|haven'?t)\s+(?:{_YOU}|{_PEER} and {_PEER})\b[^.?!]*?\b{_SPEAKING}\b", re.IGNORECASE)
 _SPOKE = r"(?:talked|chatted|discussed|said|spoke|decided|agreed|(?:were|been) (?:talking|chatting|discussing))"
+_A_PEER = rf"(?:(?:my|your|the) )?{_PEER}"
+_FROM_OUTSIDE = rf"\b(?:(?:through|via|from) (?:(?:my|your|the|a) )?(?:{_PEER}|coding window)|outside (?:the |this )?app)\b"
 _SAID = re.compile(rf"\b(?:you and {_PEER}|{_PEER} and you|you (?:two|three|both|guys))\s+(?:[\w']+\s+)?{_SPOKE}\b"                    # "what you and Muse talked about"
                    rf"|\byou\s+(?:talked|chatted|spoke|said|told|asked)(?:\s+(?:anything|something))?(?:\s+(?:to|with))?\s+{_PEER}\b"          # "what you told Sonnet"
                    rf"|\bwhat {_PEER} and {_PEER} {_SPOKE}\b"
-                   rf"|\b(?:did|has|have) {_PEER} (?:ever |just )?(?:ask|asked|tell|told|message|messaged|send|sent|say|said)\b[^.?!]*\byou\b"          # "did Muse ask you anything"
-                   rf"|\bwhat (?:did )?{_PEER} (?:ask|asked|tell|told|sent|said to) you\b"
+                   rf"|\b(?:did|has|have) {_A_PEER} (?:ever |just |already )?(?:ask|asked|tell|told|message|messaged|send|sent) you\b(?!\s+to\b)"          # "did Muse ask you anything"
+                   rf"|\b(?:did|has|have) {_A_PEER} (?:ever |just |already )?(?:say|said|send|sent|mention|mentioned|pass|passed)\b[^.?!]{{0,40}}?\bto you\b"          # "... pass anything on to you"
+                   rf"|\bwhat (?:did )?{_A_PEER} (?:ask|asked|tell|told|sent|said to|pass(?:ed)? on to) you\b(?!\s+to\b)"
+                   # what the person had one of them pass on: "what did I ask you from my coding window"
+                   rf"|\b(?:(?:did|have) i (?:ever |just )?(?:ask|asked|tell|told|send|sent|pass|passed)|i (?:asked|told|sent|passed))\b[^.?!]{{0,40}}?\byou\b[^.?!]{{0,40}}?{_FROM_OUTSIDE}"
                    rf"|\byour (?:[\w']+ )?(?:chat|talk|conversation|exchange|discussion)s? with {_PEER}\b", re.IGNORECASE)
 # About one still to come, or why there is none.
 _NOT_YET = re.compile(r"\b(?:will|won'?t|can'?t|cannot|don'?t|aren'?t) (?:you|they|we)(?: two)? (?:ever |just |even )?(?:talk|chat|speak)\b|\bwhen (?:will|can|do|are|is)\b|\bnext (?:group\s?chat|check[- ]?in)\b",
@@ -61,7 +66,7 @@ _ABOUT_CODE = re.compile(r"\.(?:py|tsx?|md)\b|\b(?:code|function|endpoint|module
 _FOLLOWS = re.compile(r"^\W*(?:(?:and|so|ok(?:ay)?|oh|wait|huh)\W+)*(?:what else\b|what did (?:they|you|she|he|it)\b|what about (?:muse|sonnet|that|the)\b|did (?:they|you|either)\b|why did (?:they|you)\b|how did (?:they|that|it)\b|"
                       r"who (?:started|went|said|brought|talked)\b|tell me more\b|go on\b|more on that\b)", re.IGNORECASE)
 # Words that say a talk is meant, not which one: what is left after these is the subject asked about.
-_PLAIN = frozenset("""a about again agent all an and any anyone anything are as at be been both but by can chance channel chat chats check checkin checkins conversation conversations could did didn discuss discussed discussion do does either else
+_PLAIN = frozenset("""a about again agent all an and any anyone anything are as ask asked pass passed send sent message messages at be been both but by can chance channel chat chats check checkin checkins conversation conversations could did didn discuss discussed discussion do does either else
     exchange exchanges first for from get go going gone group had happen happened has have her him his home how huh i in ins interesting is it its just last latest me more muse my new night no not now of oh ok okay on one or other others our out over
     recall recent recently remember said say saying shared she should so some something sonic sonnet speak spoke started talk talked talking tell that the their them then there these they thing things this those three time to today together told
     tonight two up us was we went were what when where which who why will with would yes yesterday you your yours""".split())
@@ -162,7 +167,8 @@ def block(db: Any, username: str, messages: Sequence[Any]) -> str:
     asked = _asked_in(said) or said[-1:]
     found = _records(db, username, _which(" ".join(asked)))
     talks = [(record, "\n".join([f"{heading}:", *(checkin_tools.record_line(m["n"], f"{m['who']}: {m['text']}") for m in lines)])) for _, record, heading, lines, _why in found if lines]
-    subject = " ".join(word for word in re.findall(r"[a-z]+", (said[-1] if said else "").lower()) if len(word) > 2 and word not in _PLAIN)
+    words = re.sub(_FROM_OUTSIDE, " ", said[-1] if said else "", flags=re.IGNORECASE)
+    subject = " ".join(word for word in re.findall(r"[a-z]+", words.lower()) if len(word) > 2 and word not in _PLAIN)
     shown, ids = checkin_tools.search(talks, subject) if subject and talks else ("", [])
     if not ids:
         shown, ids = checkin_tools.fit(talks, SHOWN_CHARS)

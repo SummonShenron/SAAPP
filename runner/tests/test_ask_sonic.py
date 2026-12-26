@@ -106,3 +106,16 @@ def test_asking_waits_for_a_model_turn(monkeypatch):
     with pytest.raises(SayError):
         say._send("GET", "https://sonic.example", {}, None)
     assert waited[-1] == say.TIMEOUT_SECONDS == 30
+
+
+def test_the_command_prints_an_answer_this_computers_encoding_cannot_hold(monkeypatch):
+    import io
+    import sys
+
+    held = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(held, encoding="cp1252", newline="\n"))
+    words = "First \u2192 then \U0001F642"
+    monkeypatch.setattr(sonic_ask, "ask", lambda said: words)
+    assert cli.main(["ask-sonic", "hi"]) == 0
+    sys.stdout.flush()
+    assert held.getvalue().decode("utf-8").strip() == words

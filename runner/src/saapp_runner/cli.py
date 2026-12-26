@@ -144,15 +144,24 @@ def cmd_sonnet_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_any(text: str) -> None:
+    """Prints words this computer's own encoding may not hold (captured output on Windows is cp1252): as UTF-8 then."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+
+
 def cmd_ask_sonic(args: argparse.Namespace) -> int:
     """Passes the words to Sonic and prints its answer (home/ask.py)."""
     from .home import ask as sonic_ask
     from .home.say import SayError
 
     try:
-        print(sonic_ask.ask(" ".join(args.words)))
+        _print_any(sonic_ask.ask(" ".join(args.words)))
     except SayError as problem:
-        print(problem)
+        _print_any(str(problem))
         return 1
     return 0
 

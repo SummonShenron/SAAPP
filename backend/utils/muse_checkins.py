@@ -20,7 +20,7 @@ PROVIDER = "muse"
 PROTOCOL_VERSION = "muse-0.3"                              # 0.3: Muse may start
 RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
-MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take three messages of their Muse's allowance
+MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3
 SONIC, MUSE = "sonic", "muse"
 

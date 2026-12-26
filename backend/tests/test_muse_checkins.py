@@ -860,3 +860,7 @@ def test_nothing_of_sonics_counts_as_delivered_on_an_offer_muse_passed(db, monke
     muse_says(db, "PASS")
     assert tick(db, sonic) == checkins.DECLINED
     assert today(db)["delivered"] is False
+
+
+def test_the_days_limit_leaves_room_for_an_offer_on_every_chance():
+    assert (mc.MANUAL_PER_DAY + 2) * (sonnet_link.MAX_MESSAGES[sonnet_link.CHECKIN] // 2 + 1) <= ml.CHECKIN_DAILY_REQUESTS
