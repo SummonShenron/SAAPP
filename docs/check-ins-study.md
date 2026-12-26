@@ -155,7 +155,7 @@ From protocol 0.8 nothing is varied: **every chance shows both sides the same re
 
 The record is, in the same words for both, up to 3 earlier finished exchanges that home Sonnet answered, at most 6,000 characters (when one exchange alone is longer, its start is left out; until 2026-12-24 it was its end). It is drawn from 0.7, 0.8 and 0.9. **It holds only exchanges where Sonic was the same model**, so Haiku is never shown what Flash wrote as its own words. With nothing earlier to show, `history_ids` is empty and Sonic is told of no record. From 2026-12-25, when finished exchanges a search would reach are not in the record, its first line says how many, and that a search for a few words can find them; the group chat's record says the same of its threads. Before that they were left out without a word. A message's further lines are indented in the record (from 2026-12-24), so that words inside one cannot read as another speaker's turn.
 
-The first four chances of a protocol are labelled `pilot`. The Connections page does not show which model Sonic was; the downloaded data does.
+The first four chances of a protocol are labelled `pilot`. The Connections page does not show which model Sonic was; the downloaded data does. It does show who started an exchange and why either side passed, and so who was offered the start. That is deliberate (decided 2026-12-26, before any 0.9 run): the messages themselves mostly show who wrote first, so whoever codes them is not blind to it.
 
 ## What a record holds
 

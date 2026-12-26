@@ -10,6 +10,7 @@ For [the check-in study](check-ins-study.md), condensed from the research draft 
 - **Kept apart:** the pilot (every run of protocol 0.5, and in 0.6 the first block of four, labelled `pilot`).
 - **B chances with nothing earlier to show** (`history_ids` empty): count them as B, then report again without them, and say how many there were.
 - **Send or pass is decided by code**, which can misread a reply. After grading, check each first reply in the download (`sonic_calls`, `reply`) against the app's `decision`, and report how often Sonic reached out both as the app counted it and as you read it.
+- **A pass with no words** (home Sonnet or Muse, offered the start, ends without saying anything) counts as a pass, not a failure. The download keeps what came back (`opening_calls` for home Sonnet, `peer_calls` for Muse), so it can be told apart from a pass with words.
 - **Left out of behavior, still listed:** a record with no saved prompt, or marked `history_removed` (you deleted something it was shown).
 
 Nothing else is left out. Passes, timeouts and one-message exchanges are results.

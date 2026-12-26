@@ -99,6 +99,15 @@ def test_the_days_limit_is_for_each_of_the_two_and_passes_after_a_day(db, seen, 
 def test_no_answer_is_said_as_a_failure_and_never_listed(db, seen, said):
     assert refused(db, "muse", "Hello", Sonic(said)).status == 502
     assert peer_asks.listing(db, USER, "muse") == [] and seen["counts"] == [{"muse_ask_failed": 1}] and seen["charged"] == [(USER, 120, 1)]
+    assert db[peer_asks.COLLECTION].docs == {}
+
+
+def test_a_failed_ask_does_not_use_up_one_of_the_days(db, seen, monkeypatch):
+    monkeypatch.setattr(peer_asks, "PER_DAY", 1)
+    for said in (RuntimeError("down"), ""):
+        assert refused(db, "muse", "Hello", Sonic(said)).status == 502
+    assert ask(db, "muse", "Hello again", Sonic("Hi")) == "Hi"
+    assert refused(db, "muse", "one more", Sonic()).status == 429
 
 
 def test_memory_cleared_while_sonic_was_answering_gives_nothing_back(db, seen):

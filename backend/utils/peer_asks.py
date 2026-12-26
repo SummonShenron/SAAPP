@@ -77,6 +77,11 @@ def keep_reply(db: Any, username: str, ask_id: str, reply: str) -> bool:
     return db[COLLECTION].update_one({"_id": ask_id, "username": username}, {"$set": {"reply": str(reply)[:REPLY_CHARS]}}).matched_count == 1
 
 
+def forget(db: Any, username: str, ask_id: str) -> None:
+    """Drops a question Sonic never answered, so that it does not use up one of the day's. Blocking."""
+    db[COLLECTION].delete_one({"_id": ask_id, "username": username})
+
+
 def listing(db: Any, username: str, peer: str) -> List[Dict[str, Any]]:
     """The newest RECALLED answered asks from this peer, oldest first. Blocking."""
     rows = db[COLLECTION].find({"username": username, "peer": peer, "reply": {"$ne": ""}}).sort("created_at", -1).limit(RECALLED)

@@ -46,6 +46,7 @@ async def answer(db: Any, username: str, peer: str, text: Any, now: Optional[dat
         await asyncio.to_thread(user_usage.add, username, turn.input + turn.output, turn.calls, None, turn.cost_micro)
     reply = str(reply or "").strip()[:peer_asks.REPLY_CHARS]
     if not reply or not await asyncio.to_thread(peer_asks.keep_reply, db, username, asked["_id"], reply):
+        await asyncio.to_thread(peer_asks.forget, db, username, asked["_id"])
         await asyncio.to_thread(_count, f"{peer}_ask_failed")
         raise peer_asks.Refused("Sonic did not manage to answer. Try again.", 502)
     await asyncio.to_thread(_count, f"{peer}_ask_answered")

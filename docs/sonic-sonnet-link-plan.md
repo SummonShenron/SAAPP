@@ -241,7 +241,7 @@ The mirror of `consult_sonnet` and `ask_muse`: the person says "ask Sonic ..." i
 | Route | `POST /api/sonnet/ask` | `POST /api/muse/ask` |
 | Key | the home Sonnet link's, read by the runner | the Muse key |
 
-- Sonic answers in the same request: one Claude Haiku call (`backend/services/peer_ask_service.py`), charged to the person, not answered in low-power mode. At most 20 a day from each of the two.
+- Sonic answers in the same request: one Claude Haiku call (`backend/services/peer_ask_service.py`), charged to the person, not answered in low-power mode. At most 20 a day from each of the two; one Sonic did not answer is dropped and not counted.
 - **No tools and none of the person's saved memory.** It sees its own voice, earlier asks from that peer and earlier check-ins with that peer, which may mention the person. The server cannot tell that the person really asked (whoever holds the key can call), which is why.
 - This is separate from the older rule that a conversation home Sonnet OPENS as a thread goes to the person first: that is still so for the `say` script.
 - Kept 30 days in `saapp_peer_asks`, erased by Clear All. Ask Sonic "did Muse ask you anything?" and it answers from that record.
