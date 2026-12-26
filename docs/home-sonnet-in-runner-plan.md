@@ -22,6 +22,7 @@ The worker's code lives in `runner/src/saapp_runner/home/`. `home_link/sonnet_wo
 
 - A computer that is off or whose runner is stopped when Disconnect is pressed keeps the encrypted file; its key is already dead. The request to delete stays open for 40 minutes.
 - Connecting from Settings replaces the link key, so a worker started by hand (or on another computer) stops being accepted. One computer at a time.
+- What was spent today by a worker started by hand is not counted by one the runner starts: the day's budget begins again once.
 - A conversation is carried as `--follow`: it is remade before each new check-in, and you do not see it first.
 
 ## Release

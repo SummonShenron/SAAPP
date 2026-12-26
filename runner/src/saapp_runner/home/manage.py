@@ -187,6 +187,9 @@ class HomeSonnet:
             if action == "connect":
                 self._connect(request_id)
                 return
+            if action in ("stop", "start"):
+                self._cancel_setup("error")          # what was pressed last wins: a window still open must not undo it a moment later
+                self._settle()
             if action == "stop":
                 self._end_worker()
                 if store.load().get("key"):
@@ -229,7 +232,8 @@ class HomeSonnet:
 
     def shutdown(self) -> None:
         with self._lock:
-            self._cancel_setup()
+            self._cancel_setup("error")          # answered, so SAAPP is not left waiting for a window that is gone
+            self._settle()
             self._end_worker()
 
     # ---- connecting --------------------------------------------------------------------------------------------------------------------------------
@@ -324,6 +328,12 @@ class HomeSonnet:
         if self._request and result:
             self._finished.append({"id": self._request, "result": result})
         self._installing, self._window, self._request = None, None, ""
+
+    def _settle(self) -> None:
+        """Where it stands once a connect is called off: whatever was kept before."""
+        if self.state in ("installing", "asking"):
+            kept = store.load()
+            self.state, self.code = ("running" if kept.get("enabled") else "stopped") if kept.get("key") else "off", ""
 
     # ---- the worker --------------------------------------------------------------------------------------------------------------------------------
 

@@ -499,6 +499,47 @@ def test_a_change_that_does_not_happen_leaves_what_was_kept_and_reported(sealing
     assert home.report()["project"] == "myapp" and home.report()["history"] is True
 
 
+@pytest.mark.parametrize("during", ["asking", "installing"])
+@pytest.mark.parametrize("action", ["stop", "start"])
+def test_stop_or_start_calls_off_a_connect_that_is_under_way(sealing, project, during, action):
+    world = World(project)
+    world.installed = during == "asking"
+    home = world.make()
+    home.instruct({"id": "r1", "action": "connect"})
+    assert home.state == during
+    home.instruct({"id": "r2", "action": action})
+    assert home.results() == [{"id": "r1", "result": "error"}, {"id": "r2", "result": "done"}]
+    assert (home.state, home.code) == (("off", "") if action == "stop" else ("needs_setup", "not_connected"))
+    assert world.windows[0].cancelled if during == "asking" else world.killed == [world.installs[0]]
+    world.installed = True
+    if world.installs:
+        world.installs[0].code = 0
+    home.tick()          # nothing is left to carry on with
+    assert world.asked == [] and world.workers == [] and len(world.windows) == (1 if during == "asking" else 0)
+
+
+def test_stop_while_a_change_is_open_stops_and_drops_the_change(sealing, project):
+    world = World(project)
+    home = connected(world)
+    before = store.load()
+    home.instruct({"id": "r2", "action": "connect"})
+    store.hold({"token": TOKEN, "project": "other"})
+    home.instruct({"id": "r3", "action": "stop"})
+    home.tick()
+    assert home.state == "stopped" and world.killed == [world.workers[0]] and world.asked == ["r1"] and len(world.workers) == 1
+    assert world.windows[-1].cancelled and not store.pending_path().exists() and store.load() == {**before, "enabled": False}
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_runner_that_stops_in_the_middle_of_connecting_answers_the_request(sealing, project, kept):
+    world = World(project)
+    home = connected(world) if kept else world.make()
+    home.results()
+    home.instruct({"id": "r9", "action": "connect"})
+    home.shutdown()
+    assert home.results() == [{"id": "r9", "result": "error"}] and world.windows[-1].cancelled and home.state == ("running" if kept else "off")
+
+
 def test_unknown_requests_are_ignored(sealing, project):
     world = World(project)
     home = world.make()
@@ -973,6 +1014,20 @@ def test_the_loop_says_when_it_changes_by_itself():
     with pytest.raises(KeyboardInterrupt):
         runner.serve()
     assert [hello["sonnet"] for hello in server.hellos] == [{"state": "off"}, {"state": "failed"}]
+
+
+def test_what_stopping_the_runner_cut_off_is_told_to_saapp():
+    class Cut(Home):
+        def shutdown(self):
+            super().shutdown()
+            self.state, self.done = "off", [{"id": "r1", "result": "error"}]
+
+    server, home = Server(None, stop_after=1), Cut()
+    runner = Runner(server, None, None, say=lambda line: None, poll_wait=0, roots_provider=lambda: [], home=home)
+    assert runner.hello()
+    with pytest.raises(KeyboardInterrupt):
+        runner.serve()
+    assert home.stopped and server.hellos[-1] == {"results": [{"id": "r1", "result": "error"}], "sonnet": {"state": "off"}}
 
 
 def test_a_runner_that_cannot_run_it_says_so_when_asked():

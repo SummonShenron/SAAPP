@@ -167,6 +167,10 @@ class Runner:
             self.servers.stop_all()
             if self.home is not None:
                 self.home.shutdown()
+                finished = self.home.results()
+                if finished:          # a connect cut off by the runner stopping: say so now, there is no next time
+                    self._results.extend(finished)
+                    self.hello()
 
     def _serve_loop(self) -> None:
         delay = 2.0
