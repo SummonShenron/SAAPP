@@ -166,6 +166,7 @@ PAGE_TOOLS = frozenset({"browser_navigate", "browser_read_text", "browser_click"
 FOLDER_TOOLS = frozenset({"save_note", "read_notes", "scratch_file", "run_scratch"})
 # A practice tab keeps and edits the bars of a piece (backend/utils/practice_sources.py): two calls of one step that change the same piece must not read the same bars and overwrite each other.
 PRACTICE_TOOLS = frozenset({"make_practice_tab"})
+OPENS_PULL_REQUEST = ("open_pull_request", "propose_git_commit")
 _SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | PRACTICE_TOOLS | frozenset({"run_sandbox_tests"})
 # Scratch work is how a change gets checked, not looking around: a step of it hands its one step back (backend/utils/combo.py), never the bonus an edit or a real check earns.
 FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
@@ -320,6 +321,7 @@ async def run(
     environment_note: str = "",
     required_action: Optional[Dict[str, Any]] = None,
     is_unsafe: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    instead_of_approval: Optional[Callable[[Dict[str, Any]], Awaitable[Optional[str]]]] = None,          # words to give back in place of the approval card, or None to show the card
     plan_budget: Any = None,
     leanings: str = "",
     plan_feed: Optional[Callable[[], Awaitable[str]]] = None,
@@ -505,12 +507,15 @@ async def run(
             except Exception:
                 logger.debug("[native_loop] could not emit a trace step.", exc_info=True)
         decision = {"tool_action": name, "args": args, "purpose": f"Run {name}"}
+        instead = None
         if is_unsafe is not None and is_unsafe(decision):
-            raise _UnsafeActionRequested(decision, list(attempts))      # a draft-and-confirm tool: the caller builds the approval card, as after the old loop
+            instead = await instead_of_approval(decision) if instead_of_approval is not None else None
+            if instead is None:
+                raise _UnsafeActionRequested(decision, list(attempts))      # a draft-and-confirm tool: the caller builds the approval card, as after the old loop
         started = time.monotonic()
         try:
             with memory_watch.in_flight(f"tool:{name}"):      # a high-memory line in the log names what was running (backend/utils/memory_watch.py)
-                result = _observation_text(await act(decision))
+                result = instead if instead is not None else _observation_text(await act(decision))
         except Exception as exc:
             logger.warning("[native_loop] tool %s failed: %s", name, type(exc).__name__)
             result = f"ERROR: {name} failed ({type(exc).__name__})."
@@ -532,6 +537,9 @@ async def run(
             for refused in refused_fetches:
                 seen.pop(refused, None)
             refused_fetches.clear()
+        if name in OPENS_PULL_REQUEST:          # "no open pull request" may no longer be so: asking to merge again is not a repeat
+            for earlier in [k for k in seen if k.startswith("propose_merge|")]:
+                del seen[earlier]
         reading.note(name, args, result)
         if emit_excerpt is not None:
             # The excerpt goes to the requester's live trace only: never into attempts, the conversation, or the logs.

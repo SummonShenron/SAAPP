@@ -917,7 +917,8 @@ def build_agent_plan(intent: str, state: dict) -> dict:
         state["last_intent"] = "conversational"
         return {"agents": ["conversational"], "skip": []}
     # "What did you and Muse talk about?" is answered from the saved record of the check-ins and the group chat, which app.py puts in the prompt (backend/utils/agent_talks.py).
-    if _messages and state.get("talks_asked"):
+    # Unless the message also needs something looked up (calendar, mail, the web, the repository): that turn keeps its tools, and app.py adds the record to its reply all the same.
+    if _messages and state.get("talks_asked") and not llm_turns.tool_agent_reasons(flags):
         logger.info("[Coordinator] Routing a question about its check-ins to conversation.")
         state["last_intent"] = "conversational"
         return {"agents": ["conversational"], "skip": []}
@@ -4013,6 +4014,20 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             code = ((decision.get("args") or {}).get("code") or "").lower()
             return any(kw in code for kw in unsafe_keywords)
 
+        async def _no_pull_request_yet(decision: dict) -> Optional[str]:
+            """What the model is told in place of a merge card when the branch it named has no open pull request: take the normal route, which opens one first. None: there is something to merge (or to refuse),
+            and the card is built as usual. No card ever opens and merges in one press: that skipped the checks (2026-12-26)."""
+            args = decision.get("args") or {}
+            if decision.get("tool_action") != "propose_merge" or untrusted_used or args.get("pr_number") is not None or not str(args.get("head") or "").strip():
+                return None
+            try:
+                await asyncio.to_thread(commit_flow.draft_merge, username, args, repo=repo)
+            except commit_flow.NoOpenPullRequest as none_open:
+                return commit_flow.no_pull_request_yet(str(none_open), with_runner=any(line.startswith("- propose_git_commit —") for line in menu_lines))
+            except git_commit.GitCommitError:
+                return None          # said to the person by the card path
+            return None
+
         cross_file_seen: dict = {}
 
         def _read_for_check(path: str):
@@ -5853,7 +5868,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 plan_feed=_next_step_files_after_apply if plan_phase == code_plan.EXECUTE_PHASE else None,
                 reviewer=_review_applied if local_workspace_handle is not None else None,
                 steering_source=kwargs.get("steering_source"), on_steering_applied=kwargs.get("on_steering_applied"),
-                library_allowance=kwargs.get("library_allowance"), is_unsafe=kwargs.get("is_unsafe"),
+                library_allowance=kwargs.get("library_allowance"), is_unsafe=kwargs.get("is_unsafe"), instead_of_approval=kwargs.get("instead_of_approval"),
                 leanings=await _leanings_block(),
                 capability_denial_watchlist=kwargs.get("capability_denial_watchlist"), conversation_text=kwargs.get("conversation_text") or "",   # the answer checks ported from the old loop (backend/utils/answer_checks.py)
                 plan_budget=code_plan.PlanBudget(await asyncio.to_thread(code_plan.load, get_db(), username, state.get("session_id") or "")) if plan_phase == code_plan.EXECUTE_PHASE else None,
@@ -5879,6 +5894,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     schema=schema,
                     act=_counted_act,
                     is_unsafe=_is_unsafe,
+                    instead_of_approval=_no_pull_request_yet,
                     max_iterations=budget_guard.tool_steps(
                         max(TOOL_AGENT_MAX_ITERATIONS_DEEP if wide_budget else TOOL_AGENT_MAX_ITERATIONS, TOOL_AGENT_LOCAL_EDIT_MIN_STEPS if edit_turn else 0,
                             TOOL_AGENT_PLAN_STEPS if plan_phase == code_plan.PLAN_PHASE else 0, native_loop.RESEARCH_STEPS if research_log is not None else 0),
@@ -5966,26 +5982,6 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                                 "Ask me to merge in a new message."
                             )
                         merge_details, merge_card_text = await asyncio.to_thread(commit_flow.draft_merge, username, e.decision.get("args") or {}, repo=repo)
-                    except commit_flow.NoOpenPullRequest as none_open:
-                        # No pull request exists yet: the older route, as it always worked, opens one from the named branch and merges it in one approval (admins only, like before).
-                        legacy_message, legacy_details = await _legacy_pr_and_merge_card(state, username, repo, none_open, is_admin)
-                        if legacy_details is None:
-                            return {
-                                **state,
-                                "pending_action": None,
-                                "relevance_grade": "conversational",
-                                "generation": legacy_message,
-                                "content_to_format": f"{legacy_message}\n\nNOTE (authoritative): no approval card exists and nothing was opened or merged. Do not tell the person to approve anything or say that merging is something you cannot do; give the reason above.",
-                                "messages": list(state.get("messages", [])) + [AIMessage(content=legacy_message)],
-                            }
-                        return {
-                            **state,
-                            "pending_action": {"action_type": "create_pr", "details": legacy_details},
-                            "relevance_grade": "hitl_approval_required",
-                            "generation": legacy_message,
-                            "content_to_format": legacy_message,
-                            "messages": list(state.get("messages", [])) + [AIMessage(content=legacy_message)],
-                        }
                     except git_commit.GitCommitError as problem:
                         refusal = f"I can't merge this yet: {problem}"
                         return {
@@ -6184,27 +6180,6 @@ def _looks_like_approval_card(text: Any) -> bool:
     if "Approval Required" in content and ("Approve" in content or "Reject" in content):
         return True
     return any(action.get("card_marker") and action["card_marker"] in content for action in WRITE_ACTIONS.values())
-
-
-async def _legacy_pr_and_merge_card(state: dict, username: str, repo: str, none_open: "commit_flow.NoOpenPullRequest", is_admin: bool) -> tuple:
-    """(message, details) for "merge X into Y" when no pull request exists yet: the older create_pr card, which on approval opens the pull request from X into Y and squash-merges it in one step
-    (_execute_create_pr, run by execute_write_node). details is None when no card could be made, and message then says why. Admins only, as that route always was."""
-    if not is_admin:
-        return (
-            f"{none_open} Opening a pull request and merging it in one step is limited to admins; ask me to commit the changes and open the pull request instead, and I'll show a card for merging it after.",
-            None,
-        )
-    draft_state = {**state, "username": username, "repo": repo, "head_branch": none_open.head, "base_branch": none_open.base or state.get("base_branch") or "main", "pending_action": None}
-    details, summary_line = await asyncio.to_thread(_draft_create_pr, draft_state)
-    if details is None:
-        return summary_line, None
-    card = (
-        "**Approval Required**\n\n"
-        f"{summary_line}\n\n"
-        f"Approving opens this pull request and merges it into `{details['base_branch']}` in one step (squash).\n\n"
-        "*Please Approve, Modify parameters, or Reject this action.*"
-    )
-    return card, details
 
 
 async def _count_proposal(username: str, changes: dict) -> None:
@@ -6546,15 +6521,8 @@ def _execute_create_pr(username: str, details: dict) -> str:
     if res.status_code == 201:
         pr_data = res.json()
         pr_url, pr_num = pr_data.get("html_url"), pr_data.get("number")
-        merge_url = f"https://api.github.com/repos/{repo}/pulls/{pr_num}/merge"
-        merge_payload = {"commit_title": f"Merge pull request #{pr_num} from {head_branch}", "merge_method": "squash"}
-        merge_res = requests.put(merge_url, headers=headers, json=merge_payload, timeout=_GITHUB_API_TIMEOUT_SECONDS)
-        if merge_res.status_code == 200:
-            return f"**Pull Request Created and Merged Successfully!** \n\n[View Merged PR #{pr_num} on GitHub]({pr_url})"
-        return (
-            f"**Pull Request #{pr_num} Created**, but merge failed (HTTP {merge_res.status_code}):\n"
-            f"```json\n{merge_res.text}\n```\n[View PR #{pr_num} on GitHub]({pr_url})"
-        )
+        # Opening only. Merging is its own card, built from the pull request as GitHub has it, so a person never merges by approving "open a pull request".
+        return f"**Pull Request #{pr_num} Created.** Nothing was merged.\n\n[View PR #{pr_num} on GitHub]({pr_url})"
     return f"**Failed to create Pull Request** (HTTP {res.status_code}):\n```json\n{res.text}\n```"
 
 

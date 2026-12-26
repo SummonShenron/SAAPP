@@ -35,6 +35,7 @@ test('the examples the person asked for: code is </>, a web search the globe, a 
   assert.equal(stepKindOf(undefined, 'user_memory'), 'inject', 'Injected saved preferences/facts into context prompt.');
   assert.equal(stepKindOf(undefined, 'earlier_attachments'), 'add', 'Added what an earlier attachment in this conversation showed.');
   assert.equal(stepKindOf(undefined, 'attachment_context'), 'add');
+  assert.equal(stepKindOf(undefined, 'agent_talks'), 'chat', 'Answering from the saved record.');
   assert.equal(stepKindOf(undefined, 'self_correction_guardrail'), 'inject');
   assert.equal(stepKindOf(undefined, 'user_memory_recall'), 'database');
   assert.equal(stepKindOf(undefined, 'goal_nudge_checkin'), 'chat');

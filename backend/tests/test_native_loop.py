@@ -712,12 +712,53 @@ def test_a_draft_and_confirm_tool_stops_the_loop_for_the_caller_instead_of_runni
     assert acts.decisions == []
 
 
+def test_the_caller_can_answer_in_place_of_the_approval_card_and_the_loop_carries_on():
+    acts, asked = Acts(), []
+    llm = ToolLLM(asks(call("propose_merge", {"head": "feat/x"})), answers("There is nothing to merge yet."))
+    tools = [{"name": "propose_merge", "description": "merge"}]
+
+    async def instead(decision):
+        asked.append(decision["args"])
+        return "ERROR: no open pull request."
+
+    result = go(llm, acts, tools=tools, is_unsafe=lambda d: True, instead_of_approval=instead)
+    assert asked == [{"head": "feat/x"}] and acts.decisions == [] and result["final_answer"] == "There is nothing to merge yet."
+    assert any("ERROR: no open pull request." in str(m.content) for m in llm.calls[-1][0])
+
+
+def test_a_merge_asked_for_again_after_the_pull_request_is_opened_reaches_the_card():
+    from backend.utils.agent_utils import _UnsafeActionRequested
+
+    async def instead(decision):
+        answers_so_far.append(decision)
+        return "ERROR: no open pull request." if len(answers_so_far) == 1 else None
+
+    answers_so_far: list = []
+    merge = lambda i: asks(call("propose_merge", {"head": "feat/x"}, id=i))
+    llm = ToolLLM(merge("m1"), asks(call("open_pull_request", {"head": "feat/x"}, id="o")), merge("m2"), answers("unused"))
+    tools = [{"name": "propose_merge", "description": "merge"}, {"name": "open_pull_request", "description": "open"}]
+    with pytest.raises(_UnsafeActionRequested):
+        run(nl.run(llm=llm, tools=tools, act=Acts(), question="merge feat/x", is_unsafe=lambda d: d["tool_action"] == "propose_merge", instead_of_approval=instead))
+    assert len(answers_so_far) == 2
+
+
+def test_with_nothing_to_say_instead_the_card_is_still_raised():
+    from backend.utils.agent_utils import _UnsafeActionRequested
+
+    async def instead(decision):
+        return None
+
+    llm = ToolLLM(asks(call("propose_merge", {"head": "feat/x"})), answers("unused"))
+    with pytest.raises(_UnsafeActionRequested):
+        run(nl.run(llm=llm, tools=[{"name": "propose_merge", "description": "merge"}], act=Acts(), question="merge feat/x", is_unsafe=lambda d: True, instead_of_approval=instead))
+
+
 def test_the_target_doc_tool_has_a_native_schema_and_the_engine_hands_over_is_unsafe():
     declared = nt.declarations_from_menu(["- propose_append_target_doc — args: content (the text)"])
     assert [d["name"] for d in declared] == ["propose_append_target_doc"]
     assert declared[0]["parameters"]["required"] == ["content"]
     source = open(aw.__file__, encoding="utf-8").read()
-    assert 'is_unsafe=kwargs.get("is_unsafe")' in source
+    assert 'is_unsafe=kwargs.get("is_unsafe")' in source and 'instead_of_approval=kwargs.get("instead_of_approval")' in source
 
 
 # ---- checkpoints: answer or say what is still to do ----------------------------------------------------------------------------------------

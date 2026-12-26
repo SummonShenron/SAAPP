@@ -28,7 +28,7 @@ class NoGitHubToken(gc.GitCommitError):
 
 
 class NoOpenPullRequest(gc.GitCommitError):
-    """No open pull request comes from the branch the person named. `head` and `base` say which, so the older route (open it and merge it in one step) can take over."""
+    """No open pull request comes from the branch the person named (`head`, into `base` when they said): there is nothing to merge yet."""
 
     def __init__(self, message: str, head: str, base: Optional[str]):
         super().__init__(message)
@@ -497,6 +497,15 @@ def parse_merge_card(content: str) -> Optional[Dict[str, Any]]:
         "repo": repo.group(1), "number": int(pr.group(1)), "title": pr.group(2) or "", "head": branches.group(1) if branches else None, "base": branches.group(2) if branches else None,
         "method": branches.group(3) if branches else "squash", "head_sha": head.group(1) if head else None,
     }
+
+
+def no_pull_request_yet(why: str, *, with_runner: bool) -> str:
+    """What the model is told when it asks to merge a branch that has no open pull request: the route that opens one first. `with_runner`: commits run as real git on their machine. Pure."""
+    route = ("if the work is not on GitHub yet, call propose_git_commit with open_pull_request true, and merge_after true since they asked for a merge: it merges only once the checks pass. "
+             "If the branch is already pushed with nothing left to commit, call open_pull_request, and say you can merge it once its checks have passed."
+             if with_runner else
+             "if the work is not on GitHub yet, call propose_commit with open_pull_request true; if the branch is already pushed, call open_pull_request. The merge is its own card afterwards.")
+    return f"ERROR: {why} Nothing was merged and no card was shown. A merge needs an open pull request first, so take the normal route: {route}"
 
 
 def draft_merge(username: str, args: Dict[str, Any], *, repo: str, api_factory: Optional[Callable[[str], Any]] = None) -> Tuple[Dict[str, Any], str]:
