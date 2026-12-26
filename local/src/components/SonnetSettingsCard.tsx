@@ -69,11 +69,13 @@ export default function SonnetSettingsCard({ initial }: { initial: SonnetStatus 
   };
 
   const [runners, setRunners] = useState<RunnerInfo[] | null>(null);
+  const [runnersError, setRunnersError] = useState('');          // its own, so a later look that works takes it away and leaves other messages alone
   const loadRunners = useCallback(async () => {
     try {
       setRunners((await listRunners()).runners);
+      setRunnersError('');
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Could not load your runners.');
+      setRunnersError(problem instanceof Error ? problem.message : 'Could not load your runners.');
     }
   }, []);
   useEffect(() => {
@@ -107,7 +109,8 @@ export default function SonnetSettingsCard({ initial }: { initial: SonnetStatus 
       {threads && <button type="button" className="account-btn" disabled={busy} onClick={stopThreads}>Stop open threads</button>}
       <div className="sonnet-box">
         <div className="account-label">Run it on your computer</div>
-        {runners === null && <div className="account-hint">Looking for your runners...</div>}
+        {runnersError && <div className="account-error" role="alert">{runnersError}</div>}
+        {runners === null && !runnersError && <div className="account-hint">Looking for your runners...</div>}
         {runners !== null && runners.length === 0 && <div className="account-hint">Pair a runner first, under Run checks on your machine. It then connects from here with one button.</div>}
         {(runners ?? []).map(runner => (
           <div key={runner.id} className="sonnet-step">

@@ -2638,7 +2638,7 @@ CHANGELOG = [
         "id": "sonnet_with_history",
         "requires": [
             "runner/src/saapp_runner/home/history.py::def take",
-            "home_link/sonnet_worker.py",
+            "runner/src/saapp_runner/home/worker.py",
         ],
         "month": "2026-12",
         "title": "A home Sonnet that remembers the work",

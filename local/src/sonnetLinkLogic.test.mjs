@@ -88,7 +88,7 @@ const runner = (over = {}) => ({ id: 'r', name: 'laptop', version: '0.3.0', conn
 const actions = one => homeRunnerActions(one).map(button => button.action);
 
 test('a computer that cannot run it says why and offers nothing', () => {
-  for (const [over, words] of [[{ version: '0.2.8' }, /Update this runner/], [{ connected: false }, /not running right now/], [{ sonnet: null }, /Windows only/]]) {
+  for (const [over, words] of [[{ version: '0.2.8' }, /Update this runner/], [{ version: '' }, /Update this runner/], [{ version: 'dev' }, /Update this runner/], [{ connected: false }, /not running right now/], [{ sonnet: null }, /Windows only/]]) {
     assert.match(homeRunnerLine(runner(over)), words);
     assert.deepEqual(actions(runner(over)), []);
   }
@@ -139,4 +139,9 @@ test('the call to a runner goes to the route the server has, and by hand stays u
   assert.ok(read('api.ts').includes('`/api/runner/runners/${encodeURIComponent(id)}/sonnet`') && read('..', '..', 'app.py').includes('@app.post("/api/runner/runners/{runner_id}/sonnet")'));
   const card = read('components', 'SonnetSettingsCard.tsx');
   assert.ok(card.indexOf('homeRunnerActions(runner)') < card.indexOf('Set it up by hand instead') && card.indexOf('Set it up by hand instead') < card.indexOf('setupCommands(BASE_URL)'));
+});
+
+test('a runner list that failed once stops saying so when it loads again', () => {
+  const card = read('components', 'SonnetSettingsCard.tsx');
+  assert.match(card, /setRunners\(\(await listRunners\(\)\)\.runners\);\n      setRunnersError\(''\);/);
 });

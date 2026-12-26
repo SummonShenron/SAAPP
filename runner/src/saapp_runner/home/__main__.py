@@ -10,6 +10,7 @@ ALREADY_RUNNING = 5          # a worker the runner started is still going: two w
 def run(argv) -> int:
     lock = InstanceLock("-sonnet")
     if not lock.acquire():
+        print("Home Sonnet is already running on this computer, so this one did not start.", file=sys.stderr, flush=True)
         return ALREADY_RUNNING
     try:
         return main(argv)

@@ -594,12 +594,11 @@ def take_sonnet_request(db: Any, key: Dict[str, Any], request_id: Any, now: Opti
     """A runner asks for home Sonnet's key: allowed once, only against a request to connect that the person made and that this runner was given. Raises RunnerError otherwise. Blocking."""
     now = now or _now()
     runner = db[RUNNERS].find_one({"_id": key["_id"]}) or {}
-    requests = [dict(r) for r in runner.get("requests") or []]
-    for request in requests:
-        if request.get("id") == request_id and request.get("kind") == KIND_SONNET and request.get("action") == "connect" and not request.get("keyed") and request_state(request, now) == "asked":
-            request["keyed"] = True
-            db[RUNNERS].update_one({"_id": key["_id"]}, {"$set": {"requests": requests}})
-            return
+    for request in runner.get("requests") or []:
+        if request.get("id") == request_id and request.get("kind") == KIND_SONNET and request.get("action") == "connect" and request_state(request, now) == "asked":
+            # one write that only the first of two calls can make: a second key would end the first one's
+            if db[RUNNERS].update_one({"_id": key["_id"], "sonnet_keyed": {"$ne": request_id}}, {"$set": {"sonnet_keyed": request_id}}).modified_count:
+                return
     raise RunnerError("no_request", "There is no open request to connect home Sonnet. Press Connect in SAAPP again.")
 
 

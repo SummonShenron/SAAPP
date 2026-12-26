@@ -168,7 +168,7 @@ class World:
     def make(self, **over):
         return manage.HomeSonnet("https://sonic.example", self.fetch_key, self.said.append,
                                  **{"roots": lambda: [self.root], "installed": lambda: self.installed, "install": self.install, "window": self.window, "worker": self.worker,
-                                    "kill": self.killed.append, "now": lambda: self.clock, **over})
+                                    "kill": self.killed.append, "now": lambda: self.clock, "supported": lambda: True, **over})
 
     def person_connects(self, follow=""):
         """What the window does when the person presses Connect in it."""
@@ -354,6 +354,30 @@ def test_forget_stops_it_and_deletes_what_was_kept(sealing, project):
     assert home.results() == [{"id": "r2", "result": "done"}]
 
 
+def test_start_while_it_is_already_going_keeps_hold_of_the_one_that_is(sealing, project):
+    world = World(project)
+    home = connected(world)
+    home.instruct({"id": "r2", "action": "start"})
+    assert len(world.workers) == 1 and home.state == "running"
+    home.instruct({"id": "r3", "action": "stop"})
+    assert world.killed == [world.workers[0]]
+
+
+def test_forget_while_connecting_closes_the_window_and_answers_both_requests(sealing, project):
+    world = World(project)
+    home = world.make()
+    home.instruct({"id": "r1", "action": "connect"})
+    home.instruct({"id": "r2", "action": "forget"})
+    assert world.windows[0].cancelled and home.results() == [{"id": "r1", "result": "error"}, {"id": "r2", "result": "done"}] and home.state == "off"
+
+
+def test_without_being_told_it_asks_whether_this_computer_can_keep_a_secret(monkeypatch, project):
+    monkeypatch.setattr(store, "available", lambda: False)
+    home = manage.HomeSonnet("https://sonic.example", lambda request_id: KEY, lambda line: None, roots=lambda: [project])
+    home.instruct({"id": "r1", "action": "connect"})
+    assert home.code == "not_windows"
+
+
 def test_unknown_requests_are_ignored(sealing, project):
     world = World(project)
     home = world.make()
@@ -463,13 +487,14 @@ def test_the_sdk_the_runner_installs_is_the_one_the_by_hand_setup_installs():
     assert f"claude-agent-sdk=={manage.SDK_VERSION}" in (ROOT / "home_link" / "requirements.txt").read_text(encoding="utf-8")
 
 
-def test_a_second_worker_does_not_start_beside_one_that_is_going(monkeypatch):
+def test_a_second_worker_does_not_start_beside_one_that_is_going(monkeypatch, capsys):
     started = []
     monkeypatch.setattr(entry, "main", lambda argv: started.append(argv) or 0)
     held = InstanceLock("-sonnet")
     assert held.acquire()
     try:
         assert entry.run(["--managed"]) == entry.ALREADY_RUNNING and started == []
+        assert "already running" in capsys.readouterr().err
         other = InstanceLock()
         assert other.acquire()          # the runner's own lock is a different one
         other.release()
@@ -588,6 +613,84 @@ def test_the_saved_conversations_are_listed_newest_first_with_their_names(tmp_pa
     assert [one["id"] for one in history.recent(tmp_path, most=1)] == ["new-2"]
     monkeypatch.setattr(history, "sessions_of", lambda project: tmp_path / "missing")
     assert history.recent(tmp_path) == []
+
+
+def test_a_long_conversation_is_named_from_its_end_not_read_whole(tmp_path, monkeypatch):
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    monkeypatch.setattr(history, "sessions_of", lambda project: folder)
+    monkeypatch.setattr(history, "TITLE_TAIL", 500)
+    early, filler = json.dumps({"type": "custom-title", "customTitle": "Old name"}) + "\n", json.dumps({"type": "user", "text": "x" * 100}) + "\n"
+    (folder / "renamed.jsonl").write_text(early + filler * 20 + json.dumps({"type": "custom-title", "customTitle": "New name"}) + "\n", encoding="utf-8")
+    (folder / "named-only-at-the-start.jsonl").write_text(early + filler * 20, encoding="utf-8")
+    assert {one["id"]: one["title"] for one in history.recent(tmp_path)} == {"renamed": "New name", "named-only-at-the-start": ""}
+
+
+def test_what_was_spent_is_carried_over_once_from_beside_the_by_hand_command(tmp_path):
+    old, new = tmp_path / "home_link", tmp_path / "state"
+    old.mkdir()
+    worker.carry_over(old, new)
+    assert not new.exists()
+    (old / "spend.json").write_text("old spend", encoding="utf-8")
+    (old / "plan.json").write_text("old plan", encoding="utf-8")
+    worker.carry_over(old, new)
+    assert (new / "spend.json").read_text(encoding="utf-8") == "old spend" and (new / "plan.json").read_text(encoding="utf-8") == "old plan"
+    (new / "spend.json").write_text("today's", encoding="utf-8")
+    worker.carry_over(old, new)
+    assert (new / "spend.json").read_text(encoding="utf-8") == "today's"
+
+
+def test_the_by_hand_command_carries_it_over_before_it_does_anything(tmp_path):
+    beside, user = tmp_path / "home_link", tmp_path / "user"
+    beside.mkdir()
+    user.mkdir()
+    (beside / "sonnet_worker.py").write_text((ROOT / "home_link" / "sonnet_worker.py").read_text(encoding="utf-8"), encoding="utf-8")
+    (beside / "spend.json").write_text("{}", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(SRC), "HOME": str(user), "USERPROFILE": str(user)}
+    done = subprocess.run([sys.executable, str(beside / "sonnet_worker.py"), "--help"], env=env, capture_output=True, timeout=60)
+    assert done.returncode == 0 and (user / ".saapp-home-link" / "spend.json").read_text(encoding="utf-8") == "{}"
+
+
+# ---- the runner's commands ---------------------------------------------------------------------------------------------------------------------------
+
+def test_the_command_the_window_runs_in_offers_the_runners_projects_and_prints_one_line(monkeypatch, capsys, project, tmp_path):
+    from saapp_runner import cli
+
+    offered = []
+    monkeypatch.setattr(projects, "load", lambda: [project, tmp_path / "gone"])
+    monkeypatch.setattr(setup_window, "run_window", lambda listed: offered.append(listed) or {"result": "declined"})
+    assert cli.main(["sonnet-setup"]) == 0
+    assert capsys.readouterr().out == '{"result": "declined"}\n'
+    assert offered == [[{"id": projects.project_id(project), "name": "myapp", "root": str(project)}]]
+
+
+def test_the_window_is_opened_with_that_command(monkeypatch):
+    started = []
+    monkeypatch.setattr(manage.subprocess, "Popen", lambda argv, **kwargs: started.append((argv, kwargs)) or Process())
+    manage.start_window()
+    ((argv, kwargs),) = started
+    assert argv[1:] == ["-m", "saapp_runner", "sonnet-setup"] and kwargs["stdout"] == subprocess.PIPE
+
+
+@pytest.mark.parametrize("can", [True, False])
+def test_a_started_runner_looks_after_home_sonnet_only_where_it_can(monkeypatch, can):
+    from saapp_runner import cli
+
+    made = []
+
+    class Made:
+        def __init__(self, *args, **kwargs):
+            made.append(kwargs)
+
+        def hello(self):
+            return False          # ends the start here
+
+    monkeypatch.setattr(cli, "Runner", Made)
+    monkeypatch.setattr(cli, "load_credentials", lambda: {"server": "https://sonic.example", "key": "k.k"})
+    monkeypatch.setattr(store, "available", lambda: can)
+    assert cli.main(["start"]) == 1
+    home = made[0]["home"]
+    assert (isinstance(home, manage.HomeSonnet) and home.server == "https://sonic.example") if can else home is None
 
 
 # ---- the runner's loop and its calls -----------------------------------------------------------------------------------------------------------

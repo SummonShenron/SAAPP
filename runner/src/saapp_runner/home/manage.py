@@ -122,8 +122,9 @@ class HomeSonnet:
     def __init__(self, server: str, fetch_key: Callable[[str], str], say: Callable[[str], None] = print, *, roots: Callable[[], List[Path]] = project_list.load,
                  installed: Callable[[], bool] = sdk_installed, install: Callable[[], Any] = start_install, window: Callable[[], Any] = start_window,
                  worker: Callable[[List[str], str, str], Any] = start_worker, kill: Callable[[Any], None] = kill_tree, now: Callable[[], float] = time.monotonic,
-                 supported: Callable[[], bool] = store.available) -> None:
+                 supported: Optional[Callable[[], bool]] = None) -> None:
         self.server, self._fetch_key, self.say, self._roots = server, fetch_key, say, roots
+        supported = supported or store.available
         self._installed, self._install_start, self._window_start, self._worker_start, self._kill, self._now, self._supported = installed, install, window, worker, kill, now, supported
         self.state, self.code = "off", ""
         self._worker: Any = None
@@ -170,11 +171,14 @@ class HomeSonnet:
                 if store.load().get("key"):
                     store.save({"enabled": True})
                     self._falls = 0
-                    self._start()
+                    if self._worker is not None and self._worker.poll() is None:
+                        self.state, self.code = "running", ""          # already going: starting over it would lose hold of it, and Stop would not reach it
+                    else:
+                        self._start()
                 else:
                     self.state, self.code = "needs_setup", "not_connected"
             elif action == "forget":
-                self._cancel_setup()
+                self._cancel_setup("error")
                 self._end_worker()
                 store.forget()
                 self.state, self.code = "off", ""

@@ -6,7 +6,7 @@ Check the setup, no model call:  ... sonnet_worker.py --url ... --project . --dr
 IT MAKES MODEL CALLS ON YOUR CLAUDE PLAN: they count against your plan's usage limits, the same ones your own Claude Code sessions use. It signs in with a token from `claude setup-token` (the SDK ships that
 program: home_link/.venv/Lib/site-packages/claude_agent_sdk/_bundled/claude.exe). With --api-key it bills an Anthropic API key per token instead. It is for your own account only, never anybody else's.
 `--daily-budget` (default 2) is the most one day may use, in the dollars the SDK estimates (on a plan that is a measure of use, not a bill), which it says can be exceeded a little; each thread also has its
-own limit (LIMITS). What was used today is kept in home_link/spend.json.
+own limit (LIMITS). What was used today is kept in .saapp-home-link/spend.json in your user folder.
 
 THE TWO SECRETS (the link key from Settings, and the sign-in token or API key) are read from the environment or asked for with a hidden prompt. They are never printed or written to a file, and they are taken out of this
 program's environment before the session starts, which has no shell and no way to read it anyway.
@@ -793,6 +793,16 @@ def read_keys(env: Dict[str, str], need_sign_in: bool, ask: Callable[[str], str]
     return link_key, (variable, value) if need_sign_in else None
 
 
+def carry_over(old: Path, new: Optional[Path] = None) -> None:
+    """What was spent and how full the plan was used to be kept beside the by-hand command: copied over once, so an update does not start the day's limit again."""
+    new = new or STATE
+    for name in ("spend.json", "plan.json"):
+        with contextlib.suppress(OSError):
+            if (old / name).is_file() and not (new / name).exists():
+                new.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(old / name, new / name)
+
+
 def read_managed(stream: Any) -> Tuple[str, SignIn]:
     """(link key, sign-in) from one line of JSON, {"key": ..., "token": ...}, which the runner writes to this program's input: not in the command line or the environment, where other programs can list them.
     Any login for Anthropic already in the environment is removed, as with a typed one."""
@@ -820,7 +830,10 @@ def take_input() -> Any:
 
 def leave(grace: float = LEAVE_SECONDS) -> None:
     """Stops this program from another thread, as Ctrl+C would. A signal and not `interrupt_main`, which on Windows leaves a waiting program waiting. What has not stopped after `grace` seconds is ended."""
-    signal.raise_signal(signal.SIGINT)
+    if hasattr(signal, "pthread_kill"):
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)          # elsewhere a signal wakes only the thread it is sent to
+    else:
+        signal.raise_signal(signal.SIGINT)
     time.sleep(grace)
     os._exit(0)
 

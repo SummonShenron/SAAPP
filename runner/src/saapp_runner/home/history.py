@@ -229,6 +229,9 @@ def sessions_of(project: Path) -> Path:
     return SESSIONS_ROOT / re.sub(r"[^A-Za-z0-9]", "-", str(project))
 
 
+TITLE_TAIL = 1_000_000          # a conversation's name is written again as it goes on, so the latest is near its end; reading long ones whole takes half a minute
+
+
 def recent(project: Path, most: int = 15) -> List[Dict[str, Any]]:
     """The saved conversations of `project`, the most recently used first, for the person to choose from in a window on their own computer: {"id", "title" (the name it has in the app, or ""), "when"}."""
     try:
@@ -241,6 +244,7 @@ def recent(project: Path, most: int = 15) -> List[Dict[str, Any]]:
         with contextlib.suppress(OSError):
             when = datetime.fromtimestamp(path.stat().st_mtime).strftime("%b %d, %H:%M")
             with path.open("rb") as fh:
+                fh.seek(max(0, path.stat().st_size - TITLE_TAIL))          # the line this lands in the middle of will not parse, and is passed over
                 for line in fh:
                     if b'"custom-title"' in line or b'"ai-title"' in line:
                         with contextlib.suppress(ValueError, AttributeError):

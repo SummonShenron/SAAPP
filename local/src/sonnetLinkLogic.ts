@@ -3,7 +3,7 @@
  * Home Sonnet is the person's own Claude Code session at home: Sonic cannot call it, so it calls Sonic with the key made there.
  */
 import type { HomeSonnetAction, RunnerInfo, SonnetStatus } from './api';
-import { agoText, isOlderVersion } from './runnerLogic.ts';      // with the extension: the test runner loads this file directly, and needs it (the build allows it)
+import { agoText, isOlderVersion, parseVersion } from './runnerLogic.ts';      // with the extension: the test runner loads this file directly, and needs it (the build allows it)
 
 /** How often the page looks again while a new key waits for its first use. */
 export const POLL_WAITING_MS = 5000;
@@ -59,9 +59,12 @@ const WHY: Record<string, string> = {
   not_windows: 'This works on Windows only for now.',
 };
 
+/** As the server counts it: a runner that gives no plain version is too old. */
+const tooOld = (version: string): boolean => !parseVersion(version) || isOlderVersion(version, SONNET_RUNNER_SINCE);
+
 /** One sentence on home Sonnet on one computer, as its runner last said. */
 export function homeRunnerLine(runner: RunnerInfo): string {
-  if (isOlderVersion(runner.version, SONNET_RUNNER_SINCE)) return 'Update this runner (under Run checks on your machine) to run home Sonnet from here.';
+  if (tooOld(runner.version)) return 'Update this runner (under Run checks on your machine) to run home Sonnet from here.';
   if (!runner.connected) return 'This runner is not running right now.';
   const home = runner.sonnet;
   if (!home) return "This computer's runner can't run it (Windows only for now).";
@@ -80,7 +83,7 @@ export function homeRunnerLine(runner: RunnerInfo): string {
 /** The buttons that make sense for a computer: what to ask, and its label. */
 export function homeRunnerActions(runner: RunnerInfo): Array<{ action: HomeSonnetAction; label: string }> {
   const home = runner.sonnet;
-  if (!runner.connected || !home || isOlderVersion(runner.version, SONNET_RUNNER_SINCE)) return [];
+  if (!runner.connected || !home || tooOld(runner.version)) return [];
   if (home.state === 'installing' || home.state === 'asking') return [];
   if (home.state === 'off') return [{ action: 'connect', label: 'Connect' }];
   if (home.state === 'running') return [{ action: 'stop', label: 'Stop' }, { action: 'connect', label: 'Change' }];

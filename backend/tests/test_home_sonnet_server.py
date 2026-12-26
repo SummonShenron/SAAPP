@@ -174,6 +174,26 @@ def test_a_key_is_given_only_against_the_persons_open_request_to_connect_and_onc
     assert sl.authenticate(db, key)          # the refused second ask replaced nothing
 
 
+def test_two_calls_that_both_read_before_either_writes_get_one_key(db, monkeypatch):
+    record = runner(db)
+    made = rj.request_sonnet(db, PERSON, record["_id"], "connect")
+    rj.instruction_for(db, record)
+    runners = db[rj.RUNNERS]
+    seen_before = runners.find_one({"_id": record["_id"]})
+    monkeypatch.setattr(runners, "find_one", lambda *args, **kwargs: seen_before)          # both see the request not yet used
+    rj.take_sonnet_request(db, record, made["id"])
+    with pytest.raises(rj.RunnerError):
+        rj.take_sonnet_request(db, record, made["id"])
+
+
+def test_a_later_request_gets_its_own_key(db):
+    record = runner(db)
+    for _ in range(2):
+        made = rj.request_sonnet(db, PERSON, record["_id"], "connect")
+        rj.instruction_for(db, record)
+        assert sonnet_access.key_for_runner(db, record, made["id"])
+
+
 @pytest.mark.parametrize("action", ["start", "stop", "forget"])
 def test_no_key_comes_with_any_other_request(db, action):
     record = runner(db)
