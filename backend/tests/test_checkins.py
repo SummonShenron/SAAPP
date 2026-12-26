@@ -1590,3 +1590,15 @@ def test_opening_a_check_in_does_not_use_up_home_sonnets_own_conversations(db):
         thread = sl.open_opening(db, USER, now)["thread_id"]
         sl.cancel(db, USER, thread, now)
     assert sl.open_from_home(db, key, "A question for you.", now)["thread_id"]
+
+
+def test_nothing_of_sonics_counts_as_delivered_on_an_offer_home_sonnet_passed(db, monkeypatch):
+    peer_first(monkeypatch)
+    on(db)
+    now = at(22, minute=30)
+    home(db, now)
+    sonic = Sonic("PASS")
+    tick(db, now, sonic)
+    sonnet_says(db, now, "PASS")
+    assert tick(db, now, sonic) == ck.DECLINED
+    assert today(db, now)["delivered"] is False

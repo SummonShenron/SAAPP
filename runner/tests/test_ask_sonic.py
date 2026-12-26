@@ -83,3 +83,26 @@ def test_the_command_prints_the_answer_or_the_reason(monkeypatch, capsys):
 
     monkeypatch.setattr(sonic_ask, "ask", nobody)
     assert cli.main(["ask-sonic", "hi"]) == 1 and capsys.readouterr().out.strip() == "No link."
+
+
+def test_asking_waits_for_a_model_turn(monkeypatch):
+    import inspect
+
+    from saapp_runner.home import say
+
+    waited = []
+
+    class Opener:
+        def open(self, request, timeout):
+            waited.append(timeout)
+            raise TimeoutError()
+
+    monkeypatch.setattr(say.urllib.request, "build_opener", lambda *handlers: Opener())
+    assert inspect.signature(sonic_ask.ask).parameters["send"].default is sonic_ask._send_waiting
+    with pytest.raises(SayError) as caught:
+        ask(send=sonic_ask._send_waiting)
+    assert waited == [sonic_ask.ASK_TIMEOUT_SECONDS] and sonic_ask.ASK_TIMEOUT_SECONDS >= 90
+    assert sonic_ask.MAYBE_ARRIVED in str(caught.value) and KEY not in str(caught.value)
+    with pytest.raises(SayError):
+        say._send("GET", "https://sonic.example", {}, None)
+    assert waited[-1] == say.TIMEOUT_SECONDS == 30

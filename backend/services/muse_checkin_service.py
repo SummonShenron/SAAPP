@@ -303,7 +303,7 @@ async def _take_opening(db: Any, record: Dict[str, Any], view: Dict[str, Any], n
     ended = bool(result.get("end"))
     if kind not in ("send", "pass") and not ended:
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now), record
-    fields: Dict[str, Any] = {"request_id": "", "delivered": True, "peer_opening": False}
+    fields: Dict[str, Any] = {"request_id": "", "delivered": False, "peer_opening": False}          # `delivered` is about Sonic's message, and there is none yet
     if kind == "send":
         fields.update(opened_by=muse_checkins.MUSE, messages=[{"n": 1, "from": muse_checkins.MUSE, "text": text, "origin": "assistant_generated", "at": now}])
         if ended:

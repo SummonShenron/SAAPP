@@ -193,3 +193,27 @@ def test_the_route_answers_its_own_key_only(client, db, path, peer, make):
     for headers in ({}, {"Authorization": "Bearer nope"}, {"Authorization": f"Bearer {other}"}):
         assert client.post(path, json={"text": "Hi"}, headers=headers).status_code == 401
     assert len(client.said) == 2
+
+
+def test_long_earlier_asks_keep_who_said_what():
+    long = "word " * 900
+    rows = [{"_id": f"pa{n}", "day": f"2026-01-0{n}", "text": f"question {n} {long}\nlast", "reply": f"answer {n} {long}"} for n in range(1, 6)]
+    prompt = peer_asks.build_prompt("muse", "now", rows)
+    for n in range(2, 6):
+        assert f"Muse passed on: question {n}" in prompt and f"You answered: answer {n}" in prompt
+    assert "question 1 " not in prompt and "[cut]" in prompt and len(prompt) < peer_asks.EARLIER_CHARS + 1000
+
+
+def test_only_the_newest_answered_asks_are_read_back(db, monkeypatch):
+    monkeypatch.setattr(peer_asks, "RECALLED", 2)
+    for n, words in enumerate(("one", "two", "three")):
+        made = peer_asks.create(db, USER, "muse", words, "2026-01-01", NOW + timedelta(minutes=n))
+        assert peer_asks.keep_reply(db, USER, made["_id"], f"re {words}")
+    peer_asks.create(db, USER, "muse", "not answered", "2026-01-01", NOW + timedelta(minutes=9))
+    assert [row["text"] for row in peer_asks.listing(db, USER, "muse")] == ["two", "three"]
+
+
+def test_the_changelog_does_not_promise_that_sonic_knows_nothing():
+    from backend.components import sonic_changelog
+    (entry,) = [e for e in sonic_changelog.CHANGELOG if e["id"] == "ask_sonic_from_outside"]
+    assert "no memory" not in entry["line"] and "what that one and I have already said" in entry["line"] and len(entry["line"]) <= 260

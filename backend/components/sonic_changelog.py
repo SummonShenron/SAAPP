@@ -2614,7 +2614,7 @@ CHANGELOG = [
         ],
         "month": "2026-12",
         "title": "Ask me from your coding window or Muse",
-        "line": "I can answer when you have Claude in your coding window, or Muse, pass me a question. I reply in words only, with no tools and no memory of you there, and can tell you later what was asked.",
+        "line": "I can answer when you have Claude in your coding window, or Muse, pass me a question. I reply in words only, with no tools, knowing only what that one and I have already said, and can tell you later what was asked.",
         "keywords": ["ask sonic from claude code", "ask sonic from muse", "reach you from muse", "message you from outside the app", "can muse message you"],
         "volunteer": [],
     },

@@ -841,3 +841,22 @@ def test_over_budget_when_muse_passes_sonic_is_not_asked(db, monkeypatch):
 def test_muses_offer_is_in_the_words_sonic_is_given():
     assert checkins.INVITATION in ml.CHECKIN_OFFERED and "has chosen to contact you" not in ml.CHECKIN_OFFERED + ml.CHECKIN_OPENED
     assert "do not open apps or connectors" in ml.CHECKIN_OFFERED and "do not open apps or connectors" in ml.CHECKIN_OPENED
+
+
+def test_only_a_check_in_is_ever_worded_as_an_opening(db):
+    muse(db)
+    ml.create_checkin(db, USER, "target", "r1", NOW, [], ml.CHANNEL, "offered")
+    assert "opening" not in db[ml.REQUESTS].docs["r1"]
+    ml.create_checkin(db, USER, "target", "r2", NOW, [], ml.CHECKIN, "offered")
+    assert db[ml.REQUESTS].docs["r2"]["opening"] == "offered"
+
+
+def test_nothing_of_sonics_counts_as_delivered_on_an_offer_muse_passed(db, monkeypatch):
+    muse_first(monkeypatch)
+    muse(db)
+    on(db)
+    sonic = Sonic("PASS")
+    tick(db, sonic)
+    muse_says(db, "PASS")
+    assert tick(db, sonic) == checkins.DECLINED
+    assert today(db)["delivered"] is False

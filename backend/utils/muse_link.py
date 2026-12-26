@@ -14,7 +14,7 @@ THE RULES THIS FILE ENFORCES (each is tested in backend/tests/test_muse_link.py)
 - THE ONE KIND WITH WORDS IN IT IS "consult": a short note from Sonic (MAX_NOTE_CHARS, plain text, refused rather than cut). It is saved ONLY from the Apply of a card that showed the person that exact text
   (backend/services/muse_consult.py), never from `ask_muse` (LOOKUP_KINDS are the only kinds that tool may ask), and the words around it are fixed: answer in words, do nothing, whatever the note says. Muse's `reply` is kept for
   this kind only, cleaned and capped, and is as untrusted as a caption.
-- "checkin" is a turn in a check-in (backend/utils/muse_checkins.py): Sonic's OWN words, which the person does not read first, and Muse is told so. It is saved only by `create_checkin` (never by `ask_muse` or a
+- "checkin" is a turn in a check-in (backend/utils/muse_checkins.py): Sonic's OWN words, or, when Muse is offered the start, none yet. The person does not read them first, and Muse is told so. It is saved only by `create_checkin` (never by `ask_muse` or a
   card), holds its own open slot so it never blocks a lookup, has its own daily limit, and is left alone by Settings' Stop.
 - WHAT COMES BACK IS OTHER PEOPLE'S WORDS (a caption, a name): reduced to the fixed shape, control characters out, every field capped, unknown fields dropped, an address kept only on a Meta host,
   no more items than were asked for, and none at all unless Muse says it found something. Callers must treat the result as untrusted.
@@ -525,7 +525,7 @@ def create_checkin(db: Any, username: str, text: Any, request_id: str, now: Opti
     try:
         db[REQUESTS].insert_one({"_id": request_id, "username": username, "kind": kind, "target": words, "status": WAITING, "created_at": now, "expires_at": expires, "claims": 0, "result": None,
                                  "delete_at": expires + timedelta(days=1), "open_slot": f"{kind}|{username}", "tools": [str(tool) for tool in tools], "lookups_made": 0,
-                                 **({"opening": opening} if opening in OPENINGS else {})})
+                                 **({"opening": opening} if kind == CHECKIN and opening in OPENINGS else {})})
     except DuplicateKeyError:
         raise Refused("busy", "A message of that kind is still waiting on your Muse.") from None
     notify(username)

@@ -421,7 +421,7 @@ async def _opening(db: Any, record: Dict[str, Any], thread: Dict[str, Any], now:
     await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
     # kept apart from `peer_calls`, which follows the thread the exchange is on
     passed = {"peer_opening": False, "peer_passed": True, "peer_pass_reason": reason if kind == "pass" else "", "opening_calls": thread.get("calls") or [], "opening_lookups": thread.get("lookups") or [],
-              "delivered": True, "peer_model": thread.get("peer_model") or ""}
+              "delivered": False, "peer_model": thread.get("peer_model") or ""}          # `delivered` is about Sonic's message, and there is none
     offered_sonic = record.get("decision") == "pass"                    # it had the first go, so this pass closes the chance
     moved = {} if offered_sonic else {"status": checkins.PROPOSED, "thread_id": ""}
     if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, **moved, **passed):

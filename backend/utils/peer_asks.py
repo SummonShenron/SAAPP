@@ -23,6 +23,8 @@ REPLY_CHARS = 4000
 KEEP_DAYS = 30
 EARLIER_SHOWN = 4                # asks from the same peer put in front of Sonic
 EARLIER_CHARS = 4000
+EARLIER_PART_CHARS = 400          # each question and answer in front of Sonic is cut to this, on one line, so four always fit with their speakers named
+RECALLED = 40                     # the newest asks from a peer that are read back
 
 _WHO = {SONNET: "Claude Sonnet, another AI, running on your owner's computer", MUSE: "Muse, Meta's assistant, which your owner connected"}
 
@@ -76,9 +78,15 @@ def keep_reply(db: Any, username: str, ask_id: str, reply: str) -> bool:
 
 
 def listing(db: Any, username: str, peer: str) -> List[Dict[str, Any]]:
-    """The answered asks from this peer, oldest first. Blocking."""
-    rows = [doc for doc in db[COLLECTION].find({"username": username, "peer": peer}) if doc.get("reply")]
-    return sorted(rows, key=lambda doc: str(doc.get("created_at")))
+    """The newest RECALLED answered asks from this peer, oldest first. Blocking."""
+    rows = db[COLLECTION].find({"username": username, "peer": peer, "reply": {"$ne": ""}}).sort("created_at", -1).limit(RECALLED)
+    return list(rows)[::-1]
+
+
+def _short(text: Any) -> str:
+    """One line of at most EARLIER_PART_CHARS."""
+    line = " ".join(str(text or "").split())
+    return line if len(line) <= EARLIER_PART_CHARS else line[:EARLIER_PART_CHARS].rstrip() + " [cut]"
 
 
 def system_prompt(peer: str) -> str:
@@ -95,7 +103,7 @@ def build_prompt(peer: str, text: str, earlier: List[Dict[str, Any]], talks: str
     parts = []
     if talks:
         parts.append(f"Your earlier check-ins with {name}, as recorded [{mark}]:\n\n{talks}\n\n[end of record {mark}]")
-    blocks = [(str(doc.get("_id")), "\n".join([f"{doc.get('day')}:", checkin_tools.record_line(1, f"{name} passed on: {doc.get('text')}"), checkin_tools.record_line(2, f"You answered: {doc.get('reply')}")]))
+    blocks = [(str(doc.get("_id")), "\n".join([f"{doc.get('day')}:", checkin_tools.record_line(1, f"{name} passed on: {_short(doc.get('text'))}"), checkin_tools.record_line(2, f"You answered: {_short(doc.get('reply'))}")]))
               for doc in earlier[-EARLIER_SHOWN:]]
     shown, _ = checkin_tools.fit(blocks, EARLIER_CHARS)
     if shown:
