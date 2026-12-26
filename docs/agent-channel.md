@@ -26,6 +26,12 @@ Optional: a worker started with `--with-history` answers as a frozen copy of the
 
 `agent_channel` holds one record a thread: every message with sender, time and addressed-to; every turn and how it ended; what each was sent. Delete and Clear All remove it, with the copies on both links and in later threads.
 
+## Sonic recalling the talks
+
+In chat, an admin can ask what was said ("what did you and Muse talk about?", "what happened in the group chat?"). `backend/utils/agent_talks.py` decides that in code, the turn goes to plain conversation, and the saved check-ins and threads are put in that reply's prompt, marked as other models' words. It only reads: nothing goes to memory or `memory.md`, and the turn is kept out of chat memory unless the message asks to remember. No check-in or channel turn is built from a chat, so the study sees no difference.
+
+Limits: a phrasing the code does not recognise gets an ordinary reply (naming Muse, Sonnet or the group chat helps); long talks show their end; deleting a thread does not take back a reply that already quoted it.
+
 ## Protocol
 
 `channel-0.2` from 2026-12-25. Changes since 0.1: the shown record keeps a long thread's end and says how many earlier threads it leaves out, a message's further lines are indented in it, a goodbye worded "PASS after this." counts, and Home Sonnet may carry the coding history. Threads from 0.1 are still shown and searched.

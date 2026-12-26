@@ -80,7 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import agent_channel, checkins, cloud_tasks, muse_checkins, muse_link, sonnet_access, sonnet_link
+from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, muse_checkins, muse_link, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
 from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service
 from backend.utils import sonic_folder as sonic_folder_utils
@@ -1117,6 +1117,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):
         initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
+    # A look back at a check-in or the group chat (backend/utils/agent_talks.py), by the admins who have them: the turn goes to plain conversation, where the saved record is put in the prompt.
+    initial_state["talks_asked"] = bool(not is_guest_username(username) and get_db() is not None and agent_talks.wanted(messages_state) and await asyncio.to_thread(sonnet_gate.allowed, username))
     if not is_guest_username(username) and cloud_tasks.can_start(username) and await asyncio.to_thread(sonnet_gate.allowed, username):      # an admin: who sees the report
         initial_state["cloud_task_ready"] = True
 
@@ -1894,8 +1896,14 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
 
             # A piece Sonic has really read whose meaning overlaps what they just said (backend/utils/relevant_findings.py): takes the turn's one proactive slot ahead of a memory
             # callback, so a real overlap is not lost to a routine follow-up. Never for a guest or under a safety context.
+            talks_block = ""
+            if source_type == "conversational" and final_state.get("talks_asked") and risk_level == RISK_NONE and not meeting_context:
+                talks_block = await asyncio.to_thread(agent_talks.block, get_db(), username, messages_state)
+                prompt = prompt + talks_block
+                tally(turn_counts, "talks_recalled")
+                yield f"data: {json.dumps({'event': 'node_progress', 'node': 'agent_talks', 'title': 'Reading back my check-ins and group chats', 'detail': 'Answering from the saved record.'})}\n\n"
             finding_offer = None
-            if source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context and not shelf_utils.asks_what_reading(question):
+            if source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context and not talks_block and not shelf_utils.asks_what_reading(question):
                 finding_offer = await asyncio.to_thread(
                     relevant_findings.select, get_db(), username, question, chat_sessions[history_key],
                     source_type=source_type, risk_active=False, energy_tier=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)),
@@ -1958,7 +1966,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     source_type=source_type, risk_active=False,
                     energy_tier=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)),
                     proactive_taken=bool(open_loop_entry or headsup_entry or task_results_context or meeting_context or relatable_entry or encouragement_entry or self_history
-                                         or callback_offered or goal_nudge_context or finding_offer),
+                                         or callback_offered or goal_nudge_context or finding_offer or talks_block),
                 )
                 # A shared moment (backend/utils/shared_moments.py): something real from their history with Sonic that THIS message calls up by a cue, and that they
                 # approved. It takes the turn's one slot, ahead of a getting-to-know-you question (their own words asked for it).
@@ -2682,7 +2690,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         guest=False, risk_active=risk_level != RISK_NONE, energy_tier=own_tier,
                         tools_used=list(llm_turn.tools),
                     ))
-            if shared_page or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
+            if shared_page or talks_block or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
                 ai_message.additional_kwargs[experience_capture.UNTRUSTED_MARK] = True       # text someone else wrote went into this turn: no note is ever written from a signal about it
             if llm_turn.leanings and code_outcomes.LEANINGS_MARK not in ai_message.additional_kwargs:
                 # A plain conversation turn that used working leanings: stamped the same way, so the next message is counted against them.
@@ -2757,6 +2765,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     yield f"data: {json.dumps({'event': 'tokens', **token_figures})}\n\n"
             # A false "I can't edit files" reply would otherwise be remembered and recalled into
             # later prompts as if it were a fact (a real memory chunk did exactly that).
+            talks_unremembered = bool(talks_block) and not pane_questions.asks_to_remember(question)       # the same for what was said in a check-in
+            if talks_unremembered:
+                tally(turn_counts, "talks_turn_not_remembered")
             # A turn that read their Browser pane is kept out of memory unless the message asks to remember: the pane often shows other people's words (backend/utils/pane_questions.py).
             pane_unremembered = "read_browser_pane" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)
             if pane_unremembered:
@@ -2770,7 +2781,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             sonnet_unremembered = "consult_sonnet" in llm_turn.tools and not pane_questions.asks_to_remember(question)       # another model's words are not theirs
             if sonnet_unremembered:
                 tally(turn_counts, "sonnet_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not talks_unremembered and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.

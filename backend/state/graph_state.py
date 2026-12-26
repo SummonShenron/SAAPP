@@ -85,6 +85,7 @@ class GraphState(TypedDict):
     change_cards: Optional[bool]                # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so propose_calendar_change may be offered (backend/services/change_cards.py)
     open_tab_line: Optional[str]               # while they let Sonic look at one tab of their own browser: one line saying so and where (backend/utils/browser_extension.py tab_line)
     muse_line: Optional[str]                    # while their Muse (Meta's assistant) has checked in lately and may be asked: one line saying so (backend/utils/muse_reading.py LINE); empty otherwise
+    talks_asked: Optional[bool]                 # this message looks back at a check-in or the group chat (backend/utils/agent_talks.py), for an admin: answered in conversation from the record
     sonnet_away: Optional[str]                  # while their home Sonnet is set up but its worker is not checking in: one line saying so and when it last did (sonnet_consult.away_line); empty otherwise
     sonnet_line: Optional[str]                  # while an admin's home Sonnet worker has checked in lately: one line saying so (backend/services/sonnet_consult.py LINE); empty otherwise
     cloud_task_ready: Optional[bool]             # this account can start a cloud task (backend/utils/cloud_tasks.py): the named one, with the routine's id and token set

@@ -222,6 +222,8 @@ _PLAIN_KEYS = _PLAIN_KEYS + MUSE_KEYS
 # memory, and second looks at a change asked for or not possible. Counts only.
 SONNET_KEYS = ("sonnet_asked", "sonnet_answered", "sonnet_slow", "sonnet_refused", "sonnet_read", "sonnet_turn_not_remembered", "sonnet_look_asked", "sonnet_look_skipped")
 _PLAIN_KEYS = _PLAIN_KEYS + SONNET_KEYS
+# Sonic answering from its check-ins and group chats (backend/utils/agent_talks.py): a reply given the record, and one kept out of memory. Counts only.
+_PLAIN_KEYS = _PLAIN_KEYS + ("talks_recalled", "talks_turn_not_remembered")
 # Cloud tasks (backend/services/cloud_task_service.py): the card to start one and how it ended, and the reports sent back or refused. Counts only.
 CLOUD_TASK_KEYS = ("cloud_task_shown", "cloud_task_applied", "cloud_task_declined", "cloud_task_failed", "cloud_task_timeout", "cloud_task_refused", "cloud_task_typed", "cloud_report_received", "cloud_report_refused")
 _PLAIN_KEYS = _PLAIN_KEYS + CLOUD_TASK_KEYS

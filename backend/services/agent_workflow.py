@@ -916,6 +916,11 @@ def build_agent_plan(intent: str, state: dict) -> dict:
         logger.info("[Coordinator] Routing a question about its reading to conversation.")
         state["last_intent"] = "conversational"
         return {"agents": ["conversational"], "skip": []}
+    # "What did you and Muse talk about?" is answered from the saved record of the check-ins and the group chat, which app.py puts in the prompt (backend/utils/agent_talks.py).
+    if _messages and state.get("talks_asked"):
+        logger.info("[Coordinator] Routing a question about its check-ins to conversation.")
+        state["last_intent"] = "conversational"
+        return {"agents": ["conversational"], "skip": []}
     # "How are things going on your end?", "how was your day?", "any downtime?" are about Sonic itself, answered from its own records in app.py
     # (backend/utils/self_report.py); the tool agent has no way to answer them and used to go looking in the logs.
     # The same for "what do you have planned", "do you have a busy day today?" and "you do have a schedule": about Sonic's own routines (backend/utils/routines.py), not the person's calendar.

@@ -2607,6 +2607,18 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "recall_agent_talks",
+        "requires": [
+            "backend/utils/agent_talks.py::def block",
+            "app.py::to_thread(agent_talks.block,",
+        ],
+        "month": "2026-12",
+        "title": "Remembering my check-ins and group chats",
+        "line": "For admins using check-ins or the group chat, I can now tell you what was said in them: ask what I talked about with Muse or home Sonnet and I answer from the saved record.",
+        "keywords": ["group chat with muse", "what you and sonnet talked about", "what you and muse talked about", "your check-ins with muse"],
+        "volunteer": [],
+    },
+    {
         "id": "consult_sonnet",
         "requires": [
             "backend/services/sonnet_consult.py::def consult",
