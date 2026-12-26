@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner" / "src" / "saapp_runner" / "home"))
 import guard  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
 import asyncio
-import importlib.util
+import importlib
 import pathlib
 import sys
 from datetime import timedelta
@@ -23,11 +23,8 @@ USER = study.USER
 
 
 def load_worker():
-    spec = importlib.util.spec_from_file_location("sonnet_worker_for_tools", ROOT / "home_link/sonnet_worker.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    sys.path.insert(0, str(ROOT / "runner" / "src"))
+    return importlib.import_module("saapp_runner.home.worker")
 
 
 w = load_worker()

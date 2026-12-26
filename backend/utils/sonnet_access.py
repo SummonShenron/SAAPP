@@ -5,9 +5,16 @@ from typing import Any, Callable, Dict
 
 from fastapi import HTTPException, Request
 
-from backend.utils import sonnet_link
+from backend.utils import runner_jobs, sonnet_link
 
 NOT_AVAILABLE = "The home Sonnet link is not available on this account."
+
+
+def key_for_runner(db: Any, runner_key: Dict[str, Any], request_id: Any) -> str:
+    """A link key for a runner that was asked to connect home Sonnet and whose person said yes on that computer. Only against that open request, and once; it replaces any key before it. Raises
+    runner_jobs.RunnerError. Blocking."""
+    runner_jobs.take_sonnet_request(db, runner_key, request_id)
+    return sonnet_link.create_key(db, runner_key["username"])["key"]
 
 
 def http_error(refused: "sonnet_link.Refused") -> HTTPException:

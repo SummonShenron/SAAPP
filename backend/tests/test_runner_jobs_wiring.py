@@ -15,7 +15,7 @@ def block(route: str, length: int = 900) -> str:
     return text[:end]
 
 
-RUNNER_SIDE = ['@app.post("/api/runner/hello")', '@app.get("/api/runner/next")', '@app.post("/api/runner/jobs/{job_id}/heartbeat")', '@app.post("/api/runner/jobs/{job_id}/result")']
+RUNNER_SIDE = ['@app.post("/api/runner/hello")', '@app.get("/api/runner/next")', '@app.post("/api/runner/jobs/{job_id}/heartbeat")', '@app.post("/api/runner/jobs/{job_id}/result")', '@app.post("/api/runner/sonnet-key")']
 PAGE_SIDE = ['@app.get("/api/runner/runners")', '@app.post("/api/runner/runners/{runner_id}/settings")', '@app.post("/api/runner/runners/{runner_id}/projects")',
              '@app.delete("/api/runner/runners/{runner_id}/projects/{project_id}")', '@app.post("/api/runner/pairings")', '@app.delete("/api/runner/keys/{key_id}")', '@app.get("/api/runner/jobs/{job_id}")',
              '@app.post("/api/runner/jobs/{job_id}/approve")', '@app.post("/api/runner/jobs/{job_id}/cancel")', '@app.post("/api/runner/changes")']

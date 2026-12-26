@@ -2,12 +2,13 @@
 fake SDK in place of the Claude Agent SDK: no model, no network."""
 import asyncio
 import http.client
-import importlib.util
+import importlib
 import json
 import logging
 import os
 import pathlib
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -22,11 +23,12 @@ from backend.utils import sonnet_link as sl
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
+HOME = ROOT / "runner/src/saapp_runner/home"
+sys.path.insert(0, str(ROOT / "runner" / "src"))
+
+
 def load_worker():
-    spec = importlib.util.spec_from_file_location("sonnet_worker_under_test", ROOT / "home_link/sonnet_worker.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module("saapp_runner.home.worker")
 
 
 w = load_worker()
@@ -158,7 +160,7 @@ def logged():
 
     class Keep(logging.Handler):
         def emit(self, record):
-            if record.filename == "sonnet_worker.py":
+            if record.filename == "worker.py" and "saapp_runner" in record.pathname:
                 lines.append(record.getMessage())
 
     handler, before = Keep(), w.logger.level
@@ -441,7 +443,7 @@ def test_the_claim_is_renewed_while_the_session_works(db, home, monkeypatch):
 def test_a_key_that_no_longer_works_stops_the_worker_with_the_servers_words(db, home):
     worker = home(FakeSDK())
     sl.disconnect(db, "jack")
-    assert once(worker) == 1 and "not valid" in home.lines[-1] and home.secret not in home.lines[-1]
+    assert once(worker) == w.KEY_REFUSED and "not valid" in home.lines[-1] and home.secret not in home.lines[-1]
 
 
 def test_the_dry_run_makes_no_model_call(db, server, project, monkeypatch, capsys, logged):
@@ -705,10 +707,11 @@ def test_the_worker_uses_no_f_string_that_needs_python_3_12():
     import tokenize
 
     if not hasattr(tokenize, "FSTRING_START"):
-        compile((ROOT / "home_link/sonnet_worker.py").read_text(encoding="utf-8"), "sonnet_worker.py", "exec")     # on 3.11 itself, compiling is the check
+        for path in sorted(HOME.glob("*.py")):
+            compile(path.read_text(encoding="utf-8"), path.name, "exec")     # on 3.11 itself, compiling is the check
         return
     open_quotes, depth, bad = [], [], []
-    for token in tokenize.generate_tokens(io.StringIO((ROOT / "home_link/sonnet_worker.py").read_text(encoding="utf-8")).readline):
+    for token in (t for path in sorted(HOME.glob("*.py")) for t in tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline)):
         if token.type == tokenize.FSTRING_END:
             open_quotes.pop()
             depth.pop()

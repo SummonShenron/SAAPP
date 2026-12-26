@@ -31,3 +31,7 @@
 .sonnet-code { min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: 0.8rem; }
 
 .sonnet-done { margin-top: 0.6rem; }
+
+.sonnet-byhand { margin-top: 1rem; }
+
+.sonnet-byhand summary { cursor: pointer; color: var(--text-muted); font-size: 0.82rem; }

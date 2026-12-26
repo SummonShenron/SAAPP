@@ -217,7 +217,7 @@ export function requestsOpen(requests: Array<Pick<RunnerRequest, 'state'>>): boo
 
 /** The requests worth showing under a runner: the ones not yet answered, and the ones that did not end in a project being added. */
 export function requestsToShow(requests: RunnerRequest[]): RunnerRequest[] {
-  return requests.filter(request => request.state !== 'added');
+  return requests.filter(request => request.state !== 'added' && request.kind !== 'sonnet');      // home Sonnet has its own card
 }
 
 /** The latest request to send this project's files, or undefined. */

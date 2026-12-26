@@ -1,4 +1,4 @@
-"""The frozen copy of a coding conversation (home_link/history.py) and the home worker answering as it (--with-history). A made-up saved conversation, a fake SDK and an in-memory database: no model,
+"""The frozen copy of a coding conversation (runner/src/saapp_runner/home/history.py) and the home worker answering as it (--with-history). A made-up saved conversation, a fake SDK and an in-memory database: no model,
 no network, and nothing of the person's own conversations is read. The secret-shaped strings are put together as the tests run, so that none sits in this public repository."""
 import asyncio
 import json
@@ -469,7 +469,7 @@ def previewing(frozen, tmp_path, monkeypatch):
     """previewing(sdk, *flags) runs `--preview` as the command would, with no link key and nowhere to send anything. Gives the exit code."""
     def run(sdk, *flags):
         monkeypatch.setattr(history, "SNAPSHOT_DIR", frozen[1])
-        monkeypatch.setattr(w, "HERE", tmp_path)
+        monkeypatch.setattr(w, "STATE", tmp_path)
         monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
         monkeypatch.setenv(w.PLAN_VARIABLE, "sk-ant-TEST")
         monkeypatch.delenv("SONNET_LINK_KEY", raising=False)
@@ -742,9 +742,9 @@ def test_a_bad_list_is_said_and_nothing_starts(tmp_path, monkeypatch, logged, fr
     monkeypatch.setattr(history, "SNAPSHOT_DIR", frozen[1])
     monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: ("key", (w.PLAN_VARIABLE, "sk-ant-TEST")))
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", FakeSDK())
-    monkeypatch.setattr(w, "HERE", tmp_path)
-    for command in (["--url", base.URL, "--with-history"], ["--preview"]):
-        assert w.main(command) == 1 and "could not be read" in logged[-1]
+    monkeypatch.setattr(w, "STATE", tmp_path)
+    for command, code in ((["--url", base.URL, "--with-history"], w.HISTORY_UNUSABLE), (["--preview"], 1)):
+        assert w.main(command) == code and "could not be read" in logged[-1]
 
 
 # ---- messages marked private --------------------------------------------------------------------------------------------------------------------------
@@ -1070,8 +1070,8 @@ def test_following_something_that_is_not_there_starts_nothing(tmp_path, monkeypa
     saved(short, monkeypatch, project)
     monkeypatch.setattr(w, "read_keys", lambda *args, **kwargs: ("key", (w.PLAN_VARIABLE, "sk-ant-TEST")))
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", FakeSDK())
-    monkeypatch.setattr(w, "HERE", tmp_path)
-    assert w.main(["--url", base.URL, "--project", str(project), "--follow", "nothing-here"]) == 1
+    monkeypatch.setattr(w, "STATE", tmp_path)
+    assert w.main(["--url", base.URL, "--project", str(project), "--follow", "nothing-here"]) == w.HISTORY_UNUSABLE
     assert "no saved conversation nothing-here" in logged[-1]
 
 

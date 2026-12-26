@@ -13,8 +13,8 @@ from .service import service_id
 
 
 class InstanceLock:
-    def __init__(self) -> None:
-        self.path = home() / f"{service_id()}.lock"
+    def __init__(self, name: str = "") -> None:
+        self.path = home() / f"{service_id()}{name}.lock"          # `name` for another thing that may run once: the home worker
         self._handle: Optional[Any] = None
 
     def acquire(self) -> bool:

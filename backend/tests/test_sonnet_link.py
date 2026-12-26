@@ -712,12 +712,11 @@ def test_every_message_kind_has_a_sender_and_nothing_tells_the_other_side_to_act
 # ---- the home command ---------------------------------------------------------------------------------------------------------------------------------------
 
 def _say_module():
-    import importlib.util
+    import importlib
+    import sys
 
-    spec = importlib.util.spec_from_file_location("sonnet_say", ROOT / "home_link/sonnet_say.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    sys.path.insert(0, str(ROOT / "runner" / "src"))
+    return importlib.import_module("saapp_runner.home.say")
 
 
 ENV = {"SONNET_LINK_URL": "https://sonic.example.com/", "SONNET_LINK_KEY": "sk123.secret-value"}

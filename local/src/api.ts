@@ -2330,7 +2330,10 @@ export interface RunnerProject { id: string; name: string; status: string; check
 /** A request to add a project: the page sends only the folder NAME, and the person chooses the folder in a window on their own computer. */
 export type RunnerRequestState = 'waiting' | 'asked' | 'added' | 'shared' | 'declined' | 'no_picker' | 'error' | 'expired';
 /** A request to add a project, or (kind 'files') to send a project's files to SAAPP so Sonic can read them: a window on the person's computer asks first. `project_id` is the runner's own id for the project. */
-export interface RunnerRequest { id: string; name: string; state: RunnerRequestState; kind?: 'files'; project_id?: string; }
+export interface RunnerRequest { id: string; name: string; state: RunnerRequestState; kind?: 'files' | 'sonnet'; project_id?: string; action?: HomeSonnetAction; }
+/** What may be asked of home Sonnet on a runner (backend/utils/runner_jobs.py SONNET_ACTIONS), and how the runner says it stands there (runner/src/saapp_runner/home/manage.py). */
+export type HomeSonnetAction = 'connect' | 'start' | 'stop' | 'forget';
+export interface HomeSonnetReport { state: 'off' | 'installing' | 'asking' | 'running' | 'stopped' | 'needs_setup' | 'failed'; code: string; history: boolean; project: string; }
 /** Whether this runner is older than the version the server wants, and whether a click on Update is still waiting for the runner to pick it up. */
 export interface RunnerUpdate {
   wanted: string; available: boolean; pending: boolean;
@@ -2347,6 +2350,8 @@ export interface RunnerInfo {
   browser?: string;
   /** Whether this runner can keep a server running and look at a page: new enough and a browser found. */
   looks?: boolean;
+  /** Home Sonnet on this computer, or null/absent when its runner cannot run it (too old, or not Windows). */
+  sonnet?: HomeSonnetReport | null;
   /** One code from a fixed list the runner reports about itself ('' from an older runner), and when it was last seen. */
   status: string; last_seen: string | null;
   /** 'service' when the runner started by itself at login, 'hand' when a person ran it, '' from an older runner. */
@@ -2390,6 +2395,9 @@ export interface RunnerPairing {
 }
 export interface RunnerList { runners: RunnerInfo[]; limit: number; min_version: string; install: { configured: boolean; version: string }; }
 export const listRunners = (): Promise<RunnerList> => taskRequest('/api/runner/runners', {}, 'Failed to load your runners.');
+/** Asks a runner of yours to connect, start or stop home Sonnet. Connecting opens a window on that computer; nothing starts unless you say yes there. */
+export const askRunnerSonnet = (id: string, action: HomeSonnetAction): Promise<{ id: string; action: HomeSonnetAction; state: string }> =>
+  taskRequest(`/api/runner/runners/${encodeURIComponent(id)}/sonnet`, { method: 'POST', body: JSON.stringify({ action }) }, 'Could not ask that runner.');
 export const createRunnerPairing = (name: string, folderName = ''): Promise<RunnerPairing> =>
   taskRequest('/api/runner/pairings', { method: 'POST', body: JSON.stringify({ name, folder_name: folderName }) }, 'Failed to make a pairing code.');
 /** Saves a choice: a project's checks and fake-key setting (give `project_id`), or the runner's own `auto_update`. Anything left out is unchanged. */
