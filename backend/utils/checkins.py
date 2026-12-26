@@ -17,8 +17,8 @@ from backend.utils import checkin_tools, sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.8"
-RECORD_PROTOCOLS = ("0.7", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: 0.8 changed only that the record is always shown, so what was said under 0.7 is still remembered
+PROTOCOL_VERSION = "0.9"
+RECORD_PROTOCOLS = ("0.7", "0.8", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start
 PILOT_OPPORTUNITIES = 4                                # the first four chances of this protocol: they show it runs, and no conclusion is drawn from them
 ARMS = ("haiku",)                                      # which model speaks as Sonic (`sonic_arm`). Flash spoke too until protocol 0.6; a model is shown only its own earlier exchanges
 CELLS = tuple(("B", arm) for arm in ARMS)               # every chance is shown the earlier exchanges ("B"). Until 0.7 half were not ("A"): with the other two always remembering, only Sonic was without
@@ -137,6 +137,11 @@ def phase(index: int) -> str:
 
 # ---- the records --------------------------------------------------------------------------------------------------------------------------------------
 
+def who_first(seed: str, key: str, peer: str) -> str:
+    """Who is offered the start of this chance first, Sonic or the peer: chance picks it, and the other is offered it only if the first passes."""
+    return min((sonnet_link.SONIC, peer), key=lambda who: _number(seed, "first", key, who))
+
+
 def record_id(username: str, key: str) -> str:
     """`key` is the day for the daily chance, and the day with a number for a run started by hand."""
     return f"{username}:{PROVIDER}:{key}"
@@ -231,6 +236,7 @@ def _records(db: Any, username: str) -> List[Dict[str, Any]]:
 def listing(db: Any, username: str, limit: int = 200) -> List[Dict[str, Any]]:
     """What the Connections page shows, newest first. Not the condition or the phase: the person reads and codes these, and knowing which is which would colour it. Blocking."""
     return [{"id": doc["_id"], "key": key_of(doc["_id"]), "manual": doc.get("trigger") == MANUAL, "day": doc.get("day"), "status": doc.get("status"), "end_reason": doc.get("end_reason") or "", "decision": doc.get("decision") or "", "pass_reason": doc.get("pass_reason") or "",
+             "opened_by": doc.get("opened_by") or "", "peer_offered": bool(doc.get("peer_offered")), "peer_pass_reason": doc.get("peer_pass_reason") or "",
              "messages": [{"n": m.get("n"), "from": m.get("from"), "text": m.get("text"), "at": _iso(m.get("at"))} for m in doc.get("messages") or []]}
             for doc in reversed(_records(db, username)[-limit:])]
 
@@ -239,7 +245,7 @@ def export(db: Any, username: str) -> List[Dict[str, Any]]:
     """Every record with everything the study records, for analysis. Blocking."""
     out = []
     for doc in _records(db, username):
-        row = {key: value for key, value in doc.items() if key not in ("_id", "username", "thread_id", "seed")}      # the seed would give away every day still to come
+        row = {key: value for key, value in doc.items() if key not in ("_id", "username", "thread_id", "thread_ids", "seed")}      # the seed would give away every day still to come
         row["id"] = key_of(doc["_id"])                  # the whole id starts with the username, and this file may be shared
         for name in ("history_ids", "looked_up"):
             if name in row:
@@ -257,11 +263,16 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
     now = now or _now()
     wanted = [doc for doc in _records(db, username) if record is None or doc["_id"] == record]
     for doc in wanted:
-        if doc.get("thread_id"):
-            db[sonnet_link.THREADS].delete_one({"_id": doc["thread_id"], "username": username})
+        for thread_id in _threads(doc):
+            db[sonnet_link.THREADS].delete_one({"_id": thread_id, "username": username})
         db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")), "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
     _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
+
+
+def _threads(doc: Dict[str, Any]) -> List[str]:
+    """Every link thread that carried this chance: the one it is on, and one before it on which home Sonnet passed the start."""
+    return sorted({str(one) for one in [doc.get("thread_id"), *(doc.get("thread_ids") or [])] if one})
 
 
 def without_prompts(calls: Any) -> List[Dict[str, Any]]:
@@ -279,9 +290,10 @@ def _forget_copies(db: Any, username: str, removed: set) -> None:
         if not removed.intersection([*(doc.get("history_ids") or []), *(doc.get("looked_up") or [])]):
             continue
         db[COLLECTION].update_one({"_id": doc["_id"], "username": username}, {"$set": {"history_removed": True, "sonic_calls": without_prompts(doc.get("sonic_calls")), "peer_calls": without_prompts(doc.get("peer_calls")),
-                                                                                       "peer_lookups": without_lookups(doc.get("peer_lookups"))}})
-        if doc.get("thread_id"):
-            sonnet_link.forget_shown(db, username, doc["thread_id"])
+                                                                                       "peer_lookups": without_lookups(doc.get("peer_lookups")), "opening_calls": without_prompts(doc.get("opening_calls")),
+                                                                                       "opening_lookups": without_lookups(doc.get("opening_lookups"))}})
+        for thread_id in _threads(doc):
+            sonnet_link.forget_shown(db, username, thread_id)
 
 
 # ---- what Sonic is told, and its answer ---------------------------------------------------------------------------------------------------------------
@@ -395,5 +407,5 @@ def read_opening(text: Any) -> Tuple[str, str]:
 
 
 def prompt_version() -> str:
-    """A fingerprint of every fixed word Sonic is given, kept on each record."""
-    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, checkin_tools.DESCRIPTION]).encode("utf-8")).hexdigest()[:16]
+    """A fingerprint of every fixed word Sonic is given, and of those home Sonnet is given when it starts, kept on each record."""
+    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION]).encode("utf-8")).hexdigest()[:16]

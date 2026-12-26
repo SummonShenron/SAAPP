@@ -18,17 +18,17 @@ const SOURCES = {
   },
   sonnet: {
     title: 'Home Sonnet', peer: 'home Sonnet', get: getCheckins, set: setCheckins, run: runCheckin, exportData: exportCheckins, remove: deleteCheckins, file: 'check-ins.json',
-    switchLabel: 'Let Sonic check in with home Sonnet',
+    switchLabel: 'Let Sonic and home Sonnet check in with each other',
     there: 'Home Sonnet is there now.',
     away: 'Home Sonnet is not there now: start the home worker on your computer. A day it is never there is recorded as missed.',
-    about: "Nothing about you is put into these conversations, unless you start the home worker with --with-history or --follow: home Sonnet then answers as a filtered copy of your coding conversation, and may bring up what was in it. The one tool either side has is a search of earlier check-ins. Sonic does not read them back in your chats. Sonic's side is written by Anthropic's Claude Haiku, whatever your model settings are.",
+    about: "Nothing about you is put into these conversations, unless you start the home worker with --with-history or --follow: home Sonnet then answers as a filtered copy of your coding conversation, and may bring up what was in it. The one tool either side has is a search of earlier check-ins. Sonic reads them back in a chat only when you ask about them. Sonic's side is written by Anthropic's Claude Haiku, whatever your model settings are.",
   },
   muse: {
     title: 'Muse', peer: 'Muse', get: getMuseCheckins, set: setMuseCheckins, run: runMuseCheckin, exportData: exportMuseCheckins, remove: deleteMuseCheckins, file: 'muse-check-ins.json',
-    switchLabel: 'Let Sonic check in with your Muse',
+    switchLabel: 'Let Sonic and your Muse check in with each other',
     there: 'Your Muse has checked in lately.',
     away: 'Your Muse has not checked in lately: check that its hook is running. A day it is never there is recorded as missed.',
-    about: "Sonic's messages go to your Muse without you reading them first. Muse keeps its own memory and may mention you, so read the download before sharing it. It is asked to answer in words only, but what it does is up to Muse. A Muse set up before check-ins needs the message from Settings pasted again.",
+    about: "Either may start, and Sonic's messages go to your Muse without you reading them first. Muse keeps its own memory and may mention you, so read the download before sharing it. It is asked to answer in words only, but what it does is up to Muse. A Muse set up before check-ins needs the message from Settings pasted again.",
   },
 };
 
@@ -85,7 +85,7 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
           <button type="button" className="reading-topic-btn" disabled={busy || !canRunNow(page)} onClick={() => void act(from.run)}>Run now</button>
           {page.run_asked && ' Starting one...'}
         </p>
-        <p className="card-description">{source === 'channel' ? 'Run now offers all three one extra chance to start, recorded as started by you.' : 'Run now gives Sonic one extra chance, recorded as started by you. The daily one still comes.'}</p>
+        <p className="card-description">{source === 'channel' ? 'Run now offers all three one extra chance to start, recorded as started by you.' : `Run now makes one extra chance, recorded as started by you. Chance picks whether Sonic or ${from.peer} is offered the start; if that one passes, the other is offered it. The daily one still comes.`}</p>
         <p className="card-description">{from.about}</p>
       </section>
 
@@ -106,7 +106,7 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
                     <p key={message.n} className="reading-summary" style={{ whiteSpace: 'pre-wrap' }}><strong>{speaker(message.from)}{addressedTo(message)}:</strong> {message.text}</p>
                   ))}
                   {quietTurns(item).map((line, index) => <p key={index} className="reading-takeaway">{line}</p>)}
-                  {reasonLine(item) && <p className="reading-takeaway">{reasonLine(item)}</p>}
+                  {reasonLine(item, from.peer) && <p className="reading-takeaway">{reasonLine(item, from.peer)}</p>}
                   <button type="button" className="reading-topic-btn" disabled={busy} onClick={() => void download(item.key)}>Download this one</button>{' '}
                   <button type="button" className="reading-topic-btn" disabled={busy}
                     onClick={() => { if (window.confirm(`Delete what was said on ${item.day}? This cannot be undone.`)) void act(() => from.remove(item.key)); }}>Delete</button>

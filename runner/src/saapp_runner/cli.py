@@ -144,6 +144,19 @@ def cmd_sonnet_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ask_sonic(args: argparse.Namespace) -> int:
+    """Passes the words to Sonic and prints its answer (home/ask.py)."""
+    from .home import ask as sonic_ask
+    from .home.say import SayError
+
+    try:
+        print(sonic_ask.ask(" ".join(args.words)))
+    except SayError as problem:
+        print(problem)
+        return 1
+    return 0
+
+
 def cmd_unshare_files(args: argparse.Namespace) -> int:
     """Takes back the files this runner sent to SAAPP (a folder the browser connected is left alone)."""
     credentials = load_credentials()
@@ -170,7 +183,7 @@ def cmd_confirm_command(args: argparse.Namespace) -> int:
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
-    """Serves the runner's checks and commands to an MCP client over stdio (mcp_server.py). Needs no pairing and no key: it only uses the projects this computer allowed. stdout carries the protocol and
+    """Serves the runner's checks and commands to an MCP client over stdio (mcp_server.py). Needs no pairing and no key, apart from `ask_sonic` (the home Sonnet key): the rest only uses the projects this computer allowed. stdout carries the protocol and
     nothing else; messages go to stderr."""
     if getattr(args, "print_config", False):
         from .mcp_server import client_config
@@ -333,6 +346,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     share.add_argument("--root", required=True)
     share.add_argument("--summary", default="")
     sub.add_parser("sonnet-setup", help=argparse.SUPPRESS)
+    sub.add_parser("ask-sonic", help="pass a question to Sonic and print its answer (needs home Sonnet connected)").add_argument("words", nargs="+", help="what to ask")
     sub.add_parser("unshare-files", help="take back the files this runner sent to SAAPP so Sonic could read a project (a folder you connected in the browser is left alone)")
     mcp = sub.add_parser("mcp", help="serve this computer's projects, checks and the command language to an MCP client (Claude Desktop, Claude Code...) over stdio")
     mcp.add_argument("--timeout", type=float, default=300, help="seconds one call may run (default 300)")
@@ -348,7 +362,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sub.add_parser(name, help=text)
     args = parser.parse_args(argv)
     return {"pair": cmd_pair, "init": cmd_init, "start": cmd_start, "install-service": cmd_install_service, "uninstall-service": cmd_uninstall_service, "status": cmd_status, "add-project": cmd_add_project,
-            "remove-project": cmd_remove_project, "projects": cmd_projects, "pick-folder": cmd_pick_folder, "share-dialog": cmd_share_dialog, "sonnet-setup": cmd_sonnet_setup, "unshare-files": cmd_unshare_files, "confirm-command": cmd_confirm_command, "mcp": cmd_mcp, "start-link": cmd_start_link}[args.command](args)
+            "remove-project": cmd_remove_project, "projects": cmd_projects, "pick-folder": cmd_pick_folder, "share-dialog": cmd_share_dialog, "sonnet-setup": cmd_sonnet_setup, "ask-sonic": cmd_ask_sonic, "unshare-files": cmd_unshare_files, "confirm-command": cmd_confirm_command, "mcp": cmd_mcp, "start-link": cmd_start_link}[args.command](args)
 
 
 if __name__ == "__main__":

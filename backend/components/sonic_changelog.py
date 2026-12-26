@@ -2607,6 +2607,30 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "ask_sonic_from_outside",
+        "requires": [
+            "backend/services/peer_ask_service.py::def answer",
+            "runner/src/saapp_runner/home/ask.py::def ask",
+        ],
+        "month": "2026-12",
+        "title": "Ask me from your coding window or Muse",
+        "line": "I can answer when you have Claude in your coding window, or Muse, pass me a question. I reply in words only, with no tools and no memory of you there, and can tell you later what was asked.",
+        "keywords": ["ask sonic from claude code", "ask sonic from muse", "reach you from muse", "message you from outside the app", "can muse message you"],
+        "volunteer": [],
+    },
+    {
+        "id": "peers_start_check_ins",
+        "requires": [
+            "backend/utils/checkins.py::def who_first",
+            "backend/utils/sonnet_link.py::def open_opening",
+        ],
+        "month": "2026-12",
+        "title": "They can start a check-in too",
+        "line": "Your home Sonnet and your Muse can now start a check-in with me, not only me with them. Chance picks who is offered the start, either of us may pass, and then the other is offered it.",
+        "keywords": ["who starts a check-in", "sonnet start a check-in", "muse start a check-in", "can muse reach out to you", "can sonnet reach out to you"],
+        "volunteer": [],
+    },
+    {
         "id": "recall_agent_talks",
         "requires": [
             "backend/utils/agent_talks.py::def block",

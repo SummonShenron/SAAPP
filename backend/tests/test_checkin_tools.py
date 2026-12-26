@@ -36,6 +36,7 @@ def counted(monkeypatch):
     monkeypatch.setenv("CHECKIN_HAIKU_MODEL", study.HAIKU)
     counts = []
     monkeypatch.setattr(service, "record_turn_counts", lambda wanted: counts.append(wanted))
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: sl.SONIC)          # chance decides it; these are about exchanges Sonic starts
     sl.forget_allowed()
     yield counts
     sl.forget_allowed()

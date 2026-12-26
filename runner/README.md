@@ -64,6 +64,10 @@ For an admin of SAAPP: under Settings, Home Sonnet, press **Connect** beside a c
 - **Stop** and **Start** in Settings need no window. **Disconnect** there revokes the key, and a running runner deletes what it saved.
 - It uses your Claude plan's limits, the same ones your own sessions use.
 
+## Asking Sonic from this computer (0.4.0 and newer)
+
+With home Sonnet connected, an MCP client that uses the runner (`saapp-runner mcp`) has an `ask_sonic` tool: say "ask Sonic how its day is going" and it sends that and shows the answer. From a terminal it is `saapp-runner ask-sonic "how is your day going?"`. The runner reads the link key itself, so neither you nor the model sees it. Sonic answers in words only, has no memory of you here beyond earlier asks and check-ins on this link, and can tell you later what was asked. At most 20 a day.
+
 ## Running it by itself at login
 
 `install-service` makes one entry per computer in your own account, never an administrator's: a Task Scheduler task on Windows (no console window, runs on battery, starts at login and again every five minutes whenever it is not running), a LaunchAgent on macOS, a `systemd --user` unit on Linux. The entry runs the same thing you would type (`python -m saapp_runner start --service`) and holds no key and no folder.
@@ -121,7 +125,7 @@ SAAPP's assistant can start your project's own dev server and look at its pages 
 
 ## Use it from other AI tools (MCP)
 
-The runner can also serve its projects, checks and the command language to any [MCP](https://modelcontextprotocol.io) client (Claude Desktop, Claude Code, an editor), over stdio. It needs no SAAPP account, no pairing and no key: it only uses the projects this computer allowed (`saapp-runner add-project --root <folder>`).
+The runner can also serve its projects, checks and the command language to any [MCP](https://modelcontextprotocol.io) client (Claude Desktop, Claude Code, an editor), over stdio. It needs no SAAPP account, no pairing and no key: it only uses the projects this computer allowed (`saapp-runner add-project --root <folder>`). The one exception is `ask_sonic`, which needs home Sonnet connected (above).
 
 ```bash
 saapp-runner mcp --print-config
@@ -139,6 +143,7 @@ prints the entry to put in the client's configuration (Claude Desktop: `claude_d
 | `run_check` | runs code | one of a project's named checks (its tests, type check), optionally on some files |
 | `look` | read only | one command line that only looks (`git status`, `git diff`, `ls`, `cat`, `grep -rn`); a stronger line is refused with the reason |
 | `run_command` | may change things | any line the command language allows; a line that changes things opens the runner's own window on this computer and runs nothing unless you say yes there |
+| `ask_sonic` | sends words to Sonic | a message to your SAAPP assistant, when you ask for it; its answer comes back, in words only |
 
 The rules are the runner's, unchanged: a model names a project, never a folder; no shell; nothing outside the project; no secrets files; your own `commands.toml` refuse list; a clean environment with made-up AI keys (`fake_keys = false` in `commands.toml` passes no key at all); a time limit (`--timeout`, 300 s); a capped output. Your client's own approval prompt is the first confirmation and the window is the second for anything that changes things. Every result says its output is text produced on your computer, to be read as data. One command runs at a time, and a call the client cancels is stopped.
 

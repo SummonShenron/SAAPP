@@ -1,7 +1,7 @@
 /** What the Connections page says about each day's check-in (backend/utils/checkins.py holds the statuses and reasons). */
 export interface CheckinMessage { n: number; from: string; text: string; at: string; to?: string[] }
 export interface ChannelTurn { who: string; outcome: string; reason: string; left?: boolean }
-export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; peer_pass_reason?: string; messages: CheckinMessage[]; turns?: ChannelTurn[]; waiting_on?: string }
+export interface CheckinItem { id: string; key: string; manual: boolean; day: string; status: string; end_reason: string; decision: string; pass_reason: string; peer_pass_reason?: string; opened_by?: string; peer_offered?: boolean; messages: CheckinMessage[]; turns?: ChannelTurn[]; waiting_on?: string }
 export interface CheckinPage { available: boolean; on?: boolean; peer_ready?: boolean; not_ready?: string; run_asked?: boolean; items?: CheckinItem[] }
 
 export const OPEN_STATUSES = ['proposed', 'queued', 'awaiting_reply', 'open'];
@@ -45,20 +45,23 @@ export const canRunNow = (page: CheckinPage): boolean => !!page.on && !!page.pee
 
 export const speaker = (from: string): string => (from === 'sonic' ? 'Sonic' : from === 'muse' ? 'Muse' : 'Home Sonnet');
 
+const capital = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
+
 export function outcomeLine(item: CheckinItem, peer = 'home Sonnet'): string {
-  const Peer = peer.charAt(0).toUpperCase() + peer.slice(1);
+  const Peer = capital(peer);
   if (item.status === 'proposed') return 'Sonic is deciding.';
   if (item.status === 'queued') return `Waiting for ${peer}.`;
   if (item.status === 'awaiting_reply') return `${Peer} is replying.`;
   if (item.status === 'skipped') {
-    if (item.end_reason === 'declined') return 'Sonic chose not to.';
+    if (item.end_reason === 'declined') return item.peer_offered ? 'Neither chose to start.' : 'Sonic chose not to.';
     if (item.end_reason === 'budget') return 'Skipped: Sonic was in low-power mode.';
     return `${Peer} was not there, so Sonic was not asked.`;
   }
   if (item.status === 'completed') {
     const count = item.messages.length;
     const tail = item.end_reason === 'cap' ? ', the most allowed' : item.end_reason === 'budget' ? ', cut short by low-power mode' : '';
-    return `${count} ${count === 1 ? 'message' : 'messages'}${tail}.`;
+    const started = item.opened_by && item.opened_by !== 'sonic' ? `, started by ${peer}` : '';
+    return `${count} ${count === 1 ? 'message' : 'messages'}${started}${tail}.`;
   }
   if (item.status === 'expired') return item.end_reason === 'provider_unavailable' ? `${Peer} never picked it up.` : 'No reply came in time.';
   if (item.status === 'cancelled') return 'Stopped.';
@@ -96,5 +99,5 @@ export const quietTurns = (item: CheckinItem): string[] => (item.turns ?? []).fi
 export const addressedTo = (message: CheckinMessage): string => (message.to?.length === 1 ? ` to ${speaker(message.to[0])}` : '');
 
 /** The reason either side gave for stopping or passing, when it gave one. */
-export const reasonLine = (item: CheckinItem): string =>
-  [item.pass_reason ? `Sonic's reason: ${item.pass_reason}` : '', item.peer_pass_reason ? `Muse's reason: ${item.peer_pass_reason}` : ''].filter(Boolean).join(' ');
+export const reasonLine = (item: CheckinItem, peer = 'Muse'): string =>
+  [item.pass_reason ? `Sonic's reason: ${item.pass_reason}` : '', item.peer_pass_reason ? `${capital(peer)}'s reason: ${item.peer_pass_reason}` : ''].filter(Boolean).join(' ');

@@ -146,3 +146,13 @@ test('who a message was for is said only when it was one of the others', () => {
   assert.equal(addressedTo({ to: ['muse', 'sonnet'] }), '');
   assert.equal(addressedTo({}), '');
 });
+
+test('a chance says who started it, and whose reason is whose', () => {
+  const two = [{ n: 1 }, { n: 2 }];
+  assert.equal(outcomeLine(item('completed', 'concluded', { messages: two, opened_by: 'muse' }), 'Muse'), '2 messages, started by Muse.');
+  assert.equal(outcomeLine(item('completed', 'cap', { messages: two, opened_by: 'sonnet' })), '2 messages, started by home Sonnet, the most allowed.');
+  assert.equal(outcomeLine(item('completed', 'concluded', { messages: two, opened_by: 'sonic' })), '2 messages.');
+  assert.equal(outcomeLine(item('skipped', 'declined', { peer_offered: true })), 'Neither chose to start.');
+  assert.equal(outcomeLine(item('skipped', 'declined')), 'Sonic chose not to.');          // a record from before the peer could start
+  assert.equal(reasonLine(item('skipped', 'declined', { peer_pass_reason: 'no' }), 'home Sonnet'), "Home Sonnet's reason: no");
+});

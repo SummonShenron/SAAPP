@@ -143,9 +143,7 @@ def _kept(thread: Dict[str, Any]) -> List[Dict[str, Any]]:
 async def _finish(db: Any, record: Dict[str, Any], status: str, reason: str, now: datetime, **fields: Any) -> str:
     if not await asyncio.to_thread(checkins.update, db, record["username"], record["_id"], now, status=status, end_reason=reason, **fields):
         return reason                                  # stopped or deleted meanwhile: nothing was recorded, so nothing is counted
-    if reason == checkins.DECLINED:
-        await asyncio.to_thread(_count, "checkin_passed")
-    elif status == checkins.COMPLETED:
+    if status == checkins.COMPLETED:                   # a pass is counted when it is made, by whoever made it
         await asyncio.to_thread(_count, "checkin_completed")
     elif status in (checkins.FAILED, checkins.EXPIRED):
         await asyncio.to_thread(_count, "checkin_failed")
@@ -154,6 +152,7 @@ async def _finish(db: Any, record: Dict[str, Any], status: str, reason: str, now
 
 async def cancel(db: Any, record: Dict[str, Any], now: datetime) -> str:
     """Stops an open exchange: nothing home Sonnet says later is kept."""
+    record = await asyncio.to_thread(checkins.get, db, record["username"], record["_id"]) or record          # the thread it is on now, which may be a later one
     if record.get("thread_id"):
         await asyncio.to_thread(sonnet_link.cancel, db, record["username"], record["thread_id"], now)
     return await _finish(db, record, checkins.CANCELLED, checkins.STOPPED, now)
@@ -325,6 +324,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     speaker = model_for(arm)
     record = checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, condition=condition, phase=checkins.phase(index), seed=settings["seed"], history_ids=[],
                                  sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **_made_by(settings),
+                                 first=checkins.who_first(settings["seed"], key, sonnet_link.SONNET), opened_by="",
                                  **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))
     _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):
@@ -336,18 +336,61 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     if not current.get("on"):
         return await cancel(db, record, now)
     await asyncio.to_thread(_count, "checkin_offered")
+    if record["first"] == sonnet_link.SONNET:
+        return await _offer_peer(db, record, now)
+    return await _offer_sonic(db, record, now, write)
+
+
+async def _record_for_peer(db: Any, record: Dict[str, Any]) -> str:
+    """Home Sonnet is shown the same record; read at the moment of sending, so an exchange deleted while Sonic wrote is not in it."""
+    if not record.get("history_ids"):
+        return ""
+    text, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
+    return text
+
+
+async def _offer_peer(db: Any, record: Dict[str, Any], now: datetime) -> str:
+    """Offers home Sonnet the start: a thread with no message yet. What it replies is read by `_opening` on a later look."""
+    username = record["username"]
+    shared = await _record_for_peer(db, record)
+    thread_id = sonnet_link.new_thread_id()
+    threads = [*(record.get("thread_ids") or []), thread_id]
+    # saved before it is opened, as a message is: after a restart in between, the record knows which thread is its own
+    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, peer_offered=True, peer_opening=True, thread_id=thread_id, thread_ids=threads):
+        return checkins.STOPPED
+    try:
+        await asyncio.to_thread(sonnet_link.open_opening, db, username, now, shared, thread_id, record["tools"])
+    except sonnet_link.Refused:
+        if record.get("decision") == "pass":                   # Sonic had its turn: nobody started
+            return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now)
+        return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now)
+    latest = await asyncio.to_thread(checkins.get, db, username, record["_id"]) or {}
+    if latest.get("status") not in checkins.OPEN_STATES:
+        await asyncio.to_thread(sonnet_link.cancel, db, username, thread_id, now)                # stopped in the moment between the two
+        return checkins.STOPPED
+    return "offered"
+
+
+async def _offer_sonic(db: Any, record: Dict[str, Any], now: datetime, write: Write) -> str:
+    """Offers Sonic the start. A pass hands the chance to home Sonnet, unless it already had it."""
+    username = record["username"]
     kind, words, asked = await _ask(db, record, [], write, now)
     if kind == "none":
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now, **asked)
     if kind == "pass":
-        return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now, decision="pass", pass_reason=words, **asked)
-    shared = ""                                        # home Sonnet is shown the same record; read now, so one deleted while Sonic wrote is not in it
-    if record["history_ids"]:
-        shared, _ = await asyncio.to_thread(checkins.history, db, username, record["_id"], record["history_ids"])
+        declined = {"decision": "pass", "pass_reason": words, **asked}
+        if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, **declined):
+            return checkins.STOPPED
+        await asyncio.to_thread(_count, "checkin_passed")                 # once it is on record
+        if record.get("peer_offered"):
+            return await _finish(db, {**record, **declined}, checkins.SKIPPED, checkins.DECLINED, now)
+        return await _offer_peer(db, {**record, **declined}, now)
+    shared = await _record_for_peer(db, record)
     thread_id = sonnet_link.new_thread_id()
+    threads = [*(record.get("thread_ids") or []), thread_id]
     unsent = [{"n": 1, "from": sonnet_link.SONIC, "text": words, "origin": "assistant_generated", "at": now}]
     # saved before it is sent: after a restart in between, the record still has the decision and knows which thread is its own
-    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, decision="send", thread_id=thread_id, messages=unsent, **asked):
+    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, decision="send", opened_by=sonnet_link.SONIC, thread_id=thread_id, thread_ids=threads, messages=unsent, **asked):
         return checkins.STOPPED                        # switched off or deleted while Sonic was writing: nothing is sent
     try:
         await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHECKIN, sonnet_link.MESSAGE, words, now, shared, thread_id, record["tools"])
@@ -359,6 +402,38 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
         return checkins.STOPPED
     await asyncio.to_thread(_count, "checkin_sent")
     return "sent"
+
+
+async def _opening(db: Any, record: Dict[str, Any], thread: Dict[str, Any], now: datetime, spend: MaySpend, write: Write) -> Optional[str]:
+    """Home Sonnet was offered the start: what it did with it. None when it wrote, or the thread failed or lapsed, so the ordinary handling goes on."""
+    username = record["username"]
+    state = thread.get("status")
+    said = [m for m in thread.get("messages") or [] if m.get("from") == sonnet_link.SONNET]
+    if not said and state != sonnet_link.DONE:
+        return None
+    kind, reason = checkins.read_opening(said[0].get("text")) if said else ("pass", "")
+    if kind == "send":
+        if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, opened_by=sonnet_link.SONNET, peer_opening=False):
+            return checkins.STOPPED
+        record.update(opened_by=sonnet_link.SONNET, peer_opening=False)
+        await asyncio.to_thread(_count, "checkin_peer_opened")
+        return None
+    await asyncio.to_thread(sonnet_link.end_checkin, db, username, record["thread_id"], now)
+    # kept apart from `peer_calls`, which follows the thread the exchange is on
+    passed = {"peer_opening": False, "peer_passed": True, "peer_pass_reason": reason if kind == "pass" else "", "opening_calls": thread.get("calls") or [], "opening_lookups": thread.get("lookups") or [],
+              "delivered": True, "peer_model": thread.get("peer_model") or ""}
+    offered_sonic = record.get("decision") == "pass"                    # it had the first go, so this pass closes the chance
+    moved = {} if offered_sonic else {"status": checkins.PROPOSED, "thread_id": ""}
+    if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, **moved, **passed):
+        return checkins.STOPPED
+    record = {**record, **moved, **passed}
+    await asyncio.to_thread(_count, "checkin_peer_passed")
+    if offered_sonic:
+        return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now)
+    if not await asyncio.to_thread(spend, username):
+        await asyncio.to_thread(_count, "checkin_budget")
+        return await _finish(db, record, checkins.SKIPPED, checkins.BUDGET, now)
+    return await _offer_sonic(db, record, now, write)
 
 
 async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpend = may_spend, write: Write = write_as_sonic) -> str:
@@ -374,6 +449,10 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
         if recent:
             return "waiting"                           # the record is saved just before its thread is opened, and another server may be in between (a deploy)
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
+    if record.get("peer_opening"):
+        outcome = await _opening(db, record, thread, now, spend, write)
+        if outcome is not None:
+            return outcome
     messages = _kept(thread)
     replies = sum(1 for m in messages if m["from"] == sonnet_link.SONNET)
     new_replies = replies - sum(1 for m in record.get("messages") or [] if m.get("from") == sonnet_link.SONNET)

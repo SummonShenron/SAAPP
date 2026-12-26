@@ -105,6 +105,19 @@ def test_the_record_holds_what_was_really_said_and_is_marked_as_data(db):
     assert text.rstrip().endswith(f"[end of record {mark}]") and text.index(f"\n[{mark}]\n") < text.index("Sonic: Tools change")
 
 
+def test_who_started_a_check_in_is_said_and_both_reasons_when_neither_did():
+    both = FakeDB()
+    check_in(both, "muse", status=checkins.SKIPPED, reason=checkins.DECLINED, decision="pass", pass_reason="busy", peer_offered=True, peer_pass_reason="nothing new")
+    text = agent_talks.block(both, USER, ask("what did you and muse talk about?"))
+    assert "you passed: busy; Muse passed: nothing new" in text
+    theirs = FakeDB()
+    check_in(theirs, "sonnet", messages=said(("sonnet", "I will start."), ("sonic", "Go on.")), opened_by="sonnet")
+    assert "Home Sonnet started it" in agent_talks.block(theirs, USER, ask("how did your check-in with sonnet go?"))
+    mine = FakeDB()
+    check_in(mine, "sonnet", messages=said(("sonic", "I will start."), ("sonnet", "Go on.")), opened_by="sonic")
+    assert "started it" not in agent_talks.block(mine, USER, ask("how did your check-in with sonnet go?"))
+
+
 @pytest.mark.parametrize("question, shown, hidden", [
     ("what did you and muse talk about?", ["feed", "reread"], ["cannot verify", "nothing specific"]),
     ("what did you and sonnet talk about?", ["cannot verify", "reread", "nothing specific"], ["feed"]),
