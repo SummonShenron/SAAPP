@@ -166,6 +166,7 @@ PAGE_TOOLS = frozenset({"browser_navigate", "browser_read_text", "browser_click"
 FOLDER_TOOLS = frozenset({"save_note", "read_notes", "scratch_file", "run_scratch"})
 # A practice tab keeps and edits the bars of a piece (backend/utils/practice_sources.py): two calls of one step that change the same piece must not read the same bars and overwrite each other.
 PRACTICE_TOOLS = frozenset({"make_practice_tab"})
+OPENS_PULL_REQUEST = ("open_pull_request", "propose_git_commit")
 _SERIAL_TOOLS = PAGE_TOOLS | FOLDER_TOOLS | PRACTICE_TOOLS | frozenset({"run_sandbox_tests"})
 # Scratch work is how a change gets checked, not looking around: a step of it hands its one step back (backend/utils/combo.py), never the bonus an edit or a real check earns.
 FREE_STEP_TOOLS = frozenset({"scratch_file", "run_scratch"})
@@ -536,6 +537,9 @@ async def run(
             for refused in refused_fetches:
                 seen.pop(refused, None)
             refused_fetches.clear()
+        if name in OPENS_PULL_REQUEST:          # "no open pull request" may no longer be so: asking to merge again is not a repeat
+            for earlier in [k for k in seen if k.startswith("propose_merge|")]:
+                del seen[earlier]
         reading.note(name, args, result)
         if emit_excerpt is not None:
             # The excerpt goes to the requester's live trace only: never into attempts, the conversation, or the logs.

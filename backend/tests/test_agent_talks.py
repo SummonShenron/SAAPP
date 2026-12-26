@@ -60,6 +60,11 @@ def ask(text, *earlier):
     "what did Muse say in the group chat", "did the muse check-in go through?", "you and sonnet talked about tools, what did you decide", "did you two discuss memory?",
     "remember what you said to sonnet in the group chat", "can you tell me what you and muse talked about", "can you give me a recap of the group chat", "could you go over what you and sonnet discussed",
     "what happened in the group chat with Muse?", "did you two talk about tests?", "didn't you ask Muse about that in your check-in with Muse?", "update me on what you and Muse talked about", "write me a recap of the group chat", "put simply, what did you and sonnet discuss?", "tell me about the group chat", "did you ask Muse anything in your check-in with Muse?",
+    "did you have a group chat with muse yesterday?", "was there a group chat today?", "what did Muse and Sonnet say in their group chat?", "what happened in the group chat with them?",
+    "can you run me through what you and muse talked about?", "can you send me what you and sonnet talked about?", "can you open up about what you and muse discussed?", "what can I learn from what you and Muse talked about?",
+    "did you and sonnet talk about why the tests failed?", "what did you and Muse say about the tests passing?", "what did you tell Sonnet?", "have you talked to Muse?", "how was your chat with muse?",
+    "what were you and Sonnet discussing?", "what did Muse and Sonnet talk about?", "tell me what Muse and Sonnet talked about",
+    "what did you guys talk about?", "catch me up on the group chat", "what's new in the group chat?",
 ])
 def test_a_look_back_at_a_check_in_or_the_group_chat(message):
     assert agent_talks.wanted(ask(message)), message
@@ -73,7 +78,9 @@ def test_a_look_back_at_a_check_in_or_the_group_chat(message):
     "our family group chat blew up, what do I say", "our family group chat blew up, did you see that", "what happened in the group chat with my cousins", "what did they mean in their group chat", "what happened in the family group chat?", "switch to Sonnet", "what did you say about the parser?", "why is the group chat page broken", "where is the group chat code",
     "fix the check-in with muse so it retries", "tell home sonnet what muse said in the group chat", "can you talk to sonnet about how the group chat went", "update the doc with what was said in the group chat",
     "can you add what you and muse said to the changelog", "please save what you and sonnet talked about", "what did you and muse talk about, and then change the header to match",
-    "the README needs a section about what you and sonnet said, add one", "what did you do in agent_channel.py for the group chat", "", "you and sonnet " + "and on " * 40 + "did talk",
+    "the README needs a section about what you and sonnet said, add one", "what did you do in agent_channel.py for the group chat",
+    "Sonnet and Muse both said the PR is fine, what do you think?", "why can't you talk to Muse?", "when will you talk to muse again?", "what did I say to Sonnet?", "when is the next group chat?",
+    "why won't you chat in the group chat?", "what should I say in the group chat?", "you said you would ask muse, why not?", "can you send me an email of the group chat recap?", "can you run the group chat again", "", "you and sonnet " + "and on " * 40 + "did talk",
 ])
 def test_other_messages_are_left_alone(message):
     assert not agent_talks.wanted(ask(message)), message

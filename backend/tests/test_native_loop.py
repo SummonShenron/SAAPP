@@ -726,6 +726,22 @@ def test_the_caller_can_answer_in_place_of_the_approval_card_and_the_loop_carrie
     assert any("ERROR: no open pull request." in str(m.content) for m in llm.calls[-1][0])
 
 
+def test_a_merge_asked_for_again_after_the_pull_request_is_opened_reaches_the_card():
+    from backend.utils.agent_utils import _UnsafeActionRequested
+
+    async def instead(decision):
+        answers_so_far.append(decision)
+        return "ERROR: no open pull request." if len(answers_so_far) == 1 else None
+
+    answers_so_far: list = []
+    merge = lambda i: asks(call("propose_merge", {"head": "feat/x"}, id=i))
+    llm = ToolLLM(merge("m1"), asks(call("open_pull_request", {"head": "feat/x"}, id="o")), merge("m2"), answers("unused"))
+    tools = [{"name": "propose_merge", "description": "merge"}, {"name": "open_pull_request", "description": "open"}]
+    with pytest.raises(_UnsafeActionRequested):
+        run(nl.run(llm=llm, tools=tools, act=Acts(), question="merge feat/x", is_unsafe=lambda d: d["tool_action"] == "propose_merge", instead_of_approval=instead))
+    assert len(answers_so_far) == 2
+
+
 def test_with_nothing_to_say_instead_the_card_is_still_raised():
     from backend.utils.agent_utils import _UnsafeActionRequested
 
