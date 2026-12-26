@@ -229,6 +229,27 @@ def sessions_of(project: Path) -> Path:
     return SESSIONS_ROOT / re.sub(r"[^A-Za-z0-9]", "-", str(project))
 
 
+def recent(project: Path, most: int = 15) -> List[Dict[str, Any]]:
+    """The saved conversations of `project`, the most recently used first, for the person to choose from in a window on their own computer: {"id", "title" (the name it has in the app, or ""), "when"}."""
+    try:
+        found = sorted(sessions_of(project).glob("*.jsonl"), key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    listed_: List[Dict[str, Any]] = []
+    for path in [one for one in found if re.fullmatch(r"[A-Za-z0-9\-]+", one.stem)][:most]:
+        title, when = "", ""
+        with contextlib.suppress(OSError):
+            when = datetime.fromtimestamp(path.stat().st_mtime).strftime("%b %d, %H:%M")
+            with path.open("rb") as fh:
+                for line in fh:
+                    if b'"custom-title"' in line or b'"ai-title"' in line:
+                        with contextlib.suppress(ValueError, AttributeError):
+                            row = json.loads(line)
+                            title = str(row.get("customTitle") or row.get("aiTitle") or title)[:80]
+        listed_.append({"id": path.stem, "title": title, "when": when})
+    return listed_
+
+
 def build(source: Path, target: Path, words: Sequence[str] = (), until: Optional[datetime] = None) -> Dict[str, Any]:
     """Writes the live part of the conversation at `source` to `target`, as it stood at `until` if given. Returns counts, none of them holding any of it."""
     boundary, kept, title = None, set(), ""

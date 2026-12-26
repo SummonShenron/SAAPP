@@ -42,8 +42,11 @@ class Runner:
                  add_project: Optional[Callable[[Path], Tuple[bool, str]]] = None, remove_project: Optional[Callable[[str], bool]] = None,
                  asker: Optional[Callable[[str, List[str]], Any]] = None, rules_provider: Optional[Callable[[], "confirm.Rules"]] = None,
                  restarter: Optional[Callable[[], Any]] = None, server_manager: Optional["servers_module.ServerManager"] = None,
-                 browser_finder: Optional[Callable[[], Optional[Dict[str, str]]]] = None, looker: Optional[Callable[..., Dict[str, Any]]] = None, sharer: Optional[Any] = None) -> None:
+                 browser_finder: Optional[Callable[[], Optional[Dict[str, str]]]] = None, looker: Optional[Callable[..., Dict[str, Any]]] = None, sharer: Optional[Any] = None,
+                 home: Optional[Any] = None) -> None:
         self.client, self.say = client, say
+        # `home` (home/manage.py HomeSonnet) looks after home Sonnet when the person connects it in SAAPP; None means this runner cannot (not Windows, or a test).
+        self.home, self._home_sent = home, None
         # `sharer` (sharing.Sharing) sends a project's files to SAAPP when asked, after the person says yes in a window on this computer; None means this runner does not (a test, or not wired).
         self.sharer = sharer
         # BACKGROUND SERVERS AND PAGE LOOKS (servers.py, browser.py). `server_manager` keeps the project's own dev server running between jobs; `browser_finder()` says which browser this computer has (None
@@ -119,11 +122,12 @@ class Runner:
         """Introduces this runner and what became of the projects SAAPP asked for. False (with the reason said) when the server turns it away: a key that is not valid, or a version it no longer accepts."""
         runner_status, listed = self._introduction()
         sent = list(self._results)
+        extra: Dict[str, Any] = {"browser": self._browser["name"]} if self._browser else {}
+        if self.home is not None:
+            extra["sonnet"] = self.home.report()
         try:
-            if self._browser:
-                self.client.hello(listed, runner_status, self.launch, sent, browser=self._browser["name"])
-            else:
-                self.client.hello(listed, runner_status, self.launch, sent)
+            self.client.hello(listed, runner_status, self.launch, sent, **extra)
+            self._home_sent = extra.get("sonnet")
             self.status, self._sent = runner_status, (runner_status, listed, (self._browser or {}).get("name", ""))
             self._results = [r for r in self._results if r not in sent]
             return True
@@ -155,11 +159,14 @@ class Runner:
     # ---- the loop ------------------------------------------------------------------------------------------------------------------------------
 
     def serve(self) -> None:
-        """Polls until stopped. Network trouble is waited out; a revoked key or an outdated version ends it. A server this runner started for a project is stopped whenever it ends, however it ends."""
+        """Polls until stopped. Network trouble is waited out; a revoked key or an outdated version ends it. A server this runner started for a project, and home Sonnet, are stopped whenever it ends,
+        however it ends."""
         try:
             self._serve_loop()
         finally:
             self.servers.stop_all()
+            if self.home is not None:
+                self.home.shutdown()
 
     def _serve_loop(self) -> None:
         delay = 2.0
@@ -171,8 +178,9 @@ class Runner:
                 self.refresh()
             self._check_dialog()
             self._check_sharing()
+            self._check_home()
             try:
-                job = self.client.next_job(self.poll_wait)
+                job = self.client.next_job(min(self.poll_wait, 3) if self.home is not None and self.home.busy else self.poll_wait)
                 delay = 2.0
             except Unreachable as problem:
                 self.say(f"{problem}; trying again in {int(delay)} s.")
@@ -210,10 +218,31 @@ class Runner:
                 self.say("A project was removed here because you removed it in SAAPP.")
             self.refresh()
             acted = True
+        about_home = getattr(client, "sonnet", None)
+        if isinstance(about_home, dict) and about_home.get("id"):
+            if self.home is None:
+                self._results.append({"id": about_home["id"], "result": "no_picker"})
+                self.hello()
+            else:
+                self.home.instruct(about_home)
+                self._check_home()
+            acted = True
         if offered and self.updater is not None and self._dialog is None and not acted:
             self._update_to(offered)
             acted = True
         return acted
+
+    # ---- home Sonnet (home/manage.py) ---------------------------------------------------------------------------------------------------------------------
+
+    def _check_home(self) -> None:
+        """Moves home Sonnet on a step, and tells SAAPP when how it stands has changed or a request about it has finished."""
+        if self.home is None:
+            return
+        self.home.tick()
+        finished = self.home.results()
+        self._results.extend(finished)
+        if finished or self.home.report() != self._home_sent:
+            self.hello()
 
     # ---- sending a project's files: a window on THIS computer asks first -------------------------------------------------------------------------------
 

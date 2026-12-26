@@ -2593,10 +2593,24 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "home_sonnet_in_runner",
+        "requires": [
+            "runner/src/saapp_runner/home/manage.py::class HomeSonnet",
+            "backend/utils/runner_jobs.py::def request_sonnet",
+        ],
+        "month": "2026-12",
+        "title": "Home Sonnet connects from Settings",
+        "line": (
+            "I can now be linked to home Sonnet from Settings: with a runner on Windows, an admin presses Connect, finishes in a window on that computer, and the runner keeps it going. The sign-in token stays on that computer."
+        ),
+        "keywords": ["connect from settings", "home sonnet button", "reconnect sonnet"],
+        "volunteer": [],
+    },
+    {
         "id": "consult_sonnet",
         "requires": [
             "backend/services/sonnet_consult.py::def consult",
-            "home_link/sonnet_worker.py",
+            "runner/src/saapp_runner/home/worker.py",
         ],
         "month": "2026-12",
         "title": "Talking with your home Sonnet",
@@ -2623,7 +2637,7 @@ CHANGELOG = [
     {
         "id": "sonnet_with_history",
         "requires": [
-            "home_link/history.py::def take",
+            "runner/src/saapp_runner/home/history.py::def take",
             "home_link/sonnet_worker.py",
         ],
         "month": "2026-12",

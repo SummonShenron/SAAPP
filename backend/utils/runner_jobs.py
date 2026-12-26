@@ -39,7 +39,7 @@ LAUNCH_SINCE = (0, 2, 4)           # the first runner version that reads .sonic/
 STEPS_SINCE = (0, 2, 5)            # the first runner version that clicks and types on a page inside a preview session, and lets a launch file's allowHosts through
 # THE ONE PLACE THE SERVER SAYS WHICH RUNNER IT WANTS. It must equal runner/pyproject.toml and saapp_runner.__version__ (a test fails when they differ). The install address of the starter script is
 # BUILT from it, and a runner older than it is offered an update. Only this version NUMBER ever reaches a runner, never an address: the runner builds the address itself, from where it was installed.
-WANTED_RUNNER_VERSION = "0.2.8"
+WANTED_RUNNER_VERSION = "0.3.0"
 UPDATE_REQUEST_MINUTES = 60        # a click on Update stays good this long (the runner asks every few seconds, so it is picked up at once when the runner is running)
 MAX_KEYS_PER_PERSON = 5
 PAIRING_MINUTES = 10
@@ -56,7 +56,8 @@ MAX_CHECKS = 20
 MAX_PROJECTS = 20                  # projects one computer's runner may report
 REQUEST_MINUTES = 15               # how long a "please add this project" request stays good, waiting to be delivered and then waiting for the person's answer on their computer
 MAX_OPEN_REQUESTS = 3
-REQUEST_RESULTS = ("added", "declined", "no_picker", "error", "shared")        # what a runner may say became of a request ("shared": the person said yes on their computer and the files were sent)
+# what a runner may say became of a request ("shared": the person said yes on their computer and the files were sent; "connected" and "done": about home Sonnet)
+REQUEST_RESULTS = ("added", "declined", "no_picker", "error", "shared", "connected", "done")
 LEGACY_PROJECT_ID = "main"         # an older runner (one folder per key) is shown as a single project with this id
 RETENTION_DAYS = 7
 
@@ -115,6 +116,16 @@ def _aware(value: Any) -> Optional[datetime]:
 
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# HOME SONNET (runner/src/saapp_runner/home/manage.py): the person connects it in Settings, the runner installs what it needs and asks them in a window on their computer, and only then fetches a key.
+SONNET_SINCE = (0, 3, 0)
+KIND_SONNET = "sonnet"
+SONNET_ACTIONS = ("connect", "start", "stop", "forget")
+SONNET_STATES = ("off", "installing", "asking", "running", "stopped", "needs_setup", "failed")
+# why, when a runner says so: a code from this list, never free text
+SONNET_CODES = ("not_windows", "install_failed", "no_window", "declined", "error", "no_key", "no_project", "token_unreadable", "not_installed", "crashed", "restarting", "key_refused", "history", "not_connected")
+SONNET_MINUTES = 40          # how long a request about it stays good: the first install and then the person getting a token take a while
 
 
 def parse_version(text: Any) -> Optional[Tuple[int, int, int]]:
@@ -353,6 +364,7 @@ def hello(db: Any, key: Dict[str, Any], payload: Dict[str, Any], now: Optional[d
            "requests": _settle_requests(existing.get("requests") or [], (payload or {}).get("request_results"), projects, now),
            "status": status if (isinstance(payload, dict) and "projects" in payload and status in RUNNER_STATUS_CODES) else "", "launch": launch if launch in RUNNER_LAUNCHES else "", "last_seen": now,
            "browser": (payload or {}).get("browser") if (payload or {}).get("browser") in BROWSER_NAMES else ""}          # only the browser's NAME: which one this computer has, never where it is
+    doc["sonnet"] = clean_sonnet((payload or {}).get("sonnet"))
     db[RUNNERS].update_one({"_id": key["_id"]}, {"$set": doc}, upsert=True)
     db[KEYS].update_one({"_id": key["_id"]}, {"$set": {"last_seen": now}})
     return {"ok": True, "runner_id": key["_id"], "min_version": ".".join(str(p) for p in MIN_RUNNER_VERSION), "poll_seconds": POLL_SECONDS}
@@ -376,9 +388,10 @@ def request_state(request: Dict[str, Any], now: Optional[datetime] = None) -> st
     if request.get("result") in REQUEST_RESULTS:
         return request["result"]
     delivered, asked = _aware(request.get("delivered_at")), _aware(request.get("requested_at"))
+    good = (SONNET_MINUTES if request.get("kind") == KIND_SONNET else REQUEST_MINUTES) * 60
     if delivered:
-        return "asked" if (now - delivered).total_seconds() <= REQUEST_MINUTES * 60 else "expired"
-    return "waiting" if asked and (now - asked).total_seconds() <= REQUEST_MINUTES * 60 else "expired"
+        return "asked" if (now - delivered).total_seconds() <= good else "expired"
+    return "waiting" if asked and (now - asked).total_seconds() <= good else "expired"
 
 
 def _settle_requests(requests: List[Dict[str, Any]], results: Any, projects: List[Dict[str, Any]], now: datetime) -> List[Dict[str, Any]]:
@@ -391,7 +404,7 @@ def _settle_requests(requests: List[Dict[str, Any]], results: Any, projects: Lis
         if not request.get("result"):
             if said.get(request.get("id")) in REQUEST_RESULTS:
                 request["result"] = said[request["id"]]
-            elif request.get("kind") != KIND_FILES and request.get("name", "").lower() in names:
+            elif not request.get("kind") and request.get("name", "").lower() in names:
                 request["result"] = "added"
         asked = _aware(request.get("requested_at"))
         if asked and (now - asked) <= timedelta(days=1):
@@ -531,13 +544,63 @@ def request_project(db: Any, username: str, runner_id: str, name: Any, now: Opti
         raise RunnerError("bad_name", "Give the project's folder name, for example my-app.")
     runner = db[RUNNERS].find_one({"_id": runner_id}) or {}
     requests = runner.get("requests") or []
-    if len([r for r in requests if request_state(r, now) in ("waiting", "asked")]) >= MAX_OPEN_REQUESTS:
+    if len([r for r in requests if r.get("kind") != KIND_SONNET and request_state(r, now) in ("waiting", "asked")]) >= MAX_OPEN_REQUESTS:          # home Sonnet's are not folder dialogs
         raise RunnerError("limit", "Answer the folder dialogs on your computer that are already waiting first.")
     if len(runner.get("projects") or []) >= MAX_PROJECTS:
         raise RunnerError("limit", f"A runner serves at most {MAX_PROJECTS} projects. Remove one first.")
     request = _new_request(label, now)
     db[RUNNERS].update_one({"_id": runner_id}, {"$set": {"requests": [*requests, request][-10:]}}, upsert=True)
     return {"id": request["id"], "name": request["name"], "state": "waiting"}
+
+
+def clean_sonnet(said: Any) -> Optional[Dict[str, Any]]:
+    """What a runner says about home Sonnet, kept to the shape expected: a state and a code from the lists, a yes or no, and a folder name. None when it says nothing (it cannot run one). Pure."""
+    if not isinstance(said, dict) or said.get("state") not in SONNET_STATES:
+        return None
+    return {"state": said["state"], "code": said.get("code") if said.get("code") in SONNET_CODES else "", "history": said.get("history") is True, "project": _clean_label(said.get("project"), 80)}
+
+
+def request_sonnet(db: Any, username: str, runner_id: str, action: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """The person asks (in Settings) a runner of theirs to connect, start, stop or forget home Sonnet. The runner is told the one word the next time it asks. A newer request replaces an older one still
+    open. None when the runner is not theirs. Blocking."""
+    now = now or _now()
+    key = db[KEYS].find_one({"_id": runner_id, "username": username})
+    if not key or key.get("revoked"):
+        return None
+    if action not in SONNET_ACTIONS:
+        raise RunnerError("bad_action", "That is not something home Sonnet can be asked to do.")
+    runner = db[RUNNERS].find_one({"_id": runner_id}) or {}
+    if (parse_version(runner.get("version")) or (0, 0, 0)) < SONNET_SINCE:
+        raise RunnerError("old_runner", "This runner is too old to run home Sonnet. Update it to " + ".".join(str(p) for p in SONNET_SINCE) + " or newer first.")
+    if runner.get("sonnet") is None:
+        raise RunnerError("cannot", "This computer's runner cannot run home Sonnet (Windows only for now).")
+    requests = [dict(r, result="error") if r.get("kind") == KIND_SONNET and not r.get("result") else r for r in runner.get("requests") or []]
+    request = {**_new_request("home Sonnet", now), "kind": KIND_SONNET, "action": action}
+    db[RUNNERS].update_one({"_id": runner_id}, {"$set": {"requests": [*requests, request][-10:]}}, upsert=True)
+    return {"id": request["id"], "action": action, "state": "waiting"}
+
+
+def forget_sonnet(db: Any, username: str, now: Optional[datetime] = None) -> int:
+    """The person disconnected home Sonnet: every runner of theirs that has it is asked to stop it and delete what it kept (the key is already revoked). How many. Blocking."""
+    asked = 0
+    for key in _active_keys(db, username):
+        said = (db[RUNNERS].find_one({"_id": key["_id"]}) or {}).get("sonnet")
+        if said and said.get("state") != "off":
+            asked += request_sonnet(db, username, key["_id"], "forget", now) is not None
+    return asked
+
+
+def take_sonnet_request(db: Any, key: Dict[str, Any], request_id: Any, now: Optional[datetime] = None) -> None:
+    """A runner asks for home Sonnet's key: allowed once, only against a request to connect that the person made and that this runner was given. Raises RunnerError otherwise. Blocking."""
+    now = now or _now()
+    runner = db[RUNNERS].find_one({"_id": key["_id"]}) or {}
+    requests = [dict(r) for r in runner.get("requests") or []]
+    for request in requests:
+        if request.get("id") == request_id and request.get("kind") == KIND_SONNET and request.get("action") == "connect" and not request.get("keyed") and request_state(request, now) == "asked":
+            request["keyed"] = True
+            db[RUNNERS].update_one({"_id": key["_id"]}, {"$set": {"requests": requests}})
+            return
+    raise RunnerError("no_request", "There is no open request to connect home Sonnet. Press Connect in SAAPP again.")
 
 
 def request_remove_project(db: Any, username: str, runner_id: str, project_id: str) -> bool:
@@ -586,22 +649,28 @@ def instruction_for(db: Any, key: Dict[str, Any], now: Optional[datetime] = None
     and again); a removal is repeated until the runner stops reporting the project. Blocking."""
     now = now or _now()
     runner = db[RUNNERS].find_one({"_id": key["_id"]}) or {}
-    requests, add, share = [dict(r) for r in runner.get("requests") or []], None, None
+    requests, add, share, home = [dict(r) for r in runner.get("requests") or []], None, None, None
     for request in requests:
         if request_state(request, now) != "waiting":
             continue
-        if request.get("kind") == KIND_FILES:
+        if request.get("kind") == KIND_SONNET:
+            if home is None:
+                request["delivered_at"] = now
+                home = {"id": request["id"], "action": request.get("action") or ""}
+        elif request.get("kind") == KIND_FILES:
             if share is None:
                 request["delivered_at"] = now
                 share = {"id": request["id"], "project_id": request.get("project_id") or "", "name": request["name"]}
         elif add is None:
             request["delivered_at"] = now
             add = {"id": request["id"], "name": request["name"]}
-    if add or share:
+    if add or share or home:
         db[RUNNERS].update_one({"_id": key["_id"]}, {"$set": {"requests": requests}})
     answer: Dict[str, Any] = {"add_project": add, "remove_project": next(iter(runner.get("removals") or []), None)}
     if share:
         answer["share_files"] = share          # present only when there is one: a runner that does not know it ignores it, and an answer without one is the shape it always had
+    if home:
+        answer["sonnet"] = home
     return answer
 
 
@@ -629,8 +698,10 @@ def public_runner(key: Dict[str, Any], doc: Dict[str, Any], now: datetime) -> Di
             "status": doc.get("status") or "", "launch": doc.get("launch") or "", "last_seen": seen.isoformat() if seen else None,
             "connected": bool(seen and (now - seen).total_seconds() <= RUNNER_ALIVE_SECONDS), "settings": {"auto_update": settings_of(doc)["auto_update"], "read_only_auto": settings_of(doc)["read_only_auto"], "after_edit_auto": settings_of(doc)["after_edit_auto"]}, "update": update_info(doc, now),
             "commands": commands_supported(doc), "looks": can_look(doc), "browser": doc.get("browser") or "",
-            "projects": projects, "requests": [{"id": r["id"], "name": r["name"], "state": request_state(r, now), **({"kind": KIND_FILES, "project_id": r.get("project_id") or ""} if r.get("kind") == KIND_FILES else {})}
-                                              for r in doc.get("requests") or []][-5:]}
+            "sonnet": doc.get("sonnet"),
+            "projects": projects, "requests": [{"id": r["id"], "name": r["name"], "state": request_state(r, now), **({"kind": KIND_FILES, "project_id": r.get("project_id") or ""} if r.get("kind") == KIND_FILES else {}),
+                          **({"kind": KIND_SONNET, "action": r.get("action") or ""} if r.get("kind") == KIND_SONNET else {})}
+                         for r in doc.get("requests") or []][-5:]}
 
 
 def runner_view(runner: Dict[str, Any], project: Dict[str, Any]) -> Dict[str, Any]:
@@ -1400,7 +1471,7 @@ def list_command_jobs(db: Any, username: str, runner_id: str, project_id: str, n
 # What a runner's requests do (app.py's endpoints, and the end-to-end test's server, both call these, so they cannot drift apart)
 # ---------------------------------------------------------------------------------------------------------------
 
-STATUS_FOR = {"old_runner": 409, "not_asked": 403, "stale": 409, "needs_confirm": 409, "bad_command": 422, "bad_code": 401, "bad_key": 401, "too_old": 426, "not_connected": 409, "busy": 409, "limit": 409, "not_running": 409, "no_update": 409, "no_project": 409, "bad_name": 422, "unknown_check": 422, "bad_files": 422, "no_placeholder": 422, "no_browser": 409, "unknown_server": 422, "bad_url": 422, "no_server": 409}
+STATUS_FOR = {"old_runner": 409, "not_asked": 403, "stale": 409, "needs_confirm": 409, "bad_command": 422, "bad_code": 401, "bad_key": 401, "too_old": 426, "not_connected": 409, "busy": 409, "limit": 409, "not_running": 409, "no_update": 409, "no_project": 409, "bad_name": 422, "unknown_check": 422, "bad_files": 422, "no_placeholder": 422, "no_browser": 409, "unknown_server": 422, "bad_url": 422, "no_server": 409, "bad_action": 422, "cannot": 409, "no_request": 409}
 
 
 def api_pair(db: Any, body: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -1422,7 +1493,7 @@ def api_next(db: Any, key: Dict[str, Any], now: Optional[datetime] = None) -> Di
     if job:
         return {"job": job, "update": None, "add_project": None, "remove_project": None}
     asked = instruction_for(db, key, now)
-    busy = bool(asked["add_project"] or asked["remove_project"] or asked.get("share_files"))
+    busy = bool(asked["add_project"] or asked["remove_project"] or asked.get("share_files") or asked.get("sonnet"))
     return {"job": None, "update": None if busy else wanted_update(db, key, now), **asked}
 
 
