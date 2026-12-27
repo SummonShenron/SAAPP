@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from backend.services import checkin_service
 from backend.utils import checkins, llm_turns, muse_checkins, peer_asks, user_usage
+from backend.utils.app_utils import list_user_conversation_summaries
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 from backend.utils.user_settings_utils import get_user_timezone
@@ -17,6 +18,15 @@ ARM = "haiku"                    # the model that speaks as Sonic in check-ins
 
 def _count(key: str) -> None:
     record_turn_counts({key: 1})
+
+
+def _latest_chat(username: str) -> str:
+    """The chat they used last, or "" (none, or it could not be read: the answer matters more than where it is shown). Blocking."""
+    try:
+        chats = list_user_conversation_summaries(username)
+    except Exception:
+        return ""
+    return str(chats[0]["session_id"]) if chats else ""
 
 
 async def answer(db: Any, username: str, peer: str, text: Any, now: Optional[datetime] = None, spend: checkin_service.MaySpend = checkin_service.may_spend,
@@ -29,8 +39,9 @@ async def answer(db: Any, username: str, peer: str, text: Any, now: Optional[dat
         raise peer_asks.Refused("Sonic is in low-power mode, so it is not answering from outside the app for now.", 429)
     earlier = await asyncio.to_thread(peer_asks.listing, db, username, peer)
     day = local_now(await asyncio.to_thread(get_user_timezone, username), now).date().isoformat()
+    chat = await asyncio.to_thread(_latest_chat, username)
     try:
-        asked = await asyncio.to_thread(peer_asks.create, db, username, peer, words, day, now)
+        asked = await asyncio.to_thread(peer_asks.create, db, username, peer, words, day, now, chat)
     except peer_asks.Refused:
         await asyncio.to_thread(_count, f"{peer}_ask_refused")
         raise

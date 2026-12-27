@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { deleteChannel, deleteCheckins, deleteMuseCheckins, exportChannel, exportCheckins, exportMuseCheckins, getChannel, getCheckins, getMuseCheckins, runChannel, runCheckin, runMuseCheckin, setChannel, setCheckins, setMuseCheckins } from '../api';
+import { getEffectivePrincipal, getMuse, getSonnetLink, isGuestPrincipal, deleteChannel, deleteCheckins, deleteMuseCheckins, exportChannel, exportCheckins, exportMuseCheckins, getChannel, getCheckins, getMuseCheckins, runChannel, runCheckin, runMuseCheckin, setChannel, setCheckins, setMuseCheckins, type MuseStatus, type SonnetStatus } from '../api';
 import { addressedTo, canRunNow, channelLine, latestOnly, oneRun, outcomeLine, quietTurns, reasonLine, runFile, speaker, stillMoving, type CheckinPage } from './connectionsLogic';
+import RunnerSettingsCard from '../components/RunnerSettingsCard';
+import SonnetSettingsCard from '../components/SonnetSettingsCard';
+import MuseSettingsCard from '../components/MuseSettingsCard';
+import { useIsGlobalAdmin } from '../hooks/useIsGlobalAdmin';
+import './__styles__/Account.css';
+import './__styles__/AccountSidebar.css';
+import './__styles__/Integrations.css';
 import './__styles__/SelfService.css';
 import './__styles__/Reading.css';
 
@@ -127,18 +134,63 @@ const CheckinSection: React.FC<{ source: keyof typeof SOURCES }> = ({ source }) 
   );
 };
 
-/** Sonic with other assistants (docs/agent-channel.md, docs/check-ins-study.md, docs/check-ins-muse-plan.md). */
-export const ConnectionsPage: React.FC = () => (
-  <div className="self-service-container">
-    <header className="self-service-header">
-      <h1>Connections</h1>
-      <p>About once a day, at a moment picked by chance, Sonic may talk with your home Sonnet or your Muse about anything it likes, or decide not to. At most three messages each. In the shared channel all three are together, and any of them may start.</p>
-    </header>
+type Tab = 'setup' | 'checkins' | 'channel';
 
-    <div className="vertical-card-stack">
-      <CheckinSection source="channel" />
-      <CheckinSection source="sonnet" />
-      <CheckinSection source="muse" />
+/**
+ * Where the person's runner, home Sonnet and Muse are set up, and, for admins, what Sonic and the other two have said (docs/agent-channel.md, docs/check-ins-study.md,
+ * docs/check-ins-muse-plan.md). Only the open tab is mounted, so the records are not polled from the setup tab.
+ */
+export const ConnectionsPage: React.FC = () => {
+  const guest = isGuestPrincipal(getEffectivePrincipal());
+  const admin = useIsGlobalAdmin();
+  const [chosen, setChosen] = useState<Tab>('setup');
+  // Muse and home Sonnet are switched on per account (backend/utils/muse_link.py, sonnet_link.py): their cards exist only where the server says so, and a guest never asks.
+  const [muse, setMuse] = useState<MuseStatus | null>(null);
+  const [sonnet, setSonnet] = useState<SonnetStatus | null>(null);
+  useEffect(() => {
+    if (guest) return undefined;
+    let cancelled = false;
+    getMuse().then(status => { if (!cancelled) setMuse(status); }).catch(() => undefined);
+    getSonnetLink().then(status => { if (!cancelled) setSonnet(status); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [guest]);
+
+  const tabs: { id: Tab; label: string }[] = [{ id: 'setup', label: 'Set up' }, ...(admin ? [{ id: 'checkins' as Tab, label: 'Check-ins' }, { id: 'channel' as Tab, label: 'Shared channel' }] : [])];
+  const tab: Tab = admin ? chosen : 'setup';
+
+  return (
+    <div className="self-service-container">
+      <header className="self-service-header">
+        <h1>Connections</h1>
+        <p>{tab === 'setup' ? 'What you have connected to Sonic: a runner on your computer, and, where your account has them, home Sonnet and your Muse.'
+          : 'About once a day, at a moment picked by chance, Sonic may talk with your home Sonnet or your Muse about anything it likes, or decide not to. At most three messages each. In the shared channel all three are together, and any of them may start.'}</p>
+      </header>
+
+      {guest ? <div className="reading-notice">Connections are for signed-in accounts.</div> : (
+        <div className="integrations-layout">
+          {tabs.length > 1 && (
+            <nav className="integrations-sidebar account-sidebar" aria-label="Connection sections">
+              {tabs.map(one => (
+                <button key={one.id} type="button" className={`integrations-tab ${tab === one.id ? 'active' : ''}`} onClick={() => setChosen(one.id)}>{one.label}</button>
+              ))}
+            </nav>
+          )}
+          <div className="integrations-main">
+            {tab === 'setup' && (
+              <>
+                <RunnerSettingsCard />
+                {sonnet?.available && <SonnetSettingsCard initial={sonnet} />}
+                {muse?.available && <MuseSettingsCard initial={muse} />}
+              </>
+            )}
+            {tab !== 'setup' && (
+              <div className="vertical-card-stack">
+                {tab === 'channel' ? <CheckinSection source="channel" /> : <><CheckinSection source="sonnet" /><CheckinSection source="muse" /></>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
-  </div>
-);
+  );
+};

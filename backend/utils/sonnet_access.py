@@ -54,7 +54,7 @@ class Gate:
         presented = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
         record = await asyncio.to_thread(sonnet_link.authenticate, db, presented)
         if record is None:
-            raise HTTPException(status_code=401, detail="That key is not valid (it may have been replaced or removed). Make a new one in Settings.")
+            raise HTTPException(status_code=401, detail="That key is not valid (it may have been replaced or removed). Make a new one on the Connections page.")
         if not await self._may(record["username"]):
             raise HTTPException(status_code=403, detail=NOT_AVAILABLE)      # no longer an admin: the key stops with it
         return record

@@ -776,11 +776,11 @@ def _pick_project(runner: Dict[str, Any], project_id: Optional[str]) -> Dict[str
         found = next((p for p in projects if p["id"] == project_id), None)
         if found:
             return found
-        raise RunnerError("no_project", "That computer has no project like that (it may have been removed). Choose one in Settings, Run checks on your machine.")
+        raise RunnerError("no_project", "That computer has no project like that (it may have been removed). Choose one on the Connections page, under Run checks on your machine.")
     if len(projects) == 1:
         return projects[0]
     if not projects:
-        raise RunnerError("no_project", "That computer has no project yet. In Settings, Run checks on your machine, add the project folder; the runner then asks you to choose it on your computer.")
+        raise RunnerError("no_project", "That computer has no project yet. On the Connections page, under Run checks on your machine, add the project folder; the runner then asks you to choose it on your computer.")
     raise RunnerError("no_project", "That computer serves more than one project, so say which: " + ", ".join(p["name"] for p in projects) + ".")
 
 
@@ -795,7 +795,7 @@ def create_job(db: Any, username: str, runner_id: str, check: Any, files: Any = 
     doc = db[RUNNERS].find_one({"_id": runner_id})
     key = db[KEYS].find_one({"_id": runner_id})
     if not doc or not key or key.get("revoked") or doc.get("username") != username:
-        raise RunnerError("not_connected", "No runner of yours is connected. Start it on your computer (Settings, Run checks on your machine).")
+        raise RunnerError("not_connected", "No runner of yours is connected. Start it on your computer (Connections page, Run checks on your machine).")
     seen = _aware(doc.get("last_seen"))
     if not seen or (now - seen).total_seconds() > RUNNER_ALIVE_SECONDS:
         raise RunnerError("not_connected", "Your runner is not connected right now. Start it on your computer again.")
@@ -803,7 +803,7 @@ def create_job(db: Any, username: str, runner_id: str, check: Any, files: Any = 
     project = _pick_project(public, project_id)
     view = runner_view(public, project)
     if name in settings_of(view)["disabled"]:
-        raise RunnerError("unknown_check", f"The check {name} is turned off in Settings (Run checks on your machine). Turn it on there to run it.")
+        raise RunnerError("unknown_check", f"The check {name} is turned off on the Connections page (Run checks on your machine). Turn it on there to run it.")
     available = enabled_checks(view)
     if any(c["name"] == name and c.get("ready") is False for c in available):
         raise RunnerError("unknown_check", f"The check {name} cannot run: its program could not be found on the person's computer. Tell them to install it (or fix the check), then try again.")
@@ -843,12 +843,12 @@ def create_command_job(db: Any, username: str, runner_id: str, line: Any, projec
     doc = db[RUNNERS].find_one({"_id": runner_id})
     key = db[KEYS].find_one({"_id": runner_id})
     if not doc or not key or key.get("revoked") or doc.get("username") != username:
-        raise RunnerError("not_connected", "No runner of yours is connected. Start it on your computer (Settings, Run checks on your machine).")
+        raise RunnerError("not_connected", "No runner of yours is connected. Start it on your computer (Connections page, Run checks on your machine).")
     seen = _aware(doc.get("last_seen"))
     if not seen or (now - seen).total_seconds() > RUNNER_ALIVE_SECONDS:
         raise RunnerError("not_connected", "Your runner is not connected right now. Start it on your computer again.")
     if not commands_supported(doc):
-        raise RunnerError("too_old", "That runner is too old to run commands. Update it in Settings, Run checks on your machine.")
+        raise RunnerError("too_old", "That runner is too old to run commands. Update it on the Connections page, under Run checks on your machine.")
     public = public_runner(key, doc, now)
     project = _pick_project(public, project_id)
     if panel and plan.klass != runner_commands.commands.READ:
@@ -970,12 +970,12 @@ def _live_runner(db: Any, username: str, runner_id: str, now: datetime, need_bro
     doc = db[RUNNERS].find_one({"_id": runner_id})
     key = db[KEYS].find_one({"_id": runner_id})
     if not doc or not key or key.get("revoked") or doc.get("username") != username:
-        raise RunnerError("not_connected", "No runner of yours is connected. Start it on your computer (Settings, Run checks on your machine).")
+        raise RunnerError("not_connected", "No runner of yours is connected. Start it on your computer (Connections page, Run checks on your machine).")
     seen = _aware(doc.get("last_seen"))
     if not seen or (now - seen).total_seconds() > RUNNER_ALIVE_SECONDS:
         raise RunnerError("not_connected", "Your runner is not connected right now. Start it on your computer again.")
     if not looks_supported(doc):
-        raise RunnerError("too_old", "That runner is too old to start servers or look at pages. Update it in Settings, Run checks on your machine.")
+        raise RunnerError("too_old", "That runner is too old to start servers or look at pages. Update it on the Connections page, under Run checks on your machine.")
     if need_browser and not can_look(doc):
         raise RunnerError("no_browser", "That computer has no Chrome or Edge the runner can use, so a page cannot be looked at. Install one, then restart the runner.")
     return doc, key, public_runner(key, doc, now)
@@ -1061,7 +1061,7 @@ def look_job(db: Any, username: str, runner_id: str, target: Any, device: Any = 
     except page.LookRefused as problem:
         raise RunnerError("bad_steps", f"Those steps cannot be done: {problem}") from None
     if steps and not steps_supported(runner):
-        raise RunnerError("old_runner", "Their runner is too old to click or type on a page. Updating it to " + ".".join(str(p) for p in STEPS_SINCE) + " or newer (the Update button on the runner card on the Account page) "
+        raise RunnerError("old_runner", "Their runner is too old to click or type on a page. Updating it to " + ".".join(str(p) for p in STEPS_SINCE) + " or newer (the Update button on the runner card on the Connections page) "
                                         "makes it possible; until then a look only reads the page.")
     try:
         device_name = page.clean_device(device)
@@ -1120,7 +1120,7 @@ def http_job(db: Any, username: str, runner_id: str, request: Dict[str, Any], pr
     page = runner_localpage.localpage
     runner, _, public = _live_runner(db, username, runner_id, now, need_browser=False)
     if not http_supported(runner):
-        raise RunnerError("old_runner", "Your runner is too old to send API requests to a server on your computer. Update it (Settings, Run checks on your machine): " + ".".join(str(p) for p in HTTP_SINCE) + " or newer is needed.")
+        raise RunnerError("old_runner", "Your runner is too old to send API requests to a server on your computer. Update it (Connections page, Run checks on your machine): " + ".".join(str(p) for p in HTTP_SINCE) + " or newer is needed.")
     project = _pick_project(public, project_id)
     method = str(request.get("method") or "").upper()
     try:
@@ -1477,7 +1477,7 @@ def api_pair(db: Any, body: Dict[str, Any], now: Optional[datetime] = None) -> D
     """POST /api/runner/pair: a pairing code for a key. Not signed in: the code is the proof. Blocking."""
     made = exchange_pairing(db, (body or {}).get("code"), now)
     if not made:
-        raise RunnerError("bad_code", "That code is wrong, already used, or expired. Make a new one in Settings.")
+        raise RunnerError("bad_code", "That code is wrong, already used, or expired. Make a new one on the Connections page.")
     return {"key": made["key"], "name": made["name"]}
 
 

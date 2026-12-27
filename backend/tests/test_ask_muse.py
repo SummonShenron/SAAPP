@@ -476,7 +476,7 @@ def test_the_trace_names_the_kind_and_that_it_only_reads_and_never_the_address()
 
 def test_the_still_working_words_are_true_about_a_dropped_lookup_and_a_second_ask():
     words = mr.STILL_WORKING
-    assert "will not be repeated" not in words and "tried once more" in words and "refused" in words and "Settings" in words
+    assert "will not be repeated" not in words and "tried once more" in words and "refused" in words and "Connections page" in words
 
 
 def test_a_message_about_a_facebook_or_threads_post_goes_to_the_tool_agent_too():

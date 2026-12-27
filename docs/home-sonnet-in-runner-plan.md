@@ -1,6 +1,6 @@
 # Home Sonnet inside the runner
 
-Agreed 2026-12-25. Connecting home Sonnet becomes a button in Settings, run by the runner already paired with the computer, with no repository checkout, terminal or key to copy. A second part, not this one, puts the runner, home Sonnet and Muse on one Connections screen.
+Agreed 2026-12-25. Connecting home Sonnet becomes a button in Settings, run by the runner already paired with the computer, with no repository checkout, terminal or key to copy. A second part, built 2026-12-26 (the Connections page, Set up tab; Settings keeps a pointer to it), puts the runner, home Sonnet and Muse on one Connections screen.
 
 ## Decisions
 

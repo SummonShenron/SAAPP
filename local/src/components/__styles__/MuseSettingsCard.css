@@ -1,4 +1,4 @@
-/* Settings, "Connect your Muse" (MuseSettingsCard.tsx). Builds on the Account page's own card, button and hint classes. */
+/* Connections, "Connect your Muse" (MuseSettingsCard.tsx). Builds on the Account page's own card, button and hint classes. */
 .muse-intro { margin-top: 0; }
 
 .muse-state { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.8rem; }

@@ -1,5 +1,6 @@
 // src/api.ts
 import { deletePath, type CheckinPage } from './pages/connectionsLogic';
+import type { PeerNote } from './components/peerNotes';
 import type { SessionCheck } from './utils/authReady';
 import { IDLE_LIMIT_MS, isKeepaliveLine, readOrGiveUp } from './streamWatchdog';
 import { ChatSendError, kindForStatus, safeDetail, toChatSendError } from './chatErrors';
@@ -1876,6 +1877,14 @@ export async function getConversation(
   return res.json();
 }
 
+/** What home Sonnet or Muse passed to Sonic that this chat shows. `watch` is true for someone who has either, so the page keeps asking. */
+export async function getPeerNotes(sessionId: string): Promise<{ notes: PeerNote[]; watch: boolean }> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/conversations/${encodeURIComponent(sessionId)}/peer-notes`, { headers: { ...authHeaders } });
+  if (!res.ok) throw new Error("Failed to load passed-on messages.");
+  return res.json();
+}
+
 /**
  * Delete one conversation thread
  */
@@ -3346,6 +3355,7 @@ export const api = {
   rewindConversation,
   branchConversation,
   getConversation,
+  getPeerNotes,
   renameConversation,
   deleteConversation,
   listMemoryFacts,

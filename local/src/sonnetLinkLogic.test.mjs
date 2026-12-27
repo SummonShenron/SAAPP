@@ -60,11 +60,17 @@ test('the set-up lines hold the address and never the key, and use what the home
   assert.equal(setupCommands.length, 1, 'it takes the address and nothing else: there is no way to pass it a key');
 });
 
-test('the tab exists only where the server says so, and a guest never asks', () => {
-  const account = read('pages', 'Account.tsx');
-  assert.match(account, /if \(guest\) return undefined;\n    let cancelled = false;\n    getSonnetLink\(\)/);
-  assert.match(account, /!guest && sonnet\?\.available \? \[\{ id: 'sonnet'/);
-  assert.match(account, /activeTab === 'sonnet' && !guest && sonnet\?\.available && <SonnetSettingsCard initial=\{sonnet\} \/>/);
+test('the card is on the Connections page only where the server says so, and a guest never asks', () => {
+  const page = read('pages', 'Connections.tsx');
+  assert.match(page, /if \(guest\) return undefined;[\s\S]*getSonnetLink\(\)/);
+  assert.match(page, /\{sonnet\?\.available && <SonnetSettingsCard initial=\{sonnet\} \/>\}/);
+});
+
+test('the records are for admins only: everyone else gets the setup tab alone', () => {
+  const page = read('pages', 'Connections.tsx');
+  assert.match(page, /const tab: Tab = admin \? chosen : 'setup';/);
+  assert.match(page, /\.\.\.\(admin \? \[\{ id: 'checkins' as Tab/);
+  assert.match(page, /\{tab !== 'setup' && \(/);
 });
 
 test('the four calls go to routes the server has', () => {

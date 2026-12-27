@@ -1,4 +1,4 @@
-/* Settings, "Home Sonnet" (SonnetSettingsCard.tsx). Builds on the Account page's own card, button and hint classes. */
+/* Connections, "Home Sonnet" (SonnetSettingsCard.tsx). Builds on the Account page's own card, button and hint classes. */
 .sonnet-intro { margin-top: 0; }
 
 .sonnet-state { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.8rem; }

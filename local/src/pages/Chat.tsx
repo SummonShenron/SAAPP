@@ -106,6 +106,9 @@ import { describeChatError, toChatSendError } from '../chatErrors';
 import { BUSY_NOTICE, DROPPED_NOTICE, STILL_WORKING_NOTICE, shouldCatchUp, waitForTurn, withNotice } from '../turnCatchUp';
 import { formatMessageTime, fullMessageTime } from '../messageTime';
 import { MessageMarkdown } from '../components/MessageMarkdown';
+import PeerNoteCard from '../components/PeerNoteCard';
+import { placePeerNotes, type PeerNote } from '../components/peerNotes';
+import { usePeerNotes } from '../hooks/usePeerNotes';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';
 import { StreamFollower } from './streamFollow';
@@ -277,6 +280,8 @@ const LOCAL_CACHE_WRITE_DEBOUNCE_MS = 400;
 
 interface ChatMessageListProps {
   messages: Message[];
+  /** What other agents passed to Sonic, drawn between the messages (components/peerNotes.ts). */
+  peerNotes: PeerNote[];
   /** Puts text in the message box without sending it (a stable callback): the steps card uses it to tell Sonic how the steps went. */
   putInComposer: (text: string) => void;
   earlierCount: number;
@@ -378,7 +383,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 const ChatMessageList = React.memo(function ChatMessageList({
   messages, earlierCount, loadingEarlier, loadEarlierRef, hasChatted, loading, agentStatus, latestStepTitle, liveSteps, theme, isEmbedded,
   chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, editSentMessageRef, sendNowRef, branchFromRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
-  canEditLocal, fileIndex, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer,
+  canEditLocal, fileIndex, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer, peerNotes,
 }: ChatMessageListProps) {
   // The reply whose "Source: Memory" citation was clicked: its viewer is open while this is set.
   const [memoryViewer, setMemoryViewer] = useState<Message | null>(null);
@@ -401,6 +406,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
   // The reply being written right now (the last message, while a turn runs) holds the live steps itself.
   const lastMessage = messages[messages.length - 1];
   const liveMessageId = loading && !isEmbedded && lastMessage?.sender === 'ai' ? lastMessage.id : null;
+  const notes = placePeerNotes(messages.filter(m => m.sender !== 'system'), peerNotes, earlierCount > 0);
 
   return (
     <div
@@ -429,6 +435,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
           {loadingEarlier ? 'Loading…' : `Load earlier messages (${earlierCount} more)`}
         </button>
       )}
+      {notes.top.map(note => <PeerNoteCard key={note.id} note={note} />)}
       {messages
         .filter(msg => !(hasChatted && msg.sender === 'system'))
         .map(msg => {
@@ -673,6 +680,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
             <React.Fragment key={msg.id}>
               {planCard && msg.id === planAnchorId && planCard}
               {bubble}
+              {notes.after.get(msg.id)?.map(note => <PeerNoteCard key={note.id} note={note} />)}
             </React.Fragment>
           );
         })}
@@ -834,7 +842,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   const workspace = useLocalWorkspace({ enabled: !isEmbedded && !isGuestPrincipal(principal) });
   // What the session column shows about the connection: whether the runner answers (asked every half minute while the column is showing), and the folder's branch.
   const { runners: runnerList, limit: runnerLimit, askSoon: checkRunnerSoon } = useRunnerPing(!isEmbedded && !isGuestPrincipal(principal));
-  // The runner's setup is in the Account settings, which is easy to miss: where no runner is set up, the session column and the phone strip say so once and open it (components/sessionColumnLogic.ts runnerNudgeVisible).
+  // The runner's setup is on the Connections page, which is easy to miss: where no runner is set up, the session column and the phone strip say so once and open it (components/sessionColumnLogic.ts runnerNudgeVisible).
   // "Not now" keeps it away for a week, remembered in this browser; a browser that cannot remember simply shows it again.
   const [nudgeDismissed, setNudgeDismissed] = useState<number | null>(() => { try { return parseNudgeDismissed(localStorage.getItem(RUNNER_NUDGE_KEY)); } catch { return null; } });
   // The terminal (components/TerminalBlade.tsx): a button in the top bar opens it while a runner of theirs is connected to the project that is open. The runner is asked about whether or not the
@@ -1311,6 +1319,15 @@ useEffect(() => {
   // After the thread first fills (a load or a refresh) the view is pinned to the bottom for a moment while late layout settles (pages/initialPin.ts); this stops it.
   const cancelInitialPinRef = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelInitialPinRef.current?.(), []);
+
+  // What home Sonnet or Muse passed to Sonic that this chat shows (hooks/usePeerNotes.ts). A guest has neither.
+  const peerNotes = usePeerNotes(sessionId, !isEmbedded && !isGuestPrincipal(principal), messages.length);
+
+  // A passed-on message that arrives while they are at the end of the chat is scrolled into view, as a new message would be.
+  useEffect(() => {
+    const win = chatWindowRef.current;
+    if (peerNotes.length && nearBottomRef.current && win) win.scrollTo({ top: win.scrollHeight });
+  }, [peerNotes]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -3054,7 +3071,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
   // phone as on a desktop; the folder's controls are null where there is no folder picker (a phone browser).
   const runnerSetup = isGuestPrincipal(principal) ? null : {
     visible: runnerNudgeVisible(!isGuestPrincipal(principal), runnerList, nudgeDismissed, Date.now()),
-    onOpen: () => routeNavigate('/account'),
+    onOpen: () => routeNavigate('/connections'),
     onDismiss: () => {
       const until = nudgeDismissedUntil(Date.now());
       setNudgeDismissed(until);
@@ -3151,6 +3168,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
         <ChatMessageList
           messages={messages}
           fileIndex={fileIndex}
+          peerNotes={peerNotes}
           putInComposer={putInComposer}
           earlierCount={historyStart}
           loadingEarlier={loadingEarlier}

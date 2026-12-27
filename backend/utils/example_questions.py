@@ -47,7 +47,7 @@ DEMO_CARD = {
     "label": LABEL_SETUP, "kind": "demo", "demo": True,
 }
 REMEMBER_CARD = {"text": "Tell Sonic something to remember", "label": LABEL_SETUP, "kind": "remember", "action": "prefill", "prompt": "Remember that I prefer short, direct answers."}
-RUNNER_CARD = {"text": "Run my project's checks on my own computer", "label": LABEL_SETUP, "kind": "runner", "action": "open", "path": "/account"}
+RUNNER_CARD = {"text": "Run my project's checks on my own computer", "label": LABEL_SETUP, "kind": "runner", "action": "open", "path": "/connections"}
 DOCUMENT_CARD = {"text": "Add a document to your own knowledge base and ask about it", "label": LABEL_SETUP, "kind": "document", "action": "open", "path": "/self-service"}
 HOW_TO_ADD_A_DOCUMENT = "How do I add a document to my knowledge base?"        # the plain question the document card replaces while it is showing
 

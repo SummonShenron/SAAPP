@@ -79,9 +79,14 @@ test('this page tells the server it can show a check card, and shows one on the 
   assert.match(chat, /gitBranch,\s*true,\s*demoProjectRef\.current,\s*replyBrowserOnly \? replyModel : null,\s*supportChoice \?\? null,\s*runnerPick,\s*research,\s*sharedPage\?\.id \?\? null,\s*extension\.tab\?\.url \?\? null,\s*!isEmbedded\s*\n\s*\)/);      // the check-card flag, whether the guest is on a demo card, a guest's base-model choice, then a support-card pick
 });
 
-test('the settings section is on the account page for signed-in people only', () => {
-  const account = readFileSync(new URL('./pages/Account.tsx', import.meta.url), 'utf8');
-  assert.match(account, /\{!guest && <RunnerSettingsCard \/>\}/);
+test('the runner is set up on the Connections page, which only signed-in people reach, and Settings points there', () => {
+  const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+  assert.match(read('./pages/Connections.tsx'), /\{guest \? [\s\S]*<RunnerSettingsCard \/>/);
+  assert.match(read('./components/Rail.tsx'), /path: '\/connections', label: 'Connections', icon: 'patchyPair', show: !isGuest/);
+  const account = read('./pages/Account.tsx');
+  assert.match(account, /guest \? \[\] : \[\{ id: 'connections'/);
+  assert.match(account, /activeTab === 'connections' && !guest[\s\S]*navigate\('\/connections'\)/);
+  assert.doesNotMatch(account, /RunnerSettingsCard|SonnetSettingsCard|MuseSettingsCard/);
 });
 
 test('every check is on until it is turned off, and turning one off or on touches only that name', () => {

@@ -98,11 +98,11 @@ test('the card shows the key once and keeps it only on the page', () => {
   assert.match(card, /\{key && \(/);
 });
 
-test('the Muse tab exists only where the server says Muse is on, and a guest never asks', () => {
-  const account = read('./pages/Account.tsx');
-  assert.match(account, /if \(guest\) return undefined;[\s\S]*getMuse\(\)/);
-  assert.match(account, /!guest && muse\?\.available \? \[\{ id: 'muse'/);
-  assert.match(account, /activeTab === 'muse' && !guest && muse\?\.available && <MuseSettingsCard initial=\{muse\} \/>/);
+test('the Muse card is on the Connections page only where the server says Muse is on, and a guest never asks', () => {
+  const page = read('./pages/Connections.tsx');
+  assert.match(page, /if \(guest\) return undefined;[\s\S]*getMuse\(\)/);
+  assert.match(page, /\{muse\?\.available && <MuseSettingsCard initial=\{muse\} \/>\}/);
+  assert.match(page, /\{guest \? <div className="reading-notice">/);
 });
 
 test('every help id the card uses has a tip', async () => {

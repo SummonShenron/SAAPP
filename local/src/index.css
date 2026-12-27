@@ -807,6 +807,19 @@ div:has(.portal-body) {
   margin: -0.15rem 0 0.4rem;
 }
 
+/* What another agent passed to Sonic (components/PeerNoteCard.tsx): plain text, set apart from Sonic's own replies by a rule down its side. */
+.message-bubble.ai.peer-note {
+  border-left: 3px solid var(--accent-primary);
+  border-radius: 0;
+  opacity: 0.92;
+}
+
+.peer-note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 0.5rem;
+}
+
 /* A reply that is really a failure notice (see chatErrors.ts): a quiet retry button and a "Details" disclosure with the one technical line. */
 .message-failure {
   display: flex;

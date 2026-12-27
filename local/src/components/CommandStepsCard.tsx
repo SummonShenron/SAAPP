@@ -97,7 +97,7 @@ export default function CommandStepsCard({ steps, runner, onTell }: Props) {
       <div className="csc-header">
         <span className="csc-title">{steps.length} step{steps.length === 1 ? '' : 's'} to run on your machine{where ? <span className="csc-where"> ({where})</span> : null}</span>
       </div>
-      {!projectId && <div className="csc-error" role="alert">That computer has no project chosen, so these cannot run from here. Add the project in Settings, Run checks on your machine.</div>}
+      {!projectId && <div className="csc-error" role="alert">That computer has no project chosen, so these cannot run from here. Add the project on the Connections page, under Run checks on your machine.</div>}
       <ol className="csc-steps">
         {steps.map((step, index) => {
           const run = runs[step.id] ?? IDLE;
