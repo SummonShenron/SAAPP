@@ -307,6 +307,14 @@ def asks_about_routines(message: str) -> bool:
     return bool(_ASKS_RE.search(plain_quotes(message)))
 
 
+_NAMES_SONIC = re.compile(r"\b(?:you|your|u|ur|ya|whatcha|sonic)\b", re.IGNORECASE)
+
+
+def asks_sonic_about_its_routines(message: str) -> bool:
+    """The same, but only when the words that ask name Sonic: "any plans tonight?" and "what happened yesterday?" may be about something else."""
+    return any(_NAMES_SONIC.search(found.group(0)) for found in _ASKS_RE.finditer(plain_quotes(message)))
+
+
 def follows_routines_ask(message: str, last_reply: str) -> bool:
     """A short reply that pushes back or insists ("yes you do", "yes you can lol") right after Sonic's own last reply was about its jobs: still the same question, and the true
     record has to be at hand for it, or the model answers from the denial it just gave. `last_reply` is Sonic's previous message."""

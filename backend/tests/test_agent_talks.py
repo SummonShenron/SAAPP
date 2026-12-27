@@ -57,6 +57,10 @@ def ask(text, *earlier):
     return [*(part for before in earlier for part in (HumanMessage(content=before), AIMessage(content="ok"))), HumanMessage(content=text)]
 
 
+def after(question, reply, text):
+    return [HumanMessage(content=question), AIMessage(content=reply), HumanMessage(content=text)]
+
+
 @pytest.mark.parametrize("message", [
     "what did you and Muse talk about?", "what did you talk about with home sonnet today", "did you talk to muse today?", "how did your check-in with Sonnet go?", "what happened in the group chat?",
     "what did Muse say in the group chat", "did the muse check-in go through?", "you and sonnet talked about tools, what did you decide", "did you two discuss memory?",
@@ -389,12 +393,12 @@ def test_the_days_list_is_the_newest_few_and_nothing_when_it_cannot_be_read():
 
 @pytest.mark.parametrize("message", ["what did you talk about?", "oh what did you chat about", "what did they talk about?", "what did muse say?", "who did you talk to?"])
 def test_straight_after_a_question_about_its_day_these_mean_the_talks(message):
-    assert agent_talks.wanted(ask(message, "how was your day?"))
-    assert not agent_talks.wanted(ask(message, "how do I make bread?"))
+    assert agent_talks.wanted(after("how was your day?", "I talked with Muse twice.", message))
+    assert not agent_talks.wanted(after("how do I make bread?", "I talked with Muse twice.", message))
 
 
 def test_the_follow_up_carries_on_and_other_things_after_a_day_question_do_not():
-    assert agent_talks.wanted(ask("tell me more", "how was your day?", "what did you talk about?"))
+    assert agent_talks.wanted([*ask("what did you talk about?", "how was your day?"), AIMessage(content="ok"), HumanMessage(content="tell me more")])
     for message in ("what did you say?", "what did you talk about in the code?", "thanks"):
         assert not agent_talks.wanted(ask(message, "how was your day?")), message
     assert not agent_talks.wanted(ask("how was your day?"))
@@ -441,3 +445,25 @@ def test_a_day_list_that_cannot_be_read_says_so_in_the_log_by_kind_only(monkeypa
     monkeypatch.setattr(agent_talks.muse_checkins, "listing", broken)
     assert agent_talks.day_list(FakeDB(), USER, DAY) == ""
     assert "could not read the day's talks (RuntimeError)." in caplog.text and "words from a record" not in caplog.text
+
+
+@pytest.mark.parametrize("before", [
+    "what happened in the PR review yesterday?", "what happened with my emails today?", "any plans tonight? my friends keep texting me", "can you tell me what happened in the PR review yesterday?",
+])
+def test_a_question_about_something_else_is_not_one_about_its_day(before):
+    assert not agent_talks.asks_about_its_day(before)
+    assert not agent_talks.wanted(after(before, "I talked with Muse twice.", "what did they say?"))
+
+
+@pytest.mark.parametrize("before", [
+    "what did you do today?", "what have you been up to?", "do you have any plans tonight?", "what happened on your end today?", "what's on your schedule?", "how was your day?",
+])
+def test_a_question_that_names_sonic_is_one_about_its_day(before):
+    assert agent_talks.asks_about_its_day(before)
+
+
+@pytest.mark.parametrize("reply, meant", [("I talked with Muse.", True), ("Home Sonnet and I compared notes.", True), ("The group chat ran long.", True), ("I read two articles.", False), ("ok", False)])
+def test_they_means_the_others_only_when_the_reply_named_them(reply, meant):
+    for message in ("what did they say?", "what did they talk about?"):
+        assert agent_talks.wanted(after("how was your day?", reply, message)) is meant, message
+    assert agent_talks.wanted(after("how was your day?", reply, "what did you talk about?"))          # "you" needs no one named

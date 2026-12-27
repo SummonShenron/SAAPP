@@ -79,8 +79,18 @@ _PLAIN = frozenset("""a about again agent all an and any anyone anything are as 
     tonight two up us was we went were what when where which who why will with would yes yesterday you your yours""".split())
 
 
-def _human(messages: Sequence[Any]) -> List[str]:
-    return [str(m.content) for m in messages if str(getattr(m, "type", "")) == "human" and isinstance(getattr(m, "content", None), str)]
+def _turns(messages: Sequence[Any]) -> List[Tuple[str, str]]:
+    """The person's messages, oldest first, each with what Sonic had just said to them."""
+    turns: List[Tuple[str, str]] = []
+    reply = ""
+    for message in messages:
+        kind, words = str(getattr(message, "type", "")), getattr(message, "content", None)
+        if kind == "ai":
+            reply = words if isinstance(words, str) else ""
+        elif kind == "human" and isinstance(words, str):
+            turns.append((words, reply))
+            reply = ""
+    return turns
 
 
 def _asks_for_something_else(text: str) -> bool:
@@ -111,7 +121,7 @@ def _follows(text: str) -> bool:
 def asks_about_its_day(text: Any) -> bool:
     """Whether they ask about Sonic's own day or what it has on: what its status and jobs already answer."""
     message = str(text or "")
-    return self_report.kind_of(message) == "day" or routines.asks_about_routines(message)
+    return self_report.kind_of(message) == "day" or routines.asks_sonic_about_its_routines(message)
 
 
 # Straight after a question about its day, "what did you talk about?" means these talks, though it names none of them.
@@ -119,18 +129,24 @@ _AFTER_DAY = re.compile(r"^\W*(?:(?:and|so|ok(?:ay)?|oh|wait|huh|ooh)\W+)*(?:wha
                         r"|what did (?:muse|sonnet|home sonnet|they) say\b|who did you (?:talk|chat|speak) (?:to|with)\b)", re.IGNORECASE)
 
 
-def _after_day(before: str, text: str) -> bool:
-    return len(text.split()) <= MAX_FOLLOW_WORDS and bool(_AFTER_DAY.search(text)) and asks_about_its_day(before) and not _asks_for_something_else(text)
+_THEY = re.compile(r"\bthey\b", re.IGNORECASE)
 
 
-def _asked_in(said: Sequence[str]) -> List[str]:
+def _after_day(before: str, reply: str, text: str) -> bool:
+    """A follow-up to a question about its day. "they" has to mean someone: the reply it follows named one of the others, or the group chat."""
+    if len(text.split()) > MAX_FOLLOW_WORDS or not _AFTER_DAY.search(text) or not asks_about_its_day(before) or _asks_for_something_else(text):
+        return False
+    return not _THEY.search(text) or bool(_NAMES_PEER.search(reply) or _PLACE.search(reply))
+
+
+def _asked_in(turns: Sequence[Tuple[str, str]]) -> List[str]:
     """The person's latest messages that make up the question, newest last: the ask itself, or a follow-up and the ask before it. Empty when the latest is neither."""
     chain: List[str] = []
-    recent = list(said[-5:])
+    recent = list(turns[-5:])
     for i in range(len(recent) - 1, max(len(recent) - 5, -1), -1):          # the latest four, each with the one before it
-        text = recent[i]
+        text, reply = recent[i]
         chain.insert(0, text)
-        if asks_about_talks(text) or (i and _after_day(recent[i - 1], text)):
+        if asks_about_talks(text) or (i and _after_day(recent[i - 1][0], reply, text)):
             return chain
         if not _follows(text):
             break
@@ -139,7 +155,7 @@ def _asked_in(said: Sequence[str]) -> List[str]:
 
 def wanted(messages: Sequence[Any]) -> bool:
     """Whether this turn should be answered from the record: the latest message asks, or follows straight on from one that did, and asks for no change."""
-    return bool(_asked_in(_human(messages))) and not looks_like_edit_request(list(messages))
+    return bool(_asked_in(_turns(messages))) and not looks_like_edit_request(list(messages))
 
 
 # ---- the record -----------------------------------------------------------------------------------------------------------------------------------------
@@ -187,8 +203,9 @@ def _records(db: Any, username: str, kinds: Set[str]) -> List[Tuple[Tuple[str, s
 
 def block(db: Any, username: str, messages: Sequence[Any]) -> str:
     """What is added to the reply's prompt: the talks asked about, newest within the limit, or those holding the subject's words. Blocking."""
-    said = _human(messages)
-    asked = _asked_in(said) or said[-1:]
+    turns = _turns(messages)
+    said = [text for text, _ in turns]
+    asked = _asked_in(turns) or said[-1:]
     found = _records(db, username, _which(" ".join(asked)))
     talks = [(record, "\n".join([f"{heading}:", *(checkin_tools.record_line(m["n"], f"{m['who']}: {m['text']}") for m in lines)])) for _, record, heading, lines, _why in found if lines]
     words = re.sub(_FROM_OUTSIDE, " ", said[-1] if said else "", flags=re.IGNORECASE)
