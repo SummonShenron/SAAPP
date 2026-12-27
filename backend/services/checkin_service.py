@@ -15,7 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.utils import budget_guard, checkin_tools, checkins, llm_usage, sonnet_link
+from backend.utils import budget_guard, checkin_tools, checkins, llm_usage, own_things, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -232,7 +232,8 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     earlier = ""
     if record.get("history_ids"):                      # empty only when there is nothing earlier
         earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
-    system, prompt = checkins.system_prompt(bool(earlier), bool(record.get("peer_history"))), checkins.build_prompt(earlier, messages)
+    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
+    system, prompt = checkins.system_prompt(bool(earlier), bool(record.get("peer_history")), own), checkins.build_prompt(earlier, messages)
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none

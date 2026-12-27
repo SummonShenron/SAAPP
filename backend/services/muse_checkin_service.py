@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.services import checkin_service as shared
-from backend.utils import checkin_tools, checkins, muse_checkins, muse_link
+from backend.utils import checkin_tools, checkins, muse_checkins, muse_link, own_things
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -127,7 +127,8 @@ async def _earlier(db: Any, record: Dict[str, Any]) -> str:
 async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], write: shared.Write, now: datetime) -> Tuple[str, str, Dict[str, Any]]:
     """Sonic's turn: what it decided ("send", "pass" or "none"), its words, and what the record gains: the token counts, and exactly what Sonic was sent."""
     earlier = await _earlier(db, record)
-    system, prompt = muse_checkins.system_prompt(bool(earlier)), muse_checkins.build_prompt(earlier, messages)
+    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == muse_checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
+    system, prompt = muse_checkins.system_prompt(bool(earlier), own), muse_checkins.build_prompt(earlier, messages)
     calls = [*(record.get("sonic_calls") or []), {"who": muse_checkins.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query))
     failed = False

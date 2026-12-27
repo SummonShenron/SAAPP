@@ -12,7 +12,7 @@ from backend.auth import isolation_auth as ia
 from backend.services import agent_channel_service as service
 from backend.services import checkin_service as shared
 from backend.tests.fake_runner_db import FakeDB
-from backend.utils import checkin_tools
+from backend.utils import checkin_tools, own_things
 from backend.tests.import_app import import_app
 from backend.utils import agent_channel as ch
 from backend.utils import checkins, memory_erase, self_counters, sonnet_link
@@ -1012,6 +1012,19 @@ def test_a_day_skipped_for_budget_notes_it_too(db):
 def test_threads_from_the_protocol_before_are_still_remembered(db):
     old = old_thread(db, "old", "the lighthouse keeper")
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.1"}})
-    assert ch.PROTOCOL_VERSION == "channel-0.2" and ch.history(db, USER, "none")[1] == [old]
+    assert ch.PROTOCOL_VERSION == "channel-0.3" and ch.history(db, USER, "none")[1] == [old]
+    db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.2"}})
+    assert ch.history(db, USER, "none")[1] == [old]
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.0"}})
     assert ch.history(db, USER, "none")[1] == []
+
+
+def test_sonic_is_shown_its_own_things_and_a_thread_begun_under_an_earlier_version_is_not(db):
+    first, second = Sonic("TO: Muse\nHello."), Sonic("Again.")
+    one = started(db, "sonic", "muse", sonic=first)
+    assert own_things.HEADER in first.asked[0][1] and own_things.JOBS in first.asked[0][1]
+    db[ch.COLLECTION].update_one({"_id": one["_id"]}, {"$set": {"protocol_version": "channel-0.2"}})
+    tick(db, second)                                  # Muse is offered its turn
+    muse_says(db, "TO: Sonic\nHello Sonic.")
+    tick(db, second)
+    assert own_things.HEADER not in second.asked[0][1]

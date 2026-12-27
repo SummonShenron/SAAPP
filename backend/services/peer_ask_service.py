@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from backend.services import checkin_service
-from backend.utils import checkins, llm_turns, muse_checkins, peer_asks, user_usage
+from backend.utils import checkins, llm_turns, muse_checkins, own_things, peer_asks, user_usage
 from backend.utils.app_utils import list_user_conversation_summaries
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
@@ -47,9 +47,10 @@ async def answer(db: Any, username: str, peer: str, text: Any, now: Optional[dat
         raise
     record = muse_checkins if peer == peer_asks.MUSE else checkins
     talks, _ = await asyncio.to_thread(record.history, db, username, "", None, ARM)          # what this same peer has already seen
+    own = await asyncio.to_thread(own_things.block, db, now)
     turn = llm_turns.begin(username)
     try:
-        reply, _used = await write(checkin_service.model_for(ARM), peer_asks.system_prompt(peer), peer_asks.build_prompt(peer, words, earlier, talks))
+        reply, _used = await write(checkin_service.model_for(ARM), peer_asks.system_prompt(peer, own), peer_asks.build_prompt(peer, words, earlier, talks))
     except Exception:
         reply = ""
     finally:

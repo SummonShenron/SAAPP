@@ -330,3 +330,91 @@ def test_a_reply_that_speaks_of_it_keeps_the_turn_out_even_when_the_message_did_
     run(turn("so what was that like?"))
     assert indexed(chat) == [] and chat.counts["notes_turn_not_remembered"] == 1
 
+
+# ---- a question about its day ------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message", ["how was your day?", "what do you have going on in your day?", "what do you have going on today?", "what have you got going on?", "what do you have going on?", "what did you get up to today?"])
+def test_these_ask_about_its_day(message):
+    assert agent_talks.asks_about_its_day(message), message
+
+
+@pytest.mark.parametrize("message", ["how are you?", "what do you have going on in the parser?", "what do you have going on with the tests", "how was my day supposed to go?", "how do I make bread?"])
+def test_these_do_not_ask_about_its_day(message):
+    assert not agent_talks.asks_about_its_day(message), message
+
+
+def test_the_days_list_says_who_and_how_many_and_none_of_the_words(db):
+    text = agent_talks.day_list(db, USER, DAY)
+    assert "- Today, a check-in with Home Sonnet: you started it, 2 messages, with Home Sonnet writing too." in text
+    assert "- Today, a check-in with Muse: you started it, 2 messages, with Muse writing too." in text
+    assert "- Today, the group chat: you started it, 2 messages, with Muse writing too." in text
+    assert text.count("\n- ") == 3                                  # the one from three days before and the stranger's are not there
+    for words in ("How do you check", "which part I looked at", "Tools change", "reread", "Who posted it", "A stranger", "nothing to add"):
+        assert words not in text, words
+
+
+def test_the_days_list_reaches_back_one_day_and_no_further(db):
+    assert "- Yesterday, a check-in with Muse:" in agent_talks.day_list(db, USER, (NOW + timedelta(days=1)).date().isoformat())
+    assert agent_talks.day_list(db, USER, (NOW + timedelta(days=2)).date().isoformat()) == ""
+
+
+@pytest.mark.parametrize("fields, line", [
+    ({"status": checkins.SKIPPED, "reason": checkins.DECLINED, "decision": "pass", "pass_reason": "too busy"}, "- Today, a check-in with Muse: you passed, and nothing was written."),
+    ({"status": checkins.SKIPPED, "reason": checkins.BUDGET}, ""),
+    ({"status": checkins.CANCELLED, "reason": checkins.STOPPED}, ""),
+    ({"status": checkins.AWAITING, "reason": ""}, "- Today, a check-in with Muse: nothing has been written yet."),
+    ({"status": checkins.EXPIRED, "reason": ""}, "- Today, a check-in with Muse: nothing was written."),
+])
+def test_a_check_in_with_nothing_written(fields, line):
+    db = FakeDB()
+    check_in(db, "muse", **fields)
+    text = agent_talks.day_list(db, USER, DAY)
+    assert (line in text and "too busy" not in text) if line else text == ""
+
+
+def test_a_group_chat_everyone_passed_on_is_still_part_of_the_day():
+    db = FakeDB()
+    thread(db, ("sonic", None), ("muse", None), ("sonnet", None))
+    assert "- Today, the group chat: nothing was written." in agent_talks.day_list(db, USER, DAY)
+
+
+def test_the_days_list_is_the_newest_few_and_nothing_when_it_cannot_be_read():
+    db = FakeDB()
+    for n in range(agent_talks.DAY_SHOWN + 2):
+        check_in(db, "muse", key=f"{DAY}.{n}", messages=said(*[("sonic", "Hello.")] * (n + 1), later=n * 100))
+    text = agent_talks.day_list(db, USER, DAY)
+    assert text.count("\n- ") == agent_talks.DAY_SHOWN and "1 message." not in text and f"{agent_talks.DAY_SHOWN + 2} messages" in text
+    assert agent_talks.day_list(FakeDB(), USER, DAY) == "" and agent_talks.day_list(None, USER, DAY) == ""
+
+
+@pytest.mark.parametrize("message", ["what did you talk about?", "oh what did you chat about", "what did they talk about?", "what did muse say?", "who did you talk to?"])
+def test_straight_after_a_question_about_its_day_these_mean_the_talks(message):
+    assert agent_talks.wanted(ask(message, "how was your day?"))
+    assert not agent_talks.wanted(ask(message, "how do I make bread?"))
+
+
+def test_the_follow_up_carries_on_and_other_things_after_a_day_question_do_not():
+    assert agent_talks.wanted(ask("tell me more", "how was your day?", "what did you talk about?"))
+    for message in ("what did you say?", "what did you talk about in the code?", "thanks"):
+        assert not agent_talks.wanted(ask(message, "how was your day?")), message
+    assert not agent_talks.wanted(ask("how was your day?"))
+
+
+def test_a_question_about_its_day_gets_the_list_and_the_follow_up_gets_the_record(chat):
+    run(turn("how was your day?"))
+    prompt = chat.voice.prompts[0]
+    assert "[YOUR CHECK-INS AND GROUP CHATS]" in prompt and "a check-in with Muse: you started it" in prompt
+    assert "Who posted it" not in prompt and len(indexed(chat)) == 1          # no other model's words, so the turn is remembered as any other
+    run(turn("what did you talk about?"))
+    assert "Who posted it, before what it says." in chat.voice.prompts[1]
+
+
+def test_only_a_day_question_from_someone_with_these_gets_the_list(chat, monkeypatch):
+    run(turn("how do I make bread?"))
+    run(turn("what did you do today in the group chat?"))                      # asks about the talks themselves: the record, not the list too
+    assert "YOUR TALKS WITH OTHER ASSISTANTS" in chat.voice.prompts[1]
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: False)
+    sonnet_link.forget_allowed()
+    run(turn("how was your day?"))
+    assert not any("[YOUR CHECK-INS AND GROUP CHATS]" in one for one in chat.voice.prompts)
+
