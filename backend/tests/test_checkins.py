@@ -18,6 +18,7 @@ from backend.tests.import_app import import_app
 from backend.utils import checkin_tools
 from backend.utils import checkins as ck
 from backend.utils import memory_erase
+from backend.utils import own_things
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
 from backend.utils import sonnet_link as sl
@@ -279,7 +280,7 @@ def test_every_chance_shows_the_record_of_the_latest_exchanges(db):
         assert not any(words in prompt for words in earlier[:-ck.HISTORY_EXCHANGES])
 
 
-@pytest.mark.parametrize("version,shown", [("0.7", True), (ck.PROTOCOL_VERSION, True), ("0.6", False)])
+@pytest.mark.parametrize("version,shown", [("0.7", True), ("0.9", True), (ck.PROTOCOL_VERSION, True), ("0.6", False)])
 def test_what_was_said_under_the_protocol_before_is_still_remembered(db, version, shown):
     now = at(12)
     old = a_past(db, now)
@@ -463,7 +464,7 @@ def test_both_sides_are_shown_the_same_record(db):
     record, _ = ck.history(db, USER, today(db, now)["_id"], arm="haiku")
     _, system, prompt = sonic.asked[0]
     assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
-    assert system.endswith(ck.ABOUT_PEER_SHARED)
+    assert system.split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER_SHARED)
 
 
 def test_with_nothing_earlier_neither_is_told_of_a_record(db):
@@ -472,7 +473,7 @@ def test_with_nothing_earlier_neither_is_told_of_a_record(db):
     key = home(db, now)
     sonic = Sonic("Hello.")
     tick(db, now, sonic)
-    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].endswith(ck.ABOUT_PEER)
+    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER)
 
 
 def test_only_a_check_in_carries_a_record(db):
@@ -587,7 +588,7 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     worker = importlib.import_module("saapp_runner.home.worker")
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
-                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION):
+                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES):
         assert words in page, words[:60]
     muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")
     assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page
@@ -1622,3 +1623,17 @@ def test_stop_pressed_after_home_sonnet_passed_keeps_sonic_from_being_asked(db, 
         assert outcome == ck.DECLINED and record["status"] == ck.SKIPPED
     else:
         assert outcome == ck.STOPPED and record["status"] == ck.CANCELLED and not record["messages"]
+
+
+def test_sonic_is_shown_its_own_things_and_one_begun_under_an_earlier_version_is_not(db):
+    on(db)
+    now = at(22, 0, 30)
+    home(db, now)
+    sonic = Sonic("Hello.", "And again.")
+    tick(db, now, sonic)
+    assert own_things.HEADER in sonic.asked[0][1] and own_things.JOBS in sonic.asked[0][1]
+    assert own_things.HEADER in today(db, now)["sonic_calls"][0]["system"]          # the record says what it was given
+    db[ck.COLLECTION].update_one({"_id": today(db, now)["_id"]}, {"$set": {"protocol_version": "0.9"}})
+    sonnet_says(db, now, "Hello back.")
+    tick(db, now, sonic)
+    assert len(sonic.asked) == 2 and own_things.HEADER not in sonic.asked[1][1]

@@ -49,11 +49,12 @@ Muse's setup message does not change: the words arrive with each request.
 
 ## Study design
 
-A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.3`), switch and download. It is never mixed with the Sonnet results.
+A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.4`), switch and download. It is never mixed with the Sonnet results.
 
 `muse-0.2` is from 2026-12-25: the shown record keeps a long exchange's end and says how many earlier ones it leaves out, a message's further lines are indented in it, and Muse's goodbye worded "PASS after this." counts. Exchanges from `muse-0.1` are still shown and searched, but the pilot is counted again from the start.
 
 - `muse-0.3` adds that Muse may start. When it does, it writes three messages and Sonic writes three, and Sonic's third ends the exchange without being sent for an answer (Muse sees it in the record later). Exchanges from `muse-0.1` and `muse-0.2` are still shown and searched; the pilot is counted again.
+- `muse-0.4` (2026-12-27): Sonic is shown its own jobs and reading shelf, as in protocol 0.10 of [the check-in study](check-ins-study.md). Muse is not sent them, only what Sonic writes. How often Sonic starts, and what about, are not comparable with `muse-0.3`. A chance already open finishes without it. Earlier exchanges are still shown and searched; the pilot is counted again.
 - **No A/B.** Both sides get the record of up to 3 earlier exchanges, and both can search further back. Muse also remembers every exchange itself, including ones no longer shown, so its side is never fresh.
 - **Sonic is Claude Haiku only.** The first two exchanges are `pilot`.
 - It is descriptive: what happens when the other side has a life of its own.

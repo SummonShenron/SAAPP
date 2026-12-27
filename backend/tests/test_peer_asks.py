@@ -10,6 +10,7 @@ from backend.services import peer_ask_service as service
 from backend.auth import isolation_auth as ia
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
+from backend.utils import own_things
 from backend.utils import agent_talks, checkins, llm_turns, memory_erase, muse_checkins, peer_asks, self_counters, sonnet_link
 from backend.utils import muse_link as ml
 
@@ -355,3 +356,10 @@ def test_a_turn_is_told_of_nothing_older_than_a_day_and_of_nothing_it_cannot_rea
     assert peer_asks.for_turn(db, USER, "old") == ("", []) and peer_asks.for_turn(None, USER, "new") == ("", [])
     assert peer_asks.for_turn(object(), USER, "new") == ("", [])
 
+
+@pytest.mark.parametrize("peer", ["sonnet", "muse"])
+def test_sonic_is_shown_its_own_things_when_answering_a_passed_on_message(db, seen, peer):
+    sonic = Sonic("Fine.")
+    ask(db, peer, "What have you been up to?", sonic)
+    system = sonic.asked[0][1]
+    assert system.startswith(peer_asks.system_prompt(peer)) and own_things.HEADER in system and own_things.JOBS in system

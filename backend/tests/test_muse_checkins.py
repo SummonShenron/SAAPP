@@ -14,7 +14,7 @@ from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service as service
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
-from backend.utils import checkin_tools, checkins
+from backend.utils import checkin_tools, checkins, own_things
 from backend.utils import muse_checkins as mc
 from backend.utils import muse_link as ml
 from backend.utils import self_counters, sonnet_link
@@ -759,9 +759,11 @@ def test_exchanges_from_the_protocol_before_are_remembered_but_the_pilot_is_coun
     monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
     one_exchange(db, NOW, "About the parser.", "The parser is fine.")
     (made,) = [doc for doc in list(db[mc.COLLECTION].docs.values()) if doc.get("messages")]
-    assert mc.PROTOCOL_VERSION == "muse-0.3" == made["protocol_version"] and mc.invited_count(db, USER) == 1
+    assert mc.PROTOCOL_VERSION == "muse-0.4" == made["protocol_version"] and mc.invited_count(db, USER) == 1
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.1"}})
     assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0] and mc.invited_count(db, USER) == 0
+    db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.3"}})
+    assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0]
 
 
 # ---- Muse may start (protocol muse-0.3) ------------------------------------------------------------------------------------------------------------
@@ -864,3 +866,16 @@ def test_nothing_of_sonics_counts_as_delivered_on_an_offer_muse_passed(db, monke
 
 def test_the_days_limit_leaves_room_for_an_offer_on_every_chance():
     assert (mc.MANUAL_PER_DAY + 2) * (sonnet_link.MAX_MESSAGES[sonnet_link.CHECKIN] // 2 + 1) <= ml.CHECKIN_DAILY_REQUESTS
+
+
+def test_sonic_is_shown_its_own_things_and_one_begun_under_an_earlier_version_is_not(db):
+    muse(db)
+    on(db)
+    first, second = Sonic("Hello Muse."), Sonic("And again.")
+    asyncio.run(service.run_by_hand(db, mc.settings(db, USER), NOW, first))
+    assert own_things.HEADER in first.asked[0][1] and own_things.JOBS in first.asked[0][1]
+    (made,) = [doc for doc in db[mc.COLLECTION].docs.values() if doc.get("messages")]
+    db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.3"}})
+    muse_says(db, "Hello Sonic.")
+    tick(db, second)
+    assert own_things.HEADER not in second.asked[0][1]

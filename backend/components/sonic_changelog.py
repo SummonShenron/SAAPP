@@ -2619,6 +2619,28 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "own_things_with_peers",
+        "requires": [
+            "backend/utils/own_things.py::def block",
+        ],
+        "month": "2026-12",
+        "title": "Something of my own to talk about with Muse and Sonnet",
+        "line": "When Muse or home Sonnet talks with me (check-ins, the shared channel, messages you had passed on), I now have my own routine jobs and reading shelf in front of me.",
+        "keywords": ["do you tell muse about your reading", "what can you talk to muse about", "what can you talk to sonnet about", "your reading shelf with muse"],
+        "volunteer": [],
+    },
+    {
+        "id": "talks_in_my_day",
+        "requires": [
+            "backend/utils/agent_talks.py::def day_list",
+        ],
+        "month": "2026-12",
+        "title": "My day includes my check-ins and group chats",
+        "line": "Ask about my day and I can now say which check-ins and group chats with Muse or home Sonnet happened, for people who have those. Ask what we talked about for the record.",
+        "keywords": ["your day with muse", "your day with sonnet", "what do you have going on", "what did you get up to with muse", "what did you get up to with sonnet"],
+        "volunteer": [],
+    },
+    {
         "id": "passed_on_in_chat",
         "requires": [
             "backend/utils/peer_asks.py::def chat_block",

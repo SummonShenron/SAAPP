@@ -13,12 +13,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, sonnet_link
+from backend.utils import checkin_tools, own_things, sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.9"
-RECORD_PROTOCOLS = ("0.7", "0.8", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start
+PROTOCOL_VERSION = "0.10"
+RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading
 PILOT_OPPORTUNITIES = 4                                # the first four chances of this protocol: they show it runs, and no conclusion is drawn from them
 ARMS = ("haiku",)                                      # which model speaks as Sonic (`sonic_arm`). Flash spoke too until protocol 0.6; a model is shown only its own earlier exchanges
 CELLS = tuple(("B", arm) for arm in ARMS)               # every chance is shown the earlier exchanges ("B"). Until 0.7 half were not ("A"): with the other two always remembering, only Sonic was without
@@ -339,12 +339,12 @@ def _speaker(message: Dict[str, Any]) -> str:
     return "You" if message.get("from") == sonnet_link.SONIC else "Sonnet"
 
 
-def system_prompt(shared: bool = False, carries: bool = False) -> str:
-    """`shared`: earlier exchanges are shown, to both sides. `carries`: the peer has the coding conversation, so it is not said to remember nothing."""
+def system_prompt(shared: bool = False, carries: bool = False, own: str = "") -> str:
+    """`shared`: earlier exchanges are shown, to both sides. `carries`: the peer has the coding conversation, so it is not said to remember nothing. `own`: backend/utils/own_things.py."""
     about = ABOUT_PEER_SHARED if shared else ABOUT_PEER
     if carries:
         about = _PEER + "In these exchanges it reads no files." + (_SAME_RECORD if shared else "") + CARRIES + _ANSWER_IT
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{about}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{about}{own}"
 
 
 def build_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
@@ -409,4 +409,4 @@ def read_opening(text: Any) -> Tuple[str, str]:
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word Sonic is given, and of those home Sonnet is given when it starts, kept on each record."""
-    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION]).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]

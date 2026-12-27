@@ -11,11 +11,11 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, muse_link, sonnet_link
+from backend.utils import checkin_tools, checkins, muse_link, own_things, sonnet_link
 
 COLLECTION = "agent_channel"
-PROTOCOL_VERSION = "channel-0.2"
-RECORD_PROTOCOLS = ("channel-0.1", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said under 0.1 is still remembered
+PROTOCOL_VERSION = "channel-0.3"                       # 0.3: Sonic is shown its own jobs and reading
+RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
 SONIC, MUSE, SONNET = "sonic", "muse", "sonnet"
 PARTICIPANTS = (SONIC, MUSE, SONNET)
 NAMES = {SONIC: "Sonic", MUSE: "Muse", SONNET: "Home Sonnet"}
@@ -174,14 +174,14 @@ def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]]) -> str
     return "\n\n".join(parts)
 
 
-def system_prompt(carries: bool = False) -> str:
-    """Sonic's system prompt here: who it is, and who else is in the channel. Nothing about the person. `carries`: Home Sonnet has the coding conversation."""
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_SONIC}{CARRIES if carries else ''}"
+def system_prompt(carries: bool = False, own: str = "") -> str:
+    """Sonic's system prompt here: who it is, and who else is in the channel. Nothing about the person. `carries`: Home Sonnet has the coding conversation. `own`: backend/utils/own_things.py."""
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_SONIC}{CARRIES if carries else ''}{own}"
 
 
 def prompt_version() -> str:
     """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
-    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]]
+    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 

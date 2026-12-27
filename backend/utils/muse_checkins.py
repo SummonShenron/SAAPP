@@ -13,12 +13,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, muse_link
+from backend.utils import checkin_tools, checkins, muse_link, own_things
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.3"                              # 0.3: Muse may start
-RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "muse-0.4"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading
+RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3
@@ -271,8 +271,9 @@ def history(db: Any, username: str, current: str, ids: Optional[List[str]] = Non
     return checkin_tools.fit(_blocks(rows), checkins.HISTORY_CHARS, [doc["_id"] for doc in finished])
 
 
-def system_prompt(shared: bool = False) -> str:
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_MUSE}{SHARED if shared else ''}{ANSWER_IT}"
+def system_prompt(shared: bool = False, own: str = "") -> str:
+    """`own`: backend/utils/own_things.py."""
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_MUSE}{SHARED if shared else ''}{ANSWER_IT}{own}"
 
 
 def _parts(reader: str, earlier: str, messages: List[Dict[str, Any]], mark: str) -> List[str]:
@@ -303,5 +304,5 @@ def peer_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word either side is given, kept on each record."""
-    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION]
+    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]

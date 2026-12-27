@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service
 from backend.utils import agent_channel as channel
-from backend.utils import checkin_tools, checkins, muse_link, sonnet_link
+from backend.utils import checkin_tools, checkins, muse_link, own_things, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -185,7 +185,8 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if record is None:
         return None
     messages = record.get("messages") or []
-    system, prompt = channel.system_prompt(bool(record.get("peer_history"))), channel.prompt_for(channel.SONIC, earlier, messages)
+    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == channel.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
+    system, prompt = channel.system_prompt(bool(record.get("peer_history")), own), channel.prompt_for(channel.SONIC, earlier, messages)
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION)
     words, used, problem_used = "", {}, None
