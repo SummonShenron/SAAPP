@@ -26,6 +26,22 @@ test('a message with no time counts as older than a note, and an empty chat show
   assert.deepEqual(placePeerNotes([], [note('n', 5)], false).top.map(n => n.id), ['n']);
 });
 
+test('a note older than every timed message still follows the untimed one before them', () => {
+  const chat = [{ id: 'old' }, { id: 'a', sentAt: at(10) }];
+  const placed = placePeerNotes(chat, [note('n', 5)], false);
+  assert.deepEqual([after(placed), placed.top], [{ old: ['n'] }, []]);
+  // An untimed message after a timed one does not count as older than the notes before it.
+  const trailing = placePeerNotes([{ id: 'a', sentAt: at(10) }, { id: 'b' }], [note('early', 5), note('late', 15)], false);
+  assert.deepEqual([trailing.top.map(n => n.id), after(trailing)], [['early'], { b: ['late'] }]);
+});
+
+test('only the newest ask for the notes is used', () => {
+  const hook = readFileSync(new URL('../hooks/usePeerNotes.ts', import.meta.url), 'utf8');
+  assert.match(hook, /const newest = latestOnly\(\);\n\s+const ask/);        // one for the whole effect, so it sees every ask
+  assert.match(hook, /await newest\(\(\) => getPeerNotes\(sessionId\), found => \{/);
+  assert.ok(!hook.includes('await getPeerNotes'));
+});
+
 test('the card draws the words as plain text, and they never join the message list', () => {
   const card = readFileSync(new URL('./PeerNoteCard.tsx', import.meta.url), 'utf8');
   assert.ok(!/Markdown|dangerouslySetInnerHTML|<a\b|<img\b|<button\b/.test(card));

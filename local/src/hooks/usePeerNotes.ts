@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getPeerNotes } from '../api';
 import type { PeerNote } from '../components/peerNotes';
+import { latestOnly } from '../pages/connectionsLogic';
 
 const POLL_MS = 30_000;
 const NONE: PeerNote[] = [];
@@ -13,16 +14,17 @@ export function usePeerNotes(sessionId: string, enabled: boolean, messageCount: 
     if (!enabled || !sessionId) return;
     let cancelled = false;
     let timer: number | undefined;
+    // Two asks can be out at once (the timer and the tab coming back): only the newest one's answer is used, so a slow older one cannot take a note away again.
+    const newest = latestOnly();
     const ask = async () => {
       if (document.visibilityState === 'hidden') return;
-      try {
-        const found = await getPeerNotes(sessionId);
+      await newest(() => getPeerNotes(sessionId), found => {
         if (cancelled) return;
         const ids = found.notes.map(note => note.id).join();
         // The same notes again keep the same list, so the messages are not drawn again for nothing.
         setHeld(prev => (prev.sessionId === sessionId && prev.notes.map(note => note.id).join() === ids ? prev : { sessionId, notes: found.notes }));
         if (found.watch && timer === undefined) timer = window.setInterval(ask, POLL_MS);
-      } catch { /* the next time asks again */ }
+      }, () => { /* the next time asks again */ });
     };
     void ask();
     document.addEventListener('visibilitychange', ask);
