@@ -26,7 +26,7 @@ def test_each_card_leads_somewhere_real():
     demo, remember, runner, document = cards(ExampleInputs(**NEW))
     assert demo["demo"] is True and "demo project" in demo["text"] and "fix it" in demo["text"] and "action" not in demo      # sent as a question, on the demo project
     assert remember["action"] == "prefill" and remember["prompt"].startswith("Remember that ")                              # left in the box to edit, not sent
-    assert runner["action"] == "open" and runner["path"] == "/account"                                                      # the runner is set up on the Account page
+    assert runner["action"] == "open" and runner["path"] == "/connections"                                                      # the runner is set up on the Account page
     assert document["action"] == "open" and document["path"] == "/self-service"                                             # where a document is added to the knowledge base
 
 

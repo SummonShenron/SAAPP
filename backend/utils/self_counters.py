@@ -226,7 +226,7 @@ _PLAIN_KEYS = _PLAIN_KEYS + SONNET_KEYS
 PEER_ASK_KEYS = tuple(f"{peer}_ask_{outcome}" for peer in ("sonnet", "muse") for outcome in ("answered", "refused", "failed", "budget"))
 _PLAIN_KEYS = _PLAIN_KEYS + PEER_ASK_KEYS
 # Sonic answering from its check-ins and group chats (backend/utils/agent_talks.py): a reply given the record, and one kept out of memory. Counts only.
-_PLAIN_KEYS = _PLAIN_KEYS + ("talks_recalled", "talks_turn_not_remembered")
+_PLAIN_KEYS = _PLAIN_KEYS + ("talks_recalled", "talks_turn_not_remembered", "notes_turn_not_remembered")
 # Cloud tasks (backend/services/cloud_task_service.py): the card to start one and how it ended, and the reports sent back or refused. Counts only.
 CLOUD_TASK_KEYS = ("cloud_task_shown", "cloud_task_applied", "cloud_task_declined", "cloud_task_failed", "cloud_task_timeout", "cloud_task_refused", "cloud_task_typed", "cloud_report_received", "cloud_report_refused")
 _PLAIN_KEYS = _PLAIN_KEYS + CLOUD_TASK_KEYS

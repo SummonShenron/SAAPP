@@ -1,6 +1,7 @@
 """Sonic telling the person what was said in its check-ins and the group chat (backend/utils/agent_talks.py). The records are built by the same functions the schedules use; the chat turn is the real endpoint
 over the support card test's stand-ins. No model, no database."""
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
@@ -11,6 +12,7 @@ from backend.tests.fake_runner_db import FakeDB
 from backend.tests.test_shared_page_turn import CalmGraph, indexed
 from backend.tests.test_support_card_turn import USER, app_module, run, turn
 from backend.tests.test_support_card_turn import world as chat_world  # noqa: F401  (a fixture)
+from backend.utils.time_utils import stamp
 from backend.utils import agent_channel, agent_talks, checkins, experience_capture, muse_checkins, muse_link, peer_asks, self_counters, sonnet_link
 
 NOW = datetime.now(timezone.utc) - timedelta(days=1)
@@ -289,3 +291,42 @@ def test_someone_with_no_agent_is_told_of_nothing(chat, db, monkeypatch):
     assert "Merry late Christmas" not in chat.voice.prompts[0]
     assert experience_capture.UNTRUSTED_MARK not in chat.saved[-1][-1][2]
     muse_link.forget_allowed()
+
+
+def spoken_here_since(monkeypatch):
+    """This chat already has a reply newer than anything passed on."""
+    then = [HumanMessage(content="morning"), stamp(AIMessage(content="Morning."), datetime.now(timezone.utc))]
+    monkeypatch.setattr(app_module, "load_session_messages", lambda username, session_id: list(then))
+
+
+def test_the_reaction_to_a_message_that_just_arrived_stays_out_of_memory(chat, db):
+    passed_on(db)
+    run(turn("lol what did you make of what they said?"))
+    assert indexed(chat) == [] and chat.counts["notes_turn_not_remembered"] == 1
+    assert "notes_turn_not_remembered" in self_counters.KEYS
+
+
+def test_the_rest_of_the_day_is_remembered_and_talk_of_it_is_not(chat, db, monkeypatch):
+    passed_on(db)
+    spoken_here_since(monkeypatch)
+    run(turn("how do I make bread?"))
+    assert len(indexed(chat)) == 1 and "notes_turn_not_remembered" not in chat.counts
+    app_module.chat_sessions.pop(f"{USER}::s1", None)
+    run(turn("is muse any good?"))
+    assert len(indexed(chat)) == 1 and chat.counts["notes_turn_not_remembered"] == 1
+    app_module.chat_sessions.pop(f"{USER}::s1", None)
+    run(turn("remember that muse says merry christmas"))
+    assert len(indexed(chat)) == 2 and chat.counts["notes_turn_not_remembered"] == 1
+
+
+def test_a_reply_that_speaks_of_it_keeps_the_turn_out_even_when_the_message_did_not(chat, db, monkeypatch):
+    passed_on(db)
+    spoken_here_since(monkeypatch)
+
+    async def astream(prompt):
+        yield SimpleNamespace(content="Muse sounded cheerful about it.")
+
+    monkeypatch.setattr(chat.voice, "astream", astream)
+    run(turn("so what was that like?"))
+    assert indexed(chat) == [] and chat.counts["notes_turn_not_remembered"] == 1
+

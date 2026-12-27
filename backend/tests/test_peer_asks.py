@@ -328,3 +328,30 @@ def test_the_chat_route_says_not_to_keep_asking_for_someone_with_no_agent(client
     monkeypatch.delenv("MUSE_LINK_EVERYONE", raising=False)
     monkeypatch.setitem(app_module.app.dependency_overrides, ia.get_current_user, lambda: {"sub": USER})
     assert client.get("/api/conversations/s1/peer-notes").json() == {"notes": [], "watch": False}
+
+
+def test_what_counts_as_speaking_of_a_passed_on_message():
+    told = [{"peer": "muse", "name": "Muse", "text": "I saw a heron by the river this morning, quite still.", "reply": "That sounds like a lovely quiet thing to see.", "at": NOW.isoformat()}]
+    later, earlier = NOW + timedelta(minutes=1), NOW - timedelta(minutes=1)
+    assert peer_asks.speaks_of(told, "hello", "hi", earlier) and peer_asks.speaks_of(told, "hello", "hi", None)          # it has just arrived
+    assert not peer_asks.speaks_of(told, "fix the parser", "Done.", later) and not peer_asks.speaks_of([], "muse", "muse", None)
+    assert peer_asks.speaks_of(told, "was Muse right?", "Yes.", later) and peer_asks.speaks_of(told, "who?", "Your muse.", later)
+    assert not peer_asks.speaks_of(told, "that is amusement", "Sure.", later)
+    assert not peer_asks.speaks_of(told, "ask sonnet", "Sure.", later)                                                  # a name counts only for one who sent something
+    assert peer_asks.speaks_of(told, "so?", "Picture it: a heron by the river, this morning.", later)                   # five words of the message, whatever the punctuation
+    assert peer_asks.speaks_of(told, "a lovely quiet thing to see", "Yes.", later)                                      # or of Sonic's answer to it
+    assert not peer_asks.speaks_of(told, "so?", "A heron by the sea.", later)
+
+
+def test_a_turn_is_told_of_nothing_older_than_a_day_and_of_nothing_it_cannot_read(db):
+    def passed(at, chat):
+        row = peer_asks.create(db, USER, "muse", "Hello there.", "2026-12-26", at, chat)
+        peer_asks.keep_reply(db, USER, row["_id"], "Hi back.")
+
+    passed(datetime.now(timezone.utc) - timedelta(days=3), "old")
+    passed(datetime.now(timezone.utc) - timedelta(minutes=1), "new")
+    block, told = peer_asks.for_turn(db, USER, "new")
+    assert "Hello there." in block and len(told) == 1
+    assert peer_asks.for_turn(db, USER, "old") == ("", []) and peer_asks.for_turn(None, USER, "new") == ("", [])
+    assert peer_asks.for_turn(object(), USER, "new") == ("", [])
+

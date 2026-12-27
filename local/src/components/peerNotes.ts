@@ -28,3 +28,30 @@ export function placePeerNotes(shown: ReadonlyArray<{ id: string; sentAt?: strin
   }
   return placed;
 }
+
+export interface NoteTimer { start: (run: () => void) => number; stop: (id: number) => void }
+
+/** Asks for a chat's notes and, for someone with an agent connected, keeps asking. Only the newest ask's answer is used, so a slow older one cannot take a note away again; a failed ask is
+ *  tried again on the same clock, the first one included. */
+export function watchNotes(get: () => Promise<{ notes: PeerNote[]; watch: boolean }>, take: (notes: PeerNote[]) => void, timer: NoteTimer): { ask: () => Promise<void>; end: () => void } {
+  let newest = 0;
+  let running: number | undefined;
+  let ended = false;
+  const stop = () => {
+    if (running !== undefined) timer.stop(running);
+    running = undefined;
+  };
+  const ask = async (): Promise<void> => {
+    const mine = ++newest;
+    const again = () => { running ??= timer.start(() => { void ask(); }); };
+    try {
+      const found = await get();
+      if (ended || mine !== newest) return;
+      take(found.notes);
+      if (found.watch) again(); else stop();
+    } catch {
+      if (!ended && mine === newest) again();
+    }
+  };
+  return { ask, end: () => { ended = true; stop(); } };
+}

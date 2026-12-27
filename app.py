@@ -1897,10 +1897,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # A piece Sonic has really read whose meaning overlaps what they just said (backend/utils/relevant_findings.py): takes the turn's one proactive slot ahead of a memory
             # callback, so a real overlap is not lost to a routine follow-up. Never for a guest or under a safety context.
             # What home Sonnet or Muse passed to Sonic in the last day and this chat shows (backend/utils/peer_asks.py): Sonic is told of it without the person having to ask any particular way.
-            notes_block = ""
+            notes_block, notes_told = "", []
             if (not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context
                     and (await asyncio.to_thread(sonnet_gate.allowed, username) or await asyncio.to_thread(_muse_allowed, username))):
-                notes_block = await asyncio.to_thread(peer_asks.block_for, get_db(), username, session_id)
+                notes_block, notes_told = await asyncio.to_thread(peer_asks.for_turn, get_db(), username, session_id)
                 prompt = prompt + notes_block
             talks_block = ""
             if final_state.get("talks_asked") and risk_level == RISK_NONE and not meeting_context:          # whatever route the turn took: one that also looked something up gets the record too
@@ -2775,6 +2775,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             talks_unremembered = bool(talks_block) and not pane_questions.asks_to_remember(question)       # the same for what was said in a check-in
             if talks_unremembered:
                 tally(turn_counts, "talks_turn_not_remembered")
+            # And for one about a message another agent passed to Sonic, which this chat shows (backend/utils/peer_asks.py). Only that: the message stays in the prompt for a day, and the rest of the day is remembered.
+            notes_unremembered = peer_asks.speaks_of(notes_told, question, full_response, last_message_at) and not pane_questions.asks_to_remember(question)
+            if notes_unremembered:
+                tally(turn_counts, "notes_turn_not_remembered")
             # A turn that read their Browser pane is kept out of memory unless the message asks to remember: the pane often shows other people's words (backend/utils/pane_questions.py).
             pane_unremembered = "read_browser_pane" in set(llm_turn.tools) and not pane_questions.asks_to_remember(question)
             if pane_unremembered:
@@ -2788,7 +2792,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             sonnet_unremembered = "consult_sonnet" in llm_turn.tools and not pane_questions.asks_to_remember(question)       # another model's words are not theirs
             if sonnet_unremembered:
                 tally(turn_counts, "sonnet_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not talks_unremembered and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not talks_unremembered and not notes_unremembered and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.

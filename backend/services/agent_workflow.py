@@ -3819,7 +3819,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 # the person's one click, and without this line the model said it "cannot start servers" (a real turn, 2026-12-11).
                 menu_lines[-1] += (f" Their runner is version {runner_for_checks.get('version') or 'unknown'}, too old to read .sonic/launch.json or .claude/launch.json, so it lists no server you can start. "
                                    f"If they ask you to start one or to check a change running, do not say you cannot start servers: say their runner needs updating to {runner_jobs.WANTED_RUNNER_VERSION} "
-                                   f"first (the \"Update to {runner_jobs.WANTED_RUNNER_VERSION}\" button on the runner card on the Account page), and that after it the project's launch file is read and you can start its servers and look at them.")
+                                   f"first (the \"Update to {runner_jobs.WANTED_RUNNER_VERSION}\" button on the runner card on the Connections page), and that after it the project's launch file is read and you can start its servers and look at them.")
             if servers:
                 menu_lines.append(
                     "- stop_local_server — args: server (optional: the one to stop; default every server of the project). Stops it and ends its preview session (no card needed). Use it when you are done "

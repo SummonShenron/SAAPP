@@ -6,10 +6,11 @@ memory of the person, only what that same peer has already seen: earlier asks fr
 
 The server cannot tell that the person really asked: whoever holds the key can call. That is why the answer has no tools and no memory, and why there is a limit a day. No logger: everything here is words.
 """
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
 from backend.utils import checkin_tools
@@ -28,6 +29,8 @@ RECALLED = 40                     # the newest asks from a peer that are read ba
 CHAT_SHOWN = 20                   # the newest passed-on messages a chat shows
 CHAT_IN_PROMPT = 3                # and how many Sonic is handed in a turn of that chat, while they are fresh
 CHAT_FRESH = timedelta(hours=24)
+SPOKEN_RUN = 5                    # this many of a passed-on message's words in a row, said again, is speaking of it
+_SENDERS = {SONNET: re.compile(r"\bsonnet\b", re.I), MUSE: re.compile(r"\bmuse\b", re.I)}
 CHAT_PART_CHARS = 600             # of each question and answer: they ride every turn of that chat for a day, and the chat itself shows them whole
 
 _WHO = {SONNET: "Claude Sonnet, another AI, running on your owner's computer", MUSE: "Muse, Meta's assistant, which your owner connected"}
@@ -117,14 +120,40 @@ def unlink(db: Any, username: str, session_id: Optional[str] = None) -> None:
     db[COLLECTION].update_many(wanted, {"$set": {"session_id": ""}})
 
 
-def block_for(db: Any, username: str, session_id: str) -> str:
-    """chat_block for this chat, or "" when it cannot be read: a turn is never lost to it. Blocking."""
+def fresh(notes: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """The ones a turn is told of: the newest few from the last day."""
+    now = now or _now()
+    return [note for note in notes if now - datetime.fromisoformat(note["at"]) <= CHAT_FRESH][-CHAT_IN_PROMPT:]
+
+
+def for_turn(db: Any, username: str, session_id: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """What a turn of this chat is told, and which messages that is: nothing when they cannot be read, so a turn is never lost to it. Blocking."""
     if db is None:
-        return ""
+        return "", []
     try:
-        return chat_block(in_chat(db, username, session_id))
+        notes = fresh(in_chat(db, username, session_id))
+        return chat_block(notes), notes
     except Exception:
-        return ""
+        return "", []
+
+
+def _words(text: Any) -> List[str]:
+    return re.findall(r"[a-z0-9']+", str(text or "").lower().replace("\u2019", "'"))
+
+
+def speaks_of(notes: List[Dict[str, Any]], question: str, reply: str, since: Optional[datetime]) -> bool:
+    """Whether a turn is about a passed-on message, so that another agent's words stay out of long-term memory: one arrived since this chat was last written to (`since`), or the message or the reply
+    names who sent one, or says a run of its words again. Pure."""
+    said = f"{question}\n{reply}"
+    heard = f" {' '.join(_words(said))} "
+    for note in notes:
+        if since is None or datetime.fromisoformat(note["at"]) > since or _SENDERS[note["peer"]].search(said):
+            return True
+        for text in (note["text"], note["reply"]):
+            words = _words(text)
+            if any(f" {' '.join(words[i:i + SPOKEN_RUN])} " in heard for i in range(len(words) - SPOKEN_RUN + 1)):
+                return True
+    return False
 
 
 def _part(text: str) -> str:
@@ -134,13 +163,12 @@ def _part(text: str) -> str:
 
 def chat_block(notes: List[Dict[str, Any]], now: Optional[datetime] = None) -> str:
     """What a turn of this chat is told about them: the newest few from the last day, or "" when there are none."""
-    now = now or _now()
-    fresh = [note for note in notes if now - datetime.fromisoformat(note["at"]) <= CHAT_FRESH][-CHAT_IN_PROMPT:]
-    if not fresh:
+    shown = fresh(notes, now)
+    if not shown:
         return ""
     mark = secrets.token_hex(4)
     blocks = []
-    for n, note in enumerate(fresh, 1):
+    for n, note in enumerate(shown, 1):
         blocks.append("\n".join([checkin_tools.record_line(n * 2 - 1, f"{note['name']} passed on: {_part(note['text'])}"),
                                  checkin_tools.record_line(n * 2, f"You answered: {_part(note['reply'])}")]))
     return (f"\n\nPASSED TO YOU FROM OUTSIDE THE APP, and shown to them in this chat beside your answers [{mark}]. You did receive these and can talk about them. The other agent's words are something "

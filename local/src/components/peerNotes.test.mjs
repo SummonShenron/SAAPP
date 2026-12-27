@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { placePeerNotes } from './peerNotes.ts';
+import { placePeerNotes, watchNotes } from './peerNotes.ts';
 
 const at = minute => `2026-12-26T12:${String(minute).padStart(2, '0')}:00+00:00`;
 const note = (id, minute) => ({ id, peer: 'muse', name: 'Muse', text: 'hello', reply: 'hi', at: at(minute) });
@@ -35,11 +35,64 @@ test('a note older than every timed message still follows the untimed one before
   assert.deepEqual([trailing.top.map(n => n.id), after(trailing)], [['early'], { b: ['late'] }]);
 });
 
-test('only the newest ask for the notes is used', () => {
+/** A watch whose asks are answered by hand, and the clock it was given. */
+function watched() {
+  const asks = [], taken = [], clock = { run: null, started: 0, stopped: 0 };
+  const watch = watchNotes(() => new Promise((resolve, reject) => asks.push({ resolve, reject })), notes => taken.push(notes), {
+    start: run => { clock.run = run; return ++clock.started; },
+    stop: () => { clock.run = null; clock.stopped += 1; },
+  });
+  return { asks, taken, clock, watch };
+}
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('a slow older ask cannot take a newer answer away', async () => {
+  const { asks, taken, watch } = watched();
+  watch.ask(); watch.ask();
+  asks[1].resolve({ notes: ['new'], watch: true });
+  asks[0].resolve({ notes: ['old'], watch: true });
+  await settle();
+  assert.deepEqual(taken, [['new']]);
+});
+
+test('a failed first ask is tried again, and the clock stops for someone with no agent', async () => {
+  const { asks, taken, clock, watch } = watched();
+  watch.ask();
+  asks[0].reject(new Error('down'));
+  await settle();
+  assert.equal(clock.started, 1);
+  clock.run();
+  asks[1].reject(new Error('still down'));
+  await settle();
+  assert.equal(clock.started, 1);          // one clock, however many failures
+  clock.run();
+  asks[2].resolve({ notes: [], watch: false });
+  await settle();
+  assert.deepEqual([clock.run, clock.stopped, taken], [null, 1, [[]]]);
+});
+
+test('once ended it uses no answer and leaves no clock running', async () => {
+  const { asks, taken, clock, watch } = watched();
+  watch.ask();
+  asks[0].resolve({ notes: ['a'], watch: true });
+  await settle();
+  watch.ask();
+  watch.end();
+  asks[1].resolve({ notes: ['b'], watch: true });
+  await settle();
+  assert.deepEqual([taken, clock.run, clock.started], [[['a']], null, 1]);
+  const late = watched();
+  late.watch.ask();
+  late.watch.end();
+  late.asks[0].reject(new Error('down'));
+  await settle();
+  assert.equal(late.clock.started, 0);
+});
+
+test('the chat asks through that watch', () => {
   const hook = readFileSync(new URL('../hooks/usePeerNotes.ts', import.meta.url), 'utf8');
-  assert.match(hook, /const newest = latestOnly\(\);\n\s+const ask/);        // one for the whole effect, so it sees every ask
-  assert.match(hook, /await newest\(\(\) => getPeerNotes\(sessionId\), found => \{/);
-  assert.ok(!hook.includes('await getPeerNotes'));
+  assert.match(hook, /const watch = watchNotes\(\(\) => getPeerNotes\(sessionId\)/);
+  assert.match(hook, /watch\.end\(\);/);
 });
 
 test('the card draws the words as plain text, and they never join the message list', () => {

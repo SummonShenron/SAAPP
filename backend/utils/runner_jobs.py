@@ -1061,7 +1061,7 @@ def look_job(db: Any, username: str, runner_id: str, target: Any, device: Any = 
     except page.LookRefused as problem:
         raise RunnerError("bad_steps", f"Those steps cannot be done: {problem}") from None
     if steps and not steps_supported(runner):
-        raise RunnerError("old_runner", "Their runner is too old to click or type on a page. Updating it to " + ".".join(str(p) for p in STEPS_SINCE) + " or newer (the Update button on the runner card on the Account page) "
+        raise RunnerError("old_runner", "Their runner is too old to click or type on a page. Updating it to " + ".".join(str(p) for p in STEPS_SINCE) + " or newer (the Update button on the runner card on the Connections page) "
                                         "makes it possible; until then a look only reads the page.")
     try:
         device_name = page.clean_device(device)

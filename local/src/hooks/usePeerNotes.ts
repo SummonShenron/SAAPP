@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getPeerNotes } from '../api';
-import type { PeerNote } from '../components/peerNotes';
-import { latestOnly } from '../pages/connectionsLogic';
+import { watchNotes, type PeerNote } from '../components/peerNotes';
 
 const POLL_MS = 30_000;
 const NONE: PeerNote[] = [];
@@ -12,25 +11,20 @@ export function usePeerNotes(sessionId: string, enabled: boolean, messageCount: 
 
   useEffect(() => {
     if (!enabled || !sessionId) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    // Two asks can be out at once (the timer and the tab coming back): only the newest one's answer is used, so a slow older one cannot take a note away again.
-    const newest = latestOnly();
-    const ask = async () => {
-      if (document.visibilityState === 'hidden') return;
-      await newest(() => getPeerNotes(sessionId), found => {
-        if (cancelled) return;
-        const ids = found.notes.map(note => note.id).join();
-        // The same notes again keep the same list, so the messages are not drawn again for nothing.
-        setHeld(prev => (prev.sessionId === sessionId && prev.notes.map(note => note.id).join() === ids ? prev : { sessionId, notes: found.notes }));
-        if (found.watch && timer === undefined) timer = window.setInterval(ask, POLL_MS);
-      }, () => { /* the next time asks again */ });
-    };
-    void ask();
+    const hidden = () => document.visibilityState === 'hidden';
+    const watch = watchNotes(() => getPeerNotes(sessionId), notes => {
+      const ids = notes.map(note => note.id).join();
+      // The same notes again keep the same list, so the messages are not drawn again for nothing.
+      setHeld(prev => (prev.sessionId === sessionId && prev.notes.map(note => note.id).join() === ids ? prev : { sessionId, notes }));
+    }, {
+      start: run => window.setInterval(() => { if (!hidden()) run(); }, POLL_MS),
+      stop: id => window.clearInterval(id),
+    });
+    const ask = () => { if (!hidden()) void watch.ask(); };
+    ask();
     document.addEventListener('visibilitychange', ask);
     return () => {
-      cancelled = true;
-      window.clearInterval(timer);
+      watch.end();
       document.removeEventListener('visibilitychange', ask);
     };
   }, [sessionId, enabled, messageCount]);
