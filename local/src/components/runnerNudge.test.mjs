@@ -34,13 +34,13 @@ test('what was stored is read back as a time and anything else as nothing', () =
 test('the words say what the runner is, that it asks first, and where the steps are, and make no promise', () => {
   assert.equal(RUNNER_NUDGE_TITLE, 'Set up the runner');
   assert.match(RUNNER_NUDGE_TEXT, /run your tests and checks on your own computer, after you approve each one/);
-  assert.match(RUNNER_NUDGE_TEXT, /Account settings/);
+  assert.match(RUNNER_NUDGE_TEXT, /Connections page/);
 });
 
-test('the page, the column and the phone strip are wired: the nudge opens the Account settings and the dismissal is remembered', () => {
+test('the page, the column and the phone strip are wired: the nudge opens the Connections page and the dismissal is remembered', () => {
   const chat = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
   assert.match(chat, /visible: runnerNudgeVisible\(!isGuestPrincipal\(principal\), runnerList, nudgeDismissed, Date\.now\(\)\)/);
-  assert.match(chat, /onOpen: \(\) => routeNavigate\('\/account'\)/);
+  assert.match(chat, /onOpen: \(\) => routeNavigate\('\/connections'\)/);
   assert.match(chat, /localStorage\.setItem\(RUNNER_NUDGE_KEY, String\(until\)\)/);
   assert.match(chat, /const runnerSetup = isGuestPrincipal\(principal\) \? null :/);
   assert.match(chat, /runnerSetup=\{runnerSetup\}/);                                       // the column

@@ -100,7 +100,7 @@ say "  3. pair this computer with $SERVER, using a one-time code"
 say "  4. start the runner in the background now, and again every time you log in (undo with: saapp-runner uninstall-service)"
 say ""
 say "The runner works only in project folders you choose, in a window it shows on this computer when you add a project in SAAPP. It finds each project's tests and type checks by itself, runs only"
-say "those, and only after you press Run in SAAPP. You turn them on or off in SAAPP's settings."
+say "those, and only after you press Run in SAAPP. You turn them on or off on SAAPP's Connections page."
 printf 'Continue? [y/N] '
 read -r ANSWER
 ANSWER="${ANSWER%$'\r'}"
@@ -135,7 +135,7 @@ say "Setting the runner to start by itself in the background..."
 if "$RUNNER" install-service; then
   say ""
   say "Done. The runner is running in the background and will start again whenever you log in."
-  say "Go back to SAAPP: it should show as Connected within a minute. If a window asks you to choose your project's folder, choose it; you can add more projects any time in SAAPP's settings."
+  say "Go back to SAAPP: it should show as Connected within a minute. If a window asks you to choose your project's folder, choose it; you can add more projects any time on SAAPP's Connections page."
   printf 'Press Enter to close. '
   read -r _
   exit 0
@@ -173,7 +173,7 @@ echo   3. pair this computer with %SERVER%, using a one-time code
 echo   4. start the runner in the background now, and again every time you log in (undo with: saapp-runner uninstall-service)
 echo.
 echo The runner works only in project folders you choose, in a window it shows on this computer when you add a project in SAAPP. It finds each project's tests and type checks by itself, runs only
-echo those, and only after you press Run in SAAPP. You turn them on or off in SAAPP's settings.
+echo those, and only after you press Run in SAAPP. You turn them on or off on SAAPP's Connections page.
 set "ANSWER="
 set /p "ANSWER=Continue? [y/N] "
 if /i "%ANSWER%"=="y" goto confirmed
@@ -224,7 +224,7 @@ call "%RUNNER%" install-service
 if not errorlevel 1 (
   echo.
   echo Done. The runner is running in the background and will start again whenever you log in.
-  echo Go back to SAAPP: it should show as Connected within a minute. If a window asks you to choose your project's folder, choose it; you can add more projects any time in SAAPP's settings.
+  echo Go back to SAAPP: it should show as Connected within a minute. If a window asks you to choose your project's folder, choose it; you can add more projects any time on SAAPP's Connections page.
   pause
   exit /b 0
 )

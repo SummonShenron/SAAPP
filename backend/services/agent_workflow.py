@@ -4428,7 +4428,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             if runner_for_checks is None or not runner_jobs.http_supported(runner_for_checks):
                 await asyncio.to_thread(record_turn_counts, {"http_local_unavailable": 1})
                 return ("ERROR: that address is on the person's own computer, which Sonic reaches only through their runner (version " + ".".join(str(p) for p in runner_jobs.HTTP_SINCE) + " or newer, "
-                        "Settings, Run checks on your machine), and none that can is connected in this turn. Nothing was sent. Tell them that plainly, or test a public address instead.")
+                        "Connections page, Run checks on your machine), and none that can is connected in this turn. Nothing was sent. Tell them that plainly, or test a public address instead.")
             try:
                 job, _ = await asyncio.to_thread(runner_jobs.http_job, get_db(), username, runner_for_checks["id"], request, runner_for_checks.get("project_id"))
             except runner_jobs.RunnerError as problem:
@@ -4446,7 +4446,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             """Asks the person to run one of their own checks on their machine, waits for their answer and the run, and returns the real result (backend/utils/runner_jobs.py). The card is streamed to
             the page; nothing runs until they press Run. Names a check only: the command is theirs, reported by their runner."""
             if runner_for_checks is None:
-                return "ERROR: no runner of theirs is connected right now. Tell them how to start it (Settings, Run checks on your machine), or use another way to check."
+                return "ERROR: no runner of theirs is connected right now. Tell them how to start it (Connections page, Run checks on your machine), or use another way to check."
             db = get_db()
             try:
                 job, reused = await asyncio.to_thread(runner_jobs.create_or_reuse_job, db, username, runner_for_checks["id"], args.get("check"), args.get("files"), None, runner_for_checks.get("project_id"))
@@ -4475,7 +4475,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         async def _run_command_card(args: dict) -> Tuple[Optional[str], Optional[dict]]:
             """Shows one command line on a card, waits for the person's answer and the run: (error text, None) when it never became a card, else (None, the job as it ended or as it stands (None if it vanished))."""
             if runner_for_checks is None or not runner_jobs.commands_supported(runner_for_checks):
-                return "ERROR: no runner of theirs that can run commands is connected right now. Tell them how to start or update it (Settings, Run checks on your machine), or use another way.", None
+                return "ERROR: no runner of theirs that can run commands is connected right now. Tell them how to start or update it (Connections page, Run checks on your machine), or use another way.", None
             db = get_db()
             try:
                 job, reused = await asyncio.to_thread(runner_jobs.create_or_reuse_command_job, db, username, runner_for_checks["id"], args.get("line"), runner_for_checks.get("project_id"), None, args.get("follow_up_text") or "")
@@ -4521,7 +4521,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         def _looks_unavailable() -> str:
             if runner_for_checks is None or not runner_jobs.can_look(runner_for_checks):
                 return ("ERROR: no runner of theirs that can look at a page is connected right now (it needs the runner updated and a Chrome or Edge on their computer). Tell them how to start or update it "
-                        "(Settings, Run checks on your machine), or ask them to describe the page.")
+                        "(Connections page, Run checks on your machine), or ask them to describe the page.")
             return ""
 
         async def _start_local_server(args: dict) -> str:
@@ -4889,7 +4889,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             from backend.utils.self_counters import record_turn_counts
 
             if not _muse_open(state):
-                return "ERROR: their Muse is not connected right now, so there is nothing to ask. They can connect it in Settings. Say so plainly."
+                return "ERROR: their Muse is not connected right now, so there is nothing to ask. They can connect it on the Connections page. Say so plainly."
             if muse_asks["n"] >= muse_ask.MAX_ASKS_PER_TURN:
                 return "ERROR: you have already asked their Muse in this turn. Answer from what it said."
             if untrusted_used - {"ask_muse"}:
@@ -4924,7 +4924,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             db = await asyncio.to_thread(get_db) if _sonnet_set_up(state) else None
             if db is None:
                 await asyncio.to_thread(record_turn_counts, {"sonnet_refused": 1})
-                return "ERROR: their home Sonnet is not connected right now, so there is nobody to ask. Its worker has to be running on their computer (Settings, Home Sonnet). Say so plainly."
+                return "ERROR: their home Sonnet is not connected right now, so there is nobody to ask. Its worker has to be running on their computer (Connections page, Home Sonnet). Say so plainly."
             if str(args.get("message") or "").strip():
                 if untrusted_used - sonnet_consult.MAY_SEND_AFTER:
                     await asyncio.to_thread(record_turn_counts, {"sonnet_refused": 1})
@@ -4959,7 +4959,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
 
             if not _muse_open(state):
                 await asyncio.to_thread(record_turn_counts, {"muse_consult_refused": 1})
-                return "ERROR: their Muse is not connected right now, so there is nothing to send to. They can connect it in Settings. Say so plainly."
+                return "ERROR: their Muse is not connected right now, so there is nothing to send to. They can connect it on the Connections page. Say so plainly."
             if muse_consults["n"] >= 1:
                 await asyncio.to_thread(record_turn_counts, {"muse_consult_refused": 1})
                 return "ERROR: you have already put a note to their Muse in this message. Answer from what it said; they can ask again in a new message."

@@ -2599,11 +2599,35 @@ CHANGELOG = [
             "backend/utils/runner_jobs.py::def request_sonnet",
         ],
         "month": "2026-12",
-        "title": "Home Sonnet connects from Settings",
+        "title": "Home Sonnet connects from Connections",
         "line": (
-            "I can now be linked to home Sonnet from Settings: with a runner on Windows, an admin presses Connect, finishes in a window on that computer, and the runner keeps it going. The sign-in token stays on that computer."
+            "I can now be linked to home Sonnet from Connections: with a runner on Windows, an admin presses Connect, finishes in a window on that computer, and the runner keeps it going. The sign-in token stays on that computer."
         ),
-        "keywords": ["connect from settings", "home sonnet button", "reconnect sonnet"],
+        "keywords": ["connect from settings", "home sonnet button", "reconnect sonnet"],          # people still ask for it by the old place
+        "volunteer": [],
+    },
+    {
+        "id": "connections_one_screen",
+        "requires": [
+            "local/src/pages/Connections.tsx::RunnerSettingsCard",
+            "local/src/pages/Connections.tsx::SonnetSettingsCard",
+        ],
+        "month": "2026-12",
+        "title": "One page for your connections",
+        "line": "I can now be connected from one page: your runner, home Sonnet and Muse are set up under Connections in the menu, instead of in three places in Settings.",
+        "keywords": ["where do i connect muse", "where do i set up the runner", "where is home sonnet setup", "connections page", "where are the runner settings"],
+        "volunteer": [],
+    },
+    {
+        "id": "passed_on_in_chat",
+        "requires": [
+            "backend/utils/peer_asks.py::def chat_block",
+            "local/src/components/PeerNoteCard.tsx::PeerNoteCard",
+        ],
+        "month": "2026-12",
+        "title": "Messages from Muse or home Sonnet show in your chat",
+        "line": "I can now show what your Muse or home Sonnet passed to me, with my answer, in the chat you used last, and I know about it there for a day without you asking in any special way.",
+        "keywords": ["did muse message you", "did sonnet message you", "did muse reach out to you", "did sonnet reach out to you", "see their messages in this chat"],
         "volunteer": [],
     },
     {

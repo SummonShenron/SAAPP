@@ -1896,6 +1896,12 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
 
             # A piece Sonic has really read whose meaning overlaps what they just said (backend/utils/relevant_findings.py): takes the turn's one proactive slot ahead of a memory
             # callback, so a real overlap is not lost to a routine follow-up. Never for a guest or under a safety context.
+            # What home Sonnet or Muse passed to Sonic in the last day and this chat shows (backend/utils/peer_asks.py): Sonic is told of it without the person having to ask any particular way.
+            notes_block = ""
+            if (not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context
+                    and (await asyncio.to_thread(sonnet_gate.allowed, username) or await asyncio.to_thread(_muse_allowed, username))):
+                notes_block = await asyncio.to_thread(peer_asks.block_for, get_db(), username, session_id)
+                prompt = prompt + notes_block
             talks_block = ""
             if final_state.get("talks_asked") and risk_level == RISK_NONE and not meeting_context:          # whatever route the turn took: one that also looked something up gets the record too
                 talks_block = await asyncio.to_thread(agent_talks.block, get_db(), username, messages_state)
@@ -2691,7 +2697,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         guest=False, risk_active=risk_level != RISK_NONE, energy_tier=own_tier,
                         tools_used=list(llm_turn.tools),
                     ))
-            if shared_page or talks_block or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
+            if shared_page or talks_block or notes_block or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
                 ai_message.additional_kwargs[experience_capture.UNTRUSTED_MARK] = True       # text someone else wrote went into this turn: no note is ever written from a signal about it
             if llm_turn.leanings and code_outcomes.LEANINGS_MARK not in ai_message.additional_kwargs:
                 # A plain conversation turn that used working leanings: stamped the same way, so the next message is counted against them.
@@ -3178,7 +3184,7 @@ async def get_muse_key(request: Request):
     presented = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
     key = await asyncio.to_thread(muse_link.authenticate, db, presented)
     if key is None:
-        raise HTTPException(status_code=401, detail="That Muse key is not valid (it may have been replaced or removed). Make a new one in Settings.")
+        raise HTTPException(status_code=401, detail="That Muse key is not valid (it may have been replaced or removed). Make a new one on the Connections page.")
     if is_guest_username(key["username"]) or not await asyncio.to_thread(_muse_allowed, key["username"]):
         raise HTTPException(status_code=403, detail="Connecting a Muse is not available on this account.")      # switched off since the key was made: the key stops with it
     return key
@@ -3807,6 +3813,7 @@ async def clear_chat(request: Request, user = Depends(get_current_user)):
         # pending action, paused clarification, etc.) must be cleared too or stale state from
         # before the clear could resurface on the next message.
         await asyncio.to_thread(save_conversation_turn, username, session_id, [])
+        await asyncio.to_thread(peer_asks.unlink, get_db(), username, session_id)
         await _delete_checkpoint_thread(username, session_id)
         await asyncio.to_thread(delete_session_attachments, username, session_id)
         await asyncio.to_thread(conversation_summary_utils.clear, get_db(), username, session_id)
@@ -3825,6 +3832,7 @@ async def clear_chat(request: Request, user = Depends(get_current_user)):
     await asyncio.to_thread(read_log_utils.clear_all, get_db(), username)
     await asyncio.to_thread(sonic_folder_utils.delete_all_scratch, get_db(), username)
     await asyncio.to_thread(training_pairs.clear_all, get_db(), username)
+    await asyncio.to_thread(peer_asks.unlink, get_db(), username)
     return {"status": "cleared", "count": len(conversations)}
 
 @app.post("/api/upload-attachment")
@@ -4106,12 +4114,22 @@ async def get_conversation(
     admin = is_global_admin(load_directory(), username)          # the Tokens card's cost is theirs alone (backend/utils/turn_tokens.py)
     return await asyncio.to_thread(turn_tokens.on_page, page, get_db(), username, session_id, before is None, is_guest_username(username), admin, load_user_conversation)
 
+@app.get("/api/conversations/{session_id}/peer-notes")
+async def conversation_peer_notes(session_id: str, current_user = Depends(get_current_user)):
+    """What home Sonnet or Muse passed to Sonic, shown in this chat (backend/utils/peer_asks.py). `watch` says whether this person has either, so the page knows to keep asking."""
+    username = current_user.get("sub")
+    db = get_db()
+    if db is None or is_guest_username(username) or not (await asyncio.to_thread(sonnet_gate.allowed, username) or await asyncio.to_thread(_muse_allowed, username)):
+        return {"notes": [], "watch": False}
+    return {"notes": await asyncio.to_thread(peer_asks.in_chat, db, username, session_id), "watch": True}
+
 @app.delete("/api/conversations/{session_id}")
 async def remove_conversation(session_id: str, current_user = Depends(get_current_user)):
     username = current_user.get("sub")
     chat_sessions.pop(f"{username}::{session_id}", None)
     if not await asyncio.to_thread(delete_user_conversation, username, session_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    await asyncio.to_thread(peer_asks.unlink, get_db(), username, session_id)
     await _delete_checkpoint_thread(username, session_id)
     await asyncio.to_thread(delete_session_attachments, username, session_id)
     await asyncio.to_thread(conversation_summary_utils.clear, get_db(), username, session_id)

@@ -1,17 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getEffectivePrincipal, getMuse, getSonnetLink, isGuestPrincipal, type MuseStatus, type SonnetStatus } from '../api';
+import { getEffectivePrincipal, isGuestPrincipal } from '../api';
 import ChatSettingsCard from '../components/ChatSettingsCard';
 import ProfileCard from '../components/ProfileCard';
-import RunnerSettingsCard from '../components/RunnerSettingsCard';
-import MuseSettingsCard from '../components/MuseSettingsCard';
-import SonnetSettingsCard from '../components/SonnetSettingsCard';
 import BillingCard from '../components/BillingCard';
 import './__styles__/Account.css';
 import './__styles__/Integrations.css';
 
 // Sidebar sections, one shown at a time (same pattern as Integrations.tsx).
-type AccountTab = 'profile' | 'chat' | 'runner' | 'muse' | 'sonnet' | 'billing' | 'appearance' | 'data';
+type AccountTab = 'profile' | 'chat' | 'connections' | 'billing' | 'appearance' | 'data';
 
 /**
  * Account settings: where the user chip in the rail leads. For now it shows who you are signed in as, lets you pick the theme, and points to the
@@ -25,29 +22,10 @@ export const AccountPage: React.FC<{ theme: string; toggleTheme: () => void }> =
   const guest = isGuestPrincipal(principal);
   const dark = theme === 'shadow';
   const [activeTab, setActiveTab] = useState<AccountTab>('profile');
-  // Muse is switched on per account (backend/utils/muse_link.py): the section exists only where the server says so, and a guest never asks.
-  const [muse, setMuse] = useState<MuseStatus | null>(null);
-  useEffect(() => {
-    if (guest) return undefined;
-    let cancelled = false;
-    getMuse().then(status => { if (!cancelled) setMuse(status); }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [guest]);
-  // The home Sonnet link is for admins (backend/utils/sonnet_link.py): the same rule, the server says.
-  const [sonnet, setSonnet] = useState<SonnetStatus | null>(null);
-  useEffect(() => {
-    if (guest) return undefined;
-    let cancelled = false;
-    getSonnetLink().then(status => { if (!cancelled) setSonnet(status); }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [guest]);
-
   const tabs: { id: AccountTab; label: string }[] = [
     { id: 'profile', label: 'Profile' },
     { id: 'chat', label: 'Chat' },
-    ...(guest ? [] : [{ id: 'runner' as AccountTab, label: 'Runner' }]),
-    ...(!guest && muse?.available ? [{ id: 'muse' as AccountTab, label: 'Muse' }] : []),
-    ...(!guest && sonnet?.available ? [{ id: 'sonnet' as AccountTab, label: 'Home Sonnet' }] : []),
+    ...(guest ? [] : [{ id: 'connections' as AccountTab, label: 'Connections' }]),
     ...(guest ? [] : [{ id: 'billing' as AccountTab, label: 'Billing' }]),
     { id: 'appearance', label: 'Appearance' },
     ...(guest ? [] : [{ id: 'data' as AccountTab, label: 'Your data' }]),
@@ -88,11 +66,18 @@ export const AccountPage: React.FC<{ theme: string; toggleTheme: () => void }> =
 
       {activeTab === 'chat' && <ChatSettingsCard mascotAllowed={principal !== 'guest_bty'} />}
 
-      {activeTab === 'runner' && <>{!guest && <RunnerSettingsCard />}</>}
-
-      {activeTab === 'muse' && !guest && muse?.available && <MuseSettingsCard initial={muse} />}
-
-      {activeTab === 'sonnet' && !guest && sonnet?.available && <SonnetSettingsCard initial={sonnet} />}
+      {activeTab === 'connections' && !guest && (
+        <section className="account-card" data-help="account.connections">
+          <h3>Connections</h3>
+          <div className="account-row-action">
+            <div>
+              <div className="account-label">Your runner, home Sonnet and Muse</div>
+              <div className="account-hint">They are set up on the Connections page.</div>
+            </div>
+            <button type="button" className="account-btn" onClick={() => navigate('/connections')}>Open</button>
+          </div>
+        </section>
+      )}
 
       {activeTab === 'billing' && <>{!guest && <BillingCard />}</>}
 

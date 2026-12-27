@@ -384,7 +384,7 @@ def ensure_room(db: Any, username: str, purpose: str, now: Optional[datetime] = 
         raise Refused("bad_purpose", "a thread is for the advisor, a conversation or a second look")
     _sweep(db, username, now)
     if db[THREADS].find_one({"username": username, "purpose": purpose, "status": {"$in": list(OPEN_STATES)}}):
-        raise Refused("busy", "A thread of that kind is already open. Wait for it, or stop it in Settings, before opening another.")
+        raise Refused("busy", "A thread of that kind is already open. Wait for it, or stop it on the Connections page, before opening another.")
     if db[THREADS].count_documents({"username": username, "purpose": purpose, "created_at": {"$gte": now - timedelta(hours=24)}}) >= DAILY_THREADS[purpose]:
         raise Refused("daily_cap", f"That is {DAILY_THREADS[purpose]} threads of that kind in a day, which is the limit. Try again later.")
 
@@ -401,7 +401,7 @@ def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Optiona
         db[THREADS].insert_one({"_id": thread_id, "username": username, "purpose": purpose, "opened_by": opened_by, "status": WAITING, "waiting_on": waiting_on, "asker": asker, "messages": [first] if first else [], "rev": 0, "claims": 0,
                                 "created_at": now, "updated_at": now, "expires_at": expires, "delete_at": expires + timedelta(days=1), "open_slot": f"{username}:{purpose}", **kept})
     except DuplicateKeyError:                         # another thread of this kind was saved between the check and this save
-        raise Refused("busy", "A thread of that kind is already open. Wait for it, or stop it in Settings, before opening another.") from None
+        raise Refused("busy", "A thread of that kind is already open. Wait for it, or stop it on the Connections page, before opening another.") from None
     if waiting_on == SONNET:
         notify(username)
     return thread_id

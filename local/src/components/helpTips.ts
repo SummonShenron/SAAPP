@@ -24,7 +24,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'rail.tidy': { title: 'Tidy up', what: 'Helps you organise a folder on your computer. It makes its plan in your browser from file names, sizes and dates.', wont: 'Send what is inside your files anywhere.' },
   'rail.memory': { title: 'Memory', what: 'The short notes Sonic keeps about you so it can help better. You can read, edit and remove every one.', when: 'You want to see or change what Sonic remembers.' },
   'rail.reading': { title: 'Reading', what: 'Things Sonic has read that it thinks you might like.' },
-  'rail.connections': { title: 'Connections', what: 'Where Sonic may talk with your home Sonnet and your Muse on its own, and everything they have said. For admins only.' },
+  'rail.connections': { title: 'Connections', what: 'Set up your runner, home Sonnet and Muse here. Admins also see what Sonic has said with home Sonnet and Muse.' },
   'rail.activities': { title: 'Activities', what: 'Tasks you have set up for Sonic to do on a schedule, and what they found.' },
   'rail.officeHours': { title: 'Office Hours', what: 'A set time to sit down with Sonic, with notes afterwards.' },
   'rail.integrations': { title: 'Integrations', what: 'The accounts you can connect, such as Google (calendar, email, Drive) and GitHub.', when: 'You want Sonic to look at your calendar, email or code.', wont: 'Do anything with a connected account until you ask, and it asks you before it sends or changes anything.' },
@@ -127,6 +127,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'memory.unlink': { title: 'These do not belong together', what: 'Removes the link between two memories that Sonic thought went together.', wont: 'Delete either memory.' },
 
   // ---- Account ----
+  'account.connections': { title: 'Connections', what: 'Takes you to the page where your runner, home Sonnet and Muse are set up.' },
   'account.profile': { title: 'Profile', what: 'Who you are signed in as, and whether the account is registered or a guest.' },
   'account.about': { title: 'About you', what: 'Optional details that shape how Sonic talks to you: your name, pronouns, what you do, your interests and how you like answers. Nothing here is required, and Save keeps your changes.', when: 'You want Sonic to know you a little, or to talk to you differently.' },
   'account.style': { title: 'How you like answers', what: 'How long, how warm, how funny, and how many questions about you. When you are having a hard time Sonic still softens and slows down, whatever you pick.' },

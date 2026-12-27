@@ -465,10 +465,10 @@ def ensure_room(db: Any, username: str, now: Optional[datetime] = None) -> None:
     out), so the card for a note can say no BEFORE the person is asked to press Send. `create_request` runs the same check again, because the answer can change between the card and the press. Blocking."""
     now = now or _now()
     if not can_queue(db, username, now):
-        raise Refused("not_connected", "Your Muse has not checked in lately, so there is nothing to ask. Connect it in Settings, or check that its hook is still running.")
+        raise Refused("not_connected", "Your Muse has not checked in lately, so there is nothing to ask. Connect it on the Connections page, or check that its hook is still running.")
     _sweep(db, username, now)
     if any(doc.get("kind") not in TURN_KINDS for doc in db[REQUESTS].find({"username": username, "status": {"$in": list(OPEN_STATES)}})):
-        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it in Settings (Muse), before asking another.")
+        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it on the Connections page (Muse), before asking another.")
     if sum(1 for doc in db[REQUESTS].find({"username": username, "created_at": {"$gte": now - timedelta(hours=24)}}) if doc.get("kind") not in TURN_KINDS) >= DAILY_REQUESTS:
         raise Refused("daily_cap", f"That is {DAILY_REQUESTS} lookups in a day, which is the limit, so your Muse's allowance is not used up. Try again later.")
 
@@ -486,7 +486,7 @@ def create_request(db: Any, username: str, kind: Any, target: Any, now: Optional
         db[REQUESTS].insert_one({"_id": request_id, "username": username, "kind": kind, "target": checked, "status": WAITING, "created_at": now, "expires_at": expires, "claims": 0, "result": None,
                                  "delete_at": expires + timedelta(days=1), "open_slot": username})
     except DuplicateKeyError:                         # another ask of theirs was saved between the check above and this save
-        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it in Settings (Muse), before asking another.") from None
+        raise Refused("busy", "A lookup is already waiting on your Muse. Wait for it, or stop it on the Connections page (Muse), before asking another.") from None
     notify(username)
     return {"request_id": request_id, "kind": kind}
 

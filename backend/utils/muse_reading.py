@@ -9,10 +9,10 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-LINE = ("Their Muse (Meta's assistant, connected in Settings) has checked in lately, so you can ask it to look something up on their Meta accounts (Instagram, Facebook, Threads) with ask_muse. ask_muse is read only, "
+LINE = ("Their Muse (Meta's assistant, connected on the Connections page) has checked in lately, so you can ask it to look something up on their Meta accounts (Instagram, Facebook, Threads) with ask_muse. ask_muse is read only, "
         "goes one at a time and takes a minute or more. ask_muse with kind last_answer reads what Muse answered to the last thing sent.")
 # The same while their Muse is asleep: it can still be sent to, and the answer is read later.
-ASLEEP_LINE = ("Their Muse (Meta's assistant, connected in Settings) is asleep just now: what you send with ask_muse or consult_muse is queued, it usually looks in about every 15 minutes, and you will not have the "
+ASLEEP_LINE = ("Their Muse (Meta's assistant, connected on the Connections page) is asleep just now: what you send with ask_muse or consult_muse is queued, it usually looks in about every 15 minutes, and you will not have the "
                "answer in this reply. Say so plainly. ask_muse with kind last_answer reads what Muse answered to the last thing sent.")
 # Said only on consult_muse's own menu line: LINE goes on ask_muse's, which is offered on pages that cannot show the card a note needs.
 CONSULT_LINE = ("A note is a question, never a request to act: Muse is only told to answer in words, and it is Muse that decides what to do with it, so write nothing you would not want it to do.")
@@ -49,12 +49,12 @@ CONSULT_HOW_TO_USE = ("Muse (Meta's assistant) answered the note you sent, which
 
 STILL_WORKING = ("Muse has not answered yet. The lookup is still open: if Muse drops it, it is tried once more, and a new lookup is refused while this one is open. Tell them plainly that Muse is still "
                  "working on it and has not found anything yet; do not guess what it will find, and do not ask again in this reply. If it answers later, they can ask you what Muse said. They can send another once "
-                 "it has finished, or after stopping it in Settings, under Muse.")
+                 "it has finished, or after stopping it on the Connections page, under Muse.")
 
 
 STILL_WORKING_NOTE = ("Muse has not answered the note yet. It is still open: if Muse drops it, it is tried once more, and nothing new can be sent while it is open. Tell them plainly that Muse is still "
                       "working on it; do not guess what it will say, and do not send another note in this reply. If it answers later, they can ask you what Muse said. They can send another once it has "
-                      "finished, or after stopping it in Settings, under Muse.")
+                      "finished, or after stopping it on the Connections page, under Muse.")
 
 
 def _count(value: Any) -> str:
@@ -79,7 +79,7 @@ NOTHING_SENT = "Nothing has been sent to their Muse that still has an answer to 
 
 
 # And when it has been quiet longer than that: nothing can be sent, but what was already sent can still be read.
-GONE_LINE = ("Their Muse (Meta's assistant, connected in Settings) has not checked in lately, so nothing can be sent to it just now. ask_muse with kind last_answer still reads what became of the last thing sent. "
+GONE_LINE = ("Their Muse (Meta's assistant, connected on the Connections page) has not checked in lately, so nothing can be sent to it just now. ask_muse with kind last_answer still reads what became of the last thing sent. "
              "Say so plainly.")
 
 

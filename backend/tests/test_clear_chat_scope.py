@@ -103,3 +103,15 @@ def test_a_conversation_id_that_is_not_text_is_refused_before_anything_is_delete
     app_module.app.dependency_overrides.clear()
     assert client.post("/api/chat/clear", headers=GUEST, json=body).status_code == 400
     assert calls == []
+
+
+def test_clearing_or_deleting_takes_other_agents_messages_out_of_the_chats(member, calls, monkeypatch):
+    """What Muse or home Sonnet passed to Sonic is shown in a chat (backend/utils/peer_asks.py): an emptied or deleted chat must not keep showing it."""
+    unlinked = []
+    monkeypatch.setattr(app_module.peer_asks, "unlink", lambda db, username, session_id=None: unlinked.append((username, session_id)))
+    member.post("/api/chat/clear", json={"session_id": "c1"})
+    member.post("/api/chat/clear", json={})
+    monkeypatch.setattr(app_module, "delete_user_conversation", lambda username, session_id: True)
+    monkeypatch.setattr(app_module.training_pairs, "clear", lambda *args: None)
+    assert member.delete("/api/conversations/c2").status_code == 200
+    assert unlinked == [(MEMBER, "c1"), (MEMBER, None), (MEMBER, "c2")]

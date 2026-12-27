@@ -20,7 +20,7 @@ export function lastSeenText(iso: string | null | undefined, now: Date = new Dat
 /** The runner on the person's computer, as one line: connected (with its project and when it last answered), set up but not answering, or not set up. `null` runners means not asked yet. */
 export function runnerLine(runners: RunnerInfo[] | null, now: Date = new Date()): Line {
   if (runners === null) return { tone: 'off', text: 'Checking the runner', detail: '' };
-  if (runners.length === 0) return { tone: 'off', text: 'No runner set up', detail: 'Settings has the steps to run checks on your machine.' };
+  if (runners.length === 0) return { tone: 'off', text: 'No runner set up', detail: 'The Connections page has the steps to run checks on your machine.' };
   const live = runners.find(r => r.connected);
   if (live) {
     const project = live.projects[0]?.name;
@@ -83,7 +83,7 @@ export function folderCard(runners: RunnerInfo[] | null, folderStatus: string, f
   if (!name || !(folderStatus in FILES_TEXT)) return null;
   const files: Line = { ...folderLine(folderStatus, folderName, fileCount), text: FILES_TEXT[folderStatus] };
   if (runners === null) return { files, run: { tone: 'off', text: 'Run · checking the runner', detail: '' }, runKind: 'checking' };
-  if (runners.length === 0) return { files, run: { tone: 'off', text: 'Run · no runner set up', detail: 'Settings has the steps to run checks on your machine.' }, runKind: 'none' };
+  if (runners.length === 0) return { files, run: { tone: 'off', text: 'Run · no runner set up', detail: 'The Connections page has the steps to run checks on your machine.' }, runKind: 'none' };
   // A chosen runner ("Runner for checks") is the only one checked; with none chosen, every connected runner is, as before.
   const chosen = chosenRunnerId !== null ? runners.find(r => r.id === chosenRunnerId) : undefined;
   const live = chosenRunnerId !== null ? runners.filter(r => r.id === chosenRunnerId && r.connected) : runners.filter(r => r.connected);
@@ -389,7 +389,7 @@ export const LEVEL_COLOR: Record<string, string> = { ok: 'var(--usage-ok, #2f7de
 export const RUNNER_NUDGE_KEY = 'runner_nudge_dismissed_until';
 export const RUNNER_NUDGE_DAYS = 7;
 export const RUNNER_NUDGE_TITLE = 'Set up the runner';
-export const RUNNER_NUDGE_TEXT = 'The runner lets Sonic run your tests and checks on your own computer, after you approve each one. It is not set up yet, and the steps are in your Account settings.';
+export const RUNNER_NUDGE_TEXT = 'The runner lets Sonic run your tests and checks on your own computer, after you approve each one. It is not set up yet, and the steps are on the Connections page.';
 
 /** When "Not now" lasts until, as a time in milliseconds. */
 export function nudgeDismissedUntil(now: number): number {

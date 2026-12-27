@@ -242,7 +242,7 @@ export function RunnerNudge({ setup, className }: { setup: RunnerSetup; classNam
       <div className="sc-nudge-title">{RUNNER_NUDGE_TITLE}</div>
       <p className="sc-nudge-text">{RUNNER_NUDGE_TEXT}</p>
       <div className="sc-nudge-actions">
-        <button type="button" className="sc-btn sc-btn-primary" onClick={setup.onOpen}>Open Account settings</button>
+        <button type="button" className="sc-btn sc-btn-primary" onClick={setup.onOpen}>Open Connections</button>
         <button type="button" className="sc-btn" onClick={setup.onDismiss}>Not now</button>
       </div>
     </div>
@@ -346,7 +346,7 @@ export function ConnectionPanel({ folder, runnerEnabled, runners, runnerStart, f
     {runner && runners !== null && runners.length === 0 && runnerSetup && (
       <div className="sc-runner-start">
         <button type="button" className="sc-btn sc-btn-primary" onClick={runnerSetup.onOpen}>Set up the runner</button>
-        <span className="sc-option-hint">It runs your tests and checks on your own computer, after you approve each one. The steps are in your Account settings.</span>
+        <span className="sc-option-hint">It runs your tests and checks on your own computer, after you approve each one. The steps are on the Connections page.</span>
       </div>
     )}
     {runner && runner.tone === 'warn' && runnerStart && (

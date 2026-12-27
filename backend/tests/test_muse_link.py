@@ -747,7 +747,7 @@ def test_the_person_can_stop_an_open_lookup_from_settings_and_then_ask_again(cli
     client.get("/api/muse/next?wait=0", headers=bearer(key))
     first = ml.create_request(db, "jack", "describe_post", POST, _now())["request_id"]
     refused("busy", ml.create_request, db, "jack", "describe_post", POST, _now())
-    assert "Settings" in refused("busy", ml.create_request, db, "jack", "describe_post", POST, _now()), "the refusal says where to stop it"
+    assert "Connections page" in refused("busy", ml.create_request, db, "jack", "describe_post", POST, _now()), "the refusal says where to stop it"
     assert client.post("/api/muse/stop").json() == {"stopped": 1}
     assert ml.get_request(db, "jack", first)["status"] == ml.CANCELLED
     assert client.post("/api/muse/stop").json() == {"stopped": 0}, "nothing left open"

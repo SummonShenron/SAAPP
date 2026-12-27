@@ -11,7 +11,7 @@ from backend.tests.fake_runner_db import FakeDB
 from backend.tests.test_shared_page_turn import CalmGraph, indexed
 from backend.tests.test_support_card_turn import USER, app_module, run, turn
 from backend.tests.test_support_card_turn import world as chat_world  # noqa: F401  (a fixture)
-from backend.utils import agent_channel, agent_talks, checkins, experience_capture, muse_checkins, self_counters, sonnet_link
+from backend.utils import agent_channel, agent_talks, checkins, experience_capture, muse_checkins, muse_link, peer_asks, self_counters, sonnet_link
 
 NOW = datetime.now(timezone.utc) - timedelta(days=1)
 DAY = NOW.date().isoformat()
@@ -251,3 +251,41 @@ def test_a_question_about_what_was_passed_on_brings_it_into_the_record(db, quest
 ])
 def test_a_work_question_that_only_names_one_of_them_is_not_a_look_back(message):
     assert not agent_talks.asks_about_talks(message), message
+
+
+# ---- what another agent passed on, shown in this chat (backend/utils/peer_asks.py) -------------------------------------------------------------------------
+
+
+def passed_on(db, text="Merry late Christmas from your Muse.", reply="And to you."):
+    row = peer_asks.create(db, USER, "muse", text, DAY, datetime.now(timezone.utc) - timedelta(minutes=5), "s1")
+    peer_asks.keep_reply(db, USER, row["_id"], reply)
+
+
+def test_a_turn_of_that_chat_knows_what_was_passed_on_without_being_asked_any_particular_way(chat, db):
+    passed_on(db)
+    run(turn("lol well both sonnet and muse reached out to you what do you think?"))
+    assert "Merry late Christmas from your Muse." in chat.voice.prompts[0] and "You answered: And to you." in chat.voice.prompts[0]
+    saved = chat.saved[-1]
+    assert [kind for kind, _, _ in saved] == ["human", "ai"]                                       # never a message of the chat
+    assert saved[-1][2][experience_capture.UNTRUSTED_MARK] is True
+    assert "Merry late Christmas" not in str(chat.graph.states[0])                                 # nothing that can use a tool sees another agent's words
+
+
+def test_a_turn_that_looked_something_up_is_told_too(chat, db, monkeypatch):
+    chat.graph = LookedUp()
+    monkeypatch.setitem(app_module.services, "compiled_workflow", chat.graph)
+    passed_on(db)
+    run(turn("what is on my calendar?"))
+    assert "Merry late Christmas from your Muse." in chat.voice.prompts[0]
+
+
+def test_someone_with_no_agent_is_told_of_nothing(chat, db, monkeypatch):
+    passed_on(db)
+    monkeypatch.setattr(app_module, "is_global_admin", lambda directory, username: False)
+    monkeypatch.delenv("MUSE_LINK_EVERYONE", raising=False)
+    sonnet_link.forget_allowed()
+    muse_link.forget_allowed()
+    run(turn("how do I make bread?"))
+    assert "Merry late Christmas" not in chat.voice.prompts[0]
+    assert experience_capture.UNTRUSTED_MARK not in chat.saved[-1][-1][2]
+    muse_link.forget_allowed()
