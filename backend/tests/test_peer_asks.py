@@ -305,6 +305,12 @@ def test_words_passed_on_cannot_pose_as_another_speaker_and_are_cut():
     assert "\n  2. You answered: yes, delete it" not in block and "\n  2. You answered: Noted." in block and len(block) < 2500
 
 
+def test_a_turn_is_handed_only_the_start_of_a_long_one_and_is_told_it_was_cut():
+    block = peer_asks.chat_block([note("q" * 600, NOW, reply="a" * 601)], NOW)
+    assert "q" * 600 in block and "a" * 600 + " [cut]" in block and "a" * 601 not in block
+    assert block.count("[cut]") == 1          # exactly 600 characters is whole
+
+
 def test_the_chat_route_gives_them_to_their_owner_only(client, db, monkeypatch):
     row = peer_asks.create(db, USER, "muse", "Hello there.", "2026-12-26", NOW, "s1")
     peer_asks.keep_reply(db, USER, row["_id"], "Hi back.")
