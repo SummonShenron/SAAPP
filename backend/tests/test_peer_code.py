@@ -161,7 +161,7 @@ def test_the_secret_names_are_the_ones_the_runner_never_reads():
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner" / "src"))
     from saapp_runner import filerules
 
-    assert peer_code.SECRET_FILENAMES == filerules.SECRET_FILENAMES and peer_code.SECRET_SUFFIXES == filerules.SECRET_SUFFIXES and peer_code.TEMPLATE_SUFFIXES == filerules.ENV_TEMPLATE_SUFFIXES
+    assert peer_code.SECRET_FILENAMES == filerules.SECRET_FILENAMES and peer_code.SECRET_SUFFIXES == filerules.SECRET_SUFFIXES and peer_code.TEMPLATE_SUFFIXES == filerules.ENV_TEMPLATE_SUFFIXES and peer_code._KEY_FILE.pattern == filerules.SECRET_KEY_FILE.pattern
 
 
 def test_reading_code_does_not_use_up_the_turns_searches(github):

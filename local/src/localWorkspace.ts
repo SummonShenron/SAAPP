@@ -64,8 +64,11 @@ const SKIPPED_FILENAMES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.
 const SECRET_FILENAMES = new Set([
   'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', '.npmrc', '.pypirc', '.netrc', 'credentials.json',
   'secrets.json', 'secrets.yaml', 'secrets.yml', 'secrets.toml',
+  'credentials', '.git-credentials', '.pgpass', '.htpasswd', '_netrc', '.dockercfg', 'kubeconfig',
 ]);
-const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.env'];
+const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.env', '.tfstate', '.tfvars', '.jks', '.ppk'];
+// a cloud key file, however the rest of it is named
+const SECRET_KEY_FILE = /(?:service[-_]?account|client[-_]?secret)[^/]*\.json$/;
 const ENV_TEMPLATE_SUFFIXES = ['.example', '.sample', '.template'];
 
 // Whether this browser has already shown the user the "what gets uploaded" notice and been told
@@ -96,6 +99,7 @@ export function isSecretName(lowerName: string): boolean {
   if (ENV_TEMPLATE_SUFFIXES.some(s => lowerName.endsWith(s))) return false;
   return lowerName === '.env'
     || lowerName.startsWith('.env.')
+    || SECRET_KEY_FILE.test(lowerName)
     || SECRET_FILENAMES.has(lowerName)
     || SECRET_SUFFIXES.some(s => lowerName.endsWith(s));
 }

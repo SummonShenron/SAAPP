@@ -65,6 +65,8 @@ _BLOCKED_FILE_PATTERNS = (
     ".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_dsa", "id_ecdsa",
     "id_ed25519", ".npmrc", ".pypirc", ".netrc", "credentials.json", "secrets.json", "secrets.yaml",
     "secrets.yml", "secrets.toml", "*.keystore",
+    "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig", "*.tfstate", "*.tfvars", "*.jks", "*.ppk",
+    "*service[-_]account*.json", "*serviceaccount*.json", "*client[-_]secret*.json", "*clientsecret*.json",
 )
 _ALLOWED_ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
 

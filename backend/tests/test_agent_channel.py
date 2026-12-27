@@ -1087,7 +1087,7 @@ def test_home_sonnet_reads_the_code_only_with_a_worker_that_can(db, monkeypatch,
     readable(monkeypatch)
     key = reading_home(db)
     started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
-    thread_id = sonnet_link.next_thread(db, key, NOW, True, True)
+    thread_id = sonnet_link.next_thread(db, key, NOW, True, True, True)
     view = sonnet_link.claim(db, key, thread_id, NOW)
     assert view["tools"] == [ch.LOOK_UP, peer_code.NAME]
     got = [service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"}) for _ in range(peer_code.MAX_LOOKS + 1)]
@@ -1106,6 +1106,16 @@ def test_an_older_worker_is_not_offered_the_code_and_sonic_is_not_told_it_has_it
     assert view["tools"] == [ch.LOOK_UP]
     with pytest.raises(sonnet_link.Refused):
         service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"})
+
+
+def test_a_turn_that_offers_the_code_waits_for_a_worker_that_can_read_it(db, monkeypatch):
+    readable(monkeypatch)
+    key = reading_home(db)
+    started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
+    assert sonnet_link.next_thread(db, key, NOW, True, True) is None                                       # an older worker, started since
+    assert asyncio.run(sonnet_link.wait_for_work(db, key, 0, checkins=True, channel=True)) is None
+    thread_id = asyncio.run(sonnet_link.wait_for_work(db, key, 0, checkins=True, channel=True, code=True))
+    assert thread_id and sonnet_link.next_thread(db, key, NOW, True, True, True) == thread_id
 
 
 def test_with_no_public_repository_there_is_no_code_tool_and_no_word_of_one(db, monkeypatch):

@@ -1665,7 +1665,8 @@ def test_a_check_in_with_home_sonnet_reads_code_when_there_is_a_repository_and_a
     tick(db, now, Reads())
     assert seen["names"] == [checkin_tools.LOOK_UP, peer_code.NAME] and seen["found"] == "code of someone/thing for find: parser"
     assert peer_code.about("someone/thing", "Home Sonnet" if worker_reads else "") in seen["system"]
-    thread_id = sl.next_thread(db, key, now, checkins=True)
+    assert (sl.next_thread(db, key, now, checkins=True) is None) == worker_reads          # one that offers the code is not handed to a worker that cannot read it
+    thread_id = sl.next_thread(db, key, now, checkins=True, code=worker_reads)
     view = sl.claim(db, key, thread_id, now)
     assert view["tools"] == [checkin_tools.LOOK_UP, *([peer_code.NAME] if worker_reads else [])]
     if worker_reads:

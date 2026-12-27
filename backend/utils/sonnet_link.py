@@ -31,6 +31,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pymongo.errors import DuplicateKeyError
 
+from backend.utils import peer_code
+
 KEYS, THREADS = "saapp_sonnet_keys", "saapp_sonnet_threads"
 
 PURPOSES = ("advisor", "talk", "look", "checkin", "channel")    # `look`: one diff to take a second look at before the person presses Apply, one short reply
@@ -653,12 +655,12 @@ def status(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, 
 # The home side
 # ---------------------------------------------------------------------------------------------------------------
 
-def next_thread(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False) -> Optional[str]:
-    """The id of the person's oldest thread waiting for home-Sonnet, or None. It does NOT claim it. Blocking."""
+def next_thread(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, code: bool = False) -> Optional[str]:
+    """The id of the person's oldest thread waiting for home-Sonnet, or None. It does NOT claim it. One that offers code reading waits for a worker that can do it, so no record says a worker had a tool it did not. Blocking."""
     now = now or _now()
     _sweep(db, key["username"], now)
     left_out = {purpose for purpose, able in ((CHECKIN, checkins), (CHANNEL, channel)) if not able}
-    waiting = [doc for doc in db[THREADS].find({"username": key["username"], "status": WAITING, "waiting_on": SONNET}) if doc.get("purpose") not in left_out]
+    waiting = [doc for doc in db[THREADS].find({"username": key["username"], "status": WAITING, "waiting_on": SONNET}) if doc.get("purpose") not in left_out and (code or peer_code.NAME not in (doc.get("tools") or []))]
     waiting.sort(key=lambda doc: _aware(doc.get("created_at")) or now)
     return waiting[0]["_id"] if waiting else None
 
@@ -814,14 +816,14 @@ async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS
     try:
         if wait > 0:                                        # the worker waiting for work; `--check` and a dry run only look
             await asyncio.to_thread(check_in, db, key, None, checkins, channel, history, holding, code)
-        found = await asyncio.to_thread(next_thread, db, key, None, checkins, channel)
+        found = await asyncio.to_thread(next_thread, db, key, None, checkins, channel, code)
         if found or wait <= 0:
             return found
         try:
             await asyncio.wait_for(entry[1].wait(), wait)
         except asyncio.TimeoutError:
             return None
-        return await asyncio.to_thread(next_thread, db, key, None, checkins, channel)
+        return await asyncio.to_thread(next_thread, db, key, None, checkins, channel, code)
     finally:
         _held -= 1
         mine = _waiters.get(username, [])

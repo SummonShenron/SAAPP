@@ -2,6 +2,7 @@
 (backend/services/local_workspace.py). There are three copies of these lists (browser, server, here); a test (backend/tests/test_runner_files_rules.py) pins them equal, so a rule cannot be added to one and
 forgotten in another. Secrets are never sent: this is the first filter, and the server's refusal is the second.
 """
+import re
 from typing import FrozenSet
 
 MAX_FILE_BYTES = 500_000
@@ -28,8 +29,10 @@ SKIPPED_FILENAMES: FrozenSet[str] = frozenset({"package-lock.json", "yarn.lock",
 SECRET_FILENAMES: FrozenSet[str] = frozenset({
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc", "credentials.json",
     "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
+    "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig",
 })
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env")
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env", ".tfstate", ".tfvars", ".jks", ".ppk")
+SECRET_KEY_FILE = re.compile(r"(?:service[-_]?account|client[-_]?secret)[^/]*\.json$")   # a cloud key file, however the rest of it is named
 ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
 OFFICE_SUFFIXES = (".docx", ".xlsx", ".xlsm")
 
@@ -49,7 +52,9 @@ def skips_files_in(parent: str) -> bool:
 def is_secret_name(lower_name: str) -> bool:
     if lower_name.endswith(ENV_TEMPLATE_SUFFIXES):
         return False
-    return lower_name == ".env" or lower_name.startswith(".env.") or lower_name in SECRET_FILENAMES or lower_name.endswith(SECRET_SUFFIXES)
+    if lower_name == ".env" or lower_name.startswith(".env.") or SECRET_KEY_FILE.search(lower_name):
+        return True
+    return lower_name in SECRET_FILENAMES or lower_name.endswith(SECRET_SUFFIXES)
 
 
 def is_syncable_file_name(name: str) -> bool:
