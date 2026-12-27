@@ -588,7 +588,7 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     worker = importlib.import_module("saapp_runner.home.worker")
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
-                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION):
+                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES):
         assert words in page, words[:60]
     muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")
     assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page
