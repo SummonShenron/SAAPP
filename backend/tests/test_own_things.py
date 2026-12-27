@@ -28,7 +28,7 @@ def test_it_holds_the_jobs_and_how_the_last_run_went_without_the_admins_details(
     assert words.startswith(own_things.HEADER) and words.endswith(own_things.RULES)
     for routine in routines.registry():
         assert f"- {routine.label}: {routine.does}." in words
-    assert f"Last run {ran.date().isoformat()}: flagged something for the admins to look at." in words
+    assert f"Last run {ran.date().isoformat()} (UTC): flagged something for the admins to look at." in words
     assert "incident" not in words.split("flagged")[1] and "failed chat turn" not in words
     assert words.count("Last run") == 1                          # one that has never run claims no run
 
@@ -40,7 +40,7 @@ def test_it_holds_the_newest_five_pieces_read_and_only_an_approved_takeaway(db):
     db[reading_shelf.COLLECTION].update_one({"_id": reading_shelf.item_key("https://example.org/piece-1")}, {"$set": {"reflection": {"status": shelf_reflections.PENDING, "text": "Not yet looked at."}}})
     words = own_things.block(db, now())
     assert [n for n in range(7) if f"'Piece {n}'" in words] == [0, 1, 2, 3, 4]
-    assert "(example.org, read " in words and "Summary number 0. Link: https://example.org/piece-0 Your approved takeaway: For a system like me, check first." in words
+    assert f"(example.org, read {now().date().isoformat()} UTC)" in words and "Summary number 0. Link: https://example.org/piece-0 Your approved takeaway: For a system like me, check first." in words
     assert "Not yet looked at." not in words
 
 
@@ -74,3 +74,12 @@ def test_a_change_of_wording_shows_on_the_records(module, monkeypatch):
     before = module.prompt_version()
     monkeypatch.setattr(own_things, "FIXED", ("Other words.",))
     assert module.prompt_version() != before
+
+
+def test_a_source_that_fails_is_named_in_the_log_with_the_kind_of_error_and_no_more(db, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("words from a record")
+
+    monkeypatch.setattr(routines, "latest_runs", broken)
+    own_things.block(db, now())
+    assert "could not read jobs (RuntimeError)." in caplog.text and "words from a record" not in caplog.text

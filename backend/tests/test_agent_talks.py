@@ -348,7 +348,7 @@ def test_the_days_list_says_who_and_how_many_and_none_of_the_words(db):
     assert "- Today, a check-in with Home Sonnet: you started it, 2 messages, with Home Sonnet writing too." in text
     assert "- Today, a check-in with Muse: you started it, 2 messages, with Muse writing too." in text
     assert "- Today, the group chat: you started it, 2 messages, with Muse writing too." in text
-    assert text.count("\n- ") == 3                                  # the one from three days before and the stranger's are not there
+    assert text.count("\n- ") == 3 and "Not listed" not in text                                  # the one from three days before and the stranger's are not there
     for words in ("How do you check", "which part I looked at", "Tools change", "reread", "Who posted it", "A stranger", "nothing to add"):
         assert words not in text, words
 
@@ -383,7 +383,7 @@ def test_the_days_list_is_the_newest_few_and_nothing_when_it_cannot_be_read():
     for n in range(agent_talks.DAY_SHOWN + 2):
         check_in(db, "muse", key=f"{DAY}.{n}", messages=said(*[("sonic", "Hello.")] * (n + 1), later=n * 100))
     text = agent_talks.day_list(db, USER, DAY)
-    assert text.count("\n- ") == agent_talks.DAY_SHOWN and "1 message." not in text and f"{agent_talks.DAY_SHOWN + 2} messages" in text
+    assert text.count("\n- ") == agent_talks.DAY_SHOWN and "(Not listed: 2 earlier than these.)" in text and "1 message." not in text and f"{agent_talks.DAY_SHOWN + 2} messages" in text
     assert agent_talks.day_list(FakeDB(), USER, DAY) == "" and agent_talks.day_list(None, USER, DAY) == ""
 
 
@@ -418,3 +418,26 @@ def test_only_a_day_question_from_someone_with_these_gets_the_list(chat, monkeyp
     run(turn("how was your day?"))
     assert not any("[YOUR CHECK-INS AND GROUP CHATS]" in one for one in chat.voice.prompts)
 
+
+@pytest.mark.parametrize("held_back", ["a guest", "a safety concern", "a meeting", "a tool turn"])
+def test_these_turns_get_no_list(chat, monkeypatch, held_back):
+    if held_back == "a guest":
+        monkeypatch.setattr(app_module, "is_guest_username", lambda username: True)
+    elif held_back == "a safety concern":
+        monkeypatch.setattr(app_module, "effective_risk", lambda *args, **kwargs: "elevated")
+    elif held_back == "a meeting":
+        monkeypatch.setattr(app_module.meetings_utils, "build_context_for_session", lambda *args, **kwargs: "\\n\\nOFFICE HOURS are running.")
+    else:
+        chat.graph = LookedUp()
+        monkeypatch.setitem(app_module.services, "compiled_workflow", chat.graph)
+    run(turn("how was your day?"))
+    assert chat.voice.prompts and "[YOUR CHECK-INS AND GROUP CHATS]" not in chat.voice.prompts[0]
+
+
+def test_a_day_list_that_cannot_be_read_says_so_in_the_log_by_kind_only(monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("words from a record")
+
+    monkeypatch.setattr(agent_talks.muse_checkins, "listing", broken)
+    assert agent_talks.day_list(FakeDB(), USER, DAY) == ""
+    assert "could not read the day's talks (RuntimeError)." in caplog.text and "words from a record" not in caplog.text

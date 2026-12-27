@@ -2102,7 +2102,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 prompt = prompt + self_report_utils.build_block(self_report_snap, self_report_kind, tz_name=user_tz, admin=is_admin_user, person=self_report_person)
                 tally(turn_counts, "status_offered")
             # A question about its day also gets which check-ins and group chats there were (backend/utils/agent_talks.py), for those who have them: who and how many, never the words.
-            if (not talks_block and risk_level == RISK_NONE and not meeting_context and source_type == "conversational" and not is_closing_message(question) and not is_guest_username(username)
+            if (not talks_block and risk_level == RISK_NONE and not meeting_context and source_type == "conversational" and not is_guest_username(username)
                     and agent_talks.asks_about_its_day(final_state.get("original_question", question)) and await asyncio.to_thread(sonnet_gate.allowed, username)):
                 prompt = prompt + await asyncio.to_thread(agent_talks.day_list, get_db(), username, today_local)
             # Corrections they made in this conversation (backend/utils/corrections.py), in their words, so a reply never says the old version again: a corrected fact came back three replies later

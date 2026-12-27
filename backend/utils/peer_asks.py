@@ -2,7 +2,7 @@
 
 It is the mirror of `consult_sonnet` and `ask_muse`. The peer posts the words with the key Settings made, Sonic answers in the same request (backend/services/peer_ask_service.py), and the pair is kept here so
 Sonic can say later what was asked (backend/utils/agent_talks.py). Sonic answers in WORDS ONLY: its turn has no tools, so nothing passed in this way can change, send or look anything up. It is given no
-memory of the person, only what that same peer has already seen: earlier asks from it and earlier check-ins with it.
+memory of the person, only what that same peer has already seen: earlier asks from it and earlier check-ins with it. It also has what is its own and the same for anyone (backend/utils/own_things.py).
 
 The server cannot tell that the person really asked: whoever holds the key can call. That is why the answer has no tools and no memory, and why there is a limit a day. No logger: everything here is words.
 """

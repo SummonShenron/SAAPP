@@ -4,8 +4,9 @@ A question about its day also gets a list of that day's and the day before's che
 
 It only reads, and only when they ask: code decides that a message is such a question, the turn goes to plain conversation, and the saved record is put in that one reply's prompt. Nothing is saved from it.
 What Muse and home Sonnet wrote is other models' words, so it is marked as data, and the turn is kept out of memory (app.py). The study is not touched: no check-in or channel turn is built from a chat.
-No logger: everything here is what was said.
+Its one log line names the kind of error and nothing else: everything here is what was said.
 """
+import logging
 import re
 import secrets
 from datetime import date, timedelta
@@ -13,6 +14,8 @@ from typing import Any, Dict, List, Sequence, Set, Tuple
 
 from backend.utils import agent_channel, checkin_tools, checkins, muse_checkins, peer_asks, routines, self_report
 from backend.utils.agent_utils import looks_like_edit_request
+
+logger = logging.getLogger("SASS Logger")
 
 SHOWN_CHARS = 8000          # of the newest talks, when they ask in general
 PASSED_SHOWN = 6            # chances nobody wrote in, one line each
@@ -234,11 +237,14 @@ def day_list(db: Any, username: str, today: str) -> str:
                 if row.get("day") in days and not never_ran:
                     first = str(row["messages"][0].get("at")) if row["messages"] else ""
                     found.append(((str(row["day"]), first), f"- {days[row['day']]}, {_listed(row, place, names)}"))
-    except Exception:
+    except Exception as problem:
+        logger.warning("[agent talks] could not read the day's talks (%s).", type(problem).__name__)
         return ""
     if not found:
         return ""
     lines = "\n".join(line for _, line in sorted(found, key=lambda one: one[0])[-DAY_SHOWN:])
+    if len(found) > DAY_SHOWN:          # or the list reads as the whole of the two days
+        lines += f"\n(Not listed: {len(found) - DAY_SHOWN} earlier than these.)"
     return ("\n\n[YOUR CHECK-INS AND GROUP CHATS]\n"
             "True, from the saved record. They are part of your day as much as your jobs are, so this adds to anything here that says your day comes only from other facts.\n"
             f"{lines}\n"
