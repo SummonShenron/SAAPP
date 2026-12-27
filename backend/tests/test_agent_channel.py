@@ -1066,7 +1066,7 @@ def test_sonic_reads_the_code_in_the_channel_with_its_own_limit_and_it_is_kept(d
     assert sonic.found == ["code of someone/thing for find: parser"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     kept = record(db, one)["calls"][0]["lookups"]
     assert [made["tool"] for made in kept] == [peer_code.NAME] * peer_code.MAX_LOOKS and record(db, one)["code_repo"] == "someone/thing"
-    assert counted and keys(counted).count("peer_code_read") == 1 and "channel_lookup_sonic" not in keys(counted)
+    assert counted and keys(counted).count("channel_code_read") == 1 and "peer_code_read" not in keys(counted) and "channel_lookup_sonic" not in keys(counted)
 
 
 def test_muse_reads_the_code_on_its_turn_up_to_the_limit(db, monkeypatch, counted):
@@ -1080,9 +1080,10 @@ def test_muse_reads_the_code_on_its_turn_up_to_the_limit(db, monkeypatch, counte
     assert got == ["code of someone/thing for path: a.py"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     assert [made["query"] for made in db[ml.REQUESTS].find_one({"_id": request_id})["lookups"]] == ["path: a.py"] * peer_code.MAX_LOOKS
     assert service.muse_lookup(db, key, request_id, "anything", NOW) != checkin_tools.USED_UP          # the search of earlier threads is counted apart
+    assert keys(counted).count("channel_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in keys(counted)
 
 
-def test_home_sonnet_reads_the_code_only_with_a_worker_that_can(db, monkeypatch):
+def test_home_sonnet_reads_the_code_only_with_a_worker_that_can(db, monkeypatch, counted):
     readable(monkeypatch)
     key = reading_home(db)
     started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
@@ -1091,6 +1092,7 @@ def test_home_sonnet_reads_the_code_only_with_a_worker_that_can(db, monkeypatch)
     assert view["tools"] == [ch.LOOK_UP, peer_code.NAME]
     got = [service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"}) for _ in range(peer_code.MAX_LOOKS + 1)]
     assert got == ["code of someone/thing for find: x"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
+    assert keys(counted).count("channel_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in keys(counted)          # one by Sonic, then each by home Sonnet
 
 
 def test_an_older_worker_is_not_offered_the_code_and_sonic_is_not_told_it_has_it(db, monkeypatch):

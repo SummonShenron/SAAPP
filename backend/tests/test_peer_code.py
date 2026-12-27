@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.utils import checkin_tools, peer_code
+from backend.utils import checkin_tools, peer_code, self_counters
 
 REPO = "someone/thing"
 
@@ -175,3 +175,21 @@ def test_reading_code_does_not_use_up_the_turns_searches(github):
 
     assert asyncio.run(turn()) == ["an earlier exchange"] * checkin_tools.MAX_LOOKUPS + [checkin_tools.USED_UP]
     assert (lookup.searches, lookup.code_reads, lookup.steps) == (checkin_tools.MAX_LOOKUPS, peer_code.MAX_LOOKS, checkin_tools.MAX_LOOKUPS + peer_code.MAX_LOOKS)
+
+
+@pytest.mark.parametrize("path", [".aws/credentials", ".git-credentials", "config/service-account.json", "keys/my-app-serviceaccount-1a2b.json", "client_secret_123.apps.json", "infra/prod.tfvars",
+                                  "infra/terraform.tfstate", "android/release.jks", "db/.pgpass"])
+def test_other_files_that_hold_secrets_are_not_read_or_listed(github, path):
+    hub = github(files={path: "token=abc"}, found=[item(path, "token=abc")])
+    assert peer_code.look("jack", REPO, {"path": path}) == peer_code.NOT_SHOWN and not [url for url, _, _ in hub.calls if "/contents/" in url]
+    assert peer_code.look("jack", REPO, {"find": "token"}) == peer_code.NOTHING_FOUND
+
+
+@pytest.mark.parametrize("path", ["backend/utils/credentials_utils.py", "docs/service-accounts.md", "src/client_secret_form.tsx"])
+def test_code_about_secrets_is_still_read(github, path):
+    github(files={path: "def check(): pass"})
+    assert "def check(): pass" in peer_code.look("jack", REPO, {"path": path})
+
+
+def test_each_place_the_code_is_read_has_its_own_registered_counter():
+    assert {"peer_code_read", "muse_peer_code_read", "channel_code_read"} <= self_counters.KEYS          # an unregistered key is dropped without a word

@@ -914,7 +914,7 @@ def test_sonic_and_muse_can_read_the_code_in_a_check_in_and_both_are_on_the_reco
     made = today(db)
     assert made["code_repo"] == "someone/thing" and made["sonic_calls"][0]["lookups"][0]["tool"] == peer_code.NAME
     names = [name for wanted in counted for name in wanted]
-    assert names.count("peer_code_read") == 1 + peer_code.MAX_LOOKS and "muse_checkin_lookup_sonic" not in names
+    assert names.count("muse_peer_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in names and "muse_checkin_lookup_sonic" not in names
 
 
 def test_a_check_in_with_no_public_repository_offers_muse_no_code(db, monkeypatch):

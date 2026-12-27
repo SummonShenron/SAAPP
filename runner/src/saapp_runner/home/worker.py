@@ -596,7 +596,8 @@ class Worker:
             async def read_code(args: Dict[str, Any]) -> str:
                 session = self.open
                 token = session.token if session is not None and session.thread_id == thread_id else ""
-                if copy and history.looks_private(json.dumps(args), self.words):
+                asked = " ".join(str(part) for item in args.items() for part in item)          # as written: in JSON "Zoë" or a Windows path is all escapes, and a listed word was missed
+                if copy and history.looks_private(asked, self.words):
                     return "That read was not run: it looked as if it held something that is not to leave this computer."
                 try:
                     return await asyncio.to_thread(self.link.read_code, thread_id, token, args)

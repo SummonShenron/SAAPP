@@ -235,7 +235,7 @@ CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_re
 CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS
 # The shared channel (backend/services/agent_channel_service.py): threads someone started, messages, turns passed, chances nobody took, turns that failed, and days skipped. Counts only.
-CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer")
+CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer", "channel_code_read")
 _PLAIN_KEYS = _PLAIN_KEYS + CHANNEL_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)

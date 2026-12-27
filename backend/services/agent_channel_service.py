@@ -203,7 +203,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     now += timedelta(seconds=monotonic() - asked)          # the turn is dated when its words came, not when it was asked for
     if lookup.made:
         call["lookups"] = lookup.made
-        for key, amount in (("channel_lookup_sonic", lookup.searches), ("peer_code_read", lookup.code_reads)):
+        for key, amount in (("channel_lookup_sonic", lookup.searches), ("channel_code_read", lookup.code_reads)):
             if amount:
                 await asyncio.to_thread(_count, key, amount)
     if problem_used is not None:
@@ -322,7 +322,7 @@ def muse_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: 
         text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: muse_link.take_lookup(db, key["username"], str(request_id), peer_code.MAX_LOOKS, "codes_made"),
                                   lambda made: muse_link.add_lookup(db, key["username"], str(request_id), made), now.isoformat())
         if text != peer_code.USED_UP:
-            _count("peer_code_read")
+            _count("channel_code_read")
         return text
     if not muse_link.take_lookup(db, key["username"], str(request_id), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
@@ -345,7 +345,7 @@ def sonnet_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, quer
         text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, peer_code.MAX_LOOKS, "code"),
                                   lambda made: sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, **made}), now.isoformat())
         if text != peer_code.USED_UP:
-            _count("peer_code_read")
+            _count("channel_code_read")
         return text
     if not sonnet_link.take_lookup(db, key["username"], str(thread_id), len(thread.get("messages") or []), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP

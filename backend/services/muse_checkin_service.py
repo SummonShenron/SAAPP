@@ -144,7 +144,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         failed, words, used = True, "", getattr(problem, "used", {})     # the lookup steps before it failed were still paid for
     if lookup.made:
         calls[-1]["lookups"] = lookup.made
-        for key, amount in (("muse_checkin_lookup_sonic", lookup.searches), ("peer_code_read", lookup.code_reads)):
+        for key, amount in (("muse_checkin_lookup_sonic", lookup.searches), ("muse_peer_code_read", lookup.code_reads)):
             if amount:
                 await asyncio.to_thread(_count, key, amount)
     # An exchange it was shown, up front or by looking, may have been deleted while it wrote: the copies are then not written back.
@@ -178,7 +178,7 @@ def peer_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: 
         text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: muse_link.take_lookup(db, key["username"], str(request_id), peer_code.MAX_LOOKS, "codes_made"),
                                   lambda made: muse_link.add_lookup(db, key["username"], str(request_id), made), now.isoformat())
         if text != peer_code.USED_UP:
-            _count("peer_code_read")
+            _count("muse_peer_code_read")
         return text
     if not muse_link.take_lookup(db, key["username"], str(request_id), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP

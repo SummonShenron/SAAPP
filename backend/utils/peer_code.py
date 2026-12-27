@@ -52,6 +52,10 @@ TIMEOUT_SECONDS = 10
 SECRET_FILENAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml"})
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env")
 TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
+# and more that this reader leaves alone too: what it returns goes to models over a link and into a saved record
+MORE_SECRET_FILENAMES = frozenset({"credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig"})
+MORE_SECRET_SUFFIXES = (".tfstate", ".tfvars", ".jks", ".ppk")
+_KEY_FILE = re.compile(r"(?:service[-_]?account|client[-_]?secret)[^/]*\.json$")          # a cloud key file, however the rest of it is named
 
 
 def about(repo: str, peers: str = "") -> str:
@@ -64,7 +68,9 @@ def is_secret(path: str) -> bool:
     name = path.rsplit("/", 1)[-1].lower()
     if name.endswith(TEMPLATE_SUFFIXES):
         return False
-    return name == ".env" or name.startswith(".env.") or name in SECRET_FILENAMES or name.endswith(SECRET_SUFFIXES)
+    if name == ".env" or name.startswith(".env.") or _KEY_FILE.search(name):
+        return True
+    return name in SECRET_FILENAMES | MORE_SECRET_FILENAMES or name.endswith(SECRET_SUFFIXES + MORE_SECRET_SUFFIXES)
 
 
 def _get(url: str, headers: Dict[str, str], params: Optional[dict] = None) -> Any:
