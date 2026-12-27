@@ -76,8 +76,8 @@ def test_a_quote_that_holds_a_code_fence_cannot_break_out_of_the_comments_own():
 
 
 def test_control_characters_and_long_text_in_a_finding_are_flattened_and_cut():
-    text = pr_review_post.comment_text(finding(claim="a\x00b\nc" + "x" * 900, why="w" * 900))
-    assert "\x00" not in text and "**Should fix** - a b c" in text and len(text.split("\n\n")[0]) <= 420 and len(text.split("\n\n")[1]) <= 520
+    text = pr_review_post.comment_text(finding(claim="a\x00b\nc" + "x" * 900, why="w" * 1900))
+    assert "\x00" not in text and "**Should fix** - a b c" in text and len(text.split("\n\n")[0]) <= 420 and len(text.split("\n\n")[1]) <= pr_review.WHY_CHARS + 20
 
 
 def test_split_sends_a_finding_on_a_changed_line_to_the_code_and_any_other_to_the_text_in_order():
@@ -296,7 +296,15 @@ def test_apply_posts_one_comment_only_review_on_the_reviewed_commit_with_exactly
     [(token, path, payload)] = sent
     assert token == "own-token" and path == f"/repos/{REPO}/pulls/231/reviews"
     assert payload == {"commit_id": HEAD, "body": proposal["request"]["body"], "event": "COMMENT", "comments": proposal["request"]["comments"]}
-    assert said == "Posted your review on #231, with 2 comments on the code." and writer == [("jack", REPO, "pr_review_post")]
+    assert said == "Posted your review on #231, with 2 comments on the code and 1 more finding in its text (not on a changed line)." and writer == [("jack", REPO, "pr_review_post")]
+
+
+def test_the_result_names_every_finding_so_none_looks_dropped(writer):
+    def said(findings):
+        return svc.apply_review(svc.prepare_review("jack", {"number": 231}, REPO, Github(), saved_review(findings), set(), has_token), lambda *a: reply(200, {"id": 1}))
+
+    assert said([card_finding(line=12)]) == "Posted your review on #231, with 1 comment on the code."
+    assert said([card_finding(line=12), card_finding(line=99, claim="one"), card_finding(line=98, claim="two")]).endswith("with 1 comment on the code and 2 more findings in its text (not on a changed line).")
 
 
 def test_if_github_will_not_take_the_comments_the_same_findings_are_posted_once_more_in_the_text(writer):
@@ -432,7 +440,7 @@ async def test_post_it_posts_exactly_the_shown_review_once_and_only_after_the_pr
     [(path, payload)] = sent
     assert path == f"/repos/{REPO}/pulls/231/reviews" and payload["body"] == posted and payload["event"] == "COMMENT" and payload["commit_id"] == HEAD
     assert [c["line"] for c in payload["comments"]] == [12, 13] and posted.endswith(svc.SIGNATURE)
-    assert seen["observations"][0].startswith("APPLIED: Posted your review on #231, with 2 comments on the code.")
+    assert seen["observations"][0].startswith("APPLIED: Posted your review on #231, with 2 comments on the code and 1 more finding in its text (not on a changed line).")
     assert {"pr_review_post_shown": 1} in seen["counts"] and {"pr_review_post_applied": 1} in seen["counts"]
 
 

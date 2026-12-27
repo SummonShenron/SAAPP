@@ -58,6 +58,22 @@ def _flat(text: Any, limit: int) -> str:
     return re.sub(r"\s+", " ", _CTRL.sub(" ", str(text or ""))).strip()[:limit]
 
 
+WHY_CHARS = 1000            # a finding's "how it fails", as saved, shown on a card and posted: its suggested fix comes last, so a short cut lost it
+RESULT_WHY_CHARS = 500      # the same in the tool's result, which is itself capped (native_loop.MAX_OBSERVATION_CHARS)
+
+
+def at_sentence(text: Any, limit: int) -> str:
+    """The text on one line, at most `limit` characters: a longer one ends at its last full sentence, else at a word with "..." (a review comment cut mid-word on 2026-12-27). Pure."""
+    said = _flat(text, limit + 1)
+    if len(said) <= limit:
+        return said
+    head = said[:limit]
+    end = max(head.rfind(mark) for mark in (". ", "? ", "! "))
+    if end >= limit // 2:
+        return head[:end + 1]
+    return head[:limit - 3].rsplit(" ", 1)[0] + "..."
+
+
 def norm(text: Any) -> str:
     """Whitespace-insensitive form, for finding a quote in code."""
     return re.sub(r"\s+", " ", str(text or "")).strip()
@@ -271,7 +287,7 @@ def parse_submission(args: Any, path: str) -> Tuple[List[Dict[str, Any]], str]:
             continue
         found.append({
             "file": path, "line": line, "severity": severity if severity in _RANK else "note", "claim": claim,
-            "quote": quote[:400], "why": _flat(raw.get("why"), 500),
+            "quote": quote[:400], "why": at_sentence(raw.get("why"), WHY_CHARS),
         })
         if len(found) >= MAX_FINDINGS_PER_FILE:
             break
@@ -360,7 +376,7 @@ def result_text(result: Dict[str, Any]) -> str:
         lines.append(f"{number}. [{item['severity']}] {item['file']}:{item['line']} - {item['claim']}")
         lines.append(f"   code: {_flat(item['quote'], 220)}")
         if item.get("why"):
-            lines.append(f"   how it fails: {item['why']}")
+            lines.append(f"   how it fails: {at_sentence(item['why'], RESULT_WHY_CHARS)}")
         if item.get("also"):
             lines.append(f"   also reported at: {', '.join(item['also'][:3])}")
     if shown and not result.get("working") and result.get("saved"):
@@ -419,7 +435,7 @@ def card_data(repo: Any, number: Any, result: Dict[str, Any], model_name: Any = 
     for item in result.get("findings") or []:
         findings.append({
             "id": finding_id(repo, item), "file": item["file"], "line": item["line"], "severity": item["severity"], "claim": _flat(item.get("claim"), CARD_CLAIM_CHARS),
-            "why": _flat(item.get("why"), 500), "quote": str(item.get("quote") or "").strip()[:CARD_QUOTE_CHARS], "also": [_flat(x, 120) for x in (item.get("also") or [])[:3]],
+            "why": at_sentence(item.get("why"), WHY_CHARS), "quote": str(item.get("quote") or "").strip()[:CARD_QUOTE_CHARS], "also": [_flat(x, 120) for x in (item.get("also") or [])[:3]],
             "fix": fix_request(repo, number, shown_head, item, working),
         })
     cost = result.get("cost")

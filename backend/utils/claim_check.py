@@ -190,3 +190,72 @@ def drop_write_denials(text: str) -> "tuple[str, int]":
             kept_paragraphs.append(" ".join(kept) if len(kept) != len(sentences) else paragraph)
     cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept_paragraphs)).strip()
     return (cleaned or APPLIED_LINE if dropped else cleaned), dropped
+
+# A reply that says Sonic cannot do, from here, what this very turn did (2026-12-27: a turn opened a pull request, watched it, reviewed it and posted the review, and the writer answered "I can't open a PR,
+# watch it, or post a review from here"; the answer check sent it back and the rewrite said it again). The writer has no tools of its own and can take the tool agent's summary for someone else's report.
+# Matched per tool, and only for a tool that ran this turn without an error: "I can't merge it" or "I can't run the tests" says nothing false after a pull request was opened.
+_CANNOT = (r"\bI(?:\s+(?:really|actually|still))?(?:\s+(?:can['’]?t|cannot)|(?:\s+am|['’]m)\s+(?:not\s+able|unable)\s+to|\s+have\s+no\s+way\s+(?:to|of)"
+           r"|\s+don['’]?t\s+have\s+(?:the\s+(?:ability|tools?|access)|a\s+way)\s+to)\s+")
+# The denied verb comes straight after "I can't", or later in the same list: "I can't open the PR or post the review".
+_IN_LIST = r"(?:(?:(?!\bbut\b)[^.!?;\n]){0,80}?(?:,\s*(?:(?:or|and|nor)\s+)?|\s(?:or|and|nor)\s+))?"
+_THE = r"(?:(?:a|an|the|that|this|your|my|its|any|either|GitHub)\s+){0,2}"
+_PR = _THE + r"(?:pull\s+request|PR)s?\b"
+_REVIEW = _THE + r"(?:(?:inline|code)\s+)?reviews?\b"
+_CONFIRM = r"(?:confirm|verify)\s+(?:(?:that|whether)\s+)?"
+
+
+def _denials(*verbs: str) -> "tuple":
+    return tuple(re.compile(_CANNOT + _IN_LIST + verb, re.IGNORECASE) for verb in verbs)
+
+
+_OWN_ACTIONS = {
+    "open_pull_request": _denials(r"(?:open|create|raise)\s+" + _PR,
+                                  _CONFIRM + _PR + r"(?:\s*#\d+)?\s+(?:exists|is\s+(?:open|up|there)|(?:was|got|has\s+been)\s+(?:opened|created))"),
+    "watch_pull_request": _denials(r"(?:watch|monitor|track)\s+" + _PR),
+    "review_pull_request": _denials(r"review\s+" + _PR),
+    "post_pr_review": _denials(r"(?:post|submit|leave|publish)\s+" + _REVIEW, _CONFIRM + _REVIEW + r"\s+(?:was|is|has\s+been|got)\s+(?:posted|submitted)"),
+}
+# A limit that is true even though the action ran: a second one, one that waits on their press, or one that depends on something.
+_STILL_TRUE_RE = re.compile(r"\b(?:again|another|second|twice|until|unless|without|if|declined?|on my own)\b", re.IGNORECASE)
+_QUOTED_RE = re.compile(r"`[^`\n]*`|\"[^\"\n]*\"|“[^”\n]*”")          # someone's words repeated are not the reply saying it
+_AUTHORITATIVE_RE = re.compile(r"NOTE \(authoritative\)")                        # the loop's own instruction to the writer (agent_workflow.py): never shown to the person
+_SONIC_IS_RE = re.compile(r"\bSonic is\b")                                       # the tool agent writes about Sonic; the reply is Sonic
+DID_LINE = "What you asked for was run in this turn; GitHub shows the result."
+
+
+def _without_denials(text: str, tools: Dict[str, Dict[str, int]]) -> "tuple[str, int]":
+    """The text less its sentences that deny something this turn did, and how many there were. Code blocks are left as they are. Pure."""
+    done = [name for name in _OWN_ACTIONS if int(((tools or {}).get(name) or {}).get("calls", 0) or 0) > int(((tools or {}).get(name) or {}).get("errors", 0) or 0)]
+    if not done:
+        return str(text or ""), 0
+    dropped, fenced, kept_lines = 0, False, []
+    for line in str(text or "").split("\n"):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            sentences = re.split(r"(?<=[.!?])\s+", line)
+            kept = []
+            for sentence in sentences:
+                said = _QUOTED_RE.sub(" ", sentence)
+                if not _STILL_TRUE_RE.search(said) and any(pattern.search(said) for name in done for pattern in _OWN_ACTIONS[name]):
+                    dropped += 1
+                else:
+                    kept.append(sentence)
+            if len(kept) != len(sentences):
+                if kept:
+                    kept_lines.append(" ".join(kept))
+                continue
+        kept_lines.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept_lines)).strip(), dropped
+
+
+def own_action_reply(reply: str, tools: Dict[str, Dict[str, int]], summary: str) -> "tuple[str, bool]":
+    """(the reply to show, whether it was changed). A reply that denies what this turn did is replaced by the tool agent's own summary of the turn, which saw each result (a declined or failed card is not
+    an error to the loop, and the summary says so). With no summary fit to show, the denying sentences are taken out. Any other reply comes back as it is. Pure."""
+    kept, dropped = _without_denials(reply, tools)
+    if not dropped:
+        return reply, False
+    told = str(summary or "").strip()
+    if told and not told.startswith("ERROR") and not _AUTHORITATIVE_RE.search(told) and not _without_denials(told, tools)[1]:
+        return _SONIC_IS_RE.sub("I'm", told), True
+    return kept or DID_LINE, True

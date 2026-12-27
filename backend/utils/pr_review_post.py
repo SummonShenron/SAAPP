@@ -9,6 +9,8 @@ The text of a finding is the reviewing model's own words about other people's co
 import re
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from backend.utils.pr_review import WHY_CHARS, at_sentence
+
 MAX_COMMENTS = 30                    # a review holds at most MAX_FINDINGS (12); this only bounds a hand-made record
 MAX_BODY_CHARS = 8000                # far under GitHub's own limit; a longer text is cut
 LABELS = {"blocking": "Blocking", "should_fix": "Should fix", "note": "Note"}
@@ -54,7 +56,7 @@ def comment_text(finding: Dict[str, Any]) -> str:
     """One finding as the text of a comment on its line: its weight and claim, how it fails, and the quoted code."""
     label = LABELS.get(str(finding.get("severity")), "Note")
     parts = [f"**{label}** - {quiet_mentions(_flat(finding.get('claim'), 400))}"]
-    why = quiet_mentions(_flat(finding.get("why"), 500))
+    why = quiet_mentions(at_sentence(finding.get("why"), WHY_CHARS))
     if why:
         parts.append(f"How it fails: {why}")
     quote = str(finding.get("quote") or "").strip()[:300].replace("```", "'''")

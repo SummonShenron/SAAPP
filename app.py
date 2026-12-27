@@ -2484,6 +2484,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         len(original_response), len(full_response),
                     )
 
+            if source_type == "tool_output":
+                # The reply denies doing what this turn did: the tool agent's own summary is shown instead (backend/utils/claim_check.py own_action_reply). After any rewrite, so none keeps it.
+                full_response, self_denied = claim_check.own_action_reply(full_response, llm_turn.tools, data)
+                if self_denied:
+                    tally(turn_counts, "claim_self_denial_replaced")
             if getattr(llm_turn, "checks_noted", False):
                 # A pass claimed with no passing run behind it in this turn gets one plain line under the reply (backend/utils/claim_check.py); said after the reply is composed, so no rewording can drop it.
                 unbacked = claim_check.unproven(full_response, llm_turn.checks)
