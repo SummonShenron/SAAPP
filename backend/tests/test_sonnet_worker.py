@@ -795,3 +795,74 @@ def test_the_worker_logs_as_the_server_does_and_is_set_up_once(monkeypatch):
 
 def test_the_worker_logs_under_the_projects_name():
     assert load_worker().logger.name == "SASS Logger"
+
+
+def sdk_with_tools():
+    sdk = FakeSDK()
+    sdk.tool = lambda name, words, parameters: lambda run: SimpleNamespace(name=name, run=run)
+    sdk.create_sdk_mcp_server = lambda name, tools: SimpleNamespace(tools=tools)
+    return sdk
+
+
+def test_the_code_tool_is_the_servers_own_words():
+    from backend.utils import peer_code
+
+    assert (w.CODE_LOOK, w.CODE_LOOK_WORDS, w.CODE_LOOK_PARAMETERS) == (peer_code.NAME, peer_code.DESCRIPTION, peer_code.PARAMETERS)
+
+
+@pytest.mark.parametrize("channel", [False, True])
+def test_a_turn_that_offers_the_code_gets_both_tools_and_is_told(tmp_path, channel):
+    async def ask(_):
+        return "x"
+
+    made = w.make_options(sdk_with_tools(), tmp_path, tmp_path / "config", (w.PLAN_VARIABLE, "sk-ant-TEST"), "model-x", 0.25, 8, checkin=not channel, channel=channel, look_up=ask, read_code=ask)
+    name = w.CHANNEL_LOOK_UP if channel else w.LOOK_UP
+    assert made.allowed_tools == [f"mcp__sonic__{name}", w.CODE_TOOL] and "your one tool" not in made.system_prompt.lower()
+    assert made.system_prompt.endswith(w.CODE_SYSTEM)
+    without = w.make_options(sdk_with_tools(), tmp_path, tmp_path / "config", (w.PLAN_VARIABLE, "sk-ant-TEST"), "model-x", 0.25, 5, checkin=not channel, channel=channel, look_up=ask)
+    assert without.allowed_tools == [f"mcp__sonic__{name}"] and w.CODE_LOOK not in without.system_prompt
+
+
+def test_the_code_is_never_offered_on_a_turn_about_the_project(tmp_path):
+    async def ask(_):
+        return "x"
+
+    made = w.make_options(FakeSDK(), tmp_path, tmp_path / "config", (w.PLAN_VARIABLE, "sk-ant-TEST"), "model-x", 0.25, 12, read_code=ask)
+    assert w.CODE_TOOL not in made.allowed_tools and w.CODE_LOOK not in made.system_prompt
+
+
+def test_the_worker_says_it_can_read_code_and_sends_a_read_to_the_server():
+    sent = []
+
+    def send(method, url, headers, body):
+        sent.append((method, url, json.loads(body) if body else None))
+        return 200, json.dumps({"result": "the file"}).encode()
+
+    link = w.Link(URL, "key", send=send)
+    link.next(wait=1)
+    assert "&code=1" in sent[-1][1]
+    link.next(wait=1, quiet=False)
+    assert "code=1" not in sent[-1][1]
+    assert link.read_code("t1", "claim", {"path": "a.py"}) == "the file"
+    assert sent[-1][0] == "POST" and sent[-1][1].endswith("/api/sonnet/threads/t1/lookup") and sent[-1][2] == {"claim_token": "claim", "code": {"path": "a.py"}}
+
+
+def test_a_turn_whose_thread_offers_the_code_can_read_it(db, home):
+    sdk = sdk_with_tools()
+    sdk.replies = [said("Hello.", 0.02)]
+    worker = home(sdk)
+    asked = []
+    worker.link.read_code = lambda thread_id, token, args: asked.append((thread_id, args)) or "the file"
+
+    def turn():
+        sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True)
+        sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", tools=(ch.LOOK_UP, w.CODE_LOOK))
+
+    both(worker, turn)
+    (client,) = sdk.clients
+    assert client.options.max_turns == w.LOOK_UP_TURNS + w.CODE_TURNS
+    search, code = client.options.mcp_servers["sonic"].tools
+    assert [search.name, code.name] == [w.CHANNEL_LOOK_UP, w.CODE_LOOK]
+    assert asyncio.run(code.run({"path": "a.py"})) == {"content": [{"type": "text", "text": "the file"}]}
+    (made,) = asked
+    assert made[1] == {"path": "a.py"} and made[0]

@@ -230,7 +230,7 @@ _PLAIN_KEYS = _PLAIN_KEYS + ("talks_recalled", "talks_turn_not_remembered", "not
 # Cloud tasks (backend/services/cloud_task_service.py): the card to start one and how it ended, and the reports sent back or refused. Counts only.
 CLOUD_TASK_KEYS = ("cloud_task_shown", "cloud_task_applied", "cloud_task_declined", "cloud_task_failed", "cloud_task_timeout", "cloud_task_refused", "cloud_task_typed", "cloud_report_received", "cloud_report_refused")
 _PLAIN_KEYS = _PLAIN_KEYS + CLOUD_TASK_KEYS
-CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer", "checkin_peer_opened", "checkin_peer_passed")
+CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer", "peer_code_read", "checkin_peer_opened", "checkin_peer_passed")
 # The same for check-ins with their Muse (backend/services/muse_checkin_service.py).
 CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS

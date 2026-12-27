@@ -2630,6 +2630,17 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "code_with_peers",
+        "requires": [
+            "backend/utils/peer_code.py::def look",
+        ],
+        "month": "2026-12",
+        "title": "Reading code with Muse and Sonnet",
+        "line": "In a check-in or the shared channel with Muse or home Sonnet, I can now look up and read the code of your selected repository, only when it is public and without changing anything.",
+        "keywords": ["read code with muse", "read code with sonnet", "can muse see the code through you", "code in the group chat"],
+        "volunteer": [],
+    },
+    {
         "id": "talks_in_my_day",
         "requires": [
             "backend/utils/agent_talks.py::def day_list",

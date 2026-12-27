@@ -14,6 +14,7 @@ from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service as service
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
+from backend.utils import peer_code
 from backend.utils import checkin_tools, checkins, own_things
 from backend.utils import muse_checkins as mc
 from backend.utils import muse_link as ml
@@ -759,10 +760,12 @@ def test_exchanges_from_the_protocol_before_are_remembered_but_the_pilot_is_coun
     monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
     one_exchange(db, NOW, "About the parser.", "The parser is fine.")
     (made,) = [doc for doc in list(db[mc.COLLECTION].docs.values()) if doc.get("messages")]
-    assert mc.PROTOCOL_VERSION == "muse-0.4" == made["protocol_version"] and mc.invited_count(db, USER) == 1
+    assert mc.PROTOCOL_VERSION == "muse-0.5" == made["protocol_version"] and mc.invited_count(db, USER) == 1
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.1"}})
     assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0] and mc.invited_count(db, USER) == 0
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.3"}})
+    assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0]
+    db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.4"}})
     assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0]
 
 
@@ -879,3 +882,49 @@ def test_sonic_is_shown_its_own_things_and_one_begun_under_an_earlier_version_is
     muse_says(db, "Hello Sonic.")
     tick(db, second)
     assert own_things.HEADER not in second.asked[0][1]
+
+
+def readable(monkeypatch, repo="someone/thing"):
+    """A selected public repository, with what a read returns made up here (backend/tests/test_peer_code.py covers the reading)."""
+    monkeypatch.setattr(peer_code, "repo_for", lambda username: repo)
+    monkeypatch.setattr(peer_code, "look", lambda username, found_in, args: f"code of {found_in} for {peer_code.asked(args)}")
+
+
+def test_sonic_and_muse_can_read_the_code_in_a_check_in_and_both_are_on_the_record(db, monkeypatch, counted):
+    readable(monkeypatch)
+    muse(db)
+    on(db)
+    seen = {}
+
+    async def reads(lookup):
+        seen["names"] = [one["name"] for one in lookup.declarations]
+        seen["found"] = await lookup(peer_code.NAME, {"path": "a.py"})
+        return "I read a.py. What would you check there?"
+
+    sonic = Sonic(reads)
+    monkeypatch.setattr(mc.checkins, "who_first", lambda seed, key, peer: mc.SONIC)
+    tick(db, sonic)
+    assert seen == {"names": [checkin_tools.LOOK_UP, peer_code.NAME], "found": "code of someone/thing for path: a.py"}
+    assert peer_code.about("someone/thing", "Muse") in sonic.asked[0][1]
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    assert ml.claim(db, key, request_id, NOW)["instruction"].endswith(ml.CODE_WORDS)
+    got = [service.peer_lookup(db, key, request_id, None, NOW, code={"find": "x"}) for _ in range(peer_code.MAX_LOOKS + 1)]
+    assert got == ["code of someone/thing for find: x"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
+    made = today(db)
+    assert made["code_repo"] == "someone/thing" and made["sonic_calls"][0]["lookups"][0]["tool"] == peer_code.NAME
+    names = [name for wanted in counted for name in wanted]
+    assert names.count("peer_code_read") == 1 + peer_code.MAX_LOOKS and "muse_checkin_lookup_sonic" not in names
+
+
+def test_a_check_in_with_no_public_repository_offers_muse_no_code(db, monkeypatch):
+    readable(monkeypatch, repo="")
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc.checkins, "who_first", lambda seed, key, peer: mc.SONIC)
+    tick(db, Sonic("Hello Muse."))
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    assert ml.CODE_WORDS not in ml.claim(db, key, request_id, NOW)["instruction"]
+    with pytest.raises(ml.Refused):
+        service.peer_lookup(db, key, request_id, None, NOW, code={"find": "x"})

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.services import checkin_service as shared
-from backend.utils import checkin_tools, checkins, muse_checkins, muse_link, own_things
+from backend.utils import checkin_tools, checkins, muse_checkins, muse_link, own_things, peer_code
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -29,6 +29,10 @@ _press = threading.Lock()                              # a press is checked and 
 
 def _count(key: str, amount: int = 1) -> None:
     record_turn_counts({key: amount})
+
+
+def _peer_tools(record: Dict[str, Any]) -> List[str]:
+    return [*record["tools"], *([peer_code.NAME] if record.get("code_repo") else [])]
 
 
 async def _finish(db: Any, record: Dict[str, Any], status: str, reason: str, now: datetime, **fields: Any) -> str:
@@ -128,9 +132,10 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     """Sonic's turn: what it decided ("send", "pass" or "none"), its words, and what the record gains: the token counts, and exactly what Sonic was sent."""
     earlier = await _earlier(db, record)
     own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == muse_checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
-    system, prompt = muse_checkins.system_prompt(bool(earlier), own), muse_checkins.build_prompt(earlier, messages)
+    code = peer_code.about(record["code_repo"], "Muse") if record.get("code_repo") else ""
+    system, prompt = muse_checkins.system_prompt(bool(earlier), own, code), muse_checkins.build_prompt(earlier, messages)
     calls = [*(record.get("sonic_calls") or []), {"who": muse_checkins.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
-    lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query))
+    lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record))
     failed = False
     try:
         words, used = await write(record["sonic_model"], system, prompt, lookup)
@@ -139,7 +144,9 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         failed, words, used = True, "", getattr(problem, "used", {})     # the lookup steps before it failed were still paid for
     if lookup.made:
         calls[-1]["lookups"] = lookup.made
-        await asyncio.to_thread(_count, "muse_checkin_lookup_sonic", len(lookup.made))
+        for key, amount in (("muse_checkin_lookup_sonic", lookup.searches), ("peer_code_read", lookup.code_reads)):
+            if amount:
+                await asyncio.to_thread(_count, key, amount)
     # An exchange it was shown, up front or by looking, may have been deleted while it wrote: the copies are then not written back.
     latest = await asyncio.to_thread(muse_checkins.get, db, record["username"], record["_id"])
     deleted = bool(latest and latest.get("history_removed")) or bool(lookup and not await asyncio.to_thread(muse_checkins.still_kept, db, record["username"], lookup.ids))
@@ -158,13 +165,21 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     return kind, text, {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 
 
-def peer_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: Optional[datetime] = None) -> str:
+def peer_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: Optional[datetime] = None, code: Any = None) -> str:
     """Muse's lookup during the turn it holds: the answer, which is also kept on the request for the study. Raises muse_link.Refused. Blocking."""
     now = now or datetime.now(timezone.utc)
     request = muse_link.claimed_checkin(db, key, request_id, now)
     record = muse_checkins.open_record(db, key["username"]) if request else None
     if not record or record.get("request_id") != str(request_id) or checkin_tools.LOOK_UP not in (request.get("tools") or []):
         raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
+    if code is not None:
+        if peer_code.NAME not in request["tools"] or not record.get("code_repo"):
+            raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
+        text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: muse_link.take_lookup(db, key["username"], str(request_id), peer_code.MAX_LOOKS, "codes_made"),
+                                  lambda made: muse_link.add_lookup(db, key["username"], str(request_id), made), now.isoformat())
+        if text != peer_code.USED_UP:
+            _count("peer_code_read")
+        return text
     if not muse_link.take_lookup(db, key["username"], str(request_id), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
     asked = str(query or "")[:checkin_tools.QUERY_CHARS]
@@ -188,7 +203,7 @@ async def _send(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]],
     target = muse_checkins.peer_prompt(earlier, messages)
     opening = "opened" if opened_by == muse_checkins.MUSE else ""
     try:
-        await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, record["tools"], muse_link.CHECKIN, opening)
+        await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, _peer_tools(record), muse_link.CHECKIN, opening)
     except muse_link.Refused:
         return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now, messages=messages[:-1])      # never sent, so not listed as said
     call = {"who": muse_checkins.MUSE, "instruction": muse_link.OPENINGS.get(opening) or muse_link.KINDS[muse_link.CHECKIN], "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}
@@ -239,9 +254,10 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
     index = await asyncio.to_thread(muse_checkins.invited_count, db, username)
     arm = muse_checkins.arm(settings["seed"], index)
     speaker = shared.model_for(arm)
+    code_repo = await asyncio.to_thread(peer_code.repo_for, username)
     record = muse_checkins.new_record(username, day, checkins.PROPOSED, "", now, invited=True, index=index, phase=muse_checkins.phase(index), seed=settings["seed"], history_ids=[],
                                       sonic_arm=arm, sonic_model=speaker, prompt_version=muse_checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **shared._made_by(settings),
-                                      first=checkins.who_first(settings["seed"], key, muse_checkins.MUSE), opened_by="")
+                                      first=checkins.who_first(settings["seed"], key, muse_checkins.MUSE), opened_by="", code_repo=code_repo)
     _, record["history_ids"] = await asyncio.to_thread(muse_checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):
         return "done_today"
@@ -267,7 +283,7 @@ async def _offer_peer(db: Any, record: Dict[str, Any], now: datetime) -> str:
         return checkins.STOPPED
     target = muse_checkins.peer_prompt(await _earlier(db, record), [])
     try:
-        await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, record["tools"], muse_link.CHECKIN, "offered")
+        await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, _peer_tools(record), muse_link.CHECKIN, "offered")
     except muse_link.Refused:
         if record.get("decision") == "pass":                   # Sonic had its turn: nobody started
             return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now)
