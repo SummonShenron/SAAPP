@@ -32,6 +32,10 @@ Deleting a conversation removes the words of the entries and reasons written in 
 
 Nothing in it reaches the person's own chats or anyone's saved memory.
 
+## A limit accepted
+
+Filing the same turn again changes nothing within one running server. Two copies of the server running at once, as happens for a short while during a deploy, could both file one turn and leave a duplicate entry or reply. That needs both to read the same turn at the same moment, and the person can hide a duplicate entry, so it was accepted instead of adding a database index.
+
 ## For the study
 
 The ledger changes what the three are sent, so it came with new protocol versions: check-ins `0.12`, Muse check-ins `muse-0.6`, the channel `channel-0.5`. Exchanges begun under an earlier version have no ledger.

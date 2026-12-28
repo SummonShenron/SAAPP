@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.services import checkin_service as shared
-from backend.utils import checkin_tools, checkins, muse_checkins, muse_link, own_things, peer_code, shared_ledger
+from backend.utils import checkin_tools, checkins, muse_checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -318,7 +318,7 @@ async def _take_opening(db: Any, record: Dict[str, Any], view: Dict[str, Any], n
     written = shared_ledger.lines(moves)
     kind, text = ("send", written) if moves and not rest else checkins.read_opening(rest)
     if kind == "send" and moves and rest:
-        text = f"{text}\n\n{written}"
+        text = shared_ledger.under(text, moves, sonnet_link.TEXT_CHARS)
     ended = bool(result.get("end"))
     if kind not in ("send", "pass") and not ended:
         return await _finish(db, record, checkins.FAILED, checkins.ERROR, now), record
@@ -356,7 +356,7 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
     words, farewell = checkins.split_farewell(rest)
     kind, text = ("send", written) if moves and not rest else checkins.read_reply(words)
     if kind == "send" and moves and rest:
-        text = f"{text}\n\n{written}"
+        text = shared_ledger.under(text, moves, sonnet_link.TEXT_CHARS)
     ended = bool(result.get("end")) or farewell is not None
     messages = list(record.get("messages") or [])
     turn = len(messages) + 1

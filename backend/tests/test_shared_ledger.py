@@ -536,6 +536,19 @@ def test_a_long_message_is_cut_to_keep_its_ledger_line():
     assert len(many) <= ch.MESSAGE_CHARS and many.count("LEDGER:") == ledger.LINES_KEPT and max(len(one) for one in many.split("\n")) == ledger.LINE_CHARS
 
 
+@pytest.mark.parametrize("muse_starts", [True, False])
+def test_muses_message_keeps_its_ledger_line_within_a_messages_length(db, counted, monkeypatch, muse_starts):
+    monkeypatch.setattr(ml, "REPLY_CHARS", 8000)                                      # the link cuts a reply well before this; the message must not depend on it
+    tm.muse(db)
+    tm.on(db)
+    tm.tick(db, tm.Sonic("PASS" if muse_starts else "Hello."))
+    line = "LEDGER: " + "y" * 300
+    tm.muse_says(db, "x" * 3990 + "\n" + line)
+    tm.tick(db, tm.Sonic("PASS"))
+    said = [m["text"] for m in tm.today(db)["messages"] if m["from"] == "muse"]
+    assert len(said) == 1 and len(said[0]) <= sl.TEXT_CHARS and said[0].endswith(line)
+
+
 # ---- the page ------------------------------------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture()

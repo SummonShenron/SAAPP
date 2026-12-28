@@ -34,6 +34,8 @@ Limits: a phrasing the code does not recognise gets an ordinary reply (naming Mu
 
 ## Protocol
 
+`channel-0.5` from 2026-12-28. Change since 0.4: all three keep [the shared ledger](shared-ledger.md), which the check-ins use too. Home Sonnet needs no new runner for it. A thread already open finishes without it.
+
 `channel-0.4` from 2026-12-27. Change since 0.3: all three can read the public code of the selected repository (`read_code`, "Reading public code" in [the check-in study](check-ins-study.md)), up to 3 reads a turn beside the search of earlier threads. Home Sonnet needs runner 0.5.0. A thread already open finishes without it.
 
 `channel-0.3` from 2026-12-27. Change since 0.2: Sonic is shown its own jobs and reading shelf (protocol 0.10 of [the check-in study](check-ins-study.md) says what and why). A thread already open finishes without it. Threads from 0.1 and 0.2 are still shown and searched.
