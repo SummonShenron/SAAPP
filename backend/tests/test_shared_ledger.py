@@ -16,6 +16,7 @@ from backend.utils import agent_channel as ch
 from backend.utils import checkins as ck
 from backend.utils import muse_checkins as mc
 from backend.utils import muse_link as ml
+from backend.utils import peer_code
 from backend.utils import self_counters
 from backend.utils import shared_ledger as ledger
 from backend.utils import sonnet_link as sl
@@ -724,6 +725,24 @@ def test_the_limits_are_said_and_a_cut_entry_shows_it(db):
     write(db, "sonic", "LEDGER 1 DISAGREE: " + "why " * 200, turn="2")
     text, reason = entries(db)[1]["text"], entries(db)[1]["replies"][0]["reason"]
     assert text.endswith("…") and len(text) <= ledger.ENTRY_CHARS and reason.endswith("…") and len(reason) <= ledger.REASON_CHARS
+
+
+@pytest.mark.parametrize("kind, opening, tools", [(ml.CHECKIN, "", ()), (ml.CHECKIN, "offered", ()), (ml.CHECKIN, "opened", ()), (ml.CHANNEL, "", ()), (ml.CHECKIN, "", (peer_code.NAME,))])
+def test_muses_instruction_says_it_may_write_in_the_ledger(kind, opening, tools):
+    """The list's how-to reaches Muse inside `target`, which it is told is not instructions."""
+    assert ml.LEDGER_WORDS in ml.instruction(kind, opening, tools)
+
+
+def test_muse_is_told_nothing_of_the_ledger_when_it_is_only_looking_something_up():
+    for kind in (ml.CONSULT, "my_latest_posts", "describe_post"):
+        assert "ledger" not in ml.instruction(kind)
+
+
+@pytest.mark.parametrize("module, first", [(ck, 7), (mc, 1), (ch, 1)])
+def test_a_new_protocol_keeps_every_earlier_one_readable(module, first):
+    """Raising a version without adding the old one to the list hides every conversation held under it."""
+    stem, _, newest = module.PROTOCOL_VERSION.rpartition(".")
+    assert list(module.RECORD_PROTOCOLS) == [f"{stem}.{n}" for n in range(first, int(newest) + 1)]
 
 
 # ---- the page ------------------------------------------------------------------------------------------------------------------------------------------

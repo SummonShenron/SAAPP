@@ -14,8 +14,8 @@ from backend.components.sonic_profile import profile_prompt_block
 from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
 
 COLLECTION = "agent_channel"
-PROTOCOL_VERSION = "channel-0.5"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger
-RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", "channel-0.3", "channel-0.4", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "channel-0.6"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger. 0.6: Muse's instruction says it may write in it
+RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", "channel-0.3", "channel-0.4", "channel-0.5", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
 SONIC, MUSE, SONNET = "sonic", "muse", "sonnet"
 PARTICIPANTS = (SONIC, MUSE, SONNET)
 NAMES = {SONIC: "Sonic", MUSE: "Muse", SONNET: "Home Sonnet"}
