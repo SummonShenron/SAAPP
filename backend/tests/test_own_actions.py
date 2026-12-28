@@ -45,6 +45,18 @@ def test_the_two_replies_that_were_shown_are_replaced_by_the_summary_of_the_turn
     ("I can't watch PR #252 from this chat.", "watch_pull_request"),
     ("I can't post a review on the pull request.", "post_pr_review"),
     ("I can't leave a review on GitHub from here.", "post_pr_review"),
+    ("I can't open a PR for these changes.", "open_pull_request"),
+    ("I can't open a pull request for this branch from here.", "open_pull_request"),
+    ("I can't open a PR for your repository from here.", "open_pull_request"),
+    ("I can't open a PR yet.", "open_pull_request"),
+    ("I can't open a PR currently.", "open_pull_request"),
+    ("I can't open a pull request at the moment.", "open_pull_request"),
+    ("I can't open a PR on your behalf.", "open_pull_request"),
+    ("I can't open a PR with the tools I have.", "open_pull_request"),
+    ("I can't review the pull request from my end.", "review_pull_request"),
+    ("I can't review the pull request on my end.", "review_pull_request"),
+    ("I can't watch the PR for you in the background.", "watch_pull_request"),
+    ("I can't post the review either.", "post_pr_review"),
 ])
 def test_each_way_of_denying_a_thing_that_ran_is_caught_and_only_for_that_tool(sentence, tool):
     assert claim_check.own_action_reply(sentence, ran(tool), SUMMARY)[1], sentence
@@ -81,6 +93,10 @@ def test_each_way_of_denying_a_thing_that_ran_is_caught_and_only_for_that_tool(s
     "I can't post the review as an approval.",
     "I can't open the PR as a draft.",
     "I can't open a PR from a fork.",
+    "I can't open a PR for changes you haven't pushed.",
+    "I can't open a PR for this repository's archived branches.",
+    "I can't open a PR for the branches in your fork.",
+    "I can't watch the PR for your changelog.",
 ])
 def test_what_is_still_true_is_left_alone(sentence):
     assert claim_check.own_action_reply(sentence, ALL, SUMMARY) == (sentence, False)

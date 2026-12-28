@@ -203,8 +203,11 @@ _PR = _THE + r"(?:pull\s+request|PR)s?\b"
 _REVIEW = _THE + r"(?:(?:inline|code)\s+)?reviews?\b"
 # What may follow for the sentence to be about the action itself: its end, the rest of a list, or where it was said. Anything else ("the PR's binary files", "review comments", "the PR as a draft") names a part
 # or a condition, and that limit may be true.
+# The ways a denial of the whole action still goes on: when, for whom, with what, or for this very work ("a PR for these changes", not "for changes you haven't pushed").
+_AS_USUAL = (r"yet|either|at\s+the\s+moment|currently|on\s+your\s+behalf|on\s+my\s+end|from\s+my\s+end|with\s+(?:the|my|these)\s+tools|in\s+the\s+background"
+             r"|for\s+(?:this|these|that|those|your|the|my)\s+(?:branch|changes?|repo(?:sitory)?|code|work)(?!['’\w])")
 _WHOLE = (r"(?:\s+(?:on|to|for|in)\s+(?:GitHub|it|you|" + _PR + r"))*(?:\s*#\d+)?"
-          r"(?=\s*(?:$|[.,;:!?)]|[-\u2013\u2014]\s)|\s+(?:or|and|nor|but|because|since|so|here|myself|directly|right\s+now|from\s+(?:here|this|the\s+chat)|in\s+(?:here|this|the\s+chat))\b)")
+          r"(?=\s*(?:$|[.,;:!?)]|[-\u2013\u2014]\s)|\s+(?:or|and|nor|but|because|since|so|here|myself|directly|right\s+now|from\s+(?:here|this|the\s+chat)|in\s+(?:here|this|the\s+chat)|" + _AS_USUAL + r")\b)")
 _NEW = r"(?!\s*#\d)"          # "I can't open PR #240" is about looking at one that exists, not about opening one
 _CONFIRM = r"(?:confirm|verify)\s+(?:(?:that|whether)\s+)?"
 
