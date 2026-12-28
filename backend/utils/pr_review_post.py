@@ -59,7 +59,7 @@ def comment_text(finding: Dict[str, Any]) -> str:
     why = quiet_mentions(at_sentence(finding.get("why"), WHY_CHARS, keep_tail=True))
     if why:
         parts.append(f"How it fails: {why}")
-    quote = str(finding.get("quote") or "").strip()[:300].replace("```", "'''")
+    quote = _CTRL.sub(" ", str(finding.get("quote") or "")).strip()[:300].replace("```", "'''")
     if quote:
         parts.append(f"```\n{quote}\n```")
     return "\n\n".join(parts)

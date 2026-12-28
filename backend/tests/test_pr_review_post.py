@@ -80,6 +80,11 @@ def test_control_characters_and_long_text_in_a_finding_are_flattened_and_cut():
     assert "\x00" not in text and "**Should fix** - a b c" in text and len(text.split("\n\n")[0]) <= 420 and len(text.split("\n\n")[1]) <= pr_review.WHY_CHARS + 20
 
 
+def test_control_characters_in_a_quote_are_flattened_too():
+    text = pr_review_post.comment_text(finding(quote="a\x00b = 2\x07"))
+    assert "\x00" not in text and "\x07" not in text and "```\na b = 2\n```" in text
+
+
 def test_split_sends_a_finding_on_a_changed_line_to_the_code_and_any_other_to_the_text_in_order():
     lines = {"backend/a.py": {11, 12, 13}, "backend/b.py": {1}}
     a, b, c, d = finding(line=12), finding(line=99), finding(file="backend/b.py", line=1), finding(file="other.py", line=1)
