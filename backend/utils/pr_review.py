@@ -62,6 +62,12 @@ WHY_CHARS = 1000            # a finding's "how it fails", as saved, shown on a c
 RESULT_WHY_CHARS = 500      # the same in the tool's result, which is itself capped (native_loop.MAX_OBSERVATION_CHARS)
 
 
+def _at_word(cut: str) -> str:
+    """`cut` without its last part-word, unless that would throw most of it away (a long run with no space in it): then as it is. Pure."""
+    whole = cut.rsplit(" ", 1)[0]
+    return whole if len(whole) >= len(cut) // 2 else cut
+
+
 def at_sentence(text: Any, limit: int, keep_tail: bool = False) -> str:
     """The text on one line, at most `limit` characters: a longer one keeps its opening sentences and its last sentence (a finding's suggested fix comes last, so a plain head cut lost it), joined with " ... ", else ends at a word with "..." (a review comment cut mid-word on 2026-12-27). Pure."""
     said = _flat(text, max(limit * 4, limit + 1))
@@ -76,13 +82,13 @@ def at_sentence(text: Any, limit: int, keep_tail: bool = False) -> str:
         budget = limit - len(tail) - 5
         head = said[:budget]
         end = max(head.rfind(mark) for mark in (". ", "? ", "! "))
-        opening = head[:end + 1] if end >= budget // 2 else head[:budget - 3].rsplit(" ", 1)[0] + "..."
+        opening = head[:end + 1] if end >= budget // 2 else _at_word(head[:budget - 3]) + "..."
         return opening + " ... " + tail
     head = said[:limit]
     end = max(head.rfind(mark) for mark in (". ", "? ", "! "))
     if end >= limit * 4 // 5:
         return head[:end + 1]
-    return head[:limit - 3].rsplit(" ", 1)[0] + "..."
+    return _at_word(head[:limit - 3]) + "..."
 
 
 def norm(text: Any) -> str:

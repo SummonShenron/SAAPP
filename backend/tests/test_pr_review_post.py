@@ -80,6 +80,13 @@ def test_control_characters_and_long_text_in_a_finding_are_flattened_and_cut():
     assert "\x00" not in text and "**Should fix** - a b c" in text and len(text.split("\n\n")[0]) <= 420 and len(text.split("\n\n")[1]) <= pr_review.WHY_CHARS + 20
 
 
+@pytest.mark.parametrize("keep_tail", [False, True])
+def test_a_long_run_without_spaces_is_cut_where_the_room_ends_not_thrown_away(keep_tail):
+    out = pr_review.at_sentence("a b c" + "x" * 900, 100, keep_tail)
+    assert out.startswith("a b c" + "x" * 20) and 90 <= len(out) <= 100
+    assert pr_review.at_sentence("alpha " * 100, 100).endswith("alpha...")          # ordinary words still end at a whole one
+
+
 def test_control_characters_in_a_quote_are_flattened_too():
     text = pr_review_post.comment_text(finding(quote="a\x00b = 2\x07"))
     assert "\x00" not in text and "\x07" not in text and "```\na b = 2\n```" in text
