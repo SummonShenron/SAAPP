@@ -13,12 +13,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code
+from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, shared_ledger
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.5"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read
-RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "muse-0.6"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read. 0.6: the shared ledger
+RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", "muse-0.5", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3
@@ -216,6 +216,7 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
             _drop_requests(db, username, doc)
             db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": checkins.DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")),
                                        "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
+        shared_ledger.forget(db, username, {doc["_id"] for doc in wanted})
         _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
 
@@ -288,21 +289,21 @@ def _parts(reader: str, earlier: str, messages: List[Dict[str, Any]], mark: str)
     return parts
 
 
-def build_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
+def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "") -> str:
     """Sonic's turn. Without `messages` it is the opening chance."""
-    parts = [checkins.INVITATION, *_parts(SONIC, earlier, messages, secrets.token_hex(4)), checkins.ASK_NEXT if messages else checkins.ASK_FIRST]
+    parts = [checkins.INVITATION, *([ledger] if ledger else []), *_parts(SONIC, earlier, messages, secrets.token_hex(4)), checkins.ASK_NEXT if messages else checkins.ASK_FIRST]
     return "\n\n".join(parts)
 
 
 NOTHING_YET = "Nothing has been said yet today."          # ends `target` when Muse is offered the start
 
 
-def peer_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
+def peer_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "") -> str:
     """What Muse is handed as `target`: the record and today's messages. Its instructions are fixed words in backend/utils/muse_link.py."""
-    return "\n\n".join([*_parts(MUSE, earlier, messages, secrets.token_hex(4)), *([] if messages else [NOTHING_YET])])
+    return "\n\n".join([*([ledger] if ledger else []), *_parts(MUSE, earlier, messages, secrets.token_hex(4)), *([] if messages else [NOTHING_YET])])
 
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word either side is given, kept on each record."""
-    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, *own_things.FIXED]
+    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]

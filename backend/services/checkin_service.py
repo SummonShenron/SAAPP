@@ -15,7 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.utils import budget_guard, checkin_tools, checkins, llm_usage, own_things, peer_code, sonnet_link
+from backend.utils import budget_guard, checkin_tools, checkins, llm_usage, own_things, peer_code, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -125,6 +125,22 @@ def may_spend(username: str) -> bool:
 
 def _count(key: str, amount: int = 1) -> None:
     record_turn_counts({key: amount})
+
+
+async def ledger_for(db: Any, record: Dict[str, Any], version: str, now: datetime) -> str:
+    """The shared ledger as this turn is shown it; "" for an exchange begun before there was one."""
+    if record.get("protocol_version") != version:
+        return ""
+    return await asyncio.to_thread(shared_ledger.block, db, record["username"], now)
+
+
+async def file_ledger(db: Any, record: Dict[str, Any], version: str, group: str, who: str, said: Any, turn: int, now: datetime) -> None:
+    """Does what the ledger lines of one turn ask (backend/utils/shared_ledger.py). Filing a turn again changes nothing."""
+    moves = shared_ledger.split(said)[1] if record.get("protocol_version") == version else []
+    if moves:
+        done = await asyncio.to_thread(shared_ledger.file, db, record["username"], who, moves, group, record["_id"], f"{who}:{turn}", now)
+        for key, amount in done.items():
+            await asyncio.to_thread(_count, key, amount)
 
 
 def _made_by(settings: Dict[str, Any]) -> Dict[str, str]:
@@ -239,7 +255,8 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
     own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
     code = peer_code.about(record["code_repo"], "Home Sonnet" if record.get("peer_code") else "") if record.get("code_repo") else ""
-    system, prompt = checkins.system_prompt(bool(earlier), bool(record.get("peer_history")), own, code), checkins.build_prompt(earlier, messages)
+    system = checkins.system_prompt(bool(earlier), bool(record.get("peer_history")), own, code)
+    prompt = checkins.build_prompt(earlier, messages, await ledger_for(db, record, checkins.PROTOCOL_VERSION, now))
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none
@@ -263,12 +280,9 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     if failed:
         return "none", "", {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
-    if messages:
-        words, leaving = checkins.split_farewell(words)
-        kind, text = checkins.read_reply(words)
-    else:
-        leaving = None
-        kind, text = checkins.read_opening(words)
+    if latest and latest.get("status") in checkins.OPEN_STATES and not deleted:          # one stopped or deleted meanwhile files nothing
+        await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONIC, words, len(messages), now)
+    kind, text, leaving = checkins.read_said(words, not messages)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
     return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 
@@ -378,7 +392,7 @@ async def _offer_peer(db: Any, record: Dict[str, Any], now: datetime) -> str:
     if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, peer_offered=True, peer_opening=True, thread_id=thread_id, thread_ids=threads):
         return checkins.STOPPED
     try:
-        await asyncio.to_thread(sonnet_link.open_opening, db, username, now, shared, thread_id, _peer_tools(record))
+        await asyncio.to_thread(sonnet_link.open_opening, db, username, now, shared, thread_id, _peer_tools(record), await ledger_for(db, record, checkins.PROTOCOL_VERSION, now))
     except sonnet_link.Refused:
         if record.get("decision") == "pass":                   # Sonic had its turn: nobody started
             return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now)
@@ -412,7 +426,7 @@ async def _offer_sonic(db: Any, record: Dict[str, Any], now: datetime, write: Wr
     if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, decision="send", opened_by=sonnet_link.SONIC, thread_id=thread_id, thread_ids=threads, messages=unsent, **asked):
         return checkins.STOPPED                        # switched off or deleted while Sonic was writing: nothing is sent
     try:
-        await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHECKIN, sonnet_link.MESSAGE, words, now, shared, thread_id, _peer_tools(record))
+        await asyncio.to_thread(sonnet_link.open_thread, db, username, sonnet_link.CHECKIN, sonnet_link.MESSAGE, words, now, shared, thread_id, _peer_tools(record), ledger=await ledger_for(db, record, checkins.PROTOCOL_VERSION, now))
         thread = await asyncio.to_thread(sonnet_link.get_thread, db, username, thread_id, now)
     except sonnet_link.Refused:
         return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now, messages=[])
@@ -430,7 +444,10 @@ async def _opening(db: Any, record: Dict[str, Any], thread: Dict[str, Any], now:
     said = [m for m in thread.get("messages") or [] if m.get("from") == sonnet_link.SONNET]
     if not said and state != sonnet_link.DONE:
         return None
-    kind, reason = checkins.read_opening(said[0].get("text")) if said else ("pass", "")
+    rest, moves = shared_ledger.split(said[0].get("text")) if said else ("", [])
+    kind, reason = ("send", "") if moves and not rest else checkins.read_opening(rest) if said else ("pass", "")
+    if said and await asyncio.to_thread(checkins.still_kept, db, username, [record["_id"]]):
+        await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, said[0].get("text"), said[0].get("n"), now)
     if kind == "send":
         if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, opened_by=sonnet_link.SONNET, peer_opening=False):
             return checkins.STOPPED
@@ -484,6 +501,10 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
     if thread.get("lookups"):
         kept["peer_lookups"] = thread["lookups"]
     record = {**record, **kept}
+    if await asyncio.to_thread(checkins.still_kept, db, username, [record["_id"]]):
+        for message in messages:                        # read again on each look: filing a turn twice changes nothing
+            if message["from"] == sonnet_link.SONNET:
+                await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, message.get("text"), message.get("n"), now)
     state = thread.get("status")
     if state not in sonnet_link.OPEN_STATES:
         if state == sonnet_link.DONE:
@@ -518,7 +539,7 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
             return await _finish(db, record, checkins.FAILED, checkins.ERROR, now)
         return await _finish(db, record, checkins.COMPLETED, checkins.CONCLUDED, now, ended_by="sonic")
     try:
-        sent = await asyncio.to_thread(sonnet_link.post_checkin, db, username, record["thread_id"], words, now)
+        sent = await asyncio.to_thread(sonnet_link.post_checkin, db, username, record["thread_id"], words, now, await ledger_for(db, record, checkins.PROTOCOL_VERSION, now))
     except sonnet_link.Refused:
         return "changed"                               # stopped or expired while Sonic was writing: the next look closes it
     await asyncio.to_thread(checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, messages=_kept(sent))

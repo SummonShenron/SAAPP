@@ -237,6 +237,9 @@ _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS
 # The shared channel (backend/services/agent_channel_service.py): threads someone started, messages, turns passed, chances nobody took, turns that failed, and days skipped. Counts only.
 CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer", "channel_code_read")
 _PLAIN_KEYS = _PLAIN_KEYS + CHANNEL_KEYS
+# The shared ledger (backend/utils/shared_ledger.py): entries added, replaced and withdrawn, answers to them, and entries the person hid or put back. Counts only.
+LEDGER_KEYS = ("ledger_added", "ledger_replaced", "ledger_withdrawn", "ledger_agreed", "ledger_disagreed", "ledger_hidden", "ledger_unhidden")
+_PLAIN_KEYS = _PLAIN_KEYS + LEDGER_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)
 # Commit, push and pull request on ONE runner card (backend/utils/pr_followup.py): cards shown with a pull request on them, pull requests opened after the push, and ones that could not be (the push worked). Counts only.

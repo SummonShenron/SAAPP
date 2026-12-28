@@ -101,3 +101,29 @@ export const addressedTo = (message: CheckinMessage): string => (message.to?.len
 /** The reason either side gave for stopping or passing, when it gave one. */
 export const reasonLine = (item: CheckinItem, peer = 'Muse'): string =>
   [item.pass_reason ? `Sonic's reason: ${item.pass_reason}` : '', item.peer_pass_reason ? `${capital(peer)}'s reason: ${item.peer_pass_reason}` : ''].filter(Boolean).join(' ');
+
+/** One entry of the shared ledger (backend/utils/shared_ledger.py `listing`). */
+export interface LedgerReply { who: string; stance: 'agree' | 'disagree'; reason: string }
+export interface LedgerEntry { number: number; author: string; text: string; at: string; state: string; replaces?: number | null; replaced_by?: number | null; replies: LedgerReply[] }
+export interface LedgerPage { available: boolean; entries?: LedgerEntry[] }
+
+const LEDGER_STATES: Record<string, string> = {
+  shown: 'On their list', dropped: 'Off their list: nobody has answered it lately, or newer ones took its place', replaced: 'Replaced', withdrawn: 'Withdrawn by its author', hidden: 'Hidden by you',
+  removed: 'Removed with the conversation it came from',
+};
+
+export function ledgerState(entry: LedgerEntry): string {
+  if (entry.state === 'replaced' && entry.replaced_by) return `Replaced by #${entry.replaced_by}`;
+  return LEDGER_STATES[entry.state] ?? entry.state;
+}
+
+export function ledgerHeading(entry: LedgerEntry): string {
+  return `#${entry.number} ${speaker(entry.author)}, ${entry.at.slice(0, 10)}${entry.replaces ? ` (replaces #${entry.replaces})` : ''}`;
+}
+
+export function ledgerReplyLine(reply: LedgerReply): string {
+  return `${speaker(reply.who)} ${reply.stance === 'agree' ? 'agreed' : 'disagreed'}${reply.reason ? `: ${reply.reason}` : '.'}`;
+}
+
+/** Whether there is anything left to hide or put back: a removed entry has no words. */
+export const canHide = (entry: LedgerEntry): boolean => entry.state !== 'removed';

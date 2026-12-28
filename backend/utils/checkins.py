@@ -13,12 +13,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, own_things, peer_code, sonnet_link
+from backend.utils import checkin_tools, own_things, peer_code, shared_ledger, sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.11"
-RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", "0.10", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading. 0.11: public code can be read
+PROTOCOL_VERSION = "0.12"
+RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", "0.10", "0.11", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading. 0.11: public code can be read. 0.12: the shared ledger
 PILOT_OPPORTUNITIES = 4                                # the first four chances of this protocol: they show it runs, and no conclusion is drawn from them
 ARMS = ("haiku",)                                      # which model speaks as Sonic (`sonic_arm`). Flash spoke too until protocol 0.6; a model is shown only its own earlier exchanges
 CELLS = tuple(("B", arm) for arm in ARMS)               # every chance is shown the earlier exchanges ("B"). Until 0.7 half were not ("A"): with the other two always remembering, only Sonic was without
@@ -267,6 +267,7 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
         for thread_id in _threads(doc):
             db[sonnet_link.THREADS].delete_one({"_id": thread_id, "username": username})
         db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")), "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
+    shared_ledger.forget(db, username, {doc["_id"] for doc in wanted})
     _forget_copies(db, username, {doc["_id"] for doc in wanted})
     return len(wanted)
 
@@ -347,10 +348,10 @@ def system_prompt(shared: bool = False, carries: bool = False, own: str = "", co
     return f"{profile_prompt_block(chat=False).strip()}\n\n{about}{code}{own}"
 
 
-def build_prompt(earlier: str, messages: List[Dict[str, Any]]) -> str:
+def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "") -> str:
     """The turn's prompt. Without `messages` it is the opening chance. Other words sit between markers with a code made up now, so nothing written inside can pass for the end of them."""
     mark = secrets.token_hex(4)
-    parts = [INVITATION]
+    parts = [INVITATION, *([ledger] if ledger else [])]
     if earlier:
         parts.append(f"Earlier exchanges you had with them, as recorded [{mark}]:\n\n{earlier}\n\n[end of record {mark}]")
     if messages:
@@ -407,6 +408,24 @@ def read_opening(text: Any) -> Tuple[str, str]:
     return kind, value
 
 
+def read_said(words: Any, opening: bool) -> Tuple[str, str, Optional[str]]:
+    """(what it decided, the message or the reason, the reason of a goodbye or None) for what Sonic answered. Its ledger lines are set aside while the rest is read, and put back under a message that is sent;
+    ledger lines on their own are a message."""
+    rest, moves = shared_ledger.split(words)
+    written = shared_ledger.lines(moves)
+    if moves and not rest:
+        return "send", written[:sonnet_link.TEXT_CHARS], None
+    leaving = None
+    if opening:
+        kind, text = read_opening(rest)
+    else:
+        rest, leaving = split_farewell(rest)
+        kind, text = read_reply(rest)
+    if kind == "send" and moves:
+        text = f"{text}\n\n{written}"[:sonnet_link.TEXT_CHARS]
+    return kind, text, leaving
+
+
 def prompt_version() -> str:
     """A fingerprint of every fixed word Sonic is given, and of those home Sonnet is given when it starts, kept on each record."""
-    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]
