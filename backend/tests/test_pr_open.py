@@ -359,3 +359,23 @@ def test_the_new_module_logs_nothing():
 
     source = (pathlib.Path(__file__).resolve().parents[2] / "backend/services/pr_open_service.py").read_text(encoding="utf-8")
     assert "logging" not in source and not [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("info", "warning", "error", "exception", "debug")]
+
+
+@run_async
+async def test_the_turn_records_a_pull_request_as_opened_only_when_it_really_was(monkeypatch, loop_writer):
+    before, _ = serve(monkeypatch)
+    turn = llm_turns.begin("jack")
+    await _drive(monkeypatch, None, press("decline"), calls=[tool()], question=ASK, before=before)
+    assert turn.tools["open_pull_request"] == {"calls": 1, "errors": 0} and turn.own_actions == set(), "a declined card is not an error, and nothing was opened"
+
+    def refused(token, path, payload):
+        return reply(403, {})
+
+    def refusing():
+        before()
+        monkeypatch.setattr(svc.apply, "__defaults__", (refused,))
+
+    seen = await _drive(monkeypatch, None, press("apply"), calls=[tool()], question=ASK, before=refusing)
+    assert seen["observations"][0].startswith("FAILED") and turn.own_actions == set()
+    await _drive(monkeypatch, None, press("apply"), calls=[tool()], question=ASK, before=before)
+    assert turn.own_actions == {"open_pull_request"}

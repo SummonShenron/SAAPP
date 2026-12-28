@@ -4,8 +4,9 @@ import pathlib
 
 import pytest
 
+from backend.services import change_cards
 from backend.services.reward_evaluator import build_correction_prompt
-from backend.utils import claim_check, pr_review, pr_review_post, self_counters
+from backend.utils import agent_utils, claim_check, pr_review, pr_review_post, self_counters
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DRAFT = ("I can't open a PR, watch it, or post a review from here. Nothing in the data above shows that any of that happened: there's no PR URL, no watch confirmation, and no review posted to GitHub. "
@@ -15,8 +16,8 @@ REWRITE = ("I can't open the PR or post the review from this chat. The DATA I ha
 SUMMARY = "PR #252 is open, Sonic is watching it, and the review is posted on GitHub with 5 inline comments.\n\n- **Watch:** on."
 
 
-def ran(*names, errors=0):
-    return {name: {"calls": 1, "errors": errors} for name in names}
+def ran(*names):
+    return set(names)
 
 
 ALL = ran("open_pull_request", "watch_pull_request", "review_pull_request", "post_pr_review")
@@ -38,11 +39,16 @@ def test_the_two_replies_that_were_shown_are_replaced_by_the_summary_of_the_turn
     ("I can't confirm PR #252 was opened.", "open_pull_request"),
     ("I can't verify that the review was posted.", "post_pr_review"),
     ("I can't run anything, or open a GitHub pull request, from here.", "open_pull_request"),
+    ("I can't open a PR", "open_pull_request"),
+    ("I can't open a PR for you from here.", "open_pull_request"),
+    ("I can't open the PR because my tools don't include it.", "open_pull_request"),
+    ("I can't watch PR #252 from this chat.", "watch_pull_request"),
+    ("I can't post a review on the pull request.", "post_pr_review"),
+    ("I can't leave a review on GitHub from here.", "post_pr_review"),
 ])
 def test_each_way_of_denying_a_thing_that_ran_is_caught_and_only_for_that_tool(sentence, tool):
     assert claim_check.own_action_reply(sentence, ran(tool), SUMMARY)[1], sentence
     assert claim_check.own_action_reply(sentence, ran("read_repo_file"), SUMMARY) == (sentence, False), "it did not run this turn"
-    assert claim_check.own_action_reply(sentence, ran(tool, errors=1), SUMMARY) == (sentence, False), "it came back as an error, so this is true"
 
 
 @pytest.mark.parametrize("sentence", [
@@ -62,6 +68,19 @@ def test_each_way_of_denying_a_thing_that_ran_is_caught_and_only_for_that_tool(s
     "The log line reads `I can't open a PR` in the old code.",
     "You can't open a PR from a fork here.",
     "I opened the PR and posted the review.",
+    "I can't review the PR's binary files.",
+    "I can't post review comments on lines outside the diff.",
+    "I can't leave a review comment on an unchanged line.",
+    "I can't open the PR page in a browser.",
+    "I can't open PR #240, it is in a private repo.",
+    "I can't track PR checks for forks.",
+    "I can't watch the PR forever; the watch ends after 7 days.",
+    "I can't create the PR description from the template.",
+    "I can't confirm the PR is open to outside contributors.",
+    "I can't review PRs larger than 50 files in one go.",
+    "I can't post the review as an approval.",
+    "I can't open the PR as a draft.",
+    "I can't open a PR from a fork.",
 ])
 def test_what_is_still_true_is_left_alone(sentence):
     assert claim_check.own_action_reply(sentence, ALL, SUMMARY) == (sentence, False)
@@ -80,13 +99,13 @@ def test_with_no_summary_fit_to_show_only_the_denying_sentences_go(summary):
 
 def test_a_reply_that_was_only_denials_never_becomes_empty():
     assert claim_check.own_action_reply("I can't open a PR from here.", ALL, "") == (claim_check.DID_LINE, True)
-    assert claim_check.own_action_reply("", ALL, SUMMARY) == ("", False) and claim_check.own_action_reply(DRAFT, {}, SUMMARY) == (DRAFT, False)
+    assert claim_check.own_action_reply("", ALL, SUMMARY) == ("", False) and claim_check.own_action_reply(DRAFT, set(), SUMMARY) == (DRAFT, False)
 
 
 def test_app_checks_the_finished_reply_after_any_rewrite_and_before_it_is_sent():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
-    at = source.index("claim_check.own_action_reply(full_response, llm_turn.tools, data)")
-    assert 'if source_type == "tool_output":' in source[at - 300:at] and 'tally(turn_counts, "claim_self_denial_replaced")' in source[at:at + 200]
+    at = source.index('claim_check.own_action_reply(full_response, llm_turn.own_actions, "" if safety_plan.active else data)')
+    assert 'if source_type == "tool_output":' in source[at - 450:at] and 'tally(turn_counts, "claim_self_denial_replaced")' in source[at:at + 260]
     assert source.index("build_correction_prompt(prompt,") < at < source.index("'event': 'final_generation', 'text': full_response", at)
     assert "claim_self_denial_replaced" in self_counters.KEYS
 
@@ -137,3 +156,42 @@ def test_a_long_why_keeps_its_fix_and_a_long_claim_ends_at_a_sentence():
     claim = "The loop never resets the counter. " * 30
     text = pr_review_post.comment_text({"severity": "should_fix", "claim": claim, "why": "w", "quote": ""})
     assert text.splitlines()[0].endswith("the counter.") and len(text.splitlines()[0]) <= 420
+
+
+CARD = {"subject": "pull request"}
+
+
+@pytest.mark.parametrize("outcome,happened", [
+    ({"kind": "applied", "message": "Opened pull request #9 from feat/x into main."}, True),
+    ({"kind": "failed", "message": "GitHub refused it: your token cannot open pull requests on this repository."}, False),
+    ({"kind": "declined"}, False),
+    ({"kind": "typed"}, False),
+    ({"kind": "unsure"}, False),
+    (None, False),
+])
+def test_a_card_counts_as_done_only_when_it_was_applied(outcome, happened):
+    result = change_cards.result_text(CARD, outcome)
+    for tool in ("open_pull_request", "watch_pull_request", "post_pr_review"):
+        assert claim_check.own_action_happened(tool, result) is happened, result
+    assert claim_check.own_action_happened("propose_doc_change", result) is False, "only the actions a denial is matched for"
+
+
+def test_a_review_counts_as_done_unless_it_came_back_as_an_error():
+    done = pr_review.result_text({"number": 1, "findings": [], "reviewed": ["a.py"], "head": "abc"})
+    assert claim_check.own_action_happened("review_pull_request", done) is True
+    assert claim_check.own_action_happened("review_pull_request", "ERROR: the review could not be completed.") is False
+    assert claim_check.own_action_happened("review_pull_request", "") is False
+
+
+def test_a_summary_followed_by_the_log_of_every_call_is_shown_without_the_log():
+    attempts = [{"purpose": "Run read_repo_file", "action_desc": "read_repo_file(path=x.py)", "observation": "ERROR: no such file"},
+                {"purpose": "Run open_pull_request", "action_desc": "open_pull_request(title=T)", "observation": "APPLIED: Opened #252. It is done. Say so in one short sentence."}]
+    data = "PR #252 is open.\n\n" + agent_utils._format_attempts_steps(attempts)
+    assert claim_check.own_action_reply("I can't open a PR from here.", ALL, data) == ("PR #252 is open.", True)
+    own_steps = "PR #252 is open. Next:\n\n**Step 1: merge it.**\n\n**Step 2: deploy.**"
+    assert claim_check.own_action_reply("I can't open a PR from here.", ALL, own_steps) == (own_steps, True), "steps the summary itself lists are not the log"
+
+
+def test_with_the_summary_held_back_for_a_safety_watch_the_caring_part_of_the_reply_stays():
+    reply = "I'm glad you told me how today went. I can't open a PR from here. Is someone with you tonight?"
+    assert claim_check.own_action_reply(reply, ALL, "") == ("I'm glad you told me how today went. Is someone with you tonight?", True)

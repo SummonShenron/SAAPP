@@ -2486,7 +2486,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
 
             if source_type == "tool_output":
                 # The reply denies doing what this turn did: the tool agent's own summary is shown instead (backend/utils/claim_check.py own_action_reply). After any rewrite, so none keeps it.
-                full_response, self_denied = claim_check.own_action_reply(full_response, llm_turn.tools, data)
+                # Under a safety watch the reply was written with care for them, so only the denying sentences go and the rest is kept.
+                full_response, self_denied = claim_check.own_action_reply(full_response, llm_turn.own_actions, "" if safety_plan.active else data)
                 if self_denied:
                     tally(turn_counts, "claim_self_denial_replaced")
             if getattr(llm_turn, "checks_noted", False):
