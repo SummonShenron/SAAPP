@@ -9,6 +9,8 @@ The text of a finding is the reviewing model's own words about other people's co
 import re
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from backend.utils.pr_review import WHY_CHARS, at_sentence
+
 MAX_COMMENTS = 30                    # a review holds at most MAX_FINDINGS (12); this only bounds a hand-made record
 MAX_BODY_CHARS = 8000                # far under GitHub's own limit; a longer text is cut
 LABELS = {"blocking": "Blocking", "should_fix": "Should fix", "note": "Note"}
@@ -53,11 +55,11 @@ def commentable_lines(patch: Any) -> Set[int]:
 def comment_text(finding: Dict[str, Any]) -> str:
     """One finding as the text of a comment on its line: its weight and claim, how it fails, and the quoted code."""
     label = LABELS.get(str(finding.get("severity")), "Note")
-    parts = [f"**{label}** - {quiet_mentions(_flat(finding.get('claim'), 400))}"]
-    why = quiet_mentions(_flat(finding.get("why"), 500))
+    parts = [f"**{label}** - {quiet_mentions(at_sentence(finding.get('claim'), 400, keep_tail=True))}"]
+    why = quiet_mentions(at_sentence(finding.get("why"), WHY_CHARS, keep_tail=True))
     if why:
         parts.append(f"How it fails: {why}")
-    quote = str(finding.get("quote") or "").strip()[:300].replace("```", "'''")
+    quote = _CTRL.sub(" ", str(finding.get("quote") or "")).strip()[:300].replace("```", "'''")
     if quote:
         parts.append(f"```\n{quote}\n```")
     return "\n\n".join(parts)
@@ -66,7 +68,7 @@ def comment_text(finding: Dict[str, Any]) -> str:
 def one_line(finding: Dict[str, Any]) -> str:
     """A finding in one line, for the review's own text and for the card: where it is, its weight, what it says."""
     label = LABELS.get(str(finding.get("severity")), "Note")
-    return f"{_flat(finding.get('file'), 120)}:{finding.get('line')} - {label}: {quiet_mentions(_flat(finding.get('claim'), 220))}"
+    return f"{_flat(finding.get('file'), 120)}:{finding.get('line')} - {label}: {quiet_mentions(at_sentence(finding.get('claim'), 220))}"
 
 
 def split_findings(findings: Iterable[Dict[str, Any]], lines_by_file: Dict[str, Set[int]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:

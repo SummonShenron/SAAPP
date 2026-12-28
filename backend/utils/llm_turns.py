@@ -110,6 +110,7 @@ class Turn:
         self.deep_suppressed = False  # the deep-thinking setting was on but low-power mode held it back
         self.route_reasons: set = set()  # why the turn went to the tool agent (see ROUTE_REASONS)
         self.tools: Dict[str, Dict[str, int]] = {}  # which tools it called: {name: {"calls", "errors"}}
+        self.own_actions: set = set()  # which of claim_check.py's own actions (a pull request opened, watched or reviewed, a review posted) really happened this turn: a declined or failed card is not one
         self.applied: list = []  # the files the person pressed Apply on this turn, so the reply's writer and checker are told (backend/services/reward_evaluator.py). Kept for the turn only.
         self.loop_ran = False  # the tool agent's loop ran this turn (see note_tool_loop)
         self.loop_steps = 0  # how many steps (model decisions) it used
@@ -467,6 +468,18 @@ def note_tool_call(name: Any, ok: bool = True) -> None:
             entry["calls"] += 1
             if not ok:
                 entry["errors"] += 1
+    except Exception:
+        pass
+
+
+def note_own_action(name: Any) -> None:
+    """Notes that an action of Sonic's own really happened this turn (backend/utils/claim_check.py own_action_happened). Never raises."""
+    try:
+        turn = _current.get()
+        if turn is None or turn.done:
+            return
+        with turn._lock:
+            turn.own_actions.add(clean_tool_name(name))
     except Exception:
         pass
 

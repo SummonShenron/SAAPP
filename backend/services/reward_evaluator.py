@@ -118,5 +118,6 @@ def build_correction_prompt(original_prompt: str, tag: str, reason: str) -> str:
     return (
         f"{original_prompt}\n\n"
         f"SELF-CORRECTION NOTE: Your previous attempt had a problem ({tag}): {reason}. "
-        "Address this and answer again, using the same data and rules above.\n"
+        "Address this and answer again, using the same data and rules above. The person may have seen that attempt appear before it was replaced, "
+        "but write the answer as your first: do not mention the attempt or this note, apologize for them or refer to them.\n"
     )

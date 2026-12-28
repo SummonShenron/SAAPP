@@ -288,7 +288,7 @@ def prepare_review(username: str, args: Dict[str, Any], repo: str, fetch: Callab
             "notice": "It is posted with your GitHub account, as a review that only comments (it does not approve or ask for changes), so everyone on the pull request sees it as you, and GitHub may email them. Each comment's text is shown above; the last line says Sonic wrote it.",
             "destructive": False}
     return {"proposal_id": uuid.uuid4().hex, "username": username, "title": card["title"], "subject": "pull request review", "card": card,
-            "request": {"repo": repo, "number": n, "commit_id": head, "body": body, "comments": comments, "fallback_body": fallback}, "apply": apply_review}
+            "request": {"repo": repo, "number": n, "commit_id": head, "body": body, "comments": comments, "fallback_body": fallback, "in_text": len(loose)}, "apply": apply_review}
 
 
 def apply_review(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> str:
@@ -314,4 +314,6 @@ def apply_review(proposal: Dict[str, Any], post: Callable[..., Any] = _post) -> 
     if response.status_code not in (200, 201):
         raise _write_failed(response.status_code)
     on_code = len(payload.get("comments") or [])
-    return f"Posted your review on #{request['number']}" + (f", with {on_code} comment{'s' if on_code != 1 else ''} on the code." if on_code else ", with the findings in its text.")
+    in_text = int(request.get("in_text") or 0)
+    also = f" and {in_text} more finding{'s' if in_text != 1 else ''} in its text (not on a changed line)" if in_text else ""
+    return f"Posted your review on #{request['number']}" + (f", with {on_code} comment{'s' if on_code != 1 else ''} on the code{also}." if on_code else ", with the findings in its text.")

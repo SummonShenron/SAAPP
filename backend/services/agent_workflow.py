@@ -142,7 +142,7 @@ from backend.services import native_tools as native_tools_module
 from backend.utils import loop_rhythm
 from backend.utils import accepted_offers, diff_review, lesson_proposals, library_questions, page_check, page_requests, place_questions, pr_questions, project_guidance, repo_scope
 from backend.services import maps_tools
-from backend.utils import code_plan, budget_guard, date_resolve, llm_turns, memory_grounding, progress_notes, orientation, reading_shelf, routines, runner_commands, runner_jobs, self_report, targeted_read
+from backend.utils import claim_check, code_plan, budget_guard, date_resolve, llm_turns, memory_grounding, progress_notes, orientation, reading_shelf, routines, runner_commands, runner_jobs, self_report, targeted_read
 from backend.services.repo_checkout import (
     RepoCheckoutError, fetch_and_extract_checkout, cleanup_checkout,
 )
@@ -5796,6 +5796,8 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             elif memory_guard is not None:
                 memory_guard.note_result(name, result)
             llm_turns.note_tool_call(name, not str(result).startswith("ERROR"))
+            if claim_check.own_action_happened(name, result):
+                llm_turns.note_own_action(name)
             await web_failures.note(name, result)      # why a web tool failed, one counted word (backend/utils/web_failures.py)
             if read_log_on and name in read_log.READ_TOOLS:
                 kept = read_log.entry_for(name, decision.get("args"), result)
