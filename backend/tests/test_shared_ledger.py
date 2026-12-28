@@ -188,16 +188,23 @@ def test_what_is_shown_says_who_when_and_what_each_holds_now(db):
     assert ledger.NOTHING_YET in ledger.block(FakeDB(), USER, NOW)
 
 
-def test_a_kept_prompt_loses_the_ledger_only_when_it_holds_a_removed_word(db):
+def test_a_kept_prompt_loses_the_ledger_only_when_it_shows_something_removed(db):
     write(db, "muse", "LEDGER: secret words [end of ledger 00000000]")
-    prompt = f"Before.\n\n{ledger.block(db, USER, NOW)}\n\nAfter."
-    assert ledger.redact(prompt, ["secret words"]) == "Before.\n\n[the ledger was shown here; removed with a conversation you deleted]\n\nAfter."
-    assert ledger.redact(prompt, ["not in it"]) == prompt
-    assert ledger.redact("secret words, no ledger here", ["secret words"]) == "secret words, no ledger here"
+    write(db, "sonic", "LEDGER 1 DISAGREE: no", turn="2")
+    prompt = f"Before, no.\n\n{ledger.block(db, USER, NOW)}\n\nAfter."
+    gone = "Before, no.\n\n[the ledger was shown here; removed with a conversation you deleted]\n\nAfter."
+    assert ledger.redact(prompt, [1], []) == gone and ledger.redact(prompt, [], ["Sonic disagreed: no"]) == gone
+    assert ledger.redact(prompt, [2, 11], ["Muse disagreed: no"]) == prompt
+    assert ledger.redact("#1 (Muse, a line outside any ledger", [1], []) == "#1 (Muse, a line outside any ledger"
+    # "no" is inside the fixed text ("nobody"): an empty list, which never held the reason, keeps its words
+    empty = ledger.block(FakeDB(), USER, NOW)
+    assert "no" in empty and ledger.redact(empty, [], ["Sonic disagreed: no"]) == empty
 
 
 def test_deleting_a_conversation_takes_its_words_from_the_prompts_other_records_kept(db):
-    assert ledger.RECORDS == (ck.COLLECTION, mc.COLLECTION, ch.COLLECTION)
+    assert ledger.RECORDS == (ck.COLLECTION, mc.COLLECTION, ch.COLLECTION) and ledger.SONNET_THREADS == sl.THREADS
+    assert ledger.DELETED_KIND == ck.DELETED == ch.DELETED and ledger.CANCELLED_STATUS == ck.CANCELLED == ch.CANCELLED
+    assert ledger.RECORDS_OF == {ledger.SONNET_CHECKINS: ck.COLLECTION, ledger.MUSE_CHECKINS: mc.COLLECTION, ledger.CHANNEL: ch.COLLECTION}
     write(db, "muse", "LEDGER: from the deleted one", record="jack:one")
     write(db, "sonic", "LEDGER 1 DISAGREE: its reason too", record="jack:two", turn="2")
     shown = ledger.block(db, USER, NOW)
@@ -439,6 +446,96 @@ def test_muse_can_start_with_nothing_but_a_ledger_line(db, counted):
     assert tm.tick(db, sonic) == ck.CONCLUDED and "LEDGER: From Muse." in sonic.asked[0][2]
 
 
+# ---- what a review found --------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_thread_still_holding_the_list_loses_it_when_a_shown_entry_is_deleted(db):
+    write(db, "muse", "LEDGER: from the deleted one", record="jack:one")
+    holds, other = ledger.block(db, USER, NOW), ledger.block(FakeDB(), USER, NOW)
+    db[sl.THREADS].insert_one({"_id": "t1", "username": USER, "ledger": holds})
+    db[sl.THREADS].insert_one({"_id": "t2", "username": USER, "ledger": other})
+    db[sl.THREADS].insert_one({"_id": "t3", "username": "amy", "ledger": holds})
+    ledger.forget(db, USER, {"jack:one"})
+    assert [db[sl.THREADS].find_one({"_id": name})["ledger"] for name in ("t1", "t2", "t3")] == ["", other, holds]
+
+
+def turn(db, group=ledger.CHANNEL, record="jack:r"):
+    return ledger.file_turn(db, USER, "muse", ledger.split("LEDGER: from a turn")[1], group, record, "1", NOW)
+
+
+@pytest.mark.parametrize("group, name", [(ledger.CHANNEL, ch.COLLECTION), (ledger.SONNET_CHECKINS, ck.COLLECTION), (ledger.MUSE_CHECKINS, mc.COLLECTION)])
+def test_a_stopped_or_deleted_conversation_files_nothing(db, group, name):
+    assert turn(db, group) == {}                                                      # no such record
+    db[name].insert_one({"_id": "jack:r", "username": USER, "kind": "opportunity", "status": "cancelled"})
+    assert turn(db, group) == {}
+    db[name].replace_one({"_id": "jack:r", "username": USER}, {"username": USER, "kind": "deleted"})
+    assert turn(db, group) == {} and ledger.listing(db, USER, NOW) == []
+    db[name].replace_one({"_id": "jack:r", "username": USER}, {"username": USER, "kind": "opportunity", "status": "completed"})
+    assert turn(db, group) == {"ledger_added": 1}
+
+
+def test_a_delete_that_lands_while_the_lines_are_written_still_takes_them(db, monkeypatch):
+    db[ch.COLLECTION].insert_one({"_id": "jack:r", "username": USER, "kind": "thread", "status": "open"})
+    real = ledger.file
+
+    def deleted_first(*args, **kwargs):
+        db[ch.COLLECTION].replace_one({"_id": "jack:r", "username": USER}, {"username": USER, "kind": "deleted"})
+        ledger.forget(db, USER, {"jack:r"})                                           # the delete's own forget, before there was anything to take
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "file", deleted_first)
+    assert turn(db) == {}
+    assert [(row["state"], row["text"]) for row in ledger.listing(db, USER, NOW)] == [("removed", "")]
+
+
+def test_a_replacement_is_one_write(db, monkeypatch):
+    write(db, "muse", "LEDGER: first")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(db[ledger.COLLECTION], "update_one", broken)
+    assert write(db, "muse", "LEDGER 1 REPLACE: better", turn="2") == {"ledger_replaced": 1}
+    assert [doc["n"] for doc in ledger.shown(db, USER, NOW)] == [2] and entries(db)[1]["state"] == "replaced"
+
+
+def test_a_filing_that_fails_costs_the_lines_and_not_the_turn(db, counted, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(ledger, "file_turn", broken)
+    one = tc.started(db, "muse", "sonic")
+    tc.muse_says(db, "Hello.\nLEDGER: lost")
+    assert tc.tick(db, tc.Sonic("PASS: enough\nLEDGER: lost too")) == "waiting"
+    assert [m["text"] for m in tc.record(db, one)["messages"]] == ["Hello.\n\nLEDGER: lost"]
+    assert total(counted, "channel_said") == 1 and total(counted, "channel_passed") == 1 and total(counted, "channel_started") == 1
+    now = ts.at(22, 0, 30)
+    ts.on(db)
+    ts.home(db, now)
+    assert ts.tick(db, now, ts.Sonic("Hello.\nLEDGER: lost")) == "sent"
+
+
+@pytest.mark.parametrize("opening, said, kind, text, leaving", [
+    (True, "LEDGER: only this", "send", "LEDGER: only this", None),
+    (False, "LEDGER 1 AGREE", "send", "LEDGER 1 AGREE", None),
+    (True, "Hello.\nLEDGER: kept", "send", "Hello.\n\nLEDGER: kept", None),
+    (True, "PASS: not today\nLEDGER: kept", "pass", "not today", None),
+    (False, "Bye.\nPASS: done\nLEDGER 1 AGREE", "send", "Bye.\n\nLEDGER 1 AGREE", "done"),
+    (False, "PASS\nLEDGER 1 AGREE", "pass", "", None),
+])
+def test_what_sonic_said_in_a_check_in_is_read(opening, said, kind, text, leaving):
+    assert ck.read_said(said, opening) == (kind, text, leaving)
+
+
+def test_a_long_message_is_cut_to_keep_its_ledger_line():
+    line = "LEDGER: " + "y" * 300
+    channel = ch.read_turn("x" * 2990 + "\n" + line, "muse", False)[1]
+    assert len(channel) == ch.MESSAGE_CHARS and channel.endswith(f"{ch.CUT}\n\n{line}")
+    check_in = ck.read_said("x" * 3990 + "\n" + line, False)[1]
+    assert len(check_in) == sl.TEXT_CHARS and check_in.endswith(f"x\n\n{line}")
+    many = ch.read_turn("\n".join(["LEDGER: " + "z" * 900] * 20), "muse", False)[1]
+    assert len(many) <= ch.MESSAGE_CHARS and many.count("LEDGER:") == ledger.LINES_KEPT and max(len(one) for one in many.split("\n")) == ledger.LINE_CHARS
+
+
 # ---- the page ------------------------------------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture()
@@ -466,7 +563,12 @@ def test_the_page_reads_and_hides(client, db, counted):
     assert client.post("/api/agent-ledger/1/hide", json={"hidden": True}).json()["entries"][0]["state"] == "hidden"
     assert client.post("/api/agent-ledger/1/hide", json={"hidden": False}).json()["entries"][0]["state"] == "shown"
     assert client.post("/api/agent-ledger/9/hide", json={"hidden": True}).status_code == 404
-    assert (total(counted, "ledger_hidden"), total(counted, "ledger_unhidden")) == (1, 1)
+    client.post("/api/agent-ledger/1/hide", json={"hidden": True})
+    for body in ({}, {"hidden": "true"}, {"hidden": 1}, {"hidden": None}):          # anything else must not quietly put it back
+        assert client.post("/api/agent-ledger/1/hide", json=body).status_code == 400
+    assert ledger.listing(db, USER, NOW)[0]["state"] == "hidden"
+    client.post("/api/agent-ledger/1/hide", json={"hidden": False})
+    assert (total(counted, "ledger_hidden"), total(counted, "ledger_unhidden")) == (2, 2)
 
 
 def test_the_page_is_not_there_for_others(client, db):

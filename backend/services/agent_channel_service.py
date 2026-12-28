@@ -149,12 +149,15 @@ async def _ledger(db: Any, record: Dict[str, Any], now: datetime) -> str:
 
 
 async def _file(db: Any, record: Dict[str, Any], who: str, said: str, turn: int, now: datetime) -> None:
-    """Does what the ledger lines of a turn that stands ask (backend/utils/shared_ledger.py)."""
+    """Does what the ledger lines of a turn that stands ask (backend/utils/shared_ledger.py). A failure is logged by its kind and costs only the lines: the turn is already recorded and counted."""
     moves = shared_ledger.split(said)[1] if record.get("protocol_version") == channel.PROTOCOL_VERSION else []
     if moves:
-        done = await asyncio.to_thread(shared_ledger.file, db, record["username"], who, moves, shared_ledger.CHANNEL, record["_id"], str(turn), now)
-        for key, amount in done.items():
-            await asyncio.to_thread(_count, key, amount)
+        try:
+            done = await asyncio.to_thread(shared_ledger.file_turn, db, record["username"], who, moves, shared_ledger.CHANNEL, record["_id"], str(turn), now)
+            for key, amount in done.items():
+                await asyncio.to_thread(_count, key, amount)
+        except Exception as problem:
+            logger.warning("[ledger] filing a channel turn's lines failed (%s).", type(problem).__name__)
 
 
 async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[list] = None, reason: str = "",

@@ -412,9 +412,8 @@ def read_said(words: Any, opening: bool) -> Tuple[str, str, Optional[str]]:
     """(what it decided, the message or the reason, the reason of a goodbye or None) for what Sonic answered. Its ledger lines are set aside while the rest is read, and put back under a message that is sent;
     ledger lines on their own are a message."""
     rest, moves = shared_ledger.split(words)
-    written = shared_ledger.lines(moves)
     if moves and not rest:
-        return "send", written[:sonnet_link.TEXT_CHARS], None
+        return "send", shared_ledger.under("", moves, sonnet_link.TEXT_CHARS), None
     leaving = None
     if opening:
         kind, text = read_opening(rest)
@@ -422,7 +421,7 @@ def read_said(words: Any, opening: bool) -> Tuple[str, str, Optional[str]]:
         rest, leaving = split_farewell(rest)
         kind, text = read_reply(rest)
     if kind == "send" and moves:
-        text = f"{text}\n\n{written}"[:sonnet_link.TEXT_CHARS]
+        text = shared_ledger.under(text, moves, sonnet_link.TEXT_CHARS)
     return kind, text, leaving
 
 

@@ -135,12 +135,15 @@ async def ledger_for(db: Any, record: Dict[str, Any], version: str, now: datetim
 
 
 async def file_ledger(db: Any, record: Dict[str, Any], version: str, group: str, who: str, said: Any, turn: int, now: datetime) -> None:
-    """Does what the ledger lines of one turn ask (backend/utils/shared_ledger.py). Filing a turn again changes nothing."""
+    """Does what the ledger lines of one turn ask (backend/utils/shared_ledger.py). Filing a turn again changes nothing. A failure is logged by its kind and costs only the lines, not the turn."""
     moves = shared_ledger.split(said)[1] if record.get("protocol_version") == version else []
     if moves:
-        done = await asyncio.to_thread(shared_ledger.file, db, record["username"], who, moves, group, record["_id"], f"{who}:{turn}", now)
-        for key, amount in done.items():
-            await asyncio.to_thread(_count, key, amount)
+        try:
+            done = await asyncio.to_thread(shared_ledger.file_turn, db, record["username"], who, moves, group, record["_id"], f"{who}:{turn}", now)
+            for key, amount in done.items():
+                await asyncio.to_thread(_count, key, amount)
+        except Exception as problem:
+            logger.warning("[ledger] filing a check-in's lines failed (%s).", type(problem).__name__)
 
 
 def _made_by(settings: Dict[str, Any]) -> Dict[str, str]:
@@ -280,7 +283,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     if failed:
         return "none", "", {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
-    if latest and latest.get("status") in checkins.OPEN_STATES and not deleted:          # one stopped or deleted meanwhile files nothing
+    if not deleted:                                     # a reply that may quote a deleted exchange files nothing; neither does one stopped meanwhile (file_turn)
         await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONIC, words, len(messages), now)
     kind, text, leaving = checkins.read_said(words, not messages)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
@@ -446,7 +449,7 @@ async def _opening(db: Any, record: Dict[str, Any], thread: Dict[str, Any], now:
         return None
     rest, moves = shared_ledger.split(said[0].get("text")) if said else ("", [])
     kind, reason = ("send", "") if moves and not rest else checkins.read_opening(rest) if said else ("pass", "")
-    if said and await asyncio.to_thread(checkins.still_kept, db, username, [record["_id"]]):
+    if said:
         await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, said[0].get("text"), said[0].get("n"), now)
     if kind == "send":
         if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, opened_by=sonnet_link.SONNET, peer_opening=False):
@@ -501,10 +504,9 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
     if thread.get("lookups"):
         kept["peer_lookups"] = thread["lookups"]
     record = {**record, **kept}
-    if await asyncio.to_thread(checkins.still_kept, db, username, [record["_id"]]):
-        for message in messages:                        # read again on each look: filing a turn twice changes nothing
-            if message["from"] == sonnet_link.SONNET:
-                await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, message.get("text"), message.get("n"), now)
+    for message in messages:                            # read again on each look: filing a turn twice changes nothing
+        if message["from"] == sonnet_link.SONNET:
+            await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, message.get("text"), message.get("n"), now)
     state = thread.get("status")
     if state not in sonnet_link.OPEN_STATES:
         if state == sonnet_link.DONE:

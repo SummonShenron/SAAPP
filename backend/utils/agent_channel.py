@@ -86,18 +86,14 @@ def read_turn(text: Any, sender: str, opening: bool) -> Tuple[str, str, List[str
     rest, moves = shared_ledger.split(text)
     to, words = parse_to(rest, sender)
     if moves and not words:
-        return WROTE, _cut(shared_ledger.lines(moves)), to
+        return WROTE, shared_ledger.under("", moves, MESSAGE_CHARS), to
     if opening:
         kind, value = checkins.read_opening(words)
     else:
         kind, value = checkins.read_reply(checkins.split_farewell(words)[0])
     if kind == "send":
-        return WROTE, _cut(f"{value}\n\n{shared_ledger.lines(moves)}" if moves else value), to
+        return WROTE, shared_ledger.under(value, moves, MESSAGE_CHARS, CUT), to
     return (PASSED, value, []) if kind == "pass" else (BROKE, "", [])
-
-
-def _cut(value: str) -> str:
-    return value if len(value) <= MESSAGE_CHARS else value[:MESSAGE_CHARS - len(CUT)] + CUT
 
 
 def goodbye(text: Any, sender: str, opening: bool = False) -> Optional[str]:

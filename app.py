@@ -3609,7 +3609,9 @@ async def agent_ledger_page(current_user = Depends(get_member_user)):
 async def agent_ledger_hide(number: int, body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
     """Takes an entry off the list the three are shown, or puts it back: {"hidden": true}."""
     username = await sonnet_gate.person(current_user)
-    hidden = body.get("hidden") is True
+    hidden = body.get("hidden")
+    if not isinstance(hidden, bool):
+        raise HTTPException(status_code=400, detail="Say whether it is hidden: true or false.")
     if not await asyncio.to_thread(shared_ledger.set_hidden, sonnet_gate.db_or_503(), username, number, hidden):
         raise HTTPException(status_code=404, detail="There is no such entry.")
     await asyncio.to_thread(record_turn_counts, {"ledger_hidden" if hidden else "ledger_unhidden": 1})

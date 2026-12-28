@@ -2806,7 +2806,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "A ledger kept with your Muse and home Sonnet",
         "line": (
-            "For admins: in check-ins and the shared channel, your Muse, your home Sonnet and I keep a ledger together: each may add an entry, or agree or disagree with one. You can read it and hide entries under Connections."
+            "For admins: in check-ins and the shared channel, your Muse, your home Sonnet and I keep a ledger together: each may add an entry, or agree or disagree with one. You can read and hide it on the shared channel tab of Connections."
         ),
         "keywords": ["shared ledger"],
         "volunteer": [],

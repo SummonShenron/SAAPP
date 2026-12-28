@@ -15,17 +15,22 @@ COLLECTION = "agent_ledger"
 # The records of the three conversations, and the fields of one that keep what each side was sent (checkins.py, muse_checkins.py, agent_channel.py: each imports this module, so they are named here)
 RECORDS = ("assistant_interactions", "muse_checkin_interactions", "agent_channel")
 CALL_FIELDS = ("calls", "sonic_calls", "peer_calls", "opening_calls")
+SONNET_THREADS = "saapp_sonnet_threads"          # a check-in's thread holds the list home Sonnet is next handed (sonnet_link.py)
+DELETED_KIND, CANCELLED_STATUS = "deleted", "cancelled"          # how those records say the person deleted or stopped one
 SHOWN_MOST = 10                  # entries in the list they are shown
 SHOWN_CHARS = 4000               # and no more than this many characters of them: the least lately answered give way
 STALE_DAYS = 14                  # one nobody has answered for this long leaves the list
 ENTRY_CHARS = 300
 REASON_CHARS = 200
 ANSWERS_A_TURN = 3               # agreements and disagreements in one turn; new entries are one a turn
+LINE_CHARS = ENTRY_CHARS + 40    # and as much of a ledger line, and as many lines, are put back under a message
+LINES_KEPT = 6
 
 SONIC, MUSE, SONNET = "sonic", "muse", "sonnet"
 NAMES = {SONIC: "Sonic", MUSE: "Muse", SONNET: "Home Sonnet"}
 ADD, AGREE, DISAGREE, REPLACE, WITHDRAW = "add", "agree", "disagree", "replace", "withdraw"
 CHANNEL, SONNET_CHECKINS, MUSE_CHECKINS = "channel", "sonnet_checkins", "muse_checkins"          # which conversation an entry came from
+RECORDS_OF = {SONNET_CHECKINS: RECORDS[0], MUSE_CHECKINS: RECORDS[1], CHANNEL: RECORDS[2]}
 SHOWN, DROPPED, REPLACED, WITHDRAWN, HIDDEN, REMOVED = "shown", "dropped", "replaced", "withdrawn", "hidden", "removed"
 
 HOW = ("A list that Sonic, Muse and Home Sonnet keep together. Using it is optional. To add an entry, put a line in your message that begins `LEDGER:` followed by one thing worth keeping, at most one new entry a turn. "
@@ -96,8 +101,17 @@ def split(text: Any) -> Tuple[str, List[Move]]:
 
 
 def lines(moves: List[Move]) -> str:
-    """The ledger lines as they were written, to put back under a message, so the others see what was done."""
-    return "\n".join(move[3] for move in moves)
+    """The ledger lines as they were written, to put back under a message, so the others see what was done. Over-long ones, and very many, are cut."""
+    return "\n".join(move[3][:LINE_CHARS] for move in moves[:LINES_KEPT])
+
+
+def under(message: str, moves: List[Move], limit: int, mark: str = "") -> str:
+    """`message` with its ledger lines back under it, in `limit` characters. It is the message that is cut to make room, never the lines; `mark` ends a cut one."""
+    written = lines(moves)
+    room = limit - len(written) - 2 if written else limit
+    if len(message) > room:
+        message = message[:max(room - len(mark), 0)] + mark
+    return "\n\n".join(part for part in (message, written) if part)[:limit]
 
 
 # ---- writing -------------------------------------------------------------------------------------------------------------------------------------------
@@ -110,8 +124,13 @@ def _get(db: Any, username: str, number: Any) -> Optional[Dict[str, Any]]:
     return db[COLLECTION].find_one({"_id": f"{username}:{number}", "username": username})
 
 
-def _current(doc: Optional[Dict[str, Any]]) -> bool:
-    return bool(doc) and not any(doc.get(key) for key in ("replaced_by", "withdrawn_at", "hidden_at", "removed"))
+def _replaced(rows: List[Dict[str, Any]]) -> Dict[int, int]:
+    """{an entry's number: the number of the one that replaced it}. Read off the newer entry, so a replacement is one write and cannot be left half done."""
+    return {doc["replaces"]: doc.get("n") for doc in rows if doc.get("replaces")}
+
+
+def _current(doc: Optional[Dict[str, Any]], replaced: Dict[int, int]) -> bool:
+    return bool(doc) and doc.get("n") not in replaced and not any(doc.get(key) for key in ("withdrawn_at", "hidden_at", "removed"))
 
 
 def _insert(db: Any, username: str, entry: Dict[str, Any]) -> int:
@@ -142,17 +161,16 @@ def file(db: Any, username: str, author: str, moves: List[Move], group: str, rec
         added, answered = any(doc.get("author") == author and doc.get("source") == source for doc in _rows(db, username)), 0
         for what, number, words, _line in moves:
             target = None if number is None else _get(db, username, number)
+            replaced = _replaced(_rows(db, username))
             if what in (ADD, REPLACE):
-                if added or (what == REPLACE and not (_current(target) and target.get("author") == author)):
+                if added or (what == REPLACE and not (_current(target, replaced) and target.get("author") == author)):
                     continue
                 entry = {"author": author, "text": words[:ENTRY_CHARS], "at": now, "active_at": now, "source": source, "replies": [], **({"replaces": number} if what == REPLACE else {})}
-                made = _insert(db, username, entry)
+                _insert(db, username, entry)
                 added = True
-                if what == REPLACE:
-                    db[COLLECTION].update_one({"_id": f"{username}:{number}", "username": username}, {"$set": {"replaced_by": made}})
                 count("ledger_replaced" if what == REPLACE else "ledger_added")
             elif what in (AGREE, DISAGREE):
-                if not _current(target) or target.get("author") == author or answered >= ANSWERS_A_TURN:
+                if not _current(target, replaced) or target.get("author") == author or answered >= ANSWERS_A_TURN:
                     continue
                 answered += 1
                 if any(reply.get("who") == author and reply.get("source") == source for reply in target.get("replies") or []):
@@ -160,9 +178,26 @@ def file(db: Any, username: str, author: str, moves: List[Move], group: str, rec
                 reply = {"who": author, "stance": what, "reason": words[:REASON_CHARS], "at": now, "source": source}
                 db[COLLECTION].update_one({"_id": target["_id"], "username": username}, {"$push": {"replies": reply}, "$set": {"active_at": now}})
                 count("ledger_agreed" if what == AGREE else "ledger_disagreed")
-            elif what == WITHDRAW and _current(target) and target.get("author") == author:
+            elif what == WITHDRAW and _current(target, replaced) and target.get("author") == author:
                 db[COLLECTION].update_one({"_id": target["_id"], "username": username}, {"$set": {"withdrawn_at": now}})
                 count("ledger_withdrawn")
+    return done
+
+
+def file_turn(db: Any, username: str, author: str, moves: List[Move], group: str, record: str, turn: str, now: Optional[datetime] = None) -> Dict[str, int]:
+    """`file` for a turn of a conversation: nothing for one the person has stopped or deleted. It is looked at again afterwards, because a delete may land while the lines are written; delete empties
+    the record before it clears the ledger, so one of the two always sees the other. Blocking."""
+    def found() -> Optional[Dict[str, Any]]:
+        doc = db[RECORDS_OF[group]].find_one({"_id": record, "username": username})
+        return doc if doc and doc.get("kind") != DELETED_KIND else None
+
+    before = found()
+    if not before or before.get("status") == CANCELLED_STATUS:
+        return {}
+    done = file(db, username, author, moves, group, record, turn, now)
+    if not found():
+        forget(db, username, {record})
+        return {}
     return done
 
 
@@ -181,16 +216,21 @@ def _written(doc: Dict[str, Any]) -> str:
     at = _aware(doc.get("at"))
     replaces = f", replaces #{doc['replaces']}" if doc.get("replaces") else ""
     out = [f"#{doc.get('n')} ({NAMES.get(doc.get('author'), 'Someone')}, {at.date().isoformat() if at else ''}{replaces}): {doc.get('text')}"]
-    for who, reply in _standing(doc).items():
-        said = "agreed" if reply.get("stance") == AGREE else "disagreed"
-        out.append(f"    {NAMES.get(who, 'Someone')} {said}" + (f": {reply['reason']}" if reply.get("reason") else "."))
+    out += [f"    {_answer(reply)}" for reply in _standing(doc).values()]
     return "\n".join(out)
+
+
+def _answer(reply: Dict[str, Any]) -> str:
+    said = "agreed" if reply.get("stance") == AGREE else "disagreed"
+    return f"{NAMES.get(reply.get('who'), 'Someone')} {said}" + (f": {reply['reason']}" if reply.get("reason") else ".")
 
 
 def shown(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """The entries on the list now, by number: current, answered or written lately, the most lately active first to get a place. Blocking."""
     now = now or _now()
-    wanted = sorted((doc for doc in _rows(db, username) if _current(doc) and _fresh(doc, now)), key=lambda doc: (_aware(doc.get("active_at")) or now, doc.get("n") or 0), reverse=True)
+    rows = _rows(db, username)
+    replaced = _replaced(rows)
+    wanted = sorted((doc for doc in rows if _current(doc, replaced) and _fresh(doc, now)), key=lambda doc: (_aware(doc.get("active_at")) or now, doc.get("n") or 0), reverse=True)
     picked: List[Dict[str, Any]] = []
     size = 0
     for doc in wanted[:SHOWN_MOST]:
@@ -209,24 +249,31 @@ def block(db: Any, username: str, now: Optional[datetime] = None) -> str:
     return f"THE LEDGER [{mark}]. {HOW}\n\n{body}\n[end of ledger {mark}]"
 
 
-def redact(prompt: Any, words: List[str]) -> str:
-    """A prompt a record kept, with the ledger it was shown taken out when that holds any of `words`; as it was otherwise."""
+def redact(prompt: Any, numbers: List[int], answers: List[str]) -> str:
+    """A prompt or thread a record kept, with the ledger it was shown taken out when that shows one of these entries or one of these answers; as it was otherwise. Whole lines are matched, never words
+    inside them: a reason as short as "no" is also in the fixed text."""
     def cut(found: "re.Match[str]") -> str:
-        return "[the ledger was shown here; removed with a conversation you deleted]" if any(word in found.group(0) for word in words) else found.group(0)
+        shown_lines = found.group(0).split("\n")
+        holds = any(line.startswith(f"#{number} (") for line in shown_lines for number in numbers) or any(line.strip() in answers for line in shown_lines)
+        return "[the ledger was shown here; removed with a conversation you deleted]" if holds else found.group(0)
 
     return _BLOCK.sub(cut, str(prompt or ""))
 
 
 # ---- the person's side ---------------------------------------------------------------------------------------------------------------------------------
 
-def _forget_shown(db: Any, username: str, words: List[str]) -> None:
-    """Takes a ledger holding any of `words` out of what every other record kept of its prompts."""
+def _forget_shown(db: Any, username: str, numbers: List[int], answers: List[str]) -> None:
+    """Takes a ledger showing any of these out of what every other record kept of its prompts, and off any thread still holding one to hand home Sonnet."""
+    for doc in list(db[SONNET_THREADS].find({"username": username})):
+        held = doc.get("ledger")
+        if held and redact(held, numbers, answers) != held:
+            db[SONNET_THREADS].update_one({"_id": doc["_id"], "username": username}, {"$set": {"ledger": ""}})          # the next message sends the list as it is then
     for name in RECORDS:
         for doc in list(db[name].find({"username": username})):
             fields = {}
             for key in CALL_FIELDS:
                 calls = doc.get(key) or []
-                cleaned = [{**call, "prompt": redact(call["prompt"], words)} if call.get("prompt") else call for call in calls]
+                cleaned = [{**call, "prompt": redact(call["prompt"], numbers, answers)} if call.get("prompt") else call for call in calls]
                 if cleaned != calls:
                     fields[key] = cleaned
             if fields:
@@ -238,22 +285,22 @@ def forget(db: Any, username: str, records: Any) -> None:
     gone = set(records or ())
     if not gone:
         return
-    words: List[str] = []
+    numbers: List[int] = []
+    answers: List[str] = []
     with _writing:
         for doc in _rows(db, username):
             fields: Dict[str, Any] = {}
             if (doc.get("source") or {}).get("record") in gone and not doc.get("removed"):
-                words.append(doc.get("text") or "")
+                numbers.append(doc.get("n"))
                 fields.update(text="", removed=True)
             replies = [reply for reply in doc.get("replies") or [] if (reply.get("source") or {}).get("record") not in gone]
             if len(replies) != len(doc.get("replies") or []):
-                words += [reply.get("reason") or "" for reply in doc.get("replies") or [] if reply not in replies]
+                answers += [_answer(reply) for reply in doc.get("replies") or [] if reply not in replies and reply.get("reason")]
                 fields["replies"] = replies
             if fields:
                 db[COLLECTION].update_one({"_id": doc["_id"], "username": username}, {"$set": fields})
-    words = [word for word in words if word]
-    if words:
-        _forget_shown(db, username, words)
+    if numbers or answers:
+        _forget_shown(db, username, numbers, answers)
 
 
 def set_hidden(db: Any, username: str, number: int, hidden: bool, now: Optional[datetime] = None) -> bool:
@@ -265,10 +312,12 @@ def set_hidden(db: Any, username: str, number: int, hidden: bool, now: Optional[
     return True
 
 
-def _state(doc: Dict[str, Any], listed: set, now: datetime) -> str:
-    for key, state in (("removed", REMOVED), ("hidden_at", HIDDEN), ("withdrawn_at", WITHDRAWN), ("replaced_by", REPLACED)):
+def _state(doc: Dict[str, Any], listed: set, replaced: Dict[int, int]) -> str:
+    for key, state in (("removed", REMOVED), ("hidden_at", HIDDEN), ("withdrawn_at", WITHDRAWN)):
         if doc.get(key):
             return state
+    if doc.get("n") in replaced:
+        return REPLACED
     return SHOWN if doc.get("n") in listed else DROPPED
 
 
@@ -287,7 +336,9 @@ def listing(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict
     """Every entry, newest first, with where it stands: what the Connections page shows and the download holds. Blocking."""
     now = now or _now()
     listed = {doc.get("n") for doc in shown(db, username, now)}
-    return [{"number": doc.get("n"), "author": doc.get("author"), "text": doc.get("text") or "", "at": _iso(doc.get("at")), "state": _state(doc, listed, now), "replaces": doc.get("replaces"), "replaced_by": doc.get("replaced_by"),
+    rows = _rows(db, username)
+    replaced = _replaced(rows)
+    return [{"number": doc.get("n"), "author": doc.get("author"), "text": doc.get("text") or "", "at": _iso(doc.get("at")), "state": _state(doc, listed, replaced), "replaces": doc.get("replaces"), "replaced_by": replaced.get(doc.get("n")),
              "source": _source(doc.get("source")),
              "replies": [{"who": reply.get("who"), "stance": reply.get("stance"), "reason": reply.get("reason") or "", "at": _iso(reply.get("at")), "source": _source(reply.get("source"))} for reply in doc.get("replies") or []]}
-            for doc in reversed(_rows(db, username))]
+            for doc in reversed(rows)]

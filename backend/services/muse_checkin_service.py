@@ -156,7 +156,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     if failed:
         return "none", "", {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:muse_link.MAX_CHECKIN_CHARS]
-    if latest and latest.get("status") in checkins.OPEN_STATES and not deleted:          # one stopped or deleted meanwhile files nothing
+    if not deleted:                                     # a reply that may quote a deleted exchange files nothing; neither does one stopped meanwhile (file_turn)
         await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.SONIC, words, len(messages), now)
     kind, text, leaving = checkins.read_said(words, not messages)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: Muse may answer, and Sonic takes no more turns
