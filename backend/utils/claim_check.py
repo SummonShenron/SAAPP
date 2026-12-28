@@ -194,8 +194,8 @@ def drop_write_denials(text: str) -> "tuple[str, int]":
 # A reply that says Sonic cannot do, from here, what this very turn did (2026-12-27: a turn opened a pull request, watched it, reviewed it and posted the review, and the writer answered "I can't open a PR,
 # watch it, or post a review from here"; the answer check sent it back and the rewrite said it again). The writer has no tools of its own and can take the tool agent's summary for someone else's report.
 # Matched per tool, and only for a tool that ran this turn without an error: "I can't merge it" or "I can't run the tests" says nothing false after a pull request was opened.
-_CANNOT = (r"\bI(?:\s+(?:really|actually|still))?(?:\s+(?:can['’]?t|cannot)|(?:\s+am|['’]m)\s+(?:not\s+able|unable)\s+to|\s+have\s+no\s+way\s+(?:to|of)"
-           r"|\s+don['’]?t\s+have\s+(?:the\s+(?:ability|tools?|access)|a\s+way)\s+to)\s+")
+_CANNOT = (r"\b(?:I|we|Sonic)(?:\s+(?:really|actually|still))?(?:\s+(?:can['’]?t|cannot)|(?:\s+(?:am|are|is)|['’]m|['’]re|['’]s)\s+(?:not\s+able|unable)\s+to|\s+(?:have|has)\s+no\s+way\s+(?:to|of)"
+           r"|\s+(?:don|doesn)['’]?t\s+have\s+(?:the\s+(?:ability|tools?|access)|a\s+way)\s+to)\s+")
 # The denied verb comes straight after "I can't", or later in the same list: "I can't open the PR or post the review".
 _IN_LIST = r"(?:(?:(?!\bbut\b)[^.!?;\n]){0,80}?(?:,\s*(?:(?:or|and|nor)\s+)?|\s(?:or|and|nor)\s+))?"
 _THE = r"(?:(?:a|an|the|that|this|your|my|its|any|either|GitHub)\s+){0,2}"
@@ -236,7 +236,7 @@ def _without_denials(text: str, tools: Dict[str, Dict[str, int]]) -> "tuple[str,
             sentences = re.split(r"(?<=[.!?])\s+", line)
             kept = []
             for sentence in sentences:
-                said = _QUOTED_RE.sub(" ", sentence)
+                said = _QUOTED_RE.sub(lambda m: m.group(0)[1:-1] if len(m.group(0)[1:-1].split()) <= 3 else " ", sentence)  # a short quoted word is the reply's own; a quoted clause is someone else's
                 if not _STILL_TRUE_RE.search(said) and any(pattern.search(said) for name in done for pattern in _OWN_ACTIONS[name]):
                     dropped += 1
                 else:

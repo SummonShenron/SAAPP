@@ -62,14 +62,25 @@ WHY_CHARS = 1000            # a finding's "how it fails", as saved, shown on a c
 RESULT_WHY_CHARS = 500      # the same in the tool's result, which is itself capped (native_loop.MAX_OBSERVATION_CHARS)
 
 
-def at_sentence(text: Any, limit: int) -> str:
-    """The text on one line, at most `limit` characters: a longer one ends at its last full sentence, else at a word with "..." (a review comment cut mid-word on 2026-12-27). Pure."""
-    said = _flat(text, limit + 1)
+def at_sentence(text: Any, limit: int, keep_tail: bool = False) -> str:
+    """The text on one line, at most `limit` characters: a longer one keeps its opening sentences and its last sentence (a finding's suggested fix comes last, so a plain head cut lost it), joined with " ... ", else ends at a word with "..." (a review comment cut mid-word on 2026-12-27). Pure."""
+    said = _flat(text, max(limit * 4, limit + 1))
     if len(said) <= limit:
         return said
+    # The last sentence, when it fits in a third of the limit, is kept whole.
+    tail_at = max(said.rfind(mark) for mark in (". ", "? ", "! "))
+    tail = said[tail_at + 2:] if tail_at >= 0 else ""
+    if keep_tail and (not tail or len(tail) > limit // 3):
+        tail = said[-(limit // 3):].split(" ", 1)[-1]          # no sentence boundary near the end: keep the last words whole instead
+    if keep_tail and tail and len(tail) <= limit // 3:
+        budget = limit - len(tail) - 5
+        head = said[:budget]
+        end = max(head.rfind(mark) for mark in (". ", "? ", "! "))
+        opening = head[:end + 1] if end >= budget // 2 else head[:budget - 3].rsplit(" ", 1)[0] + "..."
+        return opening + " ... " + tail
     head = said[:limit]
     end = max(head.rfind(mark) for mark in (". ", "? ", "! "))
-    if end >= limit // 2:
+    if end >= limit * 4 // 5:
         return head[:end + 1]
     return head[:limit - 3].rsplit(" ", 1)[0] + "..."
 
@@ -282,12 +293,12 @@ def parse_submission(args: Any, path: str) -> Tuple[List[Dict[str, Any]], str]:
             continue
         line = raw.get("line")
         severity = str(raw.get("severity") or "").strip().lower().replace(" ", "_").replace("-", "_")
-        quote, claim = str(raw.get("evidence_quote") or "").strip(), _flat(raw.get("claim"), 400)
+        quote, claim = str(raw.get("evidence_quote") or "").strip(), at_sentence(raw.get("claim"), 400, keep_tail=True)
         if str(raw.get("file") or "").strip() != path or not isinstance(line, int) or line < 1 or not norm(quote) or not claim:
             continue
         found.append({
             "file": path, "line": line, "severity": severity if severity in _RANK else "note", "claim": claim,
-            "quote": quote[:400], "why": at_sentence(raw.get("why"), WHY_CHARS),
+            "quote": quote[:400], "why": at_sentence(raw.get("why"), WHY_CHARS, keep_tail=True),
         })
         if len(found) >= MAX_FINDINGS_PER_FILE:
             break
@@ -435,7 +446,7 @@ def card_data(repo: Any, number: Any, result: Dict[str, Any], model_name: Any = 
     for item in result.get("findings") or []:
         findings.append({
             "id": finding_id(repo, item), "file": item["file"], "line": item["line"], "severity": item["severity"], "claim": _flat(item.get("claim"), CARD_CLAIM_CHARS),
-            "why": at_sentence(item.get("why"), WHY_CHARS), "quote": str(item.get("quote") or "").strip()[:CARD_QUOTE_CHARS], "also": [_flat(x, 120) for x in (item.get("also") or [])[:3]],
+            "why": at_sentence(item.get("why"), WHY_CHARS, keep_tail=True), "quote": str(item.get("quote") or "").strip()[:CARD_QUOTE_CHARS], "also": [_flat(x, 120) for x in (item.get("also") or [])[:3]],
             "fix": fix_request(repo, number, shown_head, item, working),
         })
     cost = result.get("cost")

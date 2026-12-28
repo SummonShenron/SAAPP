@@ -91,10 +91,12 @@ def test_app_checks_the_finished_reply_after_any_rewrite_and_before_it_is_sent()
     assert "claim_self_denial_replaced" in self_counters.KEYS
 
 
-def test_the_rewrite_is_told_that_nobody_saw_the_first_try():
+def test_the_rewrite_is_not_told_nobody_saw_the_first_try():
+    # The first attempt streams to the person before the evaluator runs and the bubble is then cleared, so "never saw" would be false.
     note = build_correction_prompt("THE PROMPT", "hallucination", "it denied its own work")
     assert note.startswith("THE PROMPT") and "it denied its own work" in note
-    assert "The person never saw that attempt or this note" in note and "do not mention either, apologize for them or refer to them" in note
+    assert "never saw" not in note and "may have seen that attempt appear before it was replaced" in note
+    assert "do not mention the attempt or this note, apologize for them or refer to them" in note
 
 
 LONG = "The first sentence says what happens. " * 40          # 1,520 characters
@@ -114,3 +116,24 @@ def test_a_finding_keeps_its_long_explanation_for_the_comment_and_a_shorter_one_
     assert found[0]["why"].endswith("Fix it like this.") and "Fix it like this." in pr_review_post.comment_text(found[0])
     said = pr_review.result_text({"number": 1, "findings": found, "reviewed": ["a.py"], "head": "abc"})
     assert "Step one." in said and "Fix it like this." not in said and len(said.split("how it fails: ")[1].split("\n")[0]) <= pr_review.RESULT_WHY_CHARS
+
+
+@pytest.mark.parametrize("sentence", [
+    "I can't open a `PR` from here.",
+    'I can\'t open a "pull request" from here.',
+    "I can't `open` a PR from here.",
+    "We can't open a PR from here.",
+    "Sonic can't open a PR from here.",
+    "Sonic is not able to post the review from here.",
+])
+def test_a_quoted_word_or_another_subject_does_not_hide_a_denial(sentence):
+    assert claim_check.own_action_reply(sentence, ALL, SUMMARY)[1], sentence
+
+
+def test_a_long_why_keeps_its_fix_and_a_long_claim_ends_at_a_sentence():
+    why = ("A" * 550) + ". " + ("B " * 300) + "Fix: use X."
+    cut = pr_review.at_sentence(why, pr_review.WHY_CHARS, keep_tail=True)
+    assert len(cut) <= pr_review.WHY_CHARS and cut.endswith("Fix: use X.")
+    claim = "The loop never resets the counter. " * 30
+    text = pr_review_post.comment_text({"severity": "should_fix", "claim": claim, "why": "w", "quote": ""})
+    assert text.splitlines()[0].endswith("the counter.") and len(text.splitlines()[0]) <= 420
