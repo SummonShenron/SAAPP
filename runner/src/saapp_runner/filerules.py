@@ -31,7 +31,7 @@ SECRET_FILENAMES: FrozenSet[str] = frozenset({
     "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
     "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig",
 })
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env", ".tfstate", ".tfvars", ".jks", ".ppk")
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env", ".tfstate", ".tfstate.backup", ".tfvars", ".jks", ".ppk")
 SECRET_KEY_FILE = re.compile(r"(?:service[-_]?account|client[-_]?secret)[^/]*\.json$")   # a cloud key file, however the rest of it is named
 ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
 OFFICE_SUFFIXES = (".docx", ".xlsx", ".xlsm")

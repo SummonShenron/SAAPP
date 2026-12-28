@@ -1083,6 +1083,50 @@ def test_muse_reads_the_code_on_its_turn_up_to_the_limit(db, monkeypatch, counte
     assert keys(counted).count("channel_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in keys(counted)
 
 
+def read_by(call):
+    return [(made.get("tool"), made["query"]) for made in call.get("lookups") or []]
+
+
+def test_what_muse_is_shown_of_the_code_stays_on_the_channel_record_with_what_it_was_sent(db, monkeypatch, counted):
+    readable(monkeypatch)
+    one = started(db, "sonic", "muse", sonic=Reads())
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    view = ml.claim(db, key, request_id, NOW)
+    service.muse_lookup(db, key, request_id, "earlier", NOW)
+    service.muse_lookup(db, key, request_id, None, NOW, code={"path": "a.py"})
+    wanted = [(None, "earlier"), (peer_code.NAME, "path: a.py")]
+    turn = record(db, one)["calls"][-1]
+    assert read_by(turn) == wanted and turn["instruction"] == view["instruction"] == ml.KINDS[ml.CHANNEL] + ml.CODE_WORDS          # written as it is read, so a turn that fails keeps it
+    ml.submit_result(db, key, request_id, {"status": "found", "reply": "TO: Sonic\nIt parses."}, NOW)
+    tick(db)
+    turn = record(db, one)["calls"][1]
+    assert turn["who"] == "muse" and turn["reply"] and read_by(turn) == wanted and turn["lookups"][1]["result"] == "code of someone/thing for path: a.py"
+
+
+def test_what_home_sonnet_is_shown_of_the_code_stays_on_the_channel_record(db, monkeypatch, counted):
+    readable(monkeypatch)
+    key = reading_home(db)
+    one = started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
+    thread_id = sonnet_link.next_thread(db, key, NOW, True, True, True)
+    view = sonnet_link.claim(db, key, thread_id, NOW)
+    service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"})
+    assert read_by(record(db, one)["calls"][-1]) == [(peer_code.NAME, "find: x")]
+    body = {"kind": "answer", "to": "sonic", "text": "TO: Sonic\nSeen.", "claim_token": view["claim_token"], "model": "claude-test-sonnet", "sent": {"system": "You are Claude Sonnet.", "prompt": "what was sent", "reply": "Seen."}}
+    sonnet_link.post_from_home(db, key, thread_id, body, NOW)
+    tick(db)
+    turn = record(db, one)["calls"][1]
+    assert turn["who"] == "sonnet" and turn["reply"] and read_by(turn) == [(peer_code.NAME, "find: x")]
+
+
+def test_a_read_that_lands_after_its_turn_is_over_is_not_written_on_the_next(db, monkeypatch, counted):
+    readable(monkeypatch)
+    one = started(db, "sonic", "muse", sonic=Reads())
+    before = record(db, one)["calls"]
+    ch.keep_lookup(db, USER, one["_id"], "a-turn-long-gone", {"tool": peer_code.NAME, "query": "late", "result": "x"})
+    assert record(db, one)["calls"] == before
+
+
 def test_home_sonnet_reads_the_code_only_with_a_worker_that_can(db, monkeypatch, counted):
     readable(monkeypatch)
     key = reading_home(db)

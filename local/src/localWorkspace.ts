@@ -66,7 +66,7 @@ const SECRET_FILENAMES = new Set([
   'secrets.json', 'secrets.yaml', 'secrets.yml', 'secrets.toml',
   'credentials', '.git-credentials', '.pgpass', '.htpasswd', '_netrc', '.dockercfg', 'kubeconfig',
 ]);
-const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.env', '.tfstate', '.tfvars', '.jks', '.ppk'];
+const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.env', '.tfstate', '.tfstate.backup', '.tfvars', '.jks', '.ppk'];
 // a cloud key file, however the rest of it is named
 const SECRET_KEY_FILE = /(?:service[-_]?account|client[-_]?secret)[^/]*\.json$/;
 const ENV_TEMPLATE_SUFFIXES = ['.example', '.sample', '.template'];

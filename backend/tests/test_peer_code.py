@@ -178,7 +178,7 @@ def test_reading_code_does_not_use_up_the_turns_searches(github):
 
 
 @pytest.mark.parametrize("path", [".aws/credentials", ".git-credentials", "config/service-account.json", "keys/my-app-serviceaccount-1a2b.json", "client_secret_123.apps.json", "infra/prod.tfvars",
-                                  "infra/terraform.tfstate", "android/release.jks", "db/.pgpass"])
+                                  "infra/terraform.tfstate", "infra/terraform.tfstate.backup", "android/release.jks", "db/.pgpass"])
 def test_other_files_that_hold_secrets_are_not_read_or_listed(github, path):
     hub = github(files={path: "token=abc"}, found=[item(path, "token=abc")])
     assert peer_code.look("jack", REPO, {"path": path}) == peer_code.NOT_SHOWN and not [url for url, _, _ in hub.calls if "/contents/" in url]

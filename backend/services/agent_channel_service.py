@@ -233,13 +233,13 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
         return await _decided(db, record, who, channel.UNREACHABLE, now, reason=HOLDING if holding else "")
     prompt = channel.prompt_for(who, earlier, record.get("messages") or [])
     ref = uuid.uuid4().hex[:16] if who == channel.MUSE else sonnet_link.new_thread_id()
-    told = {"instruction": muse_link.KINDS[muse_link.CHANNEL], "rules": muse_link.CHANNEL_RULES} if who == channel.MUSE else {"instruction": sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]}
+    can_read = bool(record.get("code_repo")) and (who == channel.MUSE or await asyncio.to_thread(sonnet_link.code_ready, db, username, now))
+    tools = (channel.LOOK_UP, peer_code.NAME) if can_read else (channel.LOOK_UP,)
+    told = {"instruction": muse_link.instruction(muse_link.CHANNEL, "", tools), "rules": muse_link.CHANNEL_RULES} if who == channel.MUSE else {"instruction": sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]}
     call = {"who": who, "prompt": prompt, "at": now.isoformat(), **told}
     noted = await _claim(db, record, who, ref, now, refs={"who": who, "id": ref}, calls=call)
     if noted is None:
         return None
-    can_read = bool(record.get("code_repo")) and (who == channel.MUSE or await asyncio.to_thread(sonnet_link.code_ready, db, username, now))
-    tools = (channel.LOOK_UP, peer_code.NAME) if can_read else (channel.LOOK_UP,)
     try:
         if who == channel.MUSE:
             await asyncio.to_thread(muse_link.create_checkin, db, username, prompt, ref, now, tools, muse_link.CHANNEL)
@@ -319,8 +319,12 @@ def muse_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: 
     if code is not None:
         if peer_code.NAME not in request["tools"] or not record.get("code_repo"):
             raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
-        text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: muse_link.take_lookup(db, key["username"], str(request_id), peer_code.MAX_LOOKS, "codes_made"),
-                                  lambda made: muse_link.add_lookup(db, key["username"], str(request_id), made), now.isoformat())
+
+        def keep(made: Dict[str, Any]) -> None:
+            muse_link.add_lookup(db, key["username"], str(request_id), made)
+            channel.keep_lookup(db, key["username"], record["_id"], str(request_id), made)          # the request is dropped later; the record is what stays
+
+        text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: muse_link.take_lookup(db, key["username"], str(request_id), peer_code.MAX_LOOKS, "codes_made"), keep, now.isoformat())
         if text != peer_code.USED_UP:
             _count("channel_code_read")
         return text
@@ -342,8 +346,12 @@ def sonnet_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, quer
         if peer_code.NAME not in thread["tools"] or not record.get("code_repo"):
             raise sonnet_link.Refused("not_claimable", "That thread is not there, or has no lookup.")
         turn = len(thread.get("messages") or [])
-        text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, peer_code.MAX_LOOKS, "code"),
-                                  lambda made: sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, **made}), now.isoformat())
+
+        def keep(made: Dict[str, Any]) -> None:
+            sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, **made})
+            channel.keep_lookup(db, key["username"], record["_id"], str(thread_id), made)
+
+        text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, peer_code.MAX_LOOKS, "code"), keep, now.isoformat())
         if text != peer_code.USED_UP:
             _count("channel_code_read")
         return text

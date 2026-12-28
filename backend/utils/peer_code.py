@@ -51,7 +51,7 @@ TIMEOUT_SECONDS = 10
 # the same names the home worker and the local runner never read (runner/src/saapp_runner/filerules.py, which the server does not import; a test holds them together)
 SECRET_FILENAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
                               "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig"})
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env", ".tfstate", ".tfvars", ".jks", ".ppk")
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".env", ".tfstate", ".tfstate.backup", ".tfvars", ".jks", ".ppk")
 TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
 _KEY_FILE = re.compile(r"(?:service[-_]?account|client[-_]?secret)[^/]*\.json$")          # a cloud key file, however the rest of it is named
 

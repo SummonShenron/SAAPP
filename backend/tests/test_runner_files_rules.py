@@ -101,7 +101,7 @@ def test_the_browser_copy_that_guards_writes_holds_the_same_secret_names_and_bot
 
 
 @pytest.mark.parametrize("name", [
-    "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig", "prod.tfstate", "vars.tfvars", "release.jks", "key.ppk", "prod.env",
+    "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig", "prod.tfstate", "terraform.tfstate.backup", "vars.tfvars", "release.jks", "key.ppk", "prod.env",
     "service-account.json", "my_service_account.json", "firebase-serviceaccount-prod.json", "client_secret_123.apps.json", "client-secret.json", "clientsecret.json",
 ])
 def test_a_secret_name_is_refused_by_the_server_never_sent_by_the_runner_and_not_read_by_its_commands(name):

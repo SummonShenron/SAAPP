@@ -340,6 +340,18 @@ def look_up(db: Any, username: str, current: str, query: Any, keep: bool = False
     return found[0] if change(db, username, current, _now(), work) is not None else (checkin_tools.EMPTY, [])
 
 
+def keep_lookup(db: Any, username: str, current: str, ref: str, made: Dict[str, Any]) -> None:
+    """Writes one read of code a peer made on the turn that is out, so the record shows what it was shown however the turn ends. Nothing is written once that turn (`ref`) is no longer the one out. Blocking."""
+    def work(doc: Dict[str, Any]) -> Dict[str, Any]:
+        calls = [dict(call) for call in doc.get("calls") or []]
+        if (doc.get("pending") or {}).get("ref") != ref or not calls:
+            return {}
+        calls[-1]["lookups"] = [*(calls[-1].get("lookups") or []), made]
+        return {"calls": calls}
+
+    change(db, username, current, _now(), work)
+
+
 def history(db: Any, username: str, current: str, ids: Optional[List[str]] = None) -> Tuple[str, List[str]]:
     """(earlier threads as text, their ids): the latest finished ones that hold a message, oldest first, within the study's limits. With `ids`, those again (a deleted one is left out). Blocking."""
     finished = _finished(db, username, current)

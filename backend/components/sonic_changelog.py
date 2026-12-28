@@ -2805,7 +2805,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Checking the record during a check-in",
         "line": (
-            "During a check-in, I can now search the saved record of our earlier exchanges to check what was really said, and so can the other assistant. That is the only tool either of us has there."
+            "During a check-in, I can now search the saved record of our earlier exchanges to check what was really said, and so can the other assistant."
         ),
         "keywords": ["check-in tools", "look up check-ins"],
         "volunteer": [],

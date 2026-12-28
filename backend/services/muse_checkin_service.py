@@ -206,7 +206,7 @@ async def _send(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]],
         await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, _peer_tools(record), muse_link.CHECKIN, opening)
     except muse_link.Refused:
         return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now, messages=messages[:-1])      # never sent, so not listed as said
-    call = {"who": muse_checkins.MUSE, "instruction": muse_link.OPENINGS.get(opening) or muse_link.KINDS[muse_link.CHECKIN], "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}
+    call = {"who": muse_checkins.MUSE, "instruction": muse_link.instruction(muse_link.CHECKIN, opening, _peer_tools(record)), "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}
     if not await asyncio.to_thread(muse_checkins.keep_peer, db, username, record["_id"], now, call=call):
         await asyncio.to_thread(muse_link.cancel, db, username, request_id, now)                # stopped in the moment between the two
         return checkins.STOPPED
@@ -288,7 +288,7 @@ async def _offer_peer(db: Any, record: Dict[str, Any], now: datetime) -> str:
         if record.get("decision") == "pass":                   # Sonic had its turn: nobody started
             return await _finish(db, record, checkins.SKIPPED, checkins.DECLINED, now)
         return await _finish(db, record, checkins.FAILED, checkins.NO_PEER, now)
-    call = {"who": muse_checkins.MUSE, "instruction": muse_link.CHECKIN_OFFERED, "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}
+    call = {"who": muse_checkins.MUSE, "instruction": muse_link.instruction(muse_link.CHECKIN, "offered", _peer_tools(record)), "rules": muse_link.CHECKIN_RULES, "prompt": target, "at": now.isoformat()}
     if not await asyncio.to_thread(muse_checkins.keep_peer, db, username, record["_id"], now, call=call):
         await asyncio.to_thread(muse_link.cancel, db, username, request_id, now)                # stopped in the moment between the two
         return checkins.STOPPED

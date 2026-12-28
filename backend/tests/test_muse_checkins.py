@@ -908,13 +908,28 @@ def test_sonic_and_muse_can_read_the_code_in_a_check_in_and_both_are_on_the_reco
     assert peer_code.about("someone/thing", "Muse") in sonic.asked[0][1]
     key = muse(db)
     request_id = ml.next_request(db, key, NOW)
-    assert ml.claim(db, key, request_id, NOW)["instruction"].endswith(ml.CODE_WORDS)
+    view = ml.claim(db, key, request_id, NOW)
+    assert view["instruction"].endswith(ml.CODE_WORDS) and today(db)["peer_calls"][-1]["instruction"] == view["instruction"]
     got = [service.peer_lookup(db, key, request_id, None, NOW, code={"find": "x"}) for _ in range(peer_code.MAX_LOOKS + 1)]
     assert got == ["code of someone/thing for find: x"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     made = today(db)
     assert made["code_repo"] == "someone/thing" and made["sonic_calls"][0]["lookups"][0]["tool"] == peer_code.NAME
     names = [name for wanted in counted for name in wanted]
     assert names.count("muse_peer_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in names and "muse_checkin_lookup_sonic" not in names
+
+
+def test_the_record_keeps_the_instruction_muse_was_sent_when_it_may_read_code(db, monkeypatch):
+    readable(monkeypatch)
+    muse(db)
+    on(db)
+    monkeypatch.setattr(mc.checkins, "who_first", lambda seed, key, peer: mc.MUSE)
+    sonic = Sonic("Hello Muse. What are you reading?")
+    tick(db, sonic)
+    first = muse_says(db, "Morning, Sonic.")
+    assert first["instruction"] == ml.CHECKIN_OFFERED + ml.CODE_WORDS and today(db)["peer_calls"][0]["instruction"] == first["instruction"]
+    assert tick(db, sonic) == "sent"
+    second = muse_says(db, "Two.")
+    assert second["instruction"] == ml.CHECKIN_OPENED + ml.CODE_WORDS and today(db)["peer_calls"][1]["instruction"] == second["instruction"]
 
 
 def test_a_check_in_with_no_public_repository_offers_muse_no_code(db, monkeypatch):

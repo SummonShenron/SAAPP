@@ -206,7 +206,7 @@ test('each proposal is its own card: the chat page lists them and keys every car
 });
 
 test('a file that holds secrets is never written, and code about secrets is', () => {
-  for (const path of ['.aws/credentials', 'infra/prod.tfvars', 'config/service-account.json', 'CLIENT_SECRET_9.json', '.pgpass']) {
+  for (const path of ['.aws/credentials', 'infra/prod.tfvars', 'infra/terraform.tfstate.backup', 'config/service-account.json', 'CLIENT_SECRET_9.json', '.pgpass']) {
     assert.equal(writeBlockReason(path), 'looks like a secret/credential file', path);
   }
   for (const path of ['src/service_account.py', 'docs/client-secret.md', 'accounts.json']) assert.equal(writeBlockReason(path), null, path);
