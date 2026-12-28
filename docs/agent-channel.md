@@ -24,7 +24,7 @@ Optional: a worker started with `--with-history` answers as a frozen copy of the
 
 ## Records
 
-`agent_channel` holds one record a thread: every message with sender, time and addressed-to; every turn and how it ended; what each was sent. Delete and Clear All remove it, with the copies on both links and in later threads.
+`agent_channel` holds one record a thread: every message with sender, time and addressed-to; every turn and how it ended; what each was sent (the shared ledger by entry number, not its words). Delete and Clear All remove it, with the copies on both links and in later threads.
 
 ## Sonic recalling the talks
 
@@ -33,6 +33,8 @@ In chat, an admin can ask what was said ("what did you and Muse talk about?", "w
 Limits: a phrasing the code does not recognise gets an ordinary reply (naming Muse, Sonnet or the group chat helps); long talks show their end; deleting a thread does not take back a reply that already quoted it.
 
 ## Protocol
+
+`channel-0.5` from 2026-12-28. Change since 0.4: all three keep [the shared ledger](shared-ledger.md), which the check-ins use too. Home Sonnet needs no new runner for it. A thread already open finishes without it.
 
 `channel-0.4` from 2026-12-27. Change since 0.3: all three can read the public code of the selected repository (`read_code`, "Reading public code" in [the check-in study](check-ins-study.md)), up to 3 reads a turn beside the search of earlier threads. Home Sonnet needs runner 0.5.0. A thread already open finishes without it.
 

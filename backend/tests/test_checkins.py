@@ -2,6 +2,7 @@
 Sonic's words are scripted and home Sonnet posts through the link's own functions, as the worker's calls do."""
 import asyncio
 import inspect
+import re
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ from backend.utils import own_things
 from backend.utils import peer_code
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
+from backend.utils import shared_ledger
 from backend.utils import sonnet_link as sl
 from backend.utils.time_utils import local_now
 
@@ -30,6 +32,11 @@ USER, TZ = "jack", "America/Chicago"
 FLASH, HAIKU = "gemini-test-flash", "claude-test-haiku"
 USED = {"input": 100, "output": 20}
 WHO_FIRST = ck.who_first          # the real one: a fixture pins the order for the rest
+
+
+def without_ledger(text):
+    """A turn's words without the shared ledger block, which carries a code made up each time (backend/tests/test_shared_ledger.py covers it)."""
+    return re.sub(r"\n*(?:THE LEDGER \[(\w+)\].*?\[end of ledger \1\]|\[the ledger was shown here: [^\]]*\])\n*", "", text, flags=re.DOTALL)
 
 
 @pytest.fixture(autouse=True)
@@ -406,7 +413,7 @@ def test_the_record_keeps_exactly_what_each_side_was_sent_on_every_turn(db):
         sonnet_says(db, now, words, sent={"system": f"system {turn}", "prompt": f"prompt {turn}\n  spaced   out ", "tool_version": "9.9"})
         tick(db, now, sonic)
     record = today(db, now)
-    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, prompt) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
+    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, shared_ledger.referred(prompt)) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
     assert [(c["who"], c["model"], c["system"], c["prompt"], c["tool_version"]) for c in record["peer_calls"]] == [
         ("sonnet", "claude-sonnet-test", f"system {turn}", f"prompt {turn}\n  spaced   out ", "9.9") for turn in (1, 2)]
     assert all(c["at"] == now.isoformat() for c in record["sonic_calls"] + record["peer_calls"])
@@ -421,7 +428,7 @@ def test_what_sonic_was_sent_is_kept_when_it_passes_or_fails(db, reply):
     home(db, now)
     sonic = Sonic(reply)
     tick(db, now, sonic)
-    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], sonic.asked[0][2])]
+    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], shared_ledger.referred(sonic.asked[0][2]))]
 
 
 @pytest.mark.parametrize("failed", [True, False])
@@ -509,7 +516,7 @@ def test_deleting_an_exchange_leaves_records_that_never_showed_it(db):
     old = a_past(db, now)                                   # made after the chance, so it was never shown in it
     ck.delete(db, USER, old)
     record = today(db, now)
-    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == sonic.asked[0][2]
+    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == shared_ledger.referred(sonic.asked[0][2])
 
 
 @pytest.mark.parametrize("who", ["sonic", "sonnet"])
@@ -1482,10 +1489,10 @@ def test_home_sonnet_can_start_and_the_exchange_runs_to_its_end(db, fixed_models
     sonic = Sonic("Hello back.", "And again.", "Last from me.")
     assert tick(db, now, sonic) == "offered" and sonic.asked == []          # Sonic is not asked to open: home Sonnet has the go
     first = sonnet_says(db, now, "Morning, Sonic.")
-    assert first["messages"] == [] and first["instruction"] == sl.CHECKIN_OFFER
+    assert first["messages"] == [] and without_ledger(first["instruction"]) == sl.CHECKIN_OFFER
     assert tick(db, now, sonic) == "sent" and ck.ASK_NEXT in sonic.asked[0][2] and "Morning, Sonic." in sonic.asked[0][2]
     second = sonnet_says(db, now, "Two.")
-    assert second["instruction"] == sl.CHECKIN_OPENED and [m["from"] for m in second["messages"]] == [sl.SONNET, sl.SONIC]
+    assert without_ledger(second["instruction"]) == sl.CHECKIN_OPENED and [m["from"] for m in second["messages"]] == [sl.SONNET, sl.SONIC]
     assert tick(db, now, sonic) == "sent"
     sonnet_says(db, now, "Three.")
     assert tick(db, now, sonic) == "sent" and tick(db, now, sonic) == ck.CAP
@@ -1516,7 +1523,7 @@ def test_when_home_sonnet_passes_the_start_sonic_is_offered_it(db, fixed_models_
     assert (record["opened_by"], record["peer_passed"], record["peer_pass_reason"], record["decision"]) == (sl.SONIC, True, reason, "send")
     assert [m["text"] for m in record["messages"]] == ["I will open, then."] and len(record["thread_ids"]) == 2
     opened = sonnet_says(db, now, "Good.", end=True)
-    assert opened["instruction"] == sl.INSTRUCTIONS["checkin"] and [m["text"] for m in opened["messages"]] == ["I will open, then."]
+    assert without_ledger(opened["instruction"]) == sl.INSTRUCTIONS["checkin"] and [m["text"] for m in opened["messages"]] == ["I will open, then."]
     assert tick(db, now, sonic) == ck.CONCLUDED
     assert {"checkin_peer_passed": 1} in fixed_models_and_counts and {"checkin_passed": 1} not in fixed_models_and_counts
     assert today(db, now)["opening_calls"] == record["opening_calls"]

@@ -1,6 +1,7 @@
 """Check-ins with the person's Muse (backend/utils/muse_checkins.py, backend/services/muse_checkin_service.py): a group apart from the Sonnet study. Driven by a fake Muse and a scripted Sonic over an in-memory
 database: no model, no network."""
 from concurrent.futures import ThreadPoolExecutor
+import re
 import time
 import asyncio
 import inspect
@@ -26,6 +27,11 @@ USER, TZ = "jack", "America/Chicago"
 FLASH, HAIKU = "gemini-test-flash", "claude-test-haiku"
 USED = {"input": 100, "output": 20}
 POST = "https://www.instagram.com/p/Dgqxj20JAaE/"
+
+
+def without_ledger(text):
+    """A turn's words without the shared ledger block, which carries a code made up each time (backend/tests/test_shared_ledger.py covers it)."""
+    return re.sub(r"\n*(?:THE LEDGER \[(\w+)\].*?\[end of ledger \1\]|\[the ledger was shown here: [^\]]*\])\n*", "", text, flags=re.DOTALL)
 
 
 @pytest.fixture(autouse=True)
@@ -203,7 +209,7 @@ def test_sonic_passing_sends_muse_nothing(db, counted):
     on(db)
     assert tick(db, Sonic("PASS: nothing today")) == "offered"
     (offer,) = requests(db)
-    assert offer["target"] == mc.NOTHING_YET and offer["opening"] == "offered"          # nothing of Sonic's goes with the offer
+    assert without_ledger(offer["target"]) == mc.NOTHING_YET and offer["opening"] == "offered"          # nothing of Sonic's goes with the offer
     assert muse_passes(db) == checkins.DECLINED
     record = today(db)
     assert (record["status"], record["pass_reason"], record["messages"]) == (checkins.SKIPPED, "nothing today", [])
@@ -760,7 +766,7 @@ def test_exchanges_from_the_protocol_before_are_remembered_but_the_pilot_is_coun
     monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
     one_exchange(db, NOW, "About the parser.", "The parser is fine.")
     (made,) = [doc for doc in list(db[mc.COLLECTION].docs.values()) if doc.get("messages")]
-    assert mc.PROTOCOL_VERSION == "muse-0.5" == made["protocol_version"] and mc.invited_count(db, USER) == 1
+    assert mc.PROTOCOL_VERSION == "muse-0.6" == made["protocol_version"] and mc.invited_count(db, USER) == 1
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.1"}})
     assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0] and mc.invited_count(db, USER) == 0
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.3"}})
@@ -782,7 +788,7 @@ def test_muse_can_start_and_each_side_writes_three(db, counted, monkeypatch):
     sonic = Sonic("Hello back.", "And again.", "Last from me.")
     assert tick(db, sonic) == "offered" and sonic.asked == []
     first = muse_says(db, "Morning, Sonic.")
-    assert first["instruction"] == ml.CHECKIN_OFFERED and first["target"] == mc.NOTHING_YET and first["kind"] == ml.CHECKIN
+    assert first["instruction"] == ml.CHECKIN_OFFERED and without_ledger(first["target"]) == mc.NOTHING_YET and first["kind"] == ml.CHECKIN
     assert tick(db, sonic) == "sent" and checkins.ASK_NEXT in sonic.asked[0][2] and "Morning, Sonic." in sonic.asked[0][2]
     second = muse_says(db, "Two.")
     assert second["instruction"] == ml.CHECKIN_OPENED and "Morning, Sonic." in second["target"] and mc.NOTHING_YET not in second["target"]

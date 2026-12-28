@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OPEN_STATUSES, addressedTo, channelLine, outcomeLine, quietTurns, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving, oneRun, runFile } from './connectionsLogic.ts';
+import { OPEN_STATUSES, addressedTo, channelLine, outcomeLine, quietTurns, reasonLine, speaker, deletePath, latestOnly, canRunNow, stillMoving, oneRun, runFile, canHide, ledgerHeading, ledgerReplyLine, ledgerState } from './connectionsLogic.ts';
 
 const item = (status, end_reason = '', extra = {}) => ({ id: 'i', day: '2030-01-02', status, end_reason, decision: '', pass_reason: '', messages: [], ...extra });
 
@@ -155,4 +155,25 @@ test('a chance says who started it, and whose reason is whose', () => {
   assert.equal(outcomeLine(item('skipped', 'declined', { peer_offered: true })), 'Neither chose to start.');
   assert.equal(outcomeLine(item('skipped', 'declined')), 'Sonic chose not to.');          // a record from before the peer could start
   assert.equal(reasonLine(item('skipped', 'declined', { peer_pass_reason: 'no' }), 'home Sonnet'), "Home Sonnet's reason: no");
+});
+
+const entry = (state, extra = {}) => ({ number: 4, author: 'muse', text: 'x', at: '2026-12-27T10:00:00+00:00', state, replies: [], ...extra });
+
+test('a ledger entry says who wrote it, when, what it replaced and where it stands', () => {
+  assert.equal(ledgerHeading(entry('shown')), '#4 Muse, 2026-12-27');
+  assert.equal(ledgerHeading(entry('shown', { author: 'sonnet', replaces: 2 })), '#4 Home Sonnet, 2026-12-27 (replaces #2)');
+  assert.equal(ledgerState(entry('shown')), 'On their list');
+  assert.equal(ledgerState(entry('replaced', { replaced_by: 9 })), 'Replaced by #9');
+  assert.match(ledgerState(entry('dropped')), /^Off their list/);
+  assert.equal(ledgerState(entry('hidden')), 'Hidden by you');
+});
+
+test('an answer to an entry says who agreed or disagreed, and why when they said', () => {
+  assert.equal(ledgerReplyLine({ who: 'sonic', stance: 'agree', reason: '' }), 'Sonic agreed.');
+  assert.equal(ledgerReplyLine({ who: 'muse', stance: 'disagree', reason: 'too broad' }), 'Muse disagreed: too broad');
+});
+
+test('a removed entry has nothing to hide, every other can be hidden or put back', () => {
+  assert.equal(canHide(entry('removed')), false);
+  for (const state of ['shown', 'dropped', 'replaced', 'withdrawn', 'hidden']) assert.equal(canHide(entry(state)), true);
 });

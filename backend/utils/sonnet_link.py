@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pymongo.errors import DuplicateKeyError
 
-from backend.utils import peer_code
+from backend.utils import peer_code, shared_ledger
 
 KEYS, THREADS = "saapp_sonnet_keys", "saapp_sonnet_threads"
 
@@ -417,7 +417,7 @@ def _insert(db: Any, username: str, purpose: str, opened_by: str, first: Optiona
     return thread_id
 
 
-def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = (), conversation: str = "") -> Dict[str, Any]:
+def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = (), conversation: str = "", ledger: str = "") -> Dict[str, Any]:
     """SONIC opens a thread: an `advice` brief for the advisor, or a `question` for a conversation. It waits for home-Sonnet and wakes a held `next`. Returns {"thread_id"}. Raises Refused: a purpose or
     kind off the list, words that are empty or too long, no home poller that checked in lately, one already open, or the day's limit reached. A check-in may carry `earlier`, the record of earlier exchanges that both
     sides are shown in the study's condition B, and may name its thread beforehand (`thread_id`), so its record can point at it before it exists. A
@@ -437,17 +437,19 @@ def open_thread(db: Any, username: str, purpose: str, kind: Any, text: Any, now:
     return {"thread_id": _insert(db, username, purpose, SONIC, _message(1, SONIC, kind, words, now), SONNET, SONIC if kind == QUESTION else None, now, thread_id,
                                   **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier and purpose == CHECKIN else {}),
                                   **({"tools": [str(tool) for tool in tools]} if tools and purpose in (CHECKIN, CHANNEL) else {}),
-                                  **({"conversation": str(conversation)[:64]} if conversation and purpose == CHANNEL else {}))}
+                                  **({"conversation": str(conversation)[:64]} if conversation and purpose == CHANNEL else {}),
+                                  **({"ledger": str(ledger)[:SENT_PROMPT_CHARS]} if ledger and purpose == CHECKIN else {}))}
 
 
-def open_opening(db: Any, username: str, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = ()) -> Dict[str, Any]:
+def open_opening(db: Any, username: str, now: Optional[datetime] = None, earlier: str = "", thread_id: str = "", tools: Any = (), ledger: str = "") -> Dict[str, Any]:
     """A check-in HOME-SONNET is offered the start of: a thread with no message yet, waiting on it. Its reply is the first message, or a PASS. Returns {"thread_id"}. Raises Refused, as `open_thread`. Blocking."""
     now = now or _now()
     if not is_connected(db, username, now):
         raise Refused("not_connected", "Your home Sonnet has not checked in lately, so there is nothing to send to.")
     ensure_room(db, username, CHECKIN, now)
     return {"thread_id": _insert(db, username, CHECKIN, SONNET, None, SONNET, None, now, thread_id, opening=True,
-                                 **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier else {}), **({"tools": [str(tool) for tool in tools]} if tools else {}))}
+                                 **({"earlier": str(earlier)[:SENT_PROMPT_CHARS]} if earlier else {}), **({"tools": [str(tool) for tool in tools]} if tools else {}),
+                                 **({"ledger": str(ledger)[:SENT_PROMPT_CHARS]} if ledger else {}))}
 
 
 def open_from_home(db: Any, key: Dict[str, Any], text: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -533,7 +535,7 @@ def post_sonic(db: Any, username: str, thread_id: Any, kind: Any, text: Any, now
     return _view(landed)
 
 
-def post_checkin(db: Any, username: str, thread_id: Any, text: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
+def post_checkin(db: Any, username: str, thread_id: Any, text: Any, now: Optional[datetime] = None, ledger: str = "") -> Dict[str, Any]:
     """SONIC's next message in a check-in, on its turn. Returns the thread as the caller may see it. Raises Refused. Blocking."""
     now = now or _now()
     words = clean_text(text, TEXT_CHARS, refuse=False)
@@ -541,7 +543,7 @@ def post_checkin(db: Any, username: str, thread_id: Any, text: Any, now: Optiona
     if doc.get("purpose") != CHECKIN or doc.get("waiting_on") != SONIC or doc.get("status") != WAITING:
         raise Refused("not_your_turn", "That thread is waiting for someone else.")
     status, waiting_on, _ = _after(doc, SONIC, MESSAGE, SONNET)
-    landed = _push(db, doc, _message(len(doc.get("messages") or []) + 1, SONIC, MESSAGE, words, now), now, status, waiting_on)
+    landed = _push(db, doc, _message(len(doc.get("messages") or []) + 1, SONIC, MESSAGE, words, now), now, status, waiting_on, **({"ledger": str(ledger)[:SENT_PROMPT_CHARS]} if ledger else {}))          # the list as it is now, for its next turn
     if landed is None:
         raise Refused("conflict", "That thread changed while you were answering. Look again.")
     if waiting_on == SONNET:
@@ -684,6 +686,8 @@ def claim(db: Any, key: Dict[str, Any], thread_id: Any, now: Optional[datetime] 
     instruction = INSTRUCTIONS[doc["purpose"]]
     if doc.get("opening"):                            # one home-Sonnet starts: it was not "contacted"
         instruction = CHECKIN_OPENED if doc.get("messages") else CHECKIN_OFFER
+    if doc.get("ledger"):                             # a check-in's: a channel turn carries it in its message
+        instruction = f"{instruction}\n\n{doc['ledger']}"
     return {**_view(doc), "instruction": instruction, "rules": RULES, "post_path": f"/api/sonnet/threads/{doc['_id']}/messages", "reply_shape": REPLY_SHAPE, "claim_token": doc.get("claim_token")}
 
 
@@ -724,7 +728,7 @@ def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str
     sent = body.get("sent")
     if doc.get("purpose") not in (CHECKIN, CHANNEL) or not isinstance(sent, dict):
         return {}
-    entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": str(sent.get("prompt") or "")[:SENT_PROMPT_CHARS],
+    entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": shared_ledger.referred(sent.get("prompt"))[:SENT_PROMPT_CHARS],          # the ledger is named, not copied (shared_ledger.py)
              "tool_version": str(sent.get("tool_version") or "")[:80], "at": now.isoformat()}
     entry.update(_told(sent))
     if "reply" in sent:                               # what came back, before the worker took END off; an older worker does not send it

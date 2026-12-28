@@ -80,7 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, muse_checkins, muse_link, peer_asks, sonnet_access, sonnet_link
+from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, muse_checkins, muse_link, peer_asks, shared_ledger, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
 from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service, peer_ask_service
 from backend.utils import sonic_folder as sonic_folder_utils
@@ -3593,6 +3593,29 @@ async def agent_channel_delete_all(current_user = Depends(get_member_user)):
 @app.delete("/api/agent-channel/{day}")
 async def agent_channel_delete_one(day: str, current_user = Depends(get_member_user)):
     return {"deleted": await agent_channel_service.remove(_muse_db_or_503(), current_user.get("sub"), day)}
+
+
+# ---- The shared ledger Sonic, their Muse and home Sonnet keep in check-ins and the channel (docs/shared-ledger.md, backend/utils/shared_ledger.py). The person reads it and can hide entries. ------
+
+@app.get("/api/agent-ledger")
+async def agent_ledger_page(current_user = Depends(get_member_user)):
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(sonnet_gate.allowed, username):
+        return {"available": False}
+    return {"available": True, "entries": await asyncio.to_thread(shared_ledger.listing, sonnet_gate.db_or_503(), username)}
+
+
+@app.post("/api/agent-ledger/{number}/hide")
+async def agent_ledger_hide(number: int, body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
+    """Takes an entry off the list the three are shown, or puts it back: {"hidden": true}."""
+    username = await sonnet_gate.person(current_user)
+    hidden = body.get("hidden")
+    if not isinstance(hidden, bool):
+        raise HTTPException(status_code=400, detail="Say whether it is hidden: true or false.")
+    if not await asyncio.to_thread(shared_ledger.set_hidden, sonnet_gate.db_or_503(), username, number, hidden):
+        raise HTTPException(status_code=404, detail="There is no such entry.")
+    await asyncio.to_thread(record_turn_counts, {"ledger_hidden" if hidden else "ledger_unhidden": 1})
+    return {"entries": await asyncio.to_thread(shared_ledger.listing, sonnet_gate.db_or_503(), username)}
 
 
 @app.get("/api/shared-moments")

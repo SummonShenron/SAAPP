@@ -1,5 +1,5 @@
 // src/api.ts
-import { deletePath, type CheckinPage } from './pages/connectionsLogic';
+import { deletePath, type CheckinPage, type LedgerEntry, type LedgerPage } from './pages/connectionsLogic';
 import type { PeerNote } from './components/peerNotes';
 import type { SessionCheck } from './utils/authReady';
 import { IDLE_LIMIT_MS, isKeepaliveLine, readOrGiveUp } from './streamWatchdog';
@@ -3020,6 +3020,11 @@ export const runChannel = (): Promise<CheckinPage> => taskRequest('/api/agent-ch
 export const exportChannel = (): Promise<{ records: unknown[] }> => taskRequest('/api/agent-channel/export', {}, 'Could not gather the records.');
 export const deleteChannel = (day?: string): Promise<{ deleted: number }> =>
   taskRequest(deletePath(day, '/api/agent-channel'), { method: 'DELETE' }, 'Could not delete that.');
+
+/** The ledger Sonic, their Muse and home Sonnet keep together (backend/utils/shared_ledger.py). */
+export const getLedger = (): Promise<LedgerPage> => taskRequest('/api/agent-ledger', {}, 'Could not load the ledger.');
+export const hideLedgerEntry = (number: number, hidden: boolean): Promise<{ entries: LedgerEntry[] }> =>
+  taskRequest(`/api/agent-ledger/${number}/hide`, { method: 'POST', body: JSON.stringify({ hidden }) }, 'Could not change that.');
 
 /** The same with their Muse, a separate group (backend/utils/muse_checkins.py). */
 export const getMuseCheckins = (): Promise<CheckinPage> => taskRequest('/api/muse-checkins', {}, 'Could not load the check-ins.');

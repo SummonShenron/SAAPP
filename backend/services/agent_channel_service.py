@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service
 from backend.utils import agent_channel as channel
-from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, sonnet_link
+from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -141,8 +141,28 @@ async def _claim(db: Any, record: Dict[str, Any], who: str, ref: str, now: datet
     return after if after is not None and mine[0] else None
 
 
+async def _ledger(db: Any, record: Dict[str, Any], now: datetime) -> str:
+    """The ledger as this turn is shown it; "" for a thread begun before there was one."""
+    if record.get("protocol_version") != channel.PROTOCOL_VERSION:
+        return ""
+    return await asyncio.to_thread(shared_ledger.block, db, record["username"], now)
+
+
+async def _file(db: Any, record: Dict[str, Any], who: str, said: str, turn: int, now: datetime) -> None:
+    """Does what the ledger lines of a turn that stands ask (backend/utils/shared_ledger.py). A failure is logged by its kind and costs only the lines: the turn is already recorded and counted."""
+    limit = muse_link.CHANNEL_REPLY_CHARS if who == channel.MUSE else 0          # Muse's link cuts without saying; the others' cuts say so
+    moves = shared_ledger.split(shared_ledger.uncut(said, limit))[1] if record.get("protocol_version") == channel.PROTOCOL_VERSION else []
+    if moves:
+        try:
+            done = await asyncio.to_thread(shared_ledger.file_turn, db, record["username"], who, moves, shared_ledger.CHANNEL, record["_id"], str(turn), now)
+            for key, amount in done.items():
+                await asyncio.to_thread(_count, key, amount)
+        except Exception as problem:
+            logger.warning("[ledger] filing a channel turn's lines failed (%s).", type(problem).__name__)
+
+
 async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[list] = None, reason: str = "",
-                   call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None, leaving: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                   call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None, leaving: Optional[str] = None, said: str = "") -> Optional[Dict[str, Any]]:
     """Writes how one turn ended, and whatever was sent and said for it. Returns the record after it, or None when it was stopped meanwhile or `record`'s turn is no longer the one out (another server
     finished it): then nothing is written."""
     seen = _turn_of(record)
@@ -167,6 +187,8 @@ async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now:
     after = await asyncio.to_thread(channel.change, db, record["username"], record["_id"], now, work)
     if after is None or stale[0]:
         return None
+    if outcome in (channel.WROTE, channel.PASSED):
+        await _file(db, after, who, said, len(after.get("turns") or []), now)
     if outcome == channel.WROTE:
         await asyncio.to_thread(_count, "channel_said")
         if len(after.get("messages") or []) == 1:
@@ -190,7 +212,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if record.get("code_repo"):
         sonnet_too = await asyncio.to_thread(sonnet_link.code_ready, db, record["username"], now)
         code = peer_code.about(record["code_repo"], "Muse and Home Sonnet" if sonnet_too else "Muse")
-    system, prompt = channel.system_prompt(bool(record.get("peer_history")), own, code), channel.prompt_for(channel.SONIC, earlier, messages)
+    system, prompt = channel.system_prompt(bool(record.get("peer_history")), own, code), channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now))
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION, code=peer_code.reader(record["username"], record))
     words, used, problem_used = "", {}, None
@@ -211,7 +233,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     outcome, text, to = channel.read_turn(words, channel.SONIC, not messages)
     leaving = channel.goodbye(words, channel.SONIC, not messages)
     reason = text if outcome == channel.PASSED else ""
-    return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving)
+    return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving, said=str(words or ""))
 
 
 def _still_wanted(db: Any, username: str, record: str, ref: str, shown: List[str]) -> bool:
@@ -231,7 +253,7 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
     if not there:
         holding = who == channel.SONNET and (await asyncio.to_thread(sonnet_link.peer_state, db, username, now)).get("peer_holding")
         return await _decided(db, record, who, channel.UNREACHABLE, now, reason=HOLDING if holding else "")
-    prompt = channel.prompt_for(who, earlier, record.get("messages") or [])
+    prompt = channel.prompt_for(who, earlier, record.get("messages") or [], await _ledger(db, record, now))
     ref = uuid.uuid4().hex[:16] if who == channel.MUSE else sonnet_link.new_thread_id()
     can_read = bool(record.get("code_repo")) and (who == channel.MUSE or await asyncio.to_thread(sonnet_link.code_ready, db, username, now))
     tools = (channel.LOOK_UP, peer_code.NAME) if can_read else (channel.LOOK_UP,)
@@ -291,7 +313,7 @@ async def _collect(db: Any, record: Dict[str, Any], now: datetime) -> Optional[D
         call["reply"] = raw
     outcome, text, to = channel.read_turn(raw, who, opening)
     leaving = channel.goodbye(raw, who, opening)
-    return await _decided(db, record, who, outcome, now, text if outcome == channel.WROTE else "", to, text if outcome == channel.PASSED else "", call=call, leaving=leaving)
+    return await _decided(db, record, who, outcome, now, text if outcome == channel.WROTE else "", to, text if outcome == channel.PASSED else "", call=call, leaving=leaving, said=raw)
 
 
 def _waiting_on(db: Any, username: str, who: str, ref: str) -> Optional[Dict[str, Any]]:

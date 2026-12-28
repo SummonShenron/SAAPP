@@ -2798,6 +2798,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "shared_ledger",
+        "requires": [
+            "backend/utils/shared_ledger.py::def file",
+            "local/src/components/LedgerSection.tsx",
+        ],
+        "month": "2026-12",
+        "title": "A ledger kept with your Muse and home Sonnet",
+        "line": (
+            "For admins: in check-ins and the shared channel, your Muse, your home Sonnet and I keep a ledger together: each may add an entry, or agree or disagree with one. You can read and hide it on the shared channel tab of Connections."
+        ),
+        "keywords": ["shared ledger"],
+        "volunteer": [],
+    },
+    {
         "id": "checkin_lookup",
         "requires": [
             "backend/utils/checkin_tools.py::def search",

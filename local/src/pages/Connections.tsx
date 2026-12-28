@@ -4,6 +4,7 @@ import { addressedTo, canRunNow, channelLine, latestOnly, oneRun, outcomeLine, q
 import RunnerSettingsCard from '../components/RunnerSettingsCard';
 import SonnetSettingsCard from '../components/SonnetSettingsCard';
 import MuseSettingsCard from '../components/MuseSettingsCard';
+import LedgerSection from '../components/LedgerSection';
 import { useIsGlobalAdmin } from '../hooks/useIsGlobalAdmin';
 import './__styles__/Account.css';
 import './__styles__/AccountSidebar.css';
@@ -185,7 +186,7 @@ export const ConnectionsPage: React.FC = () => {
             )}
             {tab !== 'setup' && (
               <div className="vertical-card-stack">
-                {tab === 'channel' ? <CheckinSection source="channel" /> : <><CheckinSection source="sonnet" /><CheckinSection source="muse" /></>}
+                {tab === 'channel' ? <><CheckinSection source="channel" /><LedgerSection /></> : <><CheckinSection source="sonnet" /><CheckinSection source="muse" /></>}
               </div>
             )}
           </div>

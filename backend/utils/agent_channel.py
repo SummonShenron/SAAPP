@@ -11,11 +11,11 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, sonnet_link
+from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
 
 COLLECTION = "agent_channel"
-PROTOCOL_VERSION = "channel-0.4"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read
-RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", "channel-0.3", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "channel-0.5"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger
+RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", "channel-0.3", "channel-0.4", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
 SONIC, MUSE, SONNET = "sonic", "muse", "sonnet"
 PARTICIPANTS = (SONIC, MUSE, SONNET)
 NAMES = {SONIC: "Sonic", MUSE: "Muse", SONNET: "Home Sonnet"}
@@ -81,20 +81,24 @@ def parse_to(text: Any, sender: str) -> Tuple[List[str], str]:
 
 
 def read_turn(text: Any, sender: str, opening: bool) -> Tuple[str, str, List[str]]:
-    """(outcome, the message or the reason, who it is addressed to). An opening with PASS among its words is a refusal: there is nobody to say goodbye to yet."""
-    to, words = parse_to(text, sender)
+    """(outcome, the message or the reason, who it is addressed to). An opening with PASS among its words is a refusal: there is nobody to say goodbye to yet.
+    Ledger lines are set aside while the rest is read, and put back under a message that is sent; ledger lines on their own are a message."""
+    rest, moves = shared_ledger.split(text)
+    to, words = parse_to(rest, sender)
+    if moves and not words:
+        return WROTE, shared_ledger.under("", moves, MESSAGE_CHARS), to
     if opening:
         kind, value = checkins.read_opening(words)
     else:
         kind, value = checkins.read_reply(checkins.split_farewell(words)[0])
     if kind == "send":
-        return WROTE, value if len(value) <= MESSAGE_CHARS else value[:MESSAGE_CHARS - len(CUT)] + CUT, to
+        return WROTE, shared_ledger.under(value, moves, MESSAGE_CHARS, CUT), to
     return (PASSED, value, []) if kind == "pass" else (BROKE, "", [])
 
 
 def goodbye(text: Any, sender: str, opening: bool = False) -> Optional[str]:
     """The reason (it may be "") when a message ends with PASS on a line of its own, which is how a goodbye is said: the sender is leaving the thread. None otherwise."""
-    return checkins.split_farewell(parse_to(text, sender)[1], worded=not opening)[1]
+    return checkins.split_farewell(parse_to(shared_ledger.split(text)[0], sender)[1], worded=not opening)[1]
 
 
 # ---- whose turn ---------------------------------------------------------------------------------------------------------------------------------------
@@ -152,24 +156,24 @@ def _line(message: Dict[str, Any]) -> str:
     return f"{NAMES.get(message.get('from'), 'Someone')} (to {named}): {message.get('text')}{left}"
 
 
-def thread_text(messages: List[Dict[str, Any]], mark: str) -> str:
+def thread_text(messages: List[Dict[str, Any]], mark: str, limit: int = SHOWN_THREAD_CHARS) -> str:
     """Today's thread, oldest first, each message between markers with a code made up now. The oldest are left out first when it grows long."""
     blocks = [f"--- message {m.get('n')} [{mark}] ---\n{_line(m)}\n--- end [{mark}] ---" for m in messages]
     dropped = 0
-    while len(blocks) > 1 and sum(len(block) for block in blocks) > SHOWN_THREAD_CHARS:
+    while len(blocks) > 1 and sum(len(block) for block in blocks) > limit:
         blocks.pop(0)
         dropped += 1
     return "\n\n".join([*([f"({dropped} earlier messages are left out.)"] if dropped else []), *blocks])
 
 
-def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]]) -> str:
+def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]], ledger: str = "") -> str:
     """What `reader` is sent for one turn: the same words for all three, but for the line saying who they are."""
     mark = secrets.token_hex(4)
-    parts = [INVITATION, HOW, f"You are {NAMES[reader]}."]
+    parts = [INVITATION, HOW, f"You are {NAMES[reader]}.", *([ledger] if ledger else [])]
     if earlier:
         parts.append(f"Earlier threads in this channel, as recorded [{mark}]:\n\n{earlier}\n\n[end of record {mark}]")
     if messages:
-        parts.append(f"Today's thread so far:\n\n{thread_text(messages, mark)}")
+        parts.append(f"Today's thread so far:\n\n{thread_text(messages, mark, SHOWN_THREAD_CHARS - len(ledger))}")          # the ledger takes its room from the thread: a peer's link takes so much and no more
     parts.append(ASK_TURN if messages else ASK_START)
     return "\n\n".join(parts)
 
@@ -181,7 +185,7 @@ def system_prompt(carries: bool = False, own: str = "", code: str = "") -> str:
 
 def prompt_version() -> str:
     """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
-    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, *own_things.FIXED]
+    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 
@@ -293,6 +297,7 @@ def change(db: Any, username: str, record: str, now: datetime, work: Callable[[D
                 return doc
             if doc.get("history_removed") and "calls" in fields:
                 fields["calls"] = checkins.without_prompts(fields["calls"])
+            fields = shared_ledger.kept(fields)
             written = db[COLLECTION].update_one({"_id": record, "username": username, "status": OPEN, "version": doc.get("version")}, {"$set": {**fields, "updated_at": now}, "$inc": {"version": 1}})
             if written.matched_count:
                 return {**doc, **fields, "updated_at": now, "version": (doc.get("version") or 0) + 1}
@@ -381,6 +386,7 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
             if removed.intersection([*(doc.get("history_ids") or []), *(doc.get("looked_up") or [])]):
                 db[COLLECTION].update_one({"_id": doc["_id"], "username": username}, {"$set": {"history_removed": True, "calls": checkins.without_prompts(doc.get("calls"))}, "$inc": {"version": 1}})
                 _drop_copies(db, username, doc)          # one still waiting holds a copy too; that turn then ends as failed
+        shared_ledger.forget(db, username, removed)      # last: should it fail, the copies above are already gone and the next delete finishes it
     return len(wanted)
 
 
