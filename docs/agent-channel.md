@@ -24,7 +24,7 @@ Optional: a worker started with `--with-history` answers as a frozen copy of the
 
 ## Records
 
-`agent_channel` holds one record a thread: every message with sender, time and addressed-to; every turn and how it ended; what each was sent. Delete and Clear All remove it, with the copies on both links and in later threads.
+`agent_channel` holds one record a thread: every message with sender, time and addressed-to; every turn and how it ended; what each was sent (the shared ledger by entry number, not its words). Delete and Clear All remove it, with the copies on both links and in later threads.
 
 ## Sonic recalling the talks
 

@@ -31,7 +31,7 @@ POST = "https://www.instagram.com/p/Dgqxj20JAaE/"
 
 def without_ledger(text):
     """A turn's words without the shared ledger block, which carries a code made up each time (backend/tests/test_shared_ledger.py covers it)."""
-    return re.sub(r"\n*THE LEDGER \[(\w+)\].*?\[end of ledger \1\]\n*", "", text, flags=re.DOTALL)
+    return re.sub(r"\n*(?:THE LEDGER \[(\w+)\].*?\[end of ledger \1\]|\[the ledger was shown here: [^\]]*\])\n*", "", text, flags=re.DOTALL)
 
 
 @pytest.fixture(autouse=True)

@@ -134,9 +134,9 @@ async def ledger_for(db: Any, record: Dict[str, Any], version: str, now: datetim
     return await asyncio.to_thread(shared_ledger.block, db, record["username"], now)
 
 
-async def file_ledger(db: Any, record: Dict[str, Any], version: str, group: str, who: str, said: Any, turn: int, now: datetime) -> None:
+async def file_ledger(db: Any, record: Dict[str, Any], version: str, group: str, who: str, said: Any, turn: int, now: datetime, limit: int = 0) -> None:
     """Does what the ledger lines of one turn ask (backend/utils/shared_ledger.py). Filing a turn again changes nothing. A failure is logged by its kind and costs only the lines, not the turn."""
-    moves = shared_ledger.split(said)[1] if record.get("protocol_version") == version else []
+    moves = shared_ledger.split(shared_ledger.uncut(said, limit))[1] if record.get("protocol_version") == version else []
     if moves:
         try:
             done = await asyncio.to_thread(shared_ledger.file_turn, db, record["username"], who, moves, group, record["_id"], f"{who}:{turn}", now)
@@ -144,6 +144,23 @@ async def file_ledger(db: Any, record: Dict[str, Any], version: str, group: str,
                 await asyncio.to_thread(_count, key, amount)
         except Exception as problem:
             logger.warning("[ledger] filing a check-in's lines failed (%s).", type(problem).__name__)
+
+
+async def _file_sonnets(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], now: datetime) -> None:
+    """Files each of home Sonnet's messages once, noted on the record. Read again on a later look, a line that could not be done the first time would be done once its number existed: an agreement with an
+    entry it had never seen."""
+    if record.get("protocol_version") != checkins.PROTOCOL_VERSION:
+        return
+    done = list(record.get("ledger_filed") or [])
+    new = [m for m in messages if m.get("from") == sonnet_link.SONNET and f"{record.get('thread_id')}:{m.get('n')}" not in done]
+    if not new:
+        return
+    done += [f"{record.get('thread_id')}:{m.get('n')}" for m in new]
+    if not await asyncio.to_thread(checkins.update, db, record["username"], record["_id"], now, ledger_filed=done):
+        return                                          # stopped or deleted meanwhile
+    record["ledger_filed"] = done
+    for message in new:
+        await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, message.get("text"), message.get("n"), now)
 
 
 def _made_by(settings: Dict[str, Any]) -> Dict[str, str]:
@@ -449,8 +466,7 @@ async def _opening(db: Any, record: Dict[str, Any], thread: Dict[str, Any], now:
         return None
     rest, moves = shared_ledger.split(said[0].get("text")) if said else ("", [])
     kind, reason = ("send", "") if moves and not rest else checkins.read_opening(rest) if said else ("pass", "")
-    if said:
-        await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, said[0].get("text"), said[0].get("n"), now)
+    await _file_sonnets(db, record, said[:1], now)
     if kind == "send":
         if not await asyncio.to_thread(checkins.update, db, username, record["_id"], now, opened_by=sonnet_link.SONNET, peer_opening=False):
             return checkins.STOPPED
@@ -504,9 +520,7 @@ async def advance(db: Any, record: Dict[str, Any], now: datetime, spend: MaySpen
     if thread.get("lookups"):
         kept["peer_lookups"] = thread["lookups"]
     record = {**record, **kept}
-    for message in messages:                            # read again on each look: filing a turn twice changes nothing
-        if message["from"] == sonnet_link.SONNET:
-            await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONNET, message.get("text"), message.get("n"), now)
+    await _file_sonnets(db, record, messages, now)
     state = thread.get("status")
     if state not in sonnet_link.OPEN_STATES:
         if state == sonnet_link.DONE:

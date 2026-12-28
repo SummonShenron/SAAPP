@@ -23,6 +23,7 @@ from backend.utils import own_things
 from backend.utils import peer_code
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
+from backend.utils import shared_ledger
 from backend.utils import sonnet_link as sl
 from backend.utils.time_utils import local_now
 
@@ -35,7 +36,7 @@ WHO_FIRST = ck.who_first          # the real one: a fixture pins the order for t
 
 def without_ledger(text):
     """A turn's words without the shared ledger block, which carries a code made up each time (backend/tests/test_shared_ledger.py covers it)."""
-    return re.sub(r"\n*THE LEDGER \[(\w+)\].*?\[end of ledger \1\]\n*", "", text, flags=re.DOTALL)
+    return re.sub(r"\n*(?:THE LEDGER \[(\w+)\].*?\[end of ledger \1\]|\[the ledger was shown here: [^\]]*\])\n*", "", text, flags=re.DOTALL)
 
 
 @pytest.fixture(autouse=True)
@@ -412,7 +413,7 @@ def test_the_record_keeps_exactly_what_each_side_was_sent_on_every_turn(db):
         sonnet_says(db, now, words, sent={"system": f"system {turn}", "prompt": f"prompt {turn}\n  spaced   out ", "tool_version": "9.9"})
         tick(db, now, sonic)
     record = today(db, now)
-    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, prompt) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
+    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, shared_ledger.referred(prompt)) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
     assert [(c["who"], c["model"], c["system"], c["prompt"], c["tool_version"]) for c in record["peer_calls"]] == [
         ("sonnet", "claude-sonnet-test", f"system {turn}", f"prompt {turn}\n  spaced   out ", "9.9") for turn in (1, 2)]
     assert all(c["at"] == now.isoformat() for c in record["sonic_calls"] + record["peer_calls"])
@@ -427,7 +428,7 @@ def test_what_sonic_was_sent_is_kept_when_it_passes_or_fails(db, reply):
     home(db, now)
     sonic = Sonic(reply)
     tick(db, now, sonic)
-    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], sonic.asked[0][2])]
+    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], shared_ledger.referred(sonic.asked[0][2]))]
 
 
 @pytest.mark.parametrize("failed", [True, False])
@@ -515,7 +516,7 @@ def test_deleting_an_exchange_leaves_records_that_never_showed_it(db):
     old = a_past(db, now)                                   # made after the chance, so it was never shown in it
     ck.delete(db, USER, old)
     record = today(db, now)
-    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == sonic.asked[0][2]
+    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == shared_ledger.referred(sonic.asked[0][2])
 
 
 @pytest.mark.parametrize("who", ["sonic", "sonnet"])

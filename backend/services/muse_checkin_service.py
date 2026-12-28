@@ -332,7 +332,7 @@ async def _take_opening(db: Any, record: Dict[str, Any], view: Dict[str, Any], n
     if not await asyncio.to_thread(muse_checkins.keep_peer, db, username, record["_id"], now, answer={"reply": raw, "end": ended}, lookups=view.get("lookups"), **fields):
         return "changed", record
     record = {**record, **fields}
-    await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, 1, now)
+    await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, 1, now, muse_link.REPLY_CHARS)
     if kind == "send":
         await asyncio.to_thread(_count, "muse_checkin_peer_opened")
         return None, record
@@ -371,7 +371,7 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
     if not await asyncio.to_thread(muse_checkins.keep_peer, db, record["username"], record["_id"], now, answer={"reply": raw, "end": bool(result.get("end"))}, lookups=view.get("lookups"), **fields):
         return "changed", record
     record = {**record, **fields}
-    await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, turn, now)
+    await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, turn, now, muse_link.REPLY_CHARS)
     if kind == "send":
         await asyncio.to_thread(_count, "muse_checkin_reply")
         return None, record

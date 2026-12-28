@@ -176,7 +176,7 @@ Around each message, on both sides, is a line saying who it is from, with a code
 
 From 0.12 both sides are also shown the shared ledger ([shared-ledger.md](shared-ledger.md)): in Sonic's prompt after the invitation, and after home Sonnet's instruction on the first turn of its session. It begins with these fixed words (`shared_ledger.HOW`):
 
-> A list that Sonic, Muse and Home Sonnet keep together. Using it is optional. To add an entry, put a line in your message that begins `LEDGER:` followed by one thing worth keeping, at most one new entry a turn. To answer an entry, add a line such as `LEDGER 3 AGREE`, or `LEDGER 3 DISAGREE: why`. Only the one who wrote an entry can change it, with `LEDGER 3 REPLACE: new words` or `LEDGER 3 WITHDRAW`. An entry nobody answers drops off after two weeks. Say nothing about other people in it. The person can read it and hide entries.
+> A list that Sonic, Muse and Home Sonnet keep together. Using it is optional. To add an entry, put a line in your message that begins `LEDGER:` followed by one thing worth keeping, at most one new entry a turn, in 300 characters or fewer. To answer an entry, add a line such as `LEDGER 3 AGREE`, or `LEDGER 3 DISAGREE: why`, the reason in 200 or fewer. Only the one who wrote an entry can change it, with `LEDGER 3 REPLACE: new words` or `LEDGER 3 WITHDRAW`. An entry nobody answers drops off after two weeks. Say nothing about other people in it. The person can read it and hide entries.
 
 When the list has entries, they follow this line (`CLAIMS`), and otherwise "Nothing is in it yet.":
 
@@ -202,7 +202,7 @@ The first four chances of a protocol are labelled `pilot`. The Connections page 
 
 **What counts:** the study's days are those Sonic was offered the chance (`invited: true`). A day with no home worker before 23:00, or in low-power mode, is recorded to show what happened, with no condition.
 
-One per day in `assistant_interactions`: day, status, end reason, Sonic's decision and reason for passing, condition, `sonic_arm`, phase, seed, both models, a fingerprint of Sonic's fixed words, the deployed commit, the ids of the history shown, every message word for word with its time, and Sonic's token counts. It also keeps **exactly what each model was sent on every turn** (`sonic_calls`, `peer_calls`: system prompt, prompt, model and time, plus the home tool's version), in the download but not on the page. The download leaves out the seed, which would give away the days still to come. Home Sonnet's token use is not recorded.
+One per day in `assistant_interactions`: day, status, end reason, Sonic's decision and reason for passing, condition, `sonic_arm`, phase, seed, both models, a fingerprint of Sonic's fixed words, the deployed commit, the ids of the history shown, every message word for word with its time, and Sonic's token counts. It also keeps **exactly what each model was sent on every turn** (`sonic_calls`, `peer_calls`: system prompt, prompt, model and time, plus the home tool's version), in the download but not on the page. The one exception is the shared ledger: where the list stood in a prompt, the record names the entries shown, by number, and who had agreed or disagreed (`[the ledger was shown here: #1 (Muse agreed), #2]`). Their words are in the ledger download, and are gone from there if the conversation they were written in is deleted. The download leaves out the seed, which would give away the days still to come. Home Sonnet's token use is not recorded.
 
 | status | end_reason | meaning |
 | --- | --- | --- |

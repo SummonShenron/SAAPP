@@ -149,7 +149,7 @@ def open_record(db: Any, username: str) -> Optional[Dict[str, Any]]:
 
 def update(db: Any, username: str, record: str, now: datetime, **fields: Any) -> bool:
     """Only a record still open is written to: one stopped or deleted meanwhile stays as it is. Says whether it was written. Blocking."""
-    found = db[COLLECTION].update_one({"_id": record, "username": username, "status": {"$in": list(checkins.OPEN_STATES)}}, {"$set": {**fields, "updated_at": now}})
+    found = db[COLLECTION].update_one({"_id": record, "username": username, "status": {"$in": list(checkins.OPEN_STATES)}}, {"$set": {**shared_ledger.kept(fields), "updated_at": now}})
     return bool(found.matched_count)
 
 
@@ -216,8 +216,8 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
             _drop_requests(db, username, doc)
             db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "provider": PROVIDER, "kind": checkins.DELETED, "day": doc.get("day"), "invited": bool(doc.get("invited")),
                                        "protocol_version": doc.get("protocol_version"), "trigger": doc.get("trigger"), "created_at": doc.get("created_at"), "updated_at": now})    # one write: the day is never left without a marker
-        shared_ledger.forget(db, username, {doc["_id"] for doc in wanted})
         _forget_copies(db, username, {doc["_id"] for doc in wanted})
+        shared_ledger.forget(db, username, {doc["_id"] for doc in wanted})          # last: should it fail, the copies above are already gone and the next delete finishes it
     return len(wanted)
 
 

@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pymongo.errors import DuplicateKeyError
 
-from backend.utils import peer_code
+from backend.utils import peer_code, shared_ledger
 
 KEYS, THREADS = "saapp_sonnet_keys", "saapp_sonnet_threads"
 
@@ -728,7 +728,7 @@ def _calls(doc: Dict[str, Any], body: Dict[str, Any], now: datetime) -> Dict[str
     sent = body.get("sent")
     if doc.get("purpose") not in (CHECKIN, CHANNEL) or not isinstance(sent, dict):
         return {}
-    entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": str(sent.get("prompt") or "")[:SENT_PROMPT_CHARS],
+    entry = {"who": SONNET, "model": str(body.get("model") or "")[:80], "system": str(sent.get("system") or "")[:SENT_SYSTEM_CHARS], "prompt": shared_ledger.referred(sent.get("prompt"))[:SENT_PROMPT_CHARS],          # the ledger is named, not copied (shared_ledger.py)
              "tool_version": str(sent.get("tool_version") or "")[:80], "at": now.isoformat()}
     entry.update(_told(sent))
     if "reply" in sent:                               # what came back, before the worker took END off; an older worker does not send it

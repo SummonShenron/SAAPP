@@ -150,7 +150,8 @@ async def _ledger(db: Any, record: Dict[str, Any], now: datetime) -> str:
 
 async def _file(db: Any, record: Dict[str, Any], who: str, said: str, turn: int, now: datetime) -> None:
     """Does what the ledger lines of a turn that stands ask (backend/utils/shared_ledger.py). A failure is logged by its kind and costs only the lines: the turn is already recorded and counted."""
-    moves = shared_ledger.split(said)[1] if record.get("protocol_version") == channel.PROTOCOL_VERSION else []
+    limit = muse_link.CHANNEL_REPLY_CHARS if who == channel.MUSE else 0          # Muse's link cuts without saying; the others' cuts say so
+    moves = shared_ledger.split(shared_ledger.uncut(said, limit))[1] if record.get("protocol_version") == channel.PROTOCOL_VERSION else []
     if moves:
         try:
             done = await asyncio.to_thread(shared_ledger.file_turn, db, record["username"], who, moves, shared_ledger.CHANNEL, record["_id"], str(turn), now)

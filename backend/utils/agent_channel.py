@@ -297,6 +297,7 @@ def change(db: Any, username: str, record: str, now: datetime, work: Callable[[D
                 return doc
             if doc.get("history_removed") and "calls" in fields:
                 fields["calls"] = checkins.without_prompts(fields["calls"])
+            fields = shared_ledger.kept(fields)
             written = db[COLLECTION].update_one({"_id": record, "username": username, "status": OPEN, "version": doc.get("version")}, {"$set": {**fields, "updated_at": now}, "$inc": {"version": 1}})
             if written.matched_count:
                 return {**doc, **fields, "updated_at": now, "version": (doc.get("version") or 0) + 1}
@@ -381,11 +382,11 @@ def delete(db: Any, username: str, record: Optional[str] = None, now: Optional[d
             db[COLLECTION].replace_one({"_id": doc["_id"], "username": username}, {"username": username, "kind": DELETED, "day": doc.get("day"), "trigger": doc.get("trigger"),
                                        "protocol_version": doc.get("protocol_version"), "created_at": doc.get("created_at"), "updated_at": now})
         removed = {doc["_id"] for doc in wanted}
-        shared_ledger.forget(db, username, removed)
         for doc in _records(db, username):
             if removed.intersection([*(doc.get("history_ids") or []), *(doc.get("looked_up") or [])]):
                 db[COLLECTION].update_one({"_id": doc["_id"], "username": username}, {"$set": {"history_removed": True, "calls": checkins.without_prompts(doc.get("calls"))}, "$inc": {"version": 1}})
                 _drop_copies(db, username, doc)          # one still waiting holds a copy too; that turn then ends as failed
+        shared_ledger.forget(db, username, removed)      # last: should it fail, the copies above are already gone and the next delete finishes it
     return len(wanted)
 
 

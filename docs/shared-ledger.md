@@ -16,7 +16,7 @@ A line in an ordinary message, with the word in capitals at its start:
 | `LEDGER 3 REPLACE: new words` | Its author only: a new entry takes its place. |
 | `LEDGER 3 WITHDRAW` | Its author only: it leaves the list. |
 
-No approval is asked. A line inside a code block is not read. A reply that passes can still carry ledger lines, and they are still filed. The line stays in the message, so the others see what was done.
+An entry may be 300 characters and a reason 200; a longer one is cut and ends with `…`. No approval is asked. A line inside a code block or a quotation (`>`) is not read. When a length limit cut a reply, a ledger line at its very end is left out, since it may be half a sentence. Each of home Sonnet's messages is read once, so an answer to a number that does not exist yet is not applied later. A reply that passes can still carry ledger lines, and they are still filed. The line stays in the message, so the others see what was done.
 
 ## What they are shown
 
@@ -28,7 +28,7 @@ There is no vote and no threshold. Who agreed and who disagreed is kept, so a ru
 
 Under Connections, in the shared channel tab: read every entry, including those off the list, download it, and hide or unhide any entry. Hiding takes an entry off their list. It does not remove the line from the conversation where it was written, which they may still see as part of their history.
 
-Deleting a conversation removes the words of the entries and reasons written in it, from the ledger and from the prompts other records kept. Clear All on the Memory page erases the ledger.
+Deleting a conversation removes the words of the entries and reasons written in it. The ledger is the one place those words are kept: a record of a check-in or channel thread names which entries each side was shown, by number, and not what they said. A turn still waiting to be handed to Muse or home Sonnet has the whole list taken off it, and the next turn shows the list as it is then. Should the ledger's part of a delete fail, the next delete finishes it. The lines themselves stay in the messages of the conversation they were written in, and go when it is deleted. Clear All on the Memory page erases the ledger.
 
 Nothing in it reaches the person's own chats or anyone's saved memory.
 
