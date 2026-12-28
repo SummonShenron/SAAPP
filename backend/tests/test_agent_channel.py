@@ -12,6 +12,7 @@ from backend.auth import isolation_auth as ia
 from backend.services import agent_channel_service as service
 from backend.services import checkin_service as shared
 from backend.tests.fake_runner_db import FakeDB
+from backend.utils import peer_code
 from backend.utils import checkin_tools, own_things
 from backend.tests.import_app import import_app
 from backend.utils import agent_channel as ch
@@ -1012,8 +1013,10 @@ def test_a_day_skipped_for_budget_notes_it_too(db):
 def test_threads_from_the_protocol_before_are_still_remembered(db):
     old = old_thread(db, "old", "the lighthouse keeper")
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.1"}})
-    assert ch.PROTOCOL_VERSION == "channel-0.3" and ch.history(db, USER, "none")[1] == [old]
+    assert ch.PROTOCOL_VERSION == "channel-0.4" and ch.history(db, USER, "none")[1] == [old]
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.2"}})
+    assert ch.history(db, USER, "none")[1] == [old]
+    db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.3"}})
     assert ch.history(db, USER, "none")[1] == [old]
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.0"}})
     assert ch.history(db, USER, "none")[1] == []
@@ -1028,3 +1031,145 @@ def test_sonic_is_shown_its_own_things_and_a_thread_begun_under_an_earlier_versi
     muse_says(db, "TO: Sonic\nHello Sonic.")
     tick(db, second)
     assert own_things.HEADER not in second.asked[0][1]
+
+
+def readable(monkeypatch, repo="someone/thing"):
+    """A selected public repository, with what a read returns made up here (backend/tests/test_peer_code.py covers the reading)."""
+    monkeypatch.setattr(peer_code, "repo_for", lambda username: repo)
+    monkeypatch.setattr(peer_code, "look", lambda username, found_in, args: f"code of {found_in} for {peer_code.asked(args)}")
+
+
+class Reads:
+    """Sonic reads the code, then says something."""
+
+    def __init__(self, say="TO: Muse\nI looked.", times=1):
+        self.say, self.times = say, times
+
+    async def __call__(self, model, system, prompt, lookup=None):
+        self.system, self.names = system, [one["name"] for one in lookup.declarations]
+        self.found = [await lookup(peer_code.NAME, {"find": "parser"}) for _ in range(self.times)]
+        return self.say, dict(USED)
+
+
+def reading_home(db, code=True):
+    key = home(db)
+    sonnet_link.check_in(db, key, NOW, checkins=True, channel=True, code=code)
+    return key
+
+
+def test_sonic_reads_the_code_in_the_channel_with_its_own_limit_and_it_is_kept(db, monkeypatch, counted):
+    readable(monkeypatch)
+    reading_home(db)
+    sonic = Reads(times=peer_code.MAX_LOOKS + 1)
+    one = started(db, "sonic", "muse", sonic=sonic)
+    assert sonic.names == [ch.LOOK_UP, peer_code.NAME] and peer_code.about("someone/thing", "Muse and Home Sonnet") in sonic.system
+    assert sonic.found == ["code of someone/thing for find: parser"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
+    kept = record(db, one)["calls"][0]["lookups"]
+    assert [made["tool"] for made in kept] == [peer_code.NAME] * peer_code.MAX_LOOKS and record(db, one)["code_repo"] == "someone/thing"
+    assert counted and keys(counted).count("channel_code_read") == 1 and "peer_code_read" not in keys(counted) and "channel_lookup_sonic" not in keys(counted)
+
+
+def test_muse_reads_the_code_on_its_turn_up_to_the_limit(db, monkeypatch, counted):
+    readable(monkeypatch)
+    started(db, "sonic", "muse", sonic=Reads())
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    view = ml.claim(db, key, request_id, NOW)
+    assert view["instruction"].endswith(ml.CODE_WORDS)
+    got = [service.muse_lookup(db, key, request_id, None, NOW, code={"path": "a.py"}) for _ in range(peer_code.MAX_LOOKS + 1)]
+    assert got == ["code of someone/thing for path: a.py"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
+    assert [made["query"] for made in db[ml.REQUESTS].find_one({"_id": request_id})["lookups"]] == ["path: a.py"] * peer_code.MAX_LOOKS
+    assert service.muse_lookup(db, key, request_id, "anything", NOW) != checkin_tools.USED_UP          # the search of earlier threads is counted apart
+    assert keys(counted).count("channel_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in keys(counted)
+
+
+def read_by(call):
+    return [(made.get("tool"), made["query"]) for made in call.get("lookups") or []]
+
+
+def test_what_muse_is_shown_of_the_code_stays_on_the_channel_record_with_what_it_was_sent(db, monkeypatch, counted):
+    readable(monkeypatch)
+    one = started(db, "sonic", "muse", sonic=Reads())
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    view = ml.claim(db, key, request_id, NOW)
+    service.muse_lookup(db, key, request_id, "earlier", NOW)
+    service.muse_lookup(db, key, request_id, None, NOW, code={"path": "a.py"})
+    wanted = [(None, "earlier"), (peer_code.NAME, "path: a.py")]
+    turn = record(db, one)["calls"][-1]
+    assert read_by(turn) == wanted and turn["instruction"] == view["instruction"] == ml.KINDS[ml.CHANNEL] + ml.CODE_WORDS          # written as it is read, so a turn that fails keeps it
+    ml.submit_result(db, key, request_id, {"status": "found", "reply": "TO: Sonic\nIt parses."}, NOW)
+    tick(db)
+    turn = record(db, one)["calls"][1]
+    assert turn["who"] == "muse" and turn["reply"] and read_by(turn) == wanted and turn["lookups"][1]["result"] == "code of someone/thing for path: a.py"
+
+
+def test_what_home_sonnet_is_shown_of_the_code_stays_on_the_channel_record(db, monkeypatch, counted):
+    readable(monkeypatch)
+    key = reading_home(db)
+    one = started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
+    thread_id = sonnet_link.next_thread(db, key, NOW, True, True, True)
+    view = sonnet_link.claim(db, key, thread_id, NOW)
+    service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"})
+    assert read_by(record(db, one)["calls"][-1]) == [(peer_code.NAME, "find: x")]
+    body = {"kind": "answer", "to": "sonic", "text": "TO: Sonic\nSeen.", "claim_token": view["claim_token"], "model": "claude-test-sonnet", "sent": {"system": "You are Claude Sonnet.", "prompt": "what was sent", "reply": "Seen."}}
+    sonnet_link.post_from_home(db, key, thread_id, body, NOW)
+    tick(db)
+    turn = record(db, one)["calls"][1]
+    assert turn["who"] == "sonnet" and turn["reply"] and read_by(turn) == [(peer_code.NAME, "find: x")]
+
+
+def test_a_read_that_lands_after_its_turn_is_over_is_not_written_on_the_next(db, monkeypatch, counted):
+    readable(monkeypatch)
+    one = started(db, "sonic", "muse", sonic=Reads())
+    before = record(db, one)["calls"]
+    ch.keep_lookup(db, USER, one["_id"], "a-turn-long-gone", {"tool": peer_code.NAME, "query": "late", "result": "x"})
+    assert record(db, one)["calls"] == before
+
+
+def test_home_sonnet_reads_the_code_only_with_a_worker_that_can(db, monkeypatch, counted):
+    readable(monkeypatch)
+    key = reading_home(db)
+    started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
+    thread_id = sonnet_link.next_thread(db, key, NOW, True, True, True)
+    view = sonnet_link.claim(db, key, thread_id, NOW)
+    assert view["tools"] == [ch.LOOK_UP, peer_code.NAME]
+    got = [service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"}) for _ in range(peer_code.MAX_LOOKS + 1)]
+    assert got == ["code of someone/thing for find: x"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
+    assert keys(counted).count("channel_code_read") == 1 + peer_code.MAX_LOOKS and "peer_code_read" not in keys(counted)          # one by Sonic, then each by home Sonnet
+
+
+def test_an_older_worker_is_not_offered_the_code_and_sonic_is_not_told_it_has_it(db, monkeypatch):
+    readable(monkeypatch)
+    key = reading_home(db, code=False)
+    sonic = Reads(say="TO: Home Sonnet\nI looked.")
+    started(db, "sonic", "sonnet", sonic=sonic)
+    assert peer_code.about("someone/thing", "Muse") in sonic.system
+    thread_id = sonnet_link.next_thread(db, key, NOW, True, True)
+    view = sonnet_link.claim(db, key, thread_id, NOW)
+    assert view["tools"] == [ch.LOOK_UP]
+    with pytest.raises(sonnet_link.Refused):
+        service.sonnet_lookup(db, key, thread_id, view["claim_token"], None, NOW, code={"find": "x"})
+
+
+def test_a_turn_that_offers_the_code_waits_for_a_worker_that_can_read_it(db, monkeypatch):
+    readable(monkeypatch)
+    key = reading_home(db)
+    started(db, "sonic", "sonnet", sonic=Reads(say="TO: Home Sonnet\nI looked."))
+    assert sonnet_link.next_thread(db, key, NOW, True, True) is None                                       # an older worker, started since
+    assert asyncio.run(sonnet_link.wait_for_work(db, key, 0, checkins=True, channel=True)) is None
+    thread_id = asyncio.run(sonnet_link.wait_for_work(db, key, 0, checkins=True, channel=True, code=True))
+    assert thread_id and sonnet_link.next_thread(db, key, NOW, True, True, True) == thread_id
+
+
+def test_with_no_public_repository_there_is_no_code_tool_and_no_word_of_one(db, monkeypatch):
+    readable(monkeypatch, repo="")
+    reading_home(db)
+    asked = Sonic("TO: Muse\nHello.")
+    started(db, "sonic", "muse", sonic=asked)
+    assert peer_code.NAME not in asked.asked[0][1]
+    key = muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    assert ml.CODE_WORDS not in ml.claim(db, key, request_id, NOW)["instruction"]
+    with pytest.raises(ml.Refused):
+        service.muse_lookup(db, key, request_id, None, NOW, code={"find": "x"})

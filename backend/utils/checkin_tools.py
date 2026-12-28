@@ -1,6 +1,6 @@
 """The tools either side may use during a check-in (docs/check-ins-study.md, "Tools").
 
-ONE TOOL A TURN: a `Lookup` answers only the tool it was made for, and any other name does nothing. A check-in's is the one in ALLOWED, a read-only search of the
+ONE SEARCH TOOL A TURN: a `Lookup` answers only the search it was made for, and, when it is given one, the reading of public code (backend/utils/peer_code.py); any other name does nothing. A check-in's is the one in ALLOWED, a read-only search of the
 earlier check-ins, so that a claim about an earlier exchange can be checked instead of believed or waved away; the shared channel passes its own, over its own
 threads. A lookup only ever reads the records the caller supplies, never Sonic's chats, notes or memory.
 
@@ -8,7 +8,7 @@ Pure but for `Lookup`, which counts one turn's calls and keeps what was asked an
 """
 import asyncio
 import re
-from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 LOOK_UP = "look_up_check_ins"
 ALLOWED = (LOOK_UP,)
@@ -160,17 +160,40 @@ def search(blocks: List[Tuple[str, str]], query: Any) -> Tuple[str, List[str]]:
 
 class Lookup:
     """One turn's tool calls: `await lookup(name, args)` returns the words the model is given back. `made` is what was asked and returned; `ids` the records that were shown.
-    `declaration` is the one tool it answers: the check-ins' own, or the shared channel's (backend/utils/agent_channel.py)."""
+    `declaration` is the search it answers: the check-ins' own, or the shared channel's (backend/utils/agent_channel.py). `code` (backend/utils/peer_code.py, `Reader`) is the second tool, with its own limit."""
 
-    def __init__(self, find: Search, declaration: Dict[str, Any] = DECLARATION) -> None:
-        self._find, self.declaration = find, declaration
+    def __init__(self, find: Search, declaration: Dict[str, Any] = DECLARATION, code: Optional[Any] = None) -> None:
+        self._find, self.declaration, self.code = find, declaration, code
         self.made: List[Dict[str, str]] = []
         self.ids: Set[str] = set()
 
+    @property
+    def declarations(self) -> List[Dict[str, Any]]:
+        return [self.declaration, *([self.code.declaration] if self.code else [])]
+
+    @property
+    def searches(self) -> int:
+        return sum("tool" not in one for one in self.made)
+
+    @property
+    def code_reads(self) -> int:
+        return len(self.made) - self.searches
+
+    @property
+    def steps(self) -> int:
+        """How many tool calls a turn can have answered."""
+        return MAX_LOOKUPS + (self.code.most if self.code else 0)
+
     async def __call__(self, name: str, args: Any) -> str:
+        if self.code and name == self.code.name:
+            if self.code_reads >= self.code.most:
+                return self.code.used_up
+            text = await asyncio.to_thread(self.code.look, args)
+            self.made.append({"tool": name, "query": self.code.asked(args), "result": text})
+            return text
         if name != self.declaration["name"]:
             return NO_SUCH_TOOL
-        if len(self.made) >= MAX_LOOKUPS:
+        if self.searches >= MAX_LOOKUPS:
             return USED_UP
         query = str((args.get("query") if isinstance(args, dict) else "") or "")[:QUERY_CHARS]
         text, ids = await asyncio.to_thread(self._find, query)

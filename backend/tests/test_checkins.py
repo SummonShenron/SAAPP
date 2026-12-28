@@ -19,6 +19,7 @@ from backend.utils import checkin_tools
 from backend.utils import checkins as ck
 from backend.utils import memory_erase
 from backend.utils import own_things
+from backend.utils import peer_code
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
 from backend.utils import sonnet_link as sl
@@ -588,10 +589,11 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     worker = importlib.import_module("saapp_runner.home.worker")
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
-                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES):
+                  sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES,
+                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip()):
         assert words in page, words[:60]
     muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")
-    assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page
+    assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page and ml_words.CODE_WORDS.strip() in muse_page
 
 
 # ---- the edges --------------------------------------------------------------------------------------------------------------------------------------
@@ -1637,3 +1639,66 @@ def test_sonic_is_shown_its_own_things_and_one_begun_under_an_earlier_version_is
     sonnet_says(db, now, "Hello back.")
     tick(db, now, sonic)
     assert len(sonic.asked) == 2 and own_things.HEADER not in sonic.asked[1][1]
+
+
+def readable(monkeypatch, repo="someone/thing"):
+    """A selected public repository, with what a read returns made up here (backend/tests/test_peer_code.py covers the reading)."""
+    monkeypatch.setattr(peer_code, "repo_for", lambda username: repo)
+    monkeypatch.setattr(peer_code, "look", lambda username, found_in, args: f"code of {found_in} for {peer_code.asked(args)}")
+
+
+@pytest.mark.parametrize("worker_reads", [True, False])
+def test_a_check_in_with_home_sonnet_reads_code_when_there_is_a_repository_and_a_worker_that_can(db, monkeypatch, worker_reads):
+    readable(monkeypatch)
+    now = at(22, 0, 30)
+    key = home(db, now)
+    sl.check_in(db, key, now, checkins=True, code=worker_reads)
+    on(db)
+    seen = {}
+
+    class Reads:
+        async def __call__(self, model, system, prompt, lookup=None):
+            seen.update(system=system, names=[one["name"] for one in lookup.declarations], found=await lookup(peer_code.NAME, {"find": "parser"}))
+            return "I looked at the parser. How would you test it?", dict(USED)
+
+    monkeypatch.setattr(ck, "who_first", lambda seed, when, peer: sl.SONIC)
+    tick(db, now, Reads())
+    assert seen["names"] == [checkin_tools.LOOK_UP, peer_code.NAME] and seen["found"] == "code of someone/thing for find: parser"
+    assert peer_code.about("someone/thing", "Home Sonnet" if worker_reads else "") in seen["system"]
+    assert (sl.next_thread(db, key, now, checkins=True) is None) == worker_reads          # one that offers the code is not handed to a worker that cannot read it
+    thread_id = sl.next_thread(db, key, now, checkins=True, code=worker_reads)
+    view = sl.claim(db, key, thread_id, now)
+    assert view["tools"] == [checkin_tools.LOOK_UP, *([peer_code.NAME] if worker_reads else [])]
+    if worker_reads:
+        got = [service.peer_lookup(db, key, thread_id, view["claim_token"], None, now, code={"path": "a.py"}) for _ in range(peer_code.MAX_LOOKS + 1)]
+        assert got == ["code of someone/thing for path: a.py"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
+        assert service.peer_lookup(db, key, thread_id, view["claim_token"], "anything", now) != checkin_tools.USED_UP
+    else:
+        with pytest.raises(sl.Refused):
+            service.peer_lookup(db, key, thread_id, view["claim_token"], None, now, code={"path": "a.py"})
+
+
+def test_the_workers_calls_say_whether_it_can_read_code_and_an_older_one_takes_that_back(server, db):
+    made = sl.create_key(db, USER)
+    headers = {"Authorization": f"Bearer {made['key']}"}
+    ck.set_on(db, USER, True, TZ)
+    server.get("/api/sonnet/next?wait=1&checkin=1&lookup=1", headers=headers)
+    assert not sl.code_ready(db, USER)
+    server.get("/api/sonnet/next?wait=1&checkin=1&lookup=1&code=1", headers=headers)
+    assert sl.code_ready(db, USER)
+    assert not sl.code_ready(db, USER, datetime.now(timezone.utc) + timedelta(seconds=sl.CHANNEL_AROUND_SECONDS + 60))
+    server.get("/api/sonnet/next?wait=1&checkin=1&lookup=1&code=1&holding=1", headers=headers)
+    assert not sl.code_ready(db, USER)                     # holding back: it takes no quiet turns just now
+    server.get("/api/sonnet/next?wait=1&checkin=1&lookup=1", headers=headers)
+    assert not sl.code_ready(db, USER)
+
+
+def test_a_read_asked_over_either_link_reaches_the_server_as_it_was_asked(server, db, monkeypatch):
+    seen = []
+    monkeypatch.setattr(app_module.agent_channel_service, "sonnet_lookup", lambda db, key, thread_id, token, query, now=None, code=None: seen.append(("sonnet", query, code)) or "read")
+    monkeypatch.setattr(app_module.agent_channel_service, "muse_lookup", lambda db, key, request_id, query, now=None, code=None: seen.append(("muse", query, code)) or "read")
+    sonnet = {"Authorization": f"Bearer {sl.create_key(db, USER)['key']}"}
+    muse = {"Authorization": f"Bearer {ml_words.create_key(db, USER, datetime.now(timezone.utc))['key']}"}
+    assert server.post("/api/sonnet/threads/t/lookup", headers=sonnet, json={"claim_token": "c", "code": {"path": "a.py"}}).json() == {"result": "read"}
+    assert server.post("/api/muse/requests/r/lookup", headers=muse, json={"code": {"find": "x"}}).json() == {"result": "read"}
+    assert seen == [("sonnet", None, {"path": "a.py"}), ("muse", None, {"find": "x"})]

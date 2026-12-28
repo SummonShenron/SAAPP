@@ -10,6 +10,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "runner" / "src"))
 
+from saapp_runner import commands  # noqa: E402
 from saapp_runner import filerules as runner_rules  # noqa: E402
 
 from backend.services import local_workspace as server  # noqa: E402
@@ -86,6 +87,33 @@ def test_the_text_types_secrets_and_lockfiles_are_the_same_in_the_browser_and_th
         assert ts_set(name) == set(getattr(runner_rules, name)), name
     assert ts_list("SECRET_SUFFIXES") == runner_rules.SECRET_SUFFIXES
     assert ts_list("ENV_TEMPLATE_SUFFIXES") == runner_rules.ENV_TEMPLATE_SUFFIXES
+
+
+def test_the_browser_copy_that_guards_writes_holds_the_same_secret_names_and_both_use_the_key_file_rule():
+    core = (ROOT / "local" / "src" / "localEditsCore.ts").read_text(encoding="utf-8")
+    names = re.search(r"const SECRET_FILENAMES = new Set\(\[(.*?)\]\)", core, re.DOTALL).group(1)
+    suffixes = re.search(r"const SECRET_SUFFIXES = \[(.*?)\];", core).group(1)
+    assert set(re.findall(r"'([^']+)'", names)) == set(runner_rules.SECRET_FILENAMES)
+    assert tuple(re.findall(r"'([^']+)'", suffixes)) == runner_rules.SECRET_SUFFIXES
+    for source in (TS, core):
+        assert f"const SECRET_KEY_FILE = /{runner_rules.SECRET_KEY_FILE.pattern}/;" in source
+    assert "SECRET_KEY_FILE.test(lowerName)" in TS and "SECRET_KEY_FILE.test(name)" in core
+
+
+@pytest.mark.parametrize("name", [
+    "credentials", ".git-credentials", ".pgpass", ".htpasswd", "_netrc", ".dockercfg", "kubeconfig", "prod.tfstate", "terraform.tfstate.backup", "vars.tfvars", "release.jks", "key.ppk", "prod.env",
+    "service-account.json", "my_service_account.json", "firebase-serviceaccount-prod.json", "client_secret_123.apps.json", "client-secret.json", "clientsecret.json",
+])
+def test_a_secret_name_is_refused_by_the_server_never_sent_by_the_runner_and_not_read_by_its_commands(name):
+    assert server._rejection_reason(f"src/{name}") == "looks like a secret/credential file"
+    assert runner_rules.is_secret_name(name) and not runner_rules.is_syncable_file_name(name)
+    assert commands.SENSITIVE_NAMES.match(name)
+
+
+@pytest.mark.parametrize("name", ["service_account.py", "client_secret_rotation.md", "accounts.json", "credentials_helper.py", "keys.md", "tfvars.md"])
+def test_code_about_secrets_is_still_sent_and_read(name):
+    assert server._rejection_reason(f"src/{name}") is None
+    assert runner_rules.is_syncable_file_name(name) and not commands.SENSITIVE_NAMES.match(name)
 
 
 def test_the_limits_are_the_same_in_the_browser_the_server_and_the_runner():

@@ -80,8 +80,8 @@ GIT_DIFF_NEVER_FLAGS = ("--output", "-o", "--ext-diff", "--textconv", "--open-fi
 GIT_ENV = {"GIT_PAGER": "cat", "PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_EXTERNAL_DIFF": "", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
 GIT_SAFETY_ARGS = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "core.hooksPath=", "-c", "diff.external=", "-c", "protocol.ext.allow=never"]   # inserted by the runner, not shown on the card
 
-SENSITIVE_NAMES = re.compile(r"^(\.env(\..*)?|.*\.(pem|key|p12|pfx|kdbx|keystore|jks|ppk)|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(\.json)?|secrets?(\..*)?|"
-                             r"\.dockercfg|terraform\.tfstate(\.backup)?|\.htpasswd)$", re.IGNORECASE)
+SENSITIVE_NAMES = re.compile(r"^(\.env(\..*)?|.*\.(pem|key|p12|pfx|kdbx|keystore|jks|ppk|env|tfvars)|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(\.json)?|secrets?(\..*)?|"
+                             r"\.dockercfg|\.pgpass|_netrc|kubeconfig|.*\.tfstate(\.backup)?|\.htpasswd|.*(service[-_]?account|client[-_]?secret).*\.json)$", re.IGNORECASE)
 SENSITIVE_PARTS = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".azure"})
 
 

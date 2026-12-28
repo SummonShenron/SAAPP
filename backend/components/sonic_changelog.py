@@ -2630,6 +2630,17 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "code_with_peers",
+        "requires": [
+            "backend/utils/peer_code.py::def look",
+        ],
+        "month": "2026-12",
+        "title": "Reading code with Muse and Sonnet",
+        "line": "In a check-in or the shared channel with Muse or home Sonnet, I can now look up and read the code of your selected repository, only when it is public and without changing anything.",
+        "keywords": ["read code with muse", "read code with sonnet", "can muse see the code through you", "code in the group chat"],
+        "volunteer": [],
+    },
+    {
         "id": "talks_in_my_day",
         "requires": [
             "backend/utils/agent_talks.py::def day_list",
@@ -2794,7 +2805,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Checking the record during a check-in",
         "line": (
-            "During a check-in, I can now search the saved record of our earlier exchanges to check what was really said, and so can the other assistant. That is the only tool either of us has there."
+            "During a check-in, I can now search the saved record of our earlier exchanges to check what was really said, and so can the other assistant."
         ),
         "keywords": ["check-in tools", "look up check-ins"],
         "volunteer": [],

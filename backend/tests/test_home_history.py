@@ -1199,3 +1199,26 @@ def test_a_worker_holding_back_for_the_plan_says_so_and_is_not_offered_quiet_tur
     worker.plan = {}
     asked(db, worker)
     assert the_key(db)["holding"] is False and sl.checkin_ready(db, "jack")
+
+
+@pytest.mark.parametrize("word,args", [("Zoë", {"find": "Zoë"}), ("acme\\widgets", {"path": "src\\acme\\widgets.py"}), ('the "quiet" one', {"find": 'the "quiet" one'})])
+def test_a_code_read_holding_a_listed_word_is_not_sent_however_json_would_write_it(db, home, frozen, tmp_path, copying, word, args):
+    history.LEAVE_OUT.write_text(word + "\n", encoding="utf-8")
+    sdk, answers = with_tools(FakeSDK(said("Hello.", 0.9))), []
+
+    async def read(client):
+        code = client.options.mcp_servers["sonic"].tools[1].handler
+        answers.append(await code(args))
+        answers.append(await code({"path": "backend/utils/checkins.py", "start_line": 1}))
+
+    sdk.on_question = read
+    worker = copying(sdk)
+    sent = []
+    worker.link.read_code = lambda thread_id, token, asked: sent.append(asked) or "the file"
+
+    def turn():
+        sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True)
+        sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", tools=("look_up_threads", w.CODE_LOOK))
+
+    both(worker, turn)
+    assert "not run" in answers[0]["content"][0]["text"] and sent == [{"path": "backend/utils/checkins.py", "start_line": 1}]          # an ordinary read still goes

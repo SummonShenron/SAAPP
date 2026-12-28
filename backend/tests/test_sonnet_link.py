@@ -457,6 +457,18 @@ def test_a_held_next_returns_at_once_when_there_is_work_and_wakes_when_a_thread_
     assert asyncio.run(go())
 
 
+def test_a_held_next_that_wakes_to_a_turn_offering_the_code_hands_it_to_a_worker_that_reads_code(db):
+    key = connect(db, now=None)
+
+    async def go():
+        waiter = asyncio.create_task(sl.wait_for_work(db, key, 5, channel=True, code=True))
+        await asyncio.sleep(0.05)
+        opened = await asyncio.to_thread(sl.open_thread, db, "jack", sl.CHANNEL, sl.MESSAGE, "Your turn.", None, "", "", ("read_code",))
+        assert await asyncio.wait_for(waiter, 2) == opened["thread_id"]
+
+    asyncio.run(go())
+
+
 def test_a_full_house_is_told_to_try_again_and_the_count_comes_back(db, monkeypatch):
     key = connect(db)
 

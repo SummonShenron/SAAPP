@@ -157,9 +157,10 @@ def test_a_link_that_points_out_of_the_project_is_refused(root, tmp_path_factory
 
 
 def test_secrets_are_not_read_but_files_with_ordinary_names_are(root):
-    for ok in ("cat config.json", "cat settings.toml", "cat src/secrets_helper.py", "cat environment.md", "cat monkey.txt", "cat keys.md"):
+    for ok in ("cat config.json", "cat settings.toml", "cat src/secrets_helper.py", "cat environment.md", "cat monkey.txt", "cat keys.md", "cat service_account.py", "grep process.env config.json"):
         assert klass(ok, root) == c.READ, ok
-    for bad in ("cat .env", "cat .ENV", "cat a/b/.env.production", "cat deploy.pem", "cat x.key", "cat a/id_ed25519", "cat .aws/config", "cat .gnupg/x", "cat secrets.yaml", "cat .netrc"):
+    for bad in ("cat .env", "cat .ENV", "cat a/b/.env.production", "cat deploy.pem", "cat x.key", "cat a/id_ed25519", "cat .aws/config", "cat .gnupg/x", "cat secrets.yaml", "cat .netrc",
+                "cat .pgpass", "cat _netrc", "cat kubeconfig", "cat prod.tfstate", "cat vars.tfvars", "cat prod.env", "cat deploy/service-account.json", "cat client_secret_1.json"):
         with pytest.raises(c.CommandError):
             c.classify(bad, root)
 

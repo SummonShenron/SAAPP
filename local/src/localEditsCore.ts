@@ -82,8 +82,11 @@ const NEVER_WRITE_DIRS = new Set([
 const SECRET_FILENAMES = new Set([
   'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', '.npmrc', '.pypirc', '.netrc', 'credentials.json',
   'secrets.json', 'secrets.yaml', 'secrets.yml', 'secrets.toml',
+  'credentials', '.git-credentials', '.pgpass', '.htpasswd', '_netrc', '.dockercfg', 'kubeconfig',
 ]);
-const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.env'];
+const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.env', '.tfstate', '.tfstate.backup', '.tfvars', '.jks', '.ppk'];
+// a cloud key file, however the rest of it is named
+const SECRET_KEY_FILE = /(?:service[-_]?account|client[-_]?secret)[^/]*\.json$/;
 const ENV_TEMPLATE_SUFFIXES = ['.example', '.sample', '.template'];
 
 /** A reason this path must never be written to, or null if it's fine. Applied again here even
@@ -97,7 +100,7 @@ export function writeBlockReason(path: string): string | null {
   if (parts.slice(0, -1).some(part => NEVER_WRITE_DIRS.has(part))) return 'in a protected directory';
   const name = parts[parts.length - 1].toLowerCase();
   if (ENV_TEMPLATE_SUFFIXES.some(s => name.endsWith(s))) return null;
-  if (name === '.env' || name.startsWith('.env.') || SECRET_FILENAMES.has(name) || SECRET_SUFFIXES.some(s => name.endsWith(s))) {
+  if (name === '.env' || name.startsWith('.env.') || SECRET_KEY_FILE.test(name) || SECRET_FILENAMES.has(name) || SECRET_SUFFIXES.some(s => name.endsWith(s))) {
     return 'looks like a secret/credential file';
   }
   return null;

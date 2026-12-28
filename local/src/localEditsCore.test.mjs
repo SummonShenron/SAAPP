@@ -1,7 +1,7 @@
 // Run with: node --test src/localEditsCore.test.mjs   (from local/; Node 22.18+ runs the TypeScript module directly)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changesMovedSince, forUndo, planEdits, withProposal } from './localEditsCore.ts';
+import { changesMovedSince, forUndo, planEdits, withProposal, writeBlockReason } from './localEditsCore.ts';
 
 const DOC = { title: 'Resume', blocks: [{ type: 'paragraph', text: 'Hello' }] };
 const files = (map) => async (path) => (path in map ? map[path] : null);
@@ -203,4 +203,11 @@ test('each proposal is its own card: the chat page lists them and keys every car
   assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}/);   // without a key one mounted card keeps its "applied" state when a second proposal replaces the first
   assert.match(chat, /editProposals: withProposal\(updated\[lastIndex\]\.editProposals, proposal\)/);
   assert.doesNotMatch(chat, /\beditProposal\b/);   // the single-proposal field is gone
+});
+
+test('a file that holds secrets is never written, and code about secrets is', () => {
+  for (const path of ['.aws/credentials', 'infra/prod.tfvars', 'infra/terraform.tfstate.backup', 'config/service-account.json', 'CLIENT_SECRET_9.json', '.pgpass']) {
+    assert.equal(writeBlockReason(path), 'looks like a secret/credential file', path);
+  }
+  for (const path of ['src/service_account.py', 'docs/client-secret.md', 'accounts.json']) assert.equal(writeBlockReason(path), null, path);
 });

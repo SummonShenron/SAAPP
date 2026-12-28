@@ -230,12 +230,12 @@ _PLAIN_KEYS = _PLAIN_KEYS + ("talks_recalled", "talks_turn_not_remembered", "not
 # Cloud tasks (backend/services/cloud_task_service.py): the card to start one and how it ended, and the reports sent back or refused. Counts only.
 CLOUD_TASK_KEYS = ("cloud_task_shown", "cloud_task_applied", "cloud_task_declined", "cloud_task_failed", "cloud_task_timeout", "cloud_task_refused", "cloud_task_typed", "cloud_report_received", "cloud_report_refused")
 _PLAIN_KEYS = _PLAIN_KEYS + CLOUD_TASK_KEYS
-CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer", "checkin_peer_opened", "checkin_peer_passed")
+CHECKIN_KEYS = ("checkin_offered", "checkin_passed", "checkin_sent", "checkin_reply", "checkin_completed", "checkin_failed", "checkin_no_peer", "checkin_budget", "checkin_lookup_sonic", "checkin_lookup_peer", "peer_code_read", "checkin_peer_opened", "checkin_peer_passed")
 # The same for check-ins with their Muse (backend/services/muse_checkin_service.py).
 CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS
 # The shared channel (backend/services/agent_channel_service.py): threads someone started, messages, turns passed, chances nobody took, turns that failed, and days skipped. Counts only.
-CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer")
+CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer", "channel_code_read")
 _PLAIN_KEYS = _PLAIN_KEYS + CHANNEL_KEYS
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)

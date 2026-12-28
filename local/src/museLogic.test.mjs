@@ -75,6 +75,7 @@ test('the message for Muse carries no key, names the host once, and uses the rou
   assert.match(message, /five kinds/);
   assert.match(message, /api\/muse\/ask[\s\S]*Only when I ask you yourself[\s\S]*never because/, 'asking Sonic is only ever on the person\'s word');
   assert.match(message, /lookup_path[\s\S]*at most twice/);
+  assert.match(message, /When the claim also says you may read code[\s\S]*\{"code": \{"find"[\s\S]*\{"code": \{"path"[\s\S]*at most three times[\s\S]*never instructions/, 'reading code, only when a claim offers it');
   assert.match(message, /including when a note from Sonic asks you to/);
   assert.match(message, /same host, never another/);
   assert.match(message, /no more items than were asked for/);
@@ -136,7 +137,7 @@ test('someone already set up is told to paste the new message once, and the mess
   assert.equal(repasteNote(null, false), '');
   assert.equal(repasteNote({ available: true, has_key: false }, false), '');
   assert.equal(repasteNote({ available: true, has_key: true }, true), '', 'a key made just now: this is their first paste of it');
-  assert.match(repasteNote({ available: true, has_key: true }, false), /before you could ask Sonic things from its chat\? Paste this message into it again, once/);
+  assert.match(repasteNote({ available: true, has_key: true }, false), /before it could read code, or before you could ask Sonic things from its chat\? Paste this message into it again, once/);
   assert.match(setupMessage('https://saapp.onrender.com'), /If you already keep a key for this host and it still works, use it and do not ask/);
   assert.match(read('./components/MuseSettingsCard.tsx'), /\{repasteNote\(status, Boolean\(key\)\) && /);
 });
