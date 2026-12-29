@@ -133,6 +133,10 @@ test('a lookup still open can be stopped from the card, and a finished one canno
   assert.ok(read('../../app.py').includes('"/api/muse/stop"') && read('./api.ts').includes('"/stop", "POST"'), 'the button calls a route the server has');
 });
 
+test('the setup message says a ledger line is part of the reply, so Muse need not ask before writing one', () => {
+  assert.match(setupMessage('https://saapp.onrender.com'), /may also show a ledger.*not an action on any account.*without asking me/);
+});
+
 test('someone already set up is told to paste the new message once, and the message lets Muse keep the key it has', () => {
   assert.equal(repasteNote(null, false), '');
   assert.equal(repasteNote({ available: true, has_key: false }, false), '');

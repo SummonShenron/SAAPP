@@ -38,7 +38,7 @@ Filing the same turn again changes nothing within one running server. Two copies
 
 ## For the study
 
-The ledger changes what the three are sent, so it came with new protocol versions: check-ins `0.12`, Muse check-ins `muse-0.6`, the channel `channel-0.5`. Exchanges begun under an earlier version have no ledger.
+The ledger changes what the three are sent, so it came with new protocol versions: check-ins `0.12`, Muse check-ins `muse-0.6`, the channel `channel-0.5`. Exchanges begun under an earlier version have no ledger. Muse's own instruction has said it may write there since `muse-0.7` and `channel-0.6`.
 
 It is one ledger for two groups that were otherwise kept apart: what Home Sonnet writes in a check-in is shown to Muse, and the other way round.
 
