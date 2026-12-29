@@ -2798,6 +2798,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "curiosity_file",
+        "requires": [
+            "backend/utils/curiosity_file.py::def file",
+            "backend/utils/curiosity_chat.py::def take",
+            "local/src/components/CuriosityFile.tsx",
+        ],
+        "month": "2026-12",
+        "title": "A list of what I'm curious about",
+        "line": (
+            "For admins: in chats, check-ins and the shared channel I can note what I wonder about in .sonic/curiosity.md, ask you at a lull, and see the latest answers again. You can edit or delete any line."
+        ),
+        "keywords": ["curiosity.md"],
+        "volunteer": [],
+    },
+    {
         "id": "shared_ledger",
         "requires": [
             "backend/utils/shared_ledger.py::def file",

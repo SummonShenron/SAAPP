@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.services import checkin_service as shared
-from backend.utils import checkin_tools, checkins, muse_checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import checkin_tools, checkins, curiosity_file, muse_checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -134,7 +134,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == muse_checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
     code = peer_code.about(record["code_repo"], "Muse") if record.get("code_repo") else ""
     system = muse_checkins.system_prompt(bool(earlier), own, code)
-    prompt = muse_checkins.build_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.PROTOCOL_VERSION, now))
+    prompt = muse_checkins.build_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.PROTOCOL_VERSION, now), await shared.notes_for(db, record, muse_checkins.PROTOCOL_VERSION, now))
     calls = [*(record.get("sonic_calls") or []), {"who": muse_checkins.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record))
     failed = False
@@ -156,9 +156,12 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     if failed:
         return "none", "", {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:muse_link.MAX_CHECKIN_CHARS]
+    # its notes to itself are taken out before the message is read, so they are never sent
+    said, noted = curiosity_file.aside(words) if record.get("protocol_version") == muse_checkins.PROTOCOL_VERSION else (words, [])
     if not deleted:                                     # a reply that may quote a deleted exchange files nothing; neither does one stopped meanwhile (file_turn)
-        await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.SONIC, words, len(messages), now)
-    kind, text, leaving = checkins.read_said(words, not messages)
+        await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.SONIC, said, len(messages), now)
+        await shared.file_notes(db, record, noted, curiosity_file.MUSE_CHECKINS, len(messages), now)
+    kind, text, leaving = checkins.read_said(said, not messages)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: Muse may answer, and Sonic takes no more turns
     return kind, text, {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 

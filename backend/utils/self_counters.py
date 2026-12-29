@@ -240,6 +240,12 @@ _PLAIN_KEYS = _PLAIN_KEYS + CHANNEL_KEYS
 # The shared ledger (backend/utils/shared_ledger.py): entries added, replaced and withdrawn, answers to them, and entries the person hid or put back. Counts only.
 LEDGER_KEYS = ("ledger_added", "ledger_replaced", "ledger_withdrawn", "ledger_agreed", "ledger_disagreed", "ledger_hidden", "ledger_unhidden")
 _PLAIN_KEYS = _PLAIN_KEYS + LEDGER_KEYS
+# Sonic's curiosity.md (backend/utils/curiosity_file.py): lines noted, put in front of it, answered and dropped, and what the person did: deleted, rewrote, opened or held back one, and turned the
+# setting for their chats' lines on or off. Counts only.
+CURIOSITY_FILE_KEYS = ("curiosity_file_added", "curiosity_file_shown", "curiosity_file_answered", "curiosity_file_dropped", "curiosity_file_deleted", "curiosity_file_edited", "curiosity_file_opened", "curiosity_file_held",
+                       "curiosity_file_chats_on", "curiosity_file_chats_off", "curiosity_file_offered", "curiosity_file_asked")
+# The chat lull: the plain question offered, and a leaning offered and passed over.
+_PLAIN_KEYS = _PLAIN_KEYS + CURIOSITY_FILE_KEYS + ("curiosity_invited", "lean_ignored")
 # Turns where the person had said the conversation is about a project outside the connected repo, so the repo tools were switched off (backend/utils/repo_scope.py). Counts only.
 REPO_SCOPE_KEYS = ("repo_scope_outside_turns",)
 # Commit, push and pull request on ONE runner card (backend/utils/pr_followup.py): cards shown with a pull request on them, pull requests opened after the push, and ones that could not be (the push worked). Counts only.

@@ -281,6 +281,10 @@ def record_offer(username: str, now: Optional[datetime] = None) -> None:
 # still checks the reply), and each is offered to a given person once.
 
 LEAN_SEEN_KEY = "lean_seen"
+# A leaning Sonic is invited to say and does not is counted, and after this many it is treated as said: else one that is always passed over keeps the plain question, which only comes once all are said,
+# from ever being asked (found 2026-12-28: none had ever been counted as said).
+LEAN_IGNORED_KEY = "lean_ignored"
+LEAN_GIVE_UP = 3
 
 
 def pick_lean(seen: Iterable[str]) -> Optional[dict]:
@@ -312,10 +316,21 @@ def lean_used(reply: str, entry: dict) -> bool:
 
 
 def lean_seen(username: str) -> List[str]:
+    """The leanings not to offer again: said, or passed over LEAN_GIVE_UP times."""
     found = _with_db(
-        lambda db, u: (db[SETTINGS_COLLECTION].find_one({"username": u}, {"_id": 0, LEAN_SEEN_KEY: 1}) or {}).get(LEAN_SEEN_KEY), username
-    )
-    return [str(x) for x in (found or [])]
+        lambda db, u: db[SETTINGS_COLLECTION].find_one({"username": u}, {"_id": 0, LEAN_SEEN_KEY: 1, LEAN_IGNORED_KEY: 1}), username
+    ) or {}
+    said = [str(x) for x in (found.get(LEAN_SEEN_KEY) or [])]
+    return said + [str(x) for x, times in (found.get(LEAN_IGNORED_KEY) or {}).items() if times >= LEAN_GIVE_UP and x not in said]
+
+
+def note_lean_ignored(username: str, entry_id: str) -> None:
+    def work(db: Any, u: str) -> None:
+        times = dict((db[SETTINGS_COLLECTION].find_one({"username": u}, {"_id": 0, LEAN_IGNORED_KEY: 1}) or {}).get(LEAN_IGNORED_KEY) or {})
+        times[entry_id] = times.get(entry_id, 0) + 1
+        db[SETTINGS_COLLECTION].update_one({"username": u}, {"$set": {LEAN_IGNORED_KEY: times}}, upsert=True)
+
+    _with_db(work, username)
 
 
 def mark_lean(username: str, entry_id: str) -> None:

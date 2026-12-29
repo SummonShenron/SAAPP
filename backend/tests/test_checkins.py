@@ -23,7 +23,7 @@ from backend.utils import own_things
 from backend.utils import peer_code
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
-from backend.utils import shared_ledger
+from backend.utils import curiosity_file, shared_ledger
 from backend.utils import sonnet_link as sl
 from backend.utils.time_utils import local_now
 
@@ -413,7 +413,7 @@ def test_the_record_keeps_exactly_what_each_side_was_sent_on_every_turn(db):
         sonnet_says(db, now, words, sent={"system": f"system {turn}", "prompt": f"prompt {turn}\n  spaced   out ", "tool_version": "9.9"})
         tick(db, now, sonic)
     record = today(db, now)
-    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, shared_ledger.referred(prompt)) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
+    assert [(c["who"], c["model"], c["system"], c["prompt"]) for c in record["sonic_calls"]] == [("sonic", model, system, curiosity_file.referred(shared_ledger.referred(prompt))) for model, system, prompt in sonic.asked] and len(sonic.asked) == 3
     assert [(c["who"], c["model"], c["system"], c["prompt"], c["tool_version"]) for c in record["peer_calls"]] == [
         ("sonnet", "claude-sonnet-test", f"system {turn}", f"prompt {turn}\n  spaced   out ", "9.9") for turn in (1, 2)]
     assert all(c["at"] == now.isoformat() for c in record["sonic_calls"] + record["peer_calls"])
@@ -428,7 +428,7 @@ def test_what_sonic_was_sent_is_kept_when_it_passes_or_fails(db, reply):
     home(db, now)
     sonic = Sonic(reply)
     tick(db, now, sonic)
-    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], shared_ledger.referred(sonic.asked[0][2]))]
+    assert [(c["system"], c["prompt"]) for c in today(db, now)["sonic_calls"]] == [(sonic.asked[0][1], curiosity_file.referred(shared_ledger.referred(sonic.asked[0][2])))]
 
 
 @pytest.mark.parametrize("failed", [True, False])
@@ -516,7 +516,7 @@ def test_deleting_an_exchange_leaves_records_that_never_showed_it(db):
     old = a_past(db, now)                                   # made after the chance, so it was never shown in it
     ck.delete(db, USER, old)
     record = today(db, now)
-    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == shared_ledger.referred(sonic.asked[0][2])
+    assert not record.get("history_removed") and record["sonic_calls"][0]["prompt"] == curiosity_file.referred(shared_ledger.referred(sonic.asked[0][2]))
 
 
 @pytest.mark.parametrize("who", ["sonic", "sonnet"])
@@ -597,7 +597,7 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
                   sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES,
-                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip()):
+                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip(), curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW):
         assert words in page, words[:60]
     muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")
     assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page and ml_words.CODE_WORDS.strip() in muse_page
