@@ -927,6 +927,11 @@ USER MESSAGE:
 RULES:
 - Only something that is coming up for THEM and that "how did it go?" would make sense about afterwards:
   a date, a trip, an interview, a presentation, a deadline, a party, a launch, a meeting they care about.
+- ALSO a TASK: something they say they will get done within a stretch of days or by a day ("I'm going to apply for an AI
+  job this week", "I need to finish the write-up by Friday"). Use kind "task". "what" starts with "plans to" ("plans to
+  apply for an AI job"). "due_date" is the LAST day of the stretch ("this week" is the coming Sunday, or today if today is
+  Sunday). A task is noted even when it is ordinary or ongoing work, which the rules below otherwise leave out: what makes
+  it one is their saying when it is to be done by. A wish with no day or stretch ("I should exercise more") is not one.
 - Never routine or recurring things ("I work Mondays"), hypotheticals, things they are asking YOU to do, or
   things about other people that the user is not part of.
 - Never anything medical, legal, about money trouble, a loss or a death, therapy, or anything painful or private.
@@ -934,10 +939,10 @@ RULES:
 - Skip ordinary everyday plans (a regular meal, an errand, a routine meeting) unless the user shows it matters to
   them: nervous, excited, "big", "first", "wish me luck", or something they prepared for.
 - Ongoing work is not an event: "I'm working on the landing page", "finishing the update", "fixing the bug today" are
-  tasks, not something to ask "how did it go?" about. A dated moment inside that work (a launch, a demo, a deadline,
+  not events to ask "how did it go?" about. A dated moment inside that work (a launch, a demo, a deadline,
   a presentation) is.
-- Work done or reviewed by a tool, a script or an AI assistant (Claude, ChatGPT, Copilot, CI, a linter) is a task, not an
-  event: "I'll have Claude review the changes tomorrow" is not something to ask "how did it go?" about. People often
+- Work done or reviewed by a tool, a script or an AI assistant (Claude, ChatGPT, Copilot, CI, a linter) is neither an
+  event nor a task: "I'll have Claude review the changes tomorrow" is not something to ask "how did it go?" about. People often
   say "work Claude" or "my work account" for the assistant they use at their job; that is still a tool.
 - A passing mention of a next step inside a message that is mostly about something else (looking back on the day, a
   comment on progress) is not an event unless it is a dated moment that clearly matters to them.
@@ -964,12 +969,13 @@ RULES:
 - A message that only adds or changes a detail of something ALREADY NOTED ("the date is at 7 silly", "it's at Tidos", "it's
   with Sam, not Ashlyn") is not a new thing: return that same thing again, with the same "what", "due_date" and "kind" as the
   ALREADY NOTED line, and the new detail filled in. Never make a second one for it.
-- "cancelled_ids": ids from ALREADY NOTED that the user says are off ("the date fell through", "we cancelled", "I'm not going").
+- "cancelled_ids": ids from ALREADY NOTED that the user says are off or are dropping ("the date fell through", "we cancelled",
+  "I'm not going", "forget the write-up").
 - "resolved_ids": ids from ALREADY NOTED that this message clearly reports on as having already happened
-  ("the date went great", "I got the job").
+  ("the date went great", "I got the job"). A task is resolved only when they say it is done, not when they have started it.
 
 Return ONLY a JSON object, no preamble or markdown:
-{{"loops": [{{"what": "", "due_date": "YYYY-MM-DD", "kind": "social" | "work" | "travel" | "errand" | "event" | "sensitive", "time_said": "", "with": "", "where": ""}}], "resolved_ids": [], "cancelled_ids": []}}
+{{"loops": [{{"what": "", "due_date": "YYYY-MM-DD", "kind": "social" | "work" | "travel" | "errand" | "event" | "task" | "sensitive", "time_said": "", "with": "", "where": ""}}], "resolved_ids": [], "cancelled_ids": []}}
 Use empty arrays when there is nothing to note.
 """
 

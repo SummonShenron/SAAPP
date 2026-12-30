@@ -548,13 +548,14 @@ def cosine(a: List[float], b: List[float]) -> float:
 
 
 def ensure_embeddings(db, embed: Callable[[str], Optional[List[float]]], limit: Optional[int] = None) -> int:
-    """Gives every live item that has no embedding one (a call per item, at most `limit`). Returns how many it added. Blocking; a failed embedding leaves the item as it was."""
-    added = 0
+    """Gives every live item that has no embedding one (a call per item, at most `limit` calls, failed ones included). Returns how many it added. Blocking; a failed embedding leaves the item as it was."""
+    added = tried = 0
     for item in live_items(db, include_expired=True):
         if item.get("embedding"):
             continue
-        if limit is not None and added >= limit:
+        if limit is not None and tried >= limit:
             break
+        tried += 1
         try:
             vector = embed(embedding_source(item))
         except Exception:

@@ -295,6 +295,9 @@ def describe_field(key: str, field: Optional[Dict[str, Any]]) -> str:
 def event_line(event: Dict[str, Any], today: date) -> str:
     due = _parse_day(event.get("due_date"))
     fields = event.get("fields") or {}
+    if event.get("kind") == "task":          # something to get done by a day: no hour, place or person is missing from it
+        known = [f"{name}: {describe_field(key, fields[key])}." for key, name in (("with", "With"), ("where", "Where"), ("time", "Time")) if fields.get(key)]
+        return " ".join([f"To be done by {_label(due, today) if due else 'soon'}: the user {event.get('text', 'has something to do')}.", *known])
     parts = [f"{_label(due, today) if due else 'Soon'}: the user {event.get('text', 'has something coming up')}."]
     for key, name in (("with", "With"), ("where", "Where"), ("time", "Time")):
         parts.append(f"{name}: {describe_field(key, fields.get(key))}.")
@@ -365,8 +368,9 @@ def _clock_keys(text: str) -> set:
 
 def reply_issue(reply: str, events: List[Dict[str, Any]], user_message: str = "") -> Optional[str]:
     """What the reply does wrong about a time, or None: it STATES a clock time (not asks about one) while an event it was told has no known time, and the time is not one the
-    person just said or one the block gave for another event. Only checked when the block was shown, so a time about something else the person raised does not count."""
-    if not reply or not any(not (event.get("fields") or {}).get("time") for event in events):
+    person just said or one the block gave for another event. Only checked when the block was shown, so a time about something else the person raised does not count. A task has a day to
+    be done by and no time to be missing, so one alone never starts the check."""
+    if not reply or not any(event.get("kind") != "task" and not (event.get("fields") or {}).get("time") for event in events):
         return None
     allowed = _clock_keys(user_message)
     for event in events:
@@ -401,6 +405,8 @@ def noted_line(event: Dict[str, Any], today: date, *, updated: bool = False) -> 
     when = ""
     if due:
         when = " today" if due == today else " tomorrow" if due == today + timedelta(days=1) else f" on {due.strftime('%A')}"
+        if event.get("kind") == "task":      # a task has a day to be done by, not a day it happens
+            when = " by" + (when if when.startswith((" today", " tomorrow")) else f" {due.strftime('%A')}")
     fields = event.get("fields") or {}
     phrase = event.get("text", "")
     bits = [f"{second_person(phrase)}{when}"]
@@ -410,7 +416,10 @@ def noted_line(event: Dict[str, Any], today: date, *, updated: bool = False) -> 
     if fields.get("where") and " at " not in f" {phrase.lower()} ":
         bits.append(f"at {fields['where']['value']}")
     line = " ".join(bits)
-    line += f", {_short_time(fields['time'])}" if fields.get("time") else ", time not known"
+    if fields.get("time"):
+        line += f", {_short_time(fields['time'])}"
+    elif event.get("kind") != "task":      # a task has no time to be missing
+        line += ", time not known"
     return f"{'Updated' if updated else 'Noted'}: {line}."
 
 

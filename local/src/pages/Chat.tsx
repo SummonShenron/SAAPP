@@ -109,6 +109,8 @@ import { MessageMarkdown } from '../components/MessageMarkdown';
 import PeerNoteCard from '../components/PeerNoteCard';
 import { placePeerNotes, type PeerNote } from '../components/peerNotes';
 import { usePeerNotes } from '../hooks/usePeerNotes';
+import { useFollowUpCheck } from '../hooks/useFollowUpCheck';
+import { placeFollowUp } from '../components/followUpCheck';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';
 import { StreamFollower } from './streamFollow';
@@ -1011,6 +1013,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ theme, toggleTheme }) => {
   // still lands with genuine context about what was interrupted, without needing any new
   // concurrency/signaling infrastructure between an in-flight request and a new one.
   const abortControllerRef = useRef<AbortController | null>(null);
+  const turnMessageIdRef = useRef<string | null>(null);          // the message the reply being written answers
   // Messages sent to steer the turn that is running. `applied` flips when the backend reports it
   // folded them into the agent's work; whatever is still unapplied when the turn ends is re-sent
   // as an ordinary message so a steer is never lost.
@@ -1322,6 +1325,9 @@ useEffect(() => {
 
   // What home Sonnet or Muse passed to Sonic that this chat shows (hooks/usePeerNotes.ts). A guest has neither.
   const peerNotes = usePeerNotes(sessionId, !isEmbedded && !isGuestPrincipal(principal), messages.length);
+  // A plan's time can pass while the chat stays open: look again when the tab comes back and every few minutes (never while a reply is being written).
+  useFollowUpCheck(sessionId, !isEmbedded && !isGuestPrincipal(principal), () => !!abortControllerRef.current,
+    message => setMessages(prev => placeFollowUp(prev, mapServerMessage(message), abortControllerRef.current ? turnMessageIdRef.current : null)));
 
   // A passed-on message that arrives while they are at the end of the chat is scrolled into view, as a new message would be.
   useEffect(() => {
@@ -2088,6 +2094,7 @@ useEffect(() => {
     const imageAttachments = previewsOf(currentAttachments);
 
     const userMessageId = genId();
+    turnMessageIdRef.current = userMessageId;
     const aiMessageId = genId();
     const sentNow = new Date().toISOString();
     setMessages(prev => [

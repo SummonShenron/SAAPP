@@ -83,6 +83,8 @@ _GROUPS: Dict[str, tuple] = {
     # The loop step the first edit proposal was made at (backend/utils/loop_rhythm.py), and how big a coding turn's biggest prompt was (backend/utils/code_outcomes.py).
     "code_first_edit_at": ("very_early", "early", "late", "very_late"),
     "code_ctx_peak": ("small", "medium", "large", "huge"),
+    # Why a plan whose time had passed was not asked about (backend/utils/follow_ups.py): once per plan and reason.
+    "follow_up_skipped": ("reach_none", "low_power", "recent_risk", "cap", "turn_running", "new_thread", "already_waiting", "recent_activity", "unknown_gap", "already_mentioned", "no_shelf_match"),
     "initiation_refused": ("guest", "disabled", "recent_risk", "ignored", "too_soon", "new_thread", "already_waiting", "recent_activity", "unknown_gap", "no_anchor", "opener_off", "reach_none", "low_power"),
     # Why a turn brought nothing up on Sonic's own (backend/utils/proactive_gates.py): the first thing that held it back, or "nothing_matched" when every gate was open and nothing overlapped.
     # The account card the shared guest was shown under a reply (backend/utils/guest_nudge.py): which feature their message asked for. Counts only.
@@ -203,7 +205,9 @@ PROACTIVE_KEYS = ("relatable_by_meaning",
                   "view_asked", "view_stated", "view_handed_back", "own_view_kept", "own_view_recalled", "stance_offered", "stance_used", "volunteer_placed", "lands_recorded", "lands_lift",
                   "lands_ordered", "low_move_read", "reply_top_tier_used", "people_notes_used", "reply_safety_haiku_revised",
                   # A message disputed something said about them (backend/utils/note_fix.py): the card of saved items was shown, or nothing saved looked like the source. Counts only.
-                  "dispute_card_shown", "dispute_card_empty")
+                  "dispute_card_shown", "dispute_card_empty",
+                  # A same-day follow-up was sent (backend/utils/follow_ups.py). Why one was not is follow_up_skipped_<reason>.
+                  "follow_up_sent", "follow_up_check_in_sent", "follow_up_shelf_sent")
 _PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MUSIC_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + FILE_PANE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")
