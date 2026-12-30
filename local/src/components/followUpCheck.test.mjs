@@ -75,4 +75,7 @@ test('a follow-up goes last, or above the turn whose reply is being written', ()
   assert.deepEqual(ids(placeFollowUp(chat, { id: 'new' }, null)), ['a', 'turn', 'steer', 'reply', 'new']);
   assert.deepEqual(ids(placeFollowUp(chat, { id: 'new' }, 'turn')), ['a', 'new', 'turn', 'steer', 'reply']);
   assert.deepEqual(ids(placeFollowUp(chat, { id: 'new' }, 'gone')), ['a', 'turn', 'steer', 'reply', 'new']);
+  const shown = [{ id: 'a', sentAt: 't1' }];
+  assert.deepEqual(ids(placeFollowUp(shown, { id: 'again', sentAt: 't1' }, null)), ['a']);
+  assert.deepEqual(ids(placeFollowUp(shown, { id: 'new', sentAt: 't2' }, null)), ['a', 'new']);
 });

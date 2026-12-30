@@ -544,10 +544,12 @@ async def open_for_request(
     returned: bool = False,
     busy: Callable[[str], bool] = lambda key: False,
     embed: Optional[Callable[[str], Optional[List[float]]]] = None,
+    from_schedule: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """The body of POST /api/chat/opening. `returned` is the open page looking again (the tab came back, or some minutes passed): only a
     same-day follow-up (backend/utils/follow_ups.py) is considered then, never an opener or a digest, and a "no" is not counted. It loads the conversation the way a chat turn does (so an opener lands in the same
-    in-memory transcript the next turn will use) and decides. For a user who hasn't opted in, nothing is loaded at all."""
+    in-memory transcript the next turn will use) and decides. For a user who hasn't opted in, nothing is loaded at all.
+    `from_schedule` is the server looking on its own (backend/services/follow_up_schedule.py): as `returned`, with the person's own budget checked too."""
     import asyncio
 
     from backend.utils import follow_ups, ops_digest
@@ -556,6 +558,7 @@ async def open_for_request(
     session_id = (session_id or "").strip()
     if not session_id or is_guest or username in TOGGLE_LOCKED_USERS:
         return None
+    returned = returned or from_schedule
     opener_on = await asyncio.to_thread(get_enabled, username)
     opted_in = opener_on
     digest_on = False if returned else await asyncio.to_thread(ops_digest.get_enabled, username)  # a separate, admin-only toggle
@@ -576,7 +579,10 @@ async def open_for_request(
         from backend.utils import budget_guard
 
         # An opener costs model calls and nobody asked for it: paused in low-power mode (the usage budget guard).
-        if budget_guard.low_power(await asyncio.to_thread(budget_guard.current_state)):
+        low = budget_guard.low_power(await asyncio.to_thread(budget_guard.current_state))
+        if not low and from_schedule:                 # nobody is at the keyboard: their own limit counts as well
+            low = budget_guard.low_power(await asyncio.to_thread(budget_guard.current_state, username=username))
+        if low:
             opener_on = False
             held_back = "low_power"
     key = f"{username}::{session_id}"
@@ -589,6 +595,10 @@ async def open_for_request(
             await asyncio.to_thread(sync, username, session_id, chat_sessions[key])
         return chat_sessions[key]
 
+    if opted_in and not from_schedule:
+        handed = await follow_ups.hand_over(username, session_id, transcript, db=db)
+        if handed:
+            return handed
     if digest_on:
         # First, and never together with the opener: once a digest is waiting, the opener's own "already waiting" gate holds.
         posted = await ops_digest.maybe_post_digest(
@@ -600,7 +610,7 @@ async def open_for_request(
         # A plan whose time has passed comes before anything else Sonic might open with. The thread is only read when there is one.
         asked = await follow_ups.maybe_follow_up(
             username, session_id, transcript, tz_name=await asyncio.to_thread(get_timezone, username),
-            invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, profile=profile, embed=embed, now=now, db=db,
+            invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, profile=profile, embed=embed, now=now, db=db, from_schedule=from_schedule,
         )
         if asked:
             return asked

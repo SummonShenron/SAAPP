@@ -178,6 +178,8 @@ from backend.components.sonic_profile import SONIC_PROFILE
 from backend.utils.time_utils import build_time_context, local_today, sent_at, stamp
 from backend.utils import compaction_meter
 from backend.utils import open_loops as open_loops_utils
+from backend.services import follow_up_schedule
+from backend.utils import follow_ups
 from backend.utils import plan_changes as plan_changes_utils
 from backend.utils import claim_check
 from backend.utils import reply_cut
@@ -392,6 +394,10 @@ async def lifespan(app: FastAPI):
     muse_checkin_task = spawn_background_task(muse_checkin_service.run_schedule(get_db, lambda username: _muse_checkin_allowed(username)))
     # The shared channel of Sonic, their Muse and home Sonnet (backend/services/agent_channel_service.py): the same people, its own switch.
     channel_task = spawn_background_task(agent_channel_service.run_schedule(get_db, lambda username: _muse_checkin_allowed(username)))
+    # Sonic's own look for something to follow up, with the chat closed (backend/services/follow_up_schedule.py).
+    follow_up_task = spawn_background_task(follow_up_schedule.run_schedule(get_db, lambda username, session_id, now: initiation_utils.open_for_request(
+        username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, get_timezone=get_user_timezone,
+        get_llm=get_stream_llm, save=save_conversation_turn, busy=steering.is_running, embed=embed_text, now=now, from_schedule=True)))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -424,6 +430,7 @@ async def lifespan(app: FastAPI):
     checkin_task.cancel()
     muse_checkin_task.cancel()
     channel_task.cancel()
+    follow_up_task.cancel()
     for pane_owner in list(browser_pane.panes._panes):
         await browser_pane.panes.close(pane_owner, "server_stopped")
     watchdog_task.cancel()
@@ -4863,7 +4870,7 @@ async def clear_memory(current_user = Depends(get_member_user)):
 @app.get("/api/open-loops")
 async def list_open_loops(current_user = Depends(get_current_user)):
     """Things the user said are coming up, which Sonic may ask about once afterwards."""
-    return await asyncio.to_thread(open_loops_utils.upcoming_for_page, current_user.get("sub"))
+    return await asyncio.to_thread(follow_ups.upcoming_for_page, current_user.get("sub"))
 
 
 @app.patch("/api/open-loops/{loop_id}")

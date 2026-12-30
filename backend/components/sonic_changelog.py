@@ -1049,6 +1049,20 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "follow_ups_on_my_own",
+        "requires": [
+            "backend/services/follow_up_schedule.py::async def run_schedule",
+            "app.py::from_schedule=True",
+        ],
+        "month": "2026-12",
+        "title": "Checking on my own",
+        "line": (
+            "I can now check on your plans while the chat is closed, and leave my question in your latest chat for when you're back. The Memory page shows when I'll look and what I decided. Needs Message First."
+        ),
+        "keywords": ["while i'm away", "check on your own", "chat is closed", "wake up and check", "when will you check"],
+        "volunteer": [],
+    },
+    {
         "id": "task_check_ins",
         "requires": [
             "backend/utils/follow_ups.py::def check_in_due",

@@ -2054,6 +2054,8 @@ export interface OpenLoop {
   kind: string;
   status: string;
   fields?: { time?: OpenLoopField; with?: OpenLoopField; where?: OpenLoopField };
+  /** When Sonic will look at it next and what it last decided, in words; absent when Sonic does not start conversations. */
+  follow_up?: { next: string; last: string } | null;
   corrected_at?: string | null;
   confirmed_at?: string | null;
 }
