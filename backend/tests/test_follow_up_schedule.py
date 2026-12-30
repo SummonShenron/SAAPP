@@ -1,4 +1,5 @@
 """Sonic looking on its own, with the chat closed (backend/services/follow_up_schedule.py): who is looked at, when, what reaches the page later, and what the Memory page says."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -131,6 +132,28 @@ def test_what_the_server_wrote_is_handed_to_the_page_once(counted):
     assert handed == sent
     assert run(fu.hand_over("u", "s1", load, db=world.db)) is None
     assert counted.count({"follow_up_scheduled_sent": 1}) == 1 and counted.count({"follow_up_handed_over": 1}) == 1
+
+
+def test_two_requests_at_once_hand_it_out_once(counted):
+    world = World()
+    add_plan(world.db)
+    sent = world.ask(from_schedule=True)
+
+    async def both():
+        waiting, together = [], asyncio.Event()
+
+        async def load():                                   # neither goes on until both have found it
+            waiting.append(1)
+            if len(waiting) == 2:
+                together.set()
+            await asyncio.wait_for(together.wait(), 5)
+            return world.transcript
+
+        return await asyncio.gather(fu.hand_over("u", "s1", load, db=world.db), fu.hand_over("u", "s1", load, db=world.db))
+
+    got = run(both())
+    assert got.count(sent) == 1 and got.count(None) == 1
+    assert counted.count({"follow_up_handed_over": 1}) == 1
 
 
 def test_what_a_page_asked_for_is_not_handed_out_again_and_the_chat_is_not_read_for_nothing(counted):

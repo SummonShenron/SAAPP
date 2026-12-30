@@ -370,7 +370,8 @@ async def hand_over(username: str, session_id: str, load_transcript: Callable[[]
         if not row:
             return None
         transcript = await load_transcript()
-        await asyncio.to_thread(db[COLLECTION].delete_one, {"_id": row["_id"]})
+        if not (await asyncio.to_thread(db[COLLECTION].delete_one, {"_id": row["_id"]})).deleted_count:
+            return None                                   # another request took it between the two
         for message in reversed(transcript):
             extra = getattr(message, "additional_kwargs", None) or {}
             if extra.get(ini.INITIATED_KEY) and extra.get("sent_at") == row.get("sent_at"):
