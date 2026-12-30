@@ -189,6 +189,21 @@ def test_the_block_says_how_many_entries_are_left_off_it(db):
     assert "NOT the whole ledger: 1 more entry is" in ledger.block(db, USER, NOW)
 
 
+@pytest.mark.parametrize("module", [ck, mc, ch])
+def test_the_words_about_what_is_left_off_are_in_each_prompt_fingerprint(monkeypatch, module):
+    before = module.prompt_version()
+    monkeypatch.setattr(ledger, "NOT_SHOWN_WORDS", ("other words",))
+    assert module.prompt_version() != before
+
+
+def test_the_fingerprinted_words_are_the_ones_that_are_shown(db):
+    for n in range(12):
+        write(db, "muse", f"LEDGER: entry {n + 1}", turn=str(n), now=NOW - timedelta(hours=20 - n))
+        if n >= 10:
+            words = ledger.NOT_SHOWN_WORDS[n - 10]
+            assert words.startswith("NOT the whole ledger") and words in ledger.block(db, USER, NOW)
+
+
 def test_entries_that_all_went_quiet_are_not_called_nothing(db):
     write(db, "muse", "LEDGER: old", now=NOW - timedelta(days=15))
     told = ledger.block(db, USER, NOW)

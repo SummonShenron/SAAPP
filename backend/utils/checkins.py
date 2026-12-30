@@ -431,4 +431,4 @@ def read_said(words: Any, opening: bool) -> Tuple[str, str, Optional[str]]:
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word Sonic is given, and of those home Sonnet is given when it starts, kept on each record."""
-    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]

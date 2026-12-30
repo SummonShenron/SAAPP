@@ -188,7 +188,7 @@ def system_prompt(carries: bool = False, own: str = "", code: str = "") -> str:
 
 def prompt_version() -> str:
     """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
-    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 

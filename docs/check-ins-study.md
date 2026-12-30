@@ -296,7 +296,7 @@ Protocol 0.5 ran on 2026-12-23. It spoke with Flash until the two had met once a
 
 ## Since 0.14, without a new protocol
 
-- **The ledger says when it is cut** (2026-12-29): when entries are left off the list, a line under it says how many are not shown, in check-ins and the shared channel. Before, ten of twelve read as the whole ledger. No new version: it is one line about the list, and the pilot counts go on.
+- **The ledger says when it is cut** (from the merge of pull request 257; each record's `prompt_version` says which words it was given): when entries are left off the list, a line under it says how many are not shown, in check-ins and the shared channel. Before, ten of twelve read as the whole ledger. No new version: it is one line about the list, and the pilot counts go on.
 
 ## Differences from the drafts
 

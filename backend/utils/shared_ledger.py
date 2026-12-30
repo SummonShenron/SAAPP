@@ -271,6 +271,9 @@ def _not_shown(left: int) -> str:
             f"{'It has' if one else 'They have'} not been withdrawn or settled for being left out.")
 
 
+NOT_SHOWN_WORDS = (_not_shown(1), _not_shown(2))          # for the prompt fingerprints: a record says which words it was given
+
+
 def block(db: Any, username: str, now: Optional[datetime] = None) -> str:
     """What a participant is told about the ledger and shown of it, between a heading and an end line that carry a code made up now, so nothing written inside can pass for the end. Blocking."""
     mark = secrets.token_hex(4)

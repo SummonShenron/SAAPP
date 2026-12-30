@@ -9,6 +9,7 @@ def _note(shown: int, total: int) -> str:
 
 
 def listing(paths: Sequence[str], most_chars: int) -> str:
+    paths = sorted(paths)          # a folder on disk is walked in whatever order it gives: the note says path order, and a gap in it would read as a missing file
     whole = "\n".join(paths)
     if len(whole) <= most_chars:
         return whole

@@ -29,6 +29,13 @@ def test_a_longer_list_says_first_how_many_there_are_and_shows_only_whole_paths_
     assert size <= most and size + len(PATHS[0]) + 1 > most - 4          # as many as fit (the counts in the note can be a few characters shorter than reserved)
 
 
+def test_paths_that_arrive_out_of_order_are_shown_in_path_order():
+    mixed = ["docs/b.md", "app.py", "runner/c.py", "backend/a.py", "README.md"]          # a folder on disk is walked like this, not by name
+    assert repo_listing.listing(mixed, 6000).split("\n") == sorted(mixed)
+    note, *shown = repo_listing.listing(PATHS[::-1], 1000).split("\n")
+    assert "in path order" in note and shown == PATHS[:len(shown)] and shown
+
+
 def test_what_the_model_is_sent_is_not_cut_again(monkeypatch):
     monkeypatch.setenv("TOOL_AGENT_ENGINE", "native")
     monkeypatch.setattr(aw, "fetch_and_extract_checkout", lambda *a, **k: (_ for _ in ()).throw(rc.RepoCheckoutError("x")))
