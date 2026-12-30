@@ -131,10 +131,10 @@ async def _earlier(db: Any, record: Dict[str, Any]) -> str:
 async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], write: shared.Write, now: datetime) -> Tuple[str, str, Dict[str, Any]]:
     """Sonic's turn: what it decided ("send", "pass" or "none"), its words, and what the record gains: the token counts, and exactly what Sonic was sent."""
     earlier = await _earlier(db, record)
-    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == muse_checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
+    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") in muse_checkins.WITH_OWN else ""          # one begun under an earlier version goes on without it
     code = peer_code.about(record["code_repo"], "Muse") if record.get("code_repo") else ""
     system = muse_checkins.system_prompt(bool(earlier), own, code)
-    prompt = muse_checkins.build_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.PROTOCOL_VERSION, now), await shared.notes_for(db, record, muse_checkins.PROTOCOL_VERSION, now))
+    prompt = muse_checkins.build_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.WITH_LEDGER, now), await shared.notes_for(db, record, muse_checkins.WITH_CURIOSITY, now))
     calls = [*(record.get("sonic_calls") or []), {"who": muse_checkins.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record))
     failed = False
@@ -157,9 +157,9 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         return "none", "", {"usage": shared._add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:muse_link.MAX_CHECKIN_CHARS]
     # its notes to itself are taken out before the message is read, so they are never sent
-    said, noted = curiosity_file.aside(words) if record.get("protocol_version") == muse_checkins.PROTOCOL_VERSION else (words, [])
+    said, noted = curiosity_file.aside(words) if record.get("protocol_version") in muse_checkins.WITH_CURIOSITY else (words, [])
     if not deleted:                                     # a reply that may quote a deleted exchange files nothing; neither does one stopped meanwhile (file_turn)
-        await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.SONIC, said, len(messages), now)
+        await shared.file_ledger(db, record, muse_checkins.WITH_LEDGER, shared_ledger.MUSE_CHECKINS, muse_checkins.SONIC, said, len(messages), now)
         await shared.file_notes(db, record, noted, curiosity_file.MUSE_CHECKINS, len(messages), now)
     kind, text, leaving = checkins.read_said(said, not messages)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: Muse may answer, and Sonic takes no more turns
@@ -201,7 +201,7 @@ async def _send(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]],
     if not await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, messages=messages, request_id=request_id, request_ids=request_ids, **first, **asked):
         return checkins.STOPPED                        # switched off or deleted while Sonic was writing: nothing is sent
     earlier = await _earlier(db, record)               # read now, so one deleted while Sonic wrote is not in it
-    target = muse_checkins.peer_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.PROTOCOL_VERSION, now))
+    target = muse_checkins.peer_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.WITH_LEDGER, now))
     opening = "opened" if opened_by == muse_checkins.MUSE else ""
     try:
         await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, _peer_tools(record), muse_link.CHECKIN, opening)
@@ -282,7 +282,7 @@ async def _offer_peer(db: Any, record: Dict[str, Any], now: datetime) -> str:
     # saved before it is queued, as a message is: after a restart in between, the record knows which request is its own
     if not await asyncio.to_thread(muse_checkins.update, db, username, record["_id"], now, status=checkins.QUEUED, peer_offered=True, peer_opening=True, request_id=request_id, request_ids=request_ids):
         return checkins.STOPPED
-    target = muse_checkins.peer_prompt(await _earlier(db, record), [], await shared.ledger_for(db, record, muse_checkins.PROTOCOL_VERSION, now))
+    target = muse_checkins.peer_prompt(await _earlier(db, record), [], await shared.ledger_for(db, record, muse_checkins.WITH_LEDGER, now))
     try:
         await asyncio.to_thread(muse_link.create_checkin, db, username, target, request_id, now, _peer_tools(record), muse_link.CHECKIN, "offered")
     except muse_link.Refused:
@@ -335,7 +335,7 @@ async def _take_opening(db: Any, record: Dict[str, Any], view: Dict[str, Any], n
     if not await asyncio.to_thread(muse_checkins.keep_peer, db, username, record["_id"], now, answer={"reply": raw, "end": ended}, lookups=view.get("lookups"), **fields):
         return "changed", record
     record = {**record, **fields}
-    await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, 1, now, muse_link.REPLY_CHARS)
+    await shared.file_ledger(db, record, muse_checkins.WITH_LEDGER, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, 1, now, muse_link.REPLY_CHARS)
     if kind == "send":
         await asyncio.to_thread(_count, "muse_checkin_peer_opened")
         return None, record
@@ -374,7 +374,7 @@ async def _take_reply(db: Any, record: Dict[str, Any], view: Dict[str, Any], now
     if not await asyncio.to_thread(muse_checkins.keep_peer, db, record["username"], record["_id"], now, answer={"reply": raw, "end": bool(result.get("end"))}, lookups=view.get("lookups"), **fields):
         return "changed", record
     record = {**record, **fields}
-    await shared.file_ledger(db, record, muse_checkins.PROTOCOL_VERSION, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, turn, now, muse_link.REPLY_CHARS)
+    await shared.file_ledger(db, record, muse_checkins.WITH_LEDGER, shared_ledger.MUSE_CHECKINS, muse_checkins.MUSE, raw, turn, now, muse_link.REPLY_CHARS)
     if kind == "send":
         await asyncio.to_thread(_count, "muse_checkin_reply")
         return None, record

@@ -143,7 +143,7 @@ async def _claim(db: Any, record: Dict[str, Any], who: str, ref: str, now: datet
 
 async def _ledger(db: Any, record: Dict[str, Any], now: datetime) -> str:
     """The ledger as this turn is shown it; "" for a thread begun before there was one."""
-    if record.get("protocol_version") != channel.PROTOCOL_VERSION:
+    if record.get("protocol_version") not in channel.WITH_LEDGER:
         return ""
     return await asyncio.to_thread(shared_ledger.block, db, record["username"], now)
 
@@ -151,7 +151,7 @@ async def _ledger(db: Any, record: Dict[str, Any], now: datetime) -> str:
 async def _file(db: Any, record: Dict[str, Any], who: str, said: str, turn: int, now: datetime) -> None:
     """Does what the ledger lines of a turn that stands ask (backend/utils/shared_ledger.py). A failure is logged by its kind and costs only the lines: the turn is already recorded and counted."""
     limit = muse_link.CHANNEL_REPLY_CHARS if who == channel.MUSE else 0          # Muse's link cuts without saying; the others' cuts say so
-    moves = shared_ledger.split(shared_ledger.uncut(said, limit))[1] if record.get("protocol_version") == channel.PROTOCOL_VERSION else []
+    moves = shared_ledger.split(shared_ledger.uncut(said, limit))[1] if record.get("protocol_version") in channel.WITH_LEDGER else []
     if moves:
         try:
             done = await asyncio.to_thread(shared_ledger.file_turn, db, record["username"], who, moves, shared_ledger.CHANNEL, record["_id"], str(turn), now)
@@ -209,13 +209,13 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if record is None:
         return None
     messages = record.get("messages") or []
-    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == channel.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
+    own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") in channel.WITH_OWN else ""          # one begun under an earlier version goes on without it
     code = ""
     if record.get("code_repo"):
         sonnet_too = await asyncio.to_thread(sonnet_link.code_ready, db, record["username"], now)
         code = peer_code.about(record["code_repo"], "Muse and Home Sonnet" if sonnet_too else "Muse")
     system = channel.system_prompt(bool(record.get("peer_history")), own, code)
-    prompt = channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now), await shared.notes_for(db, record, channel.PROTOCOL_VERSION, now))
+    prompt = channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now), await shared.notes_for(db, record, channel.WITH_CURIOSITY, now))
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION, code=peer_code.reader(record["username"], record))
     words, used, problem_used = "", {}, None
@@ -234,7 +234,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if problem_used is not None:
         return await _decided(db, record, channel.SONIC, channel.BROKE, now, call={**call, "reply": ""}, usage=problem_used)
     # its notes to itself are taken out before the message is read, so they are never sent
-    said, noted = curiosity_file.aside(words) if record.get("protocol_version") == channel.PROTOCOL_VERSION else (str(words or ""), [])
+    said, noted = curiosity_file.aside(words) if record.get("protocol_version") in channel.WITH_CURIOSITY else (str(words or ""), [])
     outcome, text, to = channel.read_turn(said, channel.SONIC, not messages)
     leaving = channel.goodbye(said, channel.SONIC, not messages)
     reason = text if outcome == channel.PASSED else ""

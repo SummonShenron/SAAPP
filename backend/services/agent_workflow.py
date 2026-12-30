@@ -2796,7 +2796,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             return repo_listing.listing(paths, native_loop.result_limit("list_repo_tree"))
 
         def _find_file(query: str):
-            # Local, no-index fuzzy file finder — scores every path list_repo_tree would
+            # Local, no-index fuzzy file finder — scores every path in the repo, not only those list_repo_tree would
             # already return against the query with difflib, entirely client-side. No
             # embeddings, no per-repo setup, no external index to keep in sync — it works
             # identically on any repo/user's tree the moment it's fetched, which is what makes

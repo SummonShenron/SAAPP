@@ -17,8 +17,11 @@ from backend.utils import checkin_tools, curiosity_file, own_things, peer_code, 
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.15"
-RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", "0.10", "0.11", "0.12", "0.13", "0.14", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading. 0.11: public code can be read. 0.12: the shared ledger. 0.13: two profile lines. 0.14: curiosity.md
+PROTOCOL_VERSION = "0.14"
+RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", "0.10", "0.11", "0.12", "0.13", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading. 0.11: public code can be read. 0.12: the shared ledger. 0.13: two profile lines. 0.14: curiosity.md
+# The versions with Sonic's own jobs and reading, the shared ledger and curiosity.md, from the one that brought each. An exchange goes on with what it began with: asking for today's version instead would
+# switch them off in one left open across a change of version, and a curiosity line would then be sent to the other side as part of the message.
+WITH_OWN, WITH_LEDGER, WITH_CURIOSITY = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("0.10", "0.12", "0.14"))
 PILOT_OPPORTUNITIES = 4                                # the first four chances of this protocol: they show it runs, and no conclusion is drawn from them
 ARMS = ("haiku",)                                      # which model speaks as Sonic (`sonic_arm`). Flash spoke too until protocol 0.6; a model is shown only its own earlier exchanges
 CELLS = tuple(("B", arm) for arm in ARMS)               # every chance is shown the earlier exchanges ("B"). Until 0.7 half were not ("A"): with the other two always remembering, only Sonic was without

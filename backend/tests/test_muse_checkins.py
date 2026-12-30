@@ -766,7 +766,7 @@ def test_exchanges_from_the_protocol_before_are_remembered_but_the_pilot_is_coun
     monkeypatch.setattr(mc, "arm", lambda seed, index: "flash")
     one_exchange(db, NOW, "About the parser.", "The parser is fine.")
     (made,) = [doc for doc in list(db[mc.COLLECTION].docs.values()) if doc.get("messages")]
-    assert mc.PROTOCOL_VERSION == "muse-0.9" == made["protocol_version"] and mc.invited_count(db, USER) == 1
+    assert mc.PROTOCOL_VERSION == "muse-0.8" == made["protocol_version"] and mc.invited_count(db, USER) == 1
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.1"}})
     assert "The parser is fine." in mc.history(db, USER, "none", arm_name="flash")[0] and mc.invited_count(db, USER) == 0
     db[mc.COLLECTION].update_one({"_id": made["_id"]}, {"$set": {"protocol_version": "muse-0.3"}})

@@ -19,6 +19,7 @@ from backend.utils import curiosity_file as cf
 from backend.utils import muse_checkins as mc
 from backend.utils import muse_link as ml
 from backend.utils import self_counters
+from backend.utils import shared_ledger
 from backend.utils import sonnet_link as sl
 
 USER = "jack"
@@ -419,6 +420,110 @@ def test_a_thread_begun_before_the_list_has_none(db, counted):
     sonic = tc.Sonic("Hi.\nCURIOUS: not filed")
     tc.tick(db, sonic)
     assert "YOUR CURIOSITY.MD" not in sonic.asked[0][2] and lines(db) == {} and "CURIOUS: not filed" in tc.record(db, one)["messages"][-1]["text"]
+
+
+def next_version(monkeypatch, module):
+    """As after a deploy that moves the version on while an exchange is open."""
+    monkeypatch.setattr(module, "PROTOCOL_VERSION", "next")
+
+
+def entries(db):
+    return sorted(row["text"] for row in db[shared_ledger.COLLECTION].find({}))
+
+
+def had_everything(asked):
+    """The ledger, Sonic's curiosity.md and own jobs and reading were all in what Sonic was asked."""
+    return "THE LEDGER [" in asked[2] and "YOUR CURIOSITY.MD" in asked[2] and "YOURS, BETWEEN CONVERSATIONS" in asked[1]
+
+
+def test_a_check_in_left_open_across_a_new_version_keeps_what_it_began_with(db, counted, monkeypatch):
+    now = ts.at(22, 0, 30)
+    ts.on(db)
+    ts.home(db, now)
+    sonic = ts.Sonic("Hello.", "Again.\nCURIOUS: how Sonnet checks\nLEDGER: from Sonic", "PASS")
+    ts.tick(db, now, sonic)
+    next_version(monkeypatch, ck)
+    tl.sonnet_turn(db, now, "Hi.\nLEDGER: from Sonnet")
+    ts.tick(db, now, sonic)
+    assert "from Sonic" in tl.sonnet_turn(db, now, "Fine.")["instruction"]          # the list as it is now, not the copy the thread opened with
+    assert had_everything(sonic.asked[1]) and lines(db, now)[1]["text"] == "how Sonnet checks" and "CURIOUS" not in ts.today(db, now)["messages"][-1]["text"]
+    assert entries(db) == ["from Sonic", "from Sonnet"]
+
+
+def test_a_muse_check_in_left_open_across_a_new_version_keeps_what_it_began_with(db, counted, monkeypatch):
+    tm.muse(db)
+    tm.on(db)
+    sonic = tm.Sonic("Hello.", "Again.\nCURIOUS: what Muse keeps\nLEDGER: from Sonic", "PASS")
+    tm.tick(db, sonic)
+    next_version(monkeypatch, mc)
+    tm.muse_says(db, "Hi.\nLEDGER: from Muse")
+    tm.tick(db, sonic)
+    assert "THE LEDGER [" in tm.muse_says(db, "Fine.")["target"]
+    assert had_everything(sonic.asked[1]) and lines(db)[1]["text"] == "what Muse keeps" and "CURIOUS" not in tm.today(db)["messages"][-1]["text"]
+    assert entries(db) == ["from Muse", "from Sonic"]
+
+
+def test_a_thread_left_open_across_a_new_version_keeps_what_it_began_with(db, counted, monkeypatch):
+    one = tc.started(db, "muse", "sonic")
+    next_version(monkeypatch, ch)
+    tc.muse_says(db, "Hello.\nLEDGER: from Muse")
+    sonic = tc.Sonic("Hi.\nCURIOUS: what Muse runs on\nLEDGER: from Sonic")
+    tc.tick(db, sonic)
+    assert had_everything(sonic.asked[0]) and lines(db)[1]["text"] == "what Muse runs on" and "CURIOUS" not in tc.record(db, one)["messages"][-1]["text"]
+    assert entries(db) == ["from Muse", "from Sonic"]
+
+
+def as_a_version_lands(monkeypatch, module, sonic):
+    """Sonic's turn, with the version moving on while it is written: what is sent after it must not change."""
+    async def write(*args, **kwargs):
+        next_version(monkeypatch, module)
+        return await sonic(*args, **kwargs)
+    return write
+
+
+def test_home_sonnet_offered_the_start_after_a_new_version_is_still_shown_the_ledger(db, counted, monkeypatch):
+    now = ts.at(22, 0, 30)
+    ts.on(db)
+    ts.home(db, now)
+    assert ts.tick(db, now, as_a_version_lands(monkeypatch, ck, ts.Sonic("PASS: quiet"))) == "offered"
+    assert "THE LEDGER [" in ts.sonnet_says(db, now, "PASS")["instruction"]
+
+
+def test_sonic_opening_after_home_sonnet_passed_across_a_new_version_still_sends_the_ledger(db, counted, monkeypatch):
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: peer)
+    now = ts.at(22, 0, 30)
+    ts.on(db)
+    ts.home(db, now)
+    sonic = ts.Sonic("I will open, then.")
+    assert ts.tick(db, now, sonic) == "offered"
+    next_version(monkeypatch, ck)
+    ts.sonnet_says(db, now, "PASS")
+    assert ts.tick(db, now, sonic) == "sent" and "THE LEDGER [" in ts.sonnet_says(db, now, "Good.")["instruction"]
+
+
+def test_muse_offered_the_start_after_a_new_version_is_still_shown_the_ledger(db, counted, monkeypatch):
+    tm.muse(db)
+    tm.on(db)
+    assert tm.tick(db, as_a_version_lands(monkeypatch, mc, tm.Sonic("PASS: quiet"))) == "offered"
+    assert "THE LEDGER [" in tm.muse_says(db, "PASS")["target"]
+
+
+def test_what_muse_opens_with_is_filed_across_a_new_version(db, counted, monkeypatch):
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: peer)
+    tm.muse(db)
+    tm.on(db)
+    sonic = tm.Sonic("Hello back.")
+    assert tm.tick(db, sonic) == "offered"
+    next_version(monkeypatch, mc)
+    tm.muse_says(db, "Morning.\nLEDGER: from Muse")
+    tm.tick(db, sonic)
+    assert entries(db) == ["from Muse"]
+
+
+@pytest.mark.parametrize("module, firsts", [(ck, ("0.10", "0.12", "0.14")), (mc, ("muse-0.4", "muse-0.6", "muse-0.8")), (ch, ("channel-0.3", "channel-0.5", "channel-0.7"))])
+def test_each_thing_is_had_from_the_version_that_brought_it_to_the_latest(module, firsts):
+    for held, first in zip((module.WITH_OWN, module.WITH_LEDGER, module.WITH_CURIOSITY), firsts):
+        assert held[0] == first and held == module.RECORD_PROTOCOLS[module.RECORD_PROTOCOLS.index(first):] and held[-1] == module.PROTOCOL_VERSION
 
 
 @pytest.mark.parametrize("module, collection", [(ck, ck.COLLECTION), (mc, mc.COLLECTION)])
