@@ -21,6 +21,7 @@ from backend.utils import checkins as ck
 from backend.utils import memory_erase
 from backend.utils import own_things
 from backend.utils import peer_code
+from backend.utils import shared_ledger
 from backend.utils import peer_outside
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
@@ -473,7 +474,7 @@ def test_both_sides_are_shown_the_same_record(db):
     record, _ = ck.history(db, USER, today(db, now)["_id"], arm="haiku")
     _, system, prompt = sonic.asked[0]
     assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
-    assert system.split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER_SHARED + peer_outside.about(""))
+    assert system.split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER_SHARED + shared_ledger.SEARCH_WORDS + peer_outside.about(""))
 
 
 def test_with_nothing_earlier_neither_is_told_of_a_record(db):
@@ -482,7 +483,7 @@ def test_with_nothing_earlier_neither_is_told_of_a_record(db):
     key = home(db, now)
     sonic = Sonic("Hello.")
     tick(db, now, sonic)
-    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER + peer_outside.about(""))
+    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER + shared_ledger.SEARCH_WORDS + peer_outside.about(""))
 
 
 def test_only_a_check_in_carries_a_record(db):
@@ -1667,6 +1668,7 @@ def test_a_check_in_with_home_sonnet_reads_code_when_there_is_a_repository_and_a
 
     class Reads:
         async def __call__(self, model, system, prompt, lookup=None):
+            assert lookup.declaration == checkin_tools.SONIC_DECLARATION and "`ledger`" in lookup.declaration["description"]
             seen.update(system=system, names=[one["name"] for one in lookup.declarations], found=await lookup(peer_code.NAME, {"find": "parser"}))
             return "I looked at the parser. How would you test it?", dict(USED)
 

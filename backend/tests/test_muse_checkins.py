@@ -905,6 +905,7 @@ def test_sonic_and_muse_can_read_the_code_in_a_check_in_and_both_are_on_the_reco
 
     async def reads(lookup):
         seen["names"] = [one["name"] for one in lookup.declarations]
+        assert lookup.declaration == checkin_tools.SONIC_DECLARATION and "`ledger`" in lookup.declaration["description"]
         seen["found"] = await lookup(peer_code.NAME, {"path": "a.py"})
         return "I read a.py. What would you check there?"
 

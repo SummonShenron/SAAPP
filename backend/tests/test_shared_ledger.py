@@ -198,6 +198,12 @@ def test_the_words_about_what_is_left_off_are_in_each_prompt_fingerprint(monkeyp
     assert module.prompt_version() != before
 
 
+@pytest.mark.parametrize("module", [ck, mc, ch])
+def test_sonic_is_told_its_search_reads_the_ledger(module):
+    assert ledger.SEARCH_WORDS in module.system_prompt()
+    assert "`ledger`" in ledger.SEARCH_WORDS
+
+
 def test_the_fingerprinted_words_are_the_ones_that_are_shown(db):
     for n in range(12):
         write(db, "muse", f"LEDGER: entry {n + 1}", turn=str(n), now=NOW - timedelta(hours=20 - n))
