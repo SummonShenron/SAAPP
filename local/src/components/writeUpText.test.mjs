@@ -10,6 +10,8 @@ test('the last look is said in words', () => {
   assert.equal(lastLookLine({ at: 'x', outcome: 'nothing', title: '', reason: 'nothing_worth_it' }, day), 'Last looked today: nothing seemed worth a write-up.');
   assert.equal(lastLookLine({ at: 'x', outcome: 'nothing', title: 'Boats', reason: 'not_supported' }, day),
     'Last looked today: considered "Boats", but the pages did not back up enough of it.');
+  assert.equal(lastLookLine({ at: 'x', outcome: 'nothing', title: '', reason: 'called_off' }, day),
+    'Last looked today: something changed while it was working, so nothing was kept.');
   assert.match(lastLookLine({ at: 'x', outcome: 'failed', title: '', reason: '' }, day), /something went wrong/);
 });
 

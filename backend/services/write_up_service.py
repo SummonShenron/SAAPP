@@ -24,7 +24,6 @@ CHATS_READ = 2                       # their newest chats, for what they have be
 DAYS_BACK = 7
 FROM_HOUR = 10                       # not before this on their clock, so a day's talk is not half missed
 TIMEOUT_SECONDS = 180
-_FENCE_RE = re.compile(r"<{3,}|>{3,}")          # the marks the prompts put around page text, which a page must not be able to write
 
 Invoke = Callable[[str], Awaitable[Any]]
 
@@ -147,6 +146,15 @@ def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Call
     return found if may_spend(username) else None
 
 
+def _still_wanted(db, username: str, today: str, now: datetime, quote: str, profile, chats, load) -> bool:
+    """Whether to keep what was drafted: drafting takes minutes, and they may have switched it off or deleted the chat since. Blocking."""
+    state = initiation.load_state(db, username)
+    if not state["enabled"] or (state["quiet_until"] and now < state["quiet_until"]):
+        return False
+    said = said_lately(username, chats(username), now, load)
+    return write_ups.quoted(quote, write_ups.material(noted(db, username, today), said, profile))
+
+
 async def maybe_write(
     db,
     username: str,
@@ -173,9 +181,10 @@ async def maybe_write(
             return None
         today = local_now(tz_name, moment).date().isoformat()
         said = await asyncio.to_thread(said_lately, username, found, moment, load)
-        lines = write_ups.own_lines(await asyncio.to_thread(noted, db, username, today) + said, profile)
+        lines = write_ups.material(await asyncio.to_thread(noted, db, username, today), said, profile)
         # Claimed before anything is spent, so a failure is not tried again until tomorrow.
-        await asyncio.to_thread(write_ups.record_look, db, username, today, write_ups.NOTHING, moment, "", "nothing_said" if not lines else "nothing_worth_it")
+        if not await asyncio.to_thread(write_ups.claim_look, db, username, today, moment, "nothing_said" if not lines else "nothing_worth_it"):
+            return None
         if not lines:
             return None
         turn = llm_turns.begin(username)
@@ -184,6 +193,10 @@ async def maybe_write(
             done = [doc["title"] for doc in await asyncio.to_thread(write_ups.of, db, username)]
             # The time limit is on the model and the web only: a save cut off half way would be recorded as failed and still happen.
             draft = await asyncio.wait_for(_draft(db, lines, done, profile, invoke, search, fetch), TIMEOUT_SECONDS)
+            if not await asyncio.to_thread(write_ups.claimed, db, username, today):
+                return None                                   # memory was cleared while it worked: nothing is written back
+            if "pick" in draft and not await asyncio.to_thread(_still_wanted, db, username, today, moment, draft["pick"]["quote"], profile, chats, load):
+                draft = {"reason": "called_off", "title": ""}
             return await _keep(db, username, today, moment, draft)
         except Exception as problem:
             logger.warning("[write ups] a look failed (%s).", type(problem).__name__)
@@ -206,7 +219,7 @@ async def _draft(db, lines, done, profile, invoke, search, fetch) -> Dict[str, A
         return {"reason": "refused_pick" if chosen else "nothing_worth_it", "title": ""}
     found = await user_task_runner.web_candidates(db, {"details": "", "seen_urls": []}, pick["query"], search, fetch)
     # Once each: a search can list a page twice, and one page is never two sources.
-    pages = list({page["url"]: {**page, "title": _FENCE_RE.sub("", page["title"]), "text": _FENCE_RE.sub("", page["text"])} for page in found if page.get("text")}.values())
+    pages = list({page["url"]: {**page, "title": write_ups.unfenced(page["title"]), "text": write_ups.unfenced(page["text"])} for page in found if page.get("text")}.values())
     if len(pages) < 2:
         return {"reason": "not_enough_found", "title": pick["title"]}
     draft = _json(await invoke(write_prompt(pick, pages)))
@@ -217,7 +230,7 @@ async def _draft(db, lines, done, profile, invoke, search, fetch) -> Dict[str, A
         points = [point for i, point in enumerate(points, start=1) if i in supported]
     if len(points) < write_ups.MIN_POINTS:
         return {"reason": "not_supported", "title": pick["title"]}
-    return {"pick": pick, "points": points, "pages": pages, "next_step": str(draft.get("next_step") or "")}
+    return {"pick": pick, "points": points, "pages": pages, "next_step": write_ups.check_next_step(draft.get("next_step"), points, pages, profile)}
 
 
 async def _keep(db, username, today, now, draft) -> Optional[Dict[str, Any]]:

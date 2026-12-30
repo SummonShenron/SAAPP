@@ -22,6 +22,7 @@ KEEP_DAYS = 90
 REST_AFTER_UNOPENED = 2                # this many newest ones never opened: stop writing for a while
 REST_DAYS = 7
 MAX_LINES = 30
+NOTED_LINES = 15                       # of those, at most this many are plans and goals; the rest is what they said
 LINE_CHARS = 300
 MIN_POINTS = 2
 MAX_POINTS = 6
@@ -34,6 +35,7 @@ _EMAIL_RE = re.compile(r"\S+@\S+")
 _LONG_NUMBER_RE = re.compile(r"\d[\d\s().-]{6,}\d")
 _LINK_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+_FENCE_RE = re.compile(r"<{3,}|>{3,}")          # the marks the prompts put around material and page text, which neither may write
 
 
 def per_week() -> int:
@@ -48,6 +50,10 @@ def _flat(text: Any, limit: int) -> str:
     return " ".join(str(text or "").split())[:limit]
 
 
+def unfenced(text: str) -> str:
+    return _FENCE_RE.sub("", text)
+
+
 def private(text: str, profile: Optional[Dict[str, Any]] = None) -> bool:
     """Whether something is left out altogether: the sensitive subjects, substances and care, and what they asked not to be brought up."""
     return bool(open_loops.is_sensitive(text) or goal_guard.families_in(text) or profile_utils.touches_avoided(text, profile))
@@ -55,21 +61,32 @@ def private(text: str, profile: Optional[Dict[str, Any]] = None) -> bool:
 
 def own_lines(lines: List[str], profile: Optional[Dict[str, Any]] = None) -> List[str]:
     """What the person said, newest last, without the private ones. The whole line goes when any of it is private."""
-    kept = [_flat(line, LINE_CHARS) for line in lines if str(line or "").strip() and not private(str(line), profile)]
+    kept = [unfenced(_flat(line, LINE_CHARS)) for line in lines if str(line or "").strip() and not private(str(line), profile)]
     return kept[-MAX_LINES:]
+
+
+def material(held: List[str], said: List[str], profile: Optional[Dict[str, Any]] = None) -> List[str]:
+    """What the model picks from: their plans and goals, then what they said. Each has its own room, so a busy week never pushes the plans out."""
+    plans = own_lines(held[:MAX_LINES], profile)[:NOTED_LINES]          # the first ones: plans come before goals
+    return plans + own_lines(said, profile)[-(MAX_LINES - len(plans)):]
 
 
 def _words(text: Any) -> str:
     return " ".join(re.findall(r"[a-z0-9']+", str(text or "").lower().replace("’", "'")))
 
 
+def quoted(quote: str, lines: List[str]) -> bool:
+    """Whether these words are in one of the lines."""
+    said = _words(quote)
+    return any(f" {said} " in f" {_words(line)} " for line in lines)
+
+
 def check_pick(pick: Any, lines: List[str], done_titles: List[str], profile: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
     """{"title", "query", "quote"} when the model's choice can be acted on, else None. The quote must be the person's words, not the model's."""
     if not isinstance(pick, dict):
         return None
-    title, query, quote = _flat(pick.get("title"), TITLE_CHARS), _flat(pick.get("query"), QUERY_CHARS), _flat(pick.get("quote"), QUOTE_CHARS)
-    said = _words(quote)
-    if not title or len(query) < 8 or len(said.split()) < 2 or not any(f" {said} " in f" {_words(line)} " for line in lines):
+    title, query, quote = unfenced(_flat(pick.get("title"), TITLE_CHARS)), _flat(pick.get("query"), QUERY_CHARS), unfenced(_flat(pick.get("quote"), QUOTE_CHARS))
+    if not title or len(query) < 8 or len(_words(quote).split()) < 2 or not quoted(quote, lines):
         return None
     if any(private(text, profile) for text in (title, query, quote)):
         return None
@@ -90,7 +107,7 @@ def check_points(points: Any, pages: List[Dict[str, Any]]) -> List[Dict[str, Any
     for point in points if isinstance(points, list) else []:
         if not isinstance(point, dict):
             continue
-        text = _LINK_RE.sub("", _flat(point.get("text"), POINT_CHARS)).strip()
+        text = unfenced(_LINK_RE.sub("", _flat(point.get("text"), POINT_CHARS))).strip()
         named = point.get("sources") if isinstance(point.get("sources"), list) else []
         # Kept to whole numbers before repeats are dropped: the model can send anything here, and a list inside the list cannot be compared.
         numbers = list(dict.fromkeys(n for n in named if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(pages)))
@@ -101,6 +118,16 @@ def check_points(points: Any, pages: List[Dict[str, Any]]) -> List[Dict[str, Any
             continue
         kept.append({"text": text, "sources": numbers})
     return kept[:MAX_POINTS]
+
+
+def check_next_step(text: Any, points: List[Dict[str, Any]], pages: List[Dict[str, Any]], profile: Optional[Dict[str, Any]] = None) -> str:
+    """The suggestion, or "" when it names a private subject, an email, or a number that is on none of the pages the kept points name."""
+    step = unfenced(_LINK_RE.sub("", _flat(text, 200))).strip()
+    named = {n for point in points for n in point["sources"]}
+    there = _numbers(" ".join(f"{pages[n - 1].get('title', '')} {pages[n - 1].get('text', '')}" for n in named))
+    if private(step, profile) or _EMAIL_RE.search(step) or not _numbers(step) <= there:
+        return ""
+    return step
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -175,6 +202,22 @@ def forget_all(username: str) -> None:
 def last_look(db, username: str) -> Optional[Dict[str, Any]]:
     rows = list(db[LOOKS_COLLECTION].find({"username": username}))
     return max(rows, key=lambda row: str(row.get("at", ""))) if rows else None
+
+
+def claim_look(db, username: str, day: str, now: datetime, reason: str) -> bool:
+    """Takes the day for one look. False when another run already has it (two servers overlap during a deploy)."""
+    from pymongo.errors import DuplicateKeyError
+
+    try:
+        db[LOOKS_COLLECTION].insert_one({"_id": f"{username}:{day}", "username": username, "day": day, "outcome": NOTHING, "title": "", "reason": reason,
+                                         "at": now.astimezone(timezone.utc).isoformat(), "expires_at": now + timedelta(days=KEEP_DAYS)})
+    except DuplicateKeyError:
+        return False
+    return True
+
+
+def claimed(db, username: str, day: str) -> bool:
+    return bool(db[LOOKS_COLLECTION].find_one({"username": username, "day": day}))
 
 
 def record_look(db, username: str, day: str, outcome: str, now: datetime, title: str = "", reason: str = "") -> None:

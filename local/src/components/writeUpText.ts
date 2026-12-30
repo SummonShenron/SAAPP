@@ -6,6 +6,7 @@ const WHY: Record<string, string> = {
   refused_pick: 'the topic it chose broke one of its rules',
   not_enough_found: 'too little was found',
   not_supported: 'the pages did not back up enough of it',
+  called_off: 'something changed while it was working, so nothing was kept',
 };
 
 /** What came of the last look, in words; '' when it has never looked. */
