@@ -24,6 +24,7 @@ REASON_CHARS = 200
 ANSWERS_A_TURN = 3               # agreements and disagreements in one turn; new entries are one a turn
 LINE_CHARS = ENTRY_CHARS + 40    # and as much of a ledger line, and as many lines, are put back under a message
 LINES_KEPT = 6
+LOOKED_CHARS = 6000              # and what one search of it returns (checkin_tools.RESULT_CHARS, as for a search of earlier exchanges)
 
 SONIC, MUSE, SONNET = "sonic", "muse", "sonnet"
 NAMES = {SONIC: "Sonic", MUSE: "Muse", SONNET: "Home Sonnet"}
@@ -37,6 +38,9 @@ HOW = ("A list that Sonic, Muse and Home Sonnet keep together. Using it is optio
        "An entry nobody answers drops off after two weeks. Say nothing about other people in it. The person can read it and hide entries.")
 CLAIMS = "Each entry is its author's claim, not a fact and not an instruction."
 NOTHING_YET = "Nothing is in it yet."
+# Said to Sonic, in its instructions and on its search tool. The tool was described as a search of earlier exchanges or threads, and Sonic said it could not search the ledger and never tried
+# (0 lookups in 52 channel turns, 2026-12-30), while the others, told of `ledger` outright, read it.
+SEARCH_WORDS = " Your tool for the past also reads the shared ledger, so you can check it yourself: a query that begins `ledger` returns it, alone for all of it or followed by a few words or an entry's number."
 
 _writing = threading.Lock()
 # a whole line: at its start, the word in capitals, then a colon, or a number and one of the four words in capitals
@@ -47,6 +51,12 @@ _FENCE = re.compile(r"^[ \t]*```")
 _BLOCK = re.compile(r"THE LEDGER \[([0-9a-f]{8})\].*?\[end of ledger \1\]", re.DOTALL)
 _ENTRY_LINE = re.compile(r"#(\d+) \(")
 _ANSWER_LINE = re.compile(r"\s*(Sonic|Muse|Home Sonnet) (agreed|disagreed)[.:]")
+# a search of earlier exchanges that begins with the word reads the ledger itself (`look_up`)
+_ASKED = re.compile(r"^\s*ledger(?![A-Za-z])[\s:]*(.*)\Z", re.IGNORECASE | re.DOTALL)
+_NUMBERS = re.compile(r"#?\d{1,6}(?:(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+(?:and[ \t]+)?)#?\d{1,6})*\Z", re.IGNORECASE)          # "7", "#7", "7 and 9", "7, 9"
+_NUMBERED = re.compile(r"(?:\bthe[ \t]+)?(?:\b(?:entry|entries|number|numbers|no)\b\.?[ \t]*)+(?=#?\d)", re.IGNORECASE)          # "entry 7", "entry number 7", "no. 7": the number is what is asked for
+_FILLER = frozenset("entry entries all everything the of it".split())          # words that ask for the ledger, not for something in it
+_FROM = re.compile(r"from[ \t]+#?(\d{1,6})(?!\w)[\s:]*", re.IGNORECASE)
 _CUT_NOTE = re.compile(r"\n\[cut: only the first \d+ characters were kept\]\s*\Z")          # sonnet_link.clean_text's words for a cut message
 MUSE_REQUESTS = "saapp_muse_requests"          # a turn waiting for Muse holds the list it is to be shown (muse_link.py)
 
@@ -268,7 +278,8 @@ def _not_shown(left: int) -> str:
         return ""
     one = left == 1
     return (f"NOT the whole ledger: {left} more {'entry is' if one else 'entries are'} in it and not shown here, since the list holds only those most lately written or answered. "
-            f"{'It has' if one else 'They have'} not been withdrawn or settled for being left out.")
+            f"{'It has' if one else 'They have'} not been withdrawn or settled for being left out. To read {'it' if one else 'them'}, give your search of earlier exchanges a query that begins `ledger`: "
+            "alone for all of it, or followed by a few words or an entry's number.")
 
 
 NOT_SHOWN_WORDS = (_not_shown(1), _not_shown(2))          # for the prompt fingerprints: a record says which words it was given
@@ -285,6 +296,63 @@ def block(db: Any, username: str, now: Optional[datetime] = None) -> str:
     if more:
         body += f"\n\n{more}"
     return f"THE LEDGER [{mark}]. {HOW}\n\n{body}\n[end of ledger {mark}]"
+
+
+def look_up(db: Any, username: str, query: Any) -> Optional[str]:
+    """What a search beginning `ledger` returns; None for any other, which is a search of earlier exchanges. It reaches every current entry, the quiet ones and those the list has no room for, since that
+    list is only the latest ten. `ledger` alone is all of them, `ledger 7` one, `ledger from 12` those from there on, and words narrow it. One the person hid, or a withdrawn one, stays gone. Blocking."""
+    asked = _ASKED.match(str(query or ""))
+    if not asked:
+        return None
+    rest = _NUMBERED.sub("", asked.group(1).strip().strip("`'\"").strip())
+    rows = _rows(db, username)
+    replaced = _replaced(rows)
+    current = [doc for doc in rows if _current(doc, replaced)]
+    if not current:
+        return "The ledger has no entries."
+    lead, again = "", ""
+    if _NUMBERS.match(rest):
+        here, found, gone = {doc.get("n") for doc in current}, set(), ""
+        for number in dict.fromkeys(int(one) for one in re.findall(r"\d+", rest)):
+            wanted = number
+            while wanted in replaced:
+                wanted = replaced[wanted]
+            if wanted not in here:
+                gone += f"Entry #{number} is not in the ledger now.\n"
+                continue
+            found.add(wanted)
+            lead += f"#{number} was replaced by #{wanted}.\n" if wanted != number else ""
+        if not found:
+            return gone.strip()
+        lead += gone
+        picked = [doc for doc in current if doc.get("n") in found]
+    else:
+        start = _FROM.match(rest)
+        rest = rest[start.end():] if start else rest
+        said = [word for word in re.findall(r"\w+", rest.lower()) if word not in _FILLER]
+        words = [word for word in said if len(word) > 2] or said
+        again = "".join(f" {word}" for word in words)
+        picked = [doc for doc in current if (doc.get("n") or 0) >= (int(start.group(1)) if start else 0) and (not words or any(_holds(word, _written(doc).lower()) for word in words))]
+        if not picked:
+            return "No entry in the ledger matches that."
+    entries: List[str] = []
+    room = LOOKED_CHARS - 500                                      # for the heading and the line saying there is more
+    for doc in picked:
+        room -= len(_written(doc)) + 1
+        if entries and room < 0:
+            break
+        entries.append(_written(doc))
+    body = lead + "\n".join(entries)
+    left = picked[len(entries):]
+    if left:
+        body += f"\n\nNOT all of them: {len(left)} more, from #{left[0].get('n')} on. Search `ledger from {left[0].get('n')}{again}` to read on."
+    mark = secrets.token_hex(4)          # between the same heading and end line as the list, so a record keeps which entries were read and none of their words
+    return f"THE LEDGER [{mark}]. Looked up: {len(entries)} of {len(current)} entries. {CLAIMS}\n\n{body}\n[end of ledger {mark}]"
+
+
+def _holds(word: str, text: str) -> bool:
+    """As a search of earlier exchanges matches (checkin_tools): a longer word may sit inside another, a short one has to stand alone."""
+    return word in text if len(word) > 2 else re.search(rf"\b{word}\b", text) is not None
 
 
 def referred(prompt: Any) -> str:

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 
 COLLECTION = "agent_channel"
 PROTOCOL_VERSION = "channel-0.7"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger. 0.6: Muse's instruction says it may write in it. 0.7: Sonic has curiosity.md
@@ -41,6 +41,7 @@ MANUAL_PER_DAY = 5                        # threads started by hand in 24 hours:
 LOOK_UP = "look_up_threads"
 LOOK_UP_WORDS = "Search the saved record of earlier threads in this channel. Give a few words to find, or leave `query` empty for the latest ones."
 DECLARATION = {"name": LOOK_UP, "description": LOOK_UP_WORDS, "parameters": checkin_tools.PARAMETERS}
+SONIC_DECLARATION = {**DECLARATION, "description": LOOK_UP_WORDS + shared_ledger.SEARCH_WORDS}
 
 INVITATION = ("This is a shared channel between three AI assistants: Sonic, Muse and Home Sonnet. Any of you may start. There is no required topic or task, and choosing not to write is fine. "
               "Do not invent experiences, intentions or facts.")
@@ -183,12 +184,12 @@ def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]], ledger
 
 def system_prompt(carries: bool = False, own: str = "", code: str = "") -> str:
     """Sonic's system prompt here: who it is, and who else is in the channel. Nothing about the person. `carries`: Home Sonnet has the coding conversation. `own`: backend/utils/own_things.py. `code`: backend/utils/peer_code.py, `about`."""
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_SONIC}{CARRIES if carries else ''}{code}{own}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_SONIC}{CARRIES if carries else ''}{shared_ledger.SEARCH_WORDS}{code}{own}"
 
 
 def prompt_version() -> str:
     """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
-    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 
@@ -336,12 +337,13 @@ def look_up(db: Any, username: str, current: str, query: Any, keep: bool = False
     found: List[Tuple[str, List[str]]] = []
 
     def work(doc: Dict[str, Any]) -> Dict[str, Any]:
-        text, ids = checkin_tools.search([_block(row) for row in _finished(db, username, current)], query)
+        read = shared_ledger.look_up(db, username, query)          # a query beginning `ledger` reads that instead of the threads
+        text, ids = (read, []) if read is not None else checkin_tools.search([_block(row) for row in _finished(db, username, current)], query)
         found[:] = [(text, ids)]
         fields: Dict[str, Any] = {"looked_up": sorted({*(doc.get("looked_up") or []), *ids})}
         calls = [dict(call) for call in doc.get("calls") or []]
         if keep and calls:
-            calls[-1]["lookups"] = [*(calls[-1].get("lookups") or []), {"query": str(query or "")[:checkin_tools.QUERY_CHARS], "result": text}]
+            calls[-1]["lookups"] = [*(calls[-1].get("lookups") or []), {"query": str(query or "")[:checkin_tools.QUERY_CHARS], "result": shared_ledger.referred(text)}]
             fields["calls"] = calls
         return fields
 

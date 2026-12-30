@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, shared_ledger
+from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
@@ -257,7 +257,11 @@ def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
 
 
 def look_up(db: Any, username: str, current: str, arm_name: str, query: Any) -> Tuple[str, List[str]]:
-    """The lookup tool's answer (backend/utils/checkin_tools.py): it reaches further back than the record shown up front, over the same exchanges. Blocking."""
+    """The lookup tool's answer (backend/utils/checkin_tools.py): it reaches further back than the record shown up front, over the same exchanges. A query beginning `ledger` reads the shared ledger
+    instead. Blocking."""
+    found = shared_ledger.look_up(db, username, query)
+    if found is not None:
+        return found, []
     while True:                                  # noted on the `current` record, and searched again if one was deleted meanwhile
         text, ids = checkin_tools.search(_blocks(_finished(db, username, current, arm_name)), query)
         note_looked(db, username, current, ids)
@@ -278,7 +282,7 @@ def history(db: Any, username: str, current: str, ids: Optional[List[str]] = Non
 
 def system_prompt(shared: bool = False, own: str = "", code: str = "") -> str:
     """`own`: backend/utils/own_things.py. `code`: backend/utils/peer_code.py, `about`."""
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_MUSE}{SHARED if shared else ''}{ANSWER_IT}{code}{own}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_MUSE}{SHARED if shared else ''}{ANSWER_IT}{shared_ledger.SEARCH_WORDS}{code}{own}"
 
 
 def _parts(reader: str, earlier: str, messages: List[Dict[str, Any]], mark: str) -> List[str]:
@@ -309,5 +313,5 @@ def peer_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "") 
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word either side is given, kept on each record."""
-    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]

@@ -1222,3 +1222,25 @@ def test_a_code_read_holding_a_listed_word_is_not_sent_however_json_would_write_
 
     both(worker, turn)
     assert "not run" in answers[0]["content"][0]["text"] and sent == [{"path": "backend/utils/checkins.py", "start_line": 1}]          # an ordinary read still goes
+
+
+def test_a_search_outside_holding_a_listed_word_is_not_sent(db, home, frozen, tmp_path, copying):
+    history.LEAVE_OUT.write_text("Zebedee\n", encoding="utf-8")
+    sdk, answers = with_tools(FakeSDK(said("Hello.", 0.9))), []
+
+    async def search(client):
+        outside = client.options.mcp_servers["sonic"].tools[1].handler
+        answers.append(await outside({"what": "search", "value": "where Zebedee lives"}))
+        answers.append(await outside({"what": "search", "value": "lighthouses"}))
+
+    sdk.on_question = search
+    worker = copying(sdk)
+    sent = []
+    worker.link.look_outside = lambda thread_id, token, asked: sent.append(asked) or "found"
+
+    def turn():
+        sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True, outside=True)
+        sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", tools=("look_up_threads", w.OUTSIDE_LOOK))
+
+    both(worker, turn)
+    assert "not looked up" in answers[0]["content"][0]["text"] and sent == [{"what": "search", "value": "lighthouses"}]

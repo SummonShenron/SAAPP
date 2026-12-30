@@ -1,4 +1,5 @@
 """Sonic looking on its own, with the chat closed (backend/services/follow_up_schedule.py): who is looked at, when, what reaches the page later, and what the Memory page says."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -22,6 +23,13 @@ def _env(monkeypatch):
     monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, now=None: None)
     fu._looking.clear()
     ol._events_cache.clear()
+
+
+@pytest.fixture
+def counted(monkeypatch):
+    seen = []
+    monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, now=None: seen.append(dict(counts)))
+    return seen
 
 
 def switch_on(db, username="u", on=True):
@@ -110,7 +118,7 @@ def test_one_person_failing_does_not_stop_the_rest():
     assert run(schedule.pass_once(db, ask, NOW)) == 1
 
 
-def test_what_the_server_wrote_is_handed_to_the_page_once():
+def test_what_the_server_wrote_is_handed_to_the_page_once(counted):
     world = World()
     add_plan(world.db)
     sent = world.ask(from_schedule=True)
@@ -123,12 +131,36 @@ def test_what_the_server_wrote_is_handed_to_the_page_once():
     handed = run(fu.hand_over("u", "s1", load, db=world.db))
     assert handed == sent
     assert run(fu.hand_over("u", "s1", load, db=world.db)) is None
+    assert counted.count({"follow_up_scheduled_sent": 1}) == 1 and counted.count({"follow_up_handed_over": 1}) == 1
 
 
-def test_what_a_page_asked_for_is_not_handed_out_again_and_the_chat_is_not_read_for_nothing():
+def test_two_requests_at_once_hand_it_out_once(counted):
+    world = World()
+    add_plan(world.db)
+    sent = world.ask(from_schedule=True)
+
+    async def both():
+        waiting, together = [], asyncio.Event()
+
+        async def load():                                   # neither goes on until both have found it
+            waiting.append(1)
+            if len(waiting) == 2:
+                together.set()
+            await asyncio.wait_for(together.wait(), 5)
+            return world.transcript
+
+        return await asyncio.gather(fu.hand_over("u", "s1", load, db=world.db), fu.hand_over("u", "s1", load, db=world.db))
+
+    got = run(both())
+    assert got.count(sent) == 1 and got.count(None) == 1
+    assert counted.count({"follow_up_handed_over": 1}) == 1
+
+
+def test_what_a_page_asked_for_is_not_handed_out_again_and_the_chat_is_not_read_for_nothing(counted):
     world = World()
     add_plan(world.db)
     assert world.ask()
+    assert not any("follow_up_scheduled_sent" in counts for counts in counted)
     reads = []
 
     async def load():
@@ -190,6 +222,34 @@ def test_the_page_gets_what_the_server_wrote_the_next_time_it_asks(monkeypatch):
     assert open_request(world, returned=True) == wrote and len(world.saved) == 1
 
 
+def test_the_server_and_an_opening_page_at_once_add_one_message(monkeypatch):
+    world = World()
+    add_plan(world.db)                                                                       # due now: the server asks about it
+    add_plan(world.db, text="has a dentist visit", at=None, said=None, due=(datetime.fromisoformat(TODAY) - timedelta(days=1)).date().isoformat(), loop_id="p0")
+    switch_on(world.db)
+    monkeypatch.setattr(ini, "get_enabled", lambda username: True)
+    monkeypatch.setattr("backend.utils.user_settings_utils.get_user_profile", lambda username: {})
+    monkeypatch.setattr("backend.utils.budget_guard.current_state", lambda *a, **k: {"level": "off"})
+
+    async def slow(prompt):
+        await asyncio.sleep(0.05)
+        return await world.invoke(prompt)
+
+    chats = {"u::s1": world.transcript}
+
+    def open_for(**kwargs):
+        return ini.open_for_request(
+            "u", "s1", chats, load=lambda *a: world.transcript, sync=lambda *a: None, get_timezone=lambda u: TZ,
+            get_llm=lambda u: type("M", (), {"ainvoke": staticmethod(slow)})(), save=lambda *a: world.saved.append(a), now=NOW, db=world.db, **kwargs)
+
+    async def both():
+        return await asyncio.gather(open_for(from_schedule=True), open_for())
+
+    server, page = run(both())
+    assert server and page is None and len(world.saved) == 1
+    assert not fu._looking                                                                   # given back
+
+
 def test_with_nobody_at_the_keyboard_their_own_budget_counts(monkeypatch):
     world = World()
     add_plan(world.db)
@@ -209,11 +269,26 @@ def test_the_memory_page_says_when_it_will_look_and_what_it_decided():
     add_plan(db, text="has a trip", at=None, said=None, due=(datetime.fromisoformat(TODAY) + timedelta(days=3)).date().isoformat(), loop_id="p3")
     fu.note(db, "u", "t1", fu.SKIPPED, "already_waiting", NOW, TODAY)
     listed = {view["id"]: view["follow_up"] for view in fu.page_list(db, "u", NOW, TZ)}
-    assert listed["p1"] == {"next": "May ask how it went Sat, Oct 10 around 12:00 AM", "last": ""}
+    assert listed["p1"] == {"next": "May ask how it went Sat, Oct 10 around 8:00 AM, or sooner with the chat open", "last": ""}
     assert listed["t1"] == {"next": "Checks in today", "last": "Held back today: the last message was still unanswered"}
     assert listed["p3"] == {"next": "May ask how it went after Mon, Oct 12", "last": ""}
     fu.note(db, "u", "t1", fu.SENT, "", NOW + timedelta(minutes=5), TODAY)
     assert {view["id"]: view["follow_up"] for view in fu.page_list(db, "u", NOW, TZ)}["t1"]["last"] == "Asked today"
+
+
+@pytest.mark.parametrize("at, said, expected", [
+    ("21:00", "9pm", "May ask how it went Sat, Oct 10 around 8:00 AM, or sooner with the chat open"),        # asks at ten at night: past the hours
+    ("20:59", "8:59pm", "May ask how it went today around 9:59 PM"),
+    ("06:00", "6am", "May ask how it went Sat, Oct 10 around 8:00 AM, or sooner with the chat open"),        # asks at seven the next morning
+    ("07:00", "7am", "May ask how it went Sat, Oct 10 around 8:00 AM"),
+])
+def test_the_memory_page_names_no_time_the_server_would_not_write_at(at, said, expected):
+    db = FakeDB()
+    switch_on(db)
+    tomorrow = (datetime.fromisoformat(TODAY) + timedelta(days=1)).date().isoformat()
+    add_plan(db, at=at, said=said, due=tomorrow if at < "12:00" else TODAY)
+    now = NOW - timedelta(hours=4)                                    # half past four, before all of these
+    assert fu.page_list(db, "u", now, TZ)[0]["follow_up"]["next"] == expected
 
 
 def test_the_memory_page_says_nothing_of_it_when_sonic_does_not_start_conversations():

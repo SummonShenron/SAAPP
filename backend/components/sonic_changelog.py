@@ -1067,12 +1067,13 @@ CHANGELOG = [
         "id": "follow_ups_on_my_own",
         "requires": [
             "backend/services/follow_up_schedule.py::async def run_schedule",
+            "backend/services/follow_up_schedule.py::def runs_here",
             "app.py::from_schedule=True",
         ],
         "month": "2026-12",
         "title": "Checking on my own",
         "line": (
-            "I can now check on your plans while the chat is closed, and leave my question in your latest chat for when you're back. The Memory page shows when I'll look and what I decided. Needs Message First."
+            "I can now check on your plans while the chat is closed (on the hosted app), and leave my question in your latest chat for when you're back. The Memory page shows when I'll look and what I decided. Needs Message First."
         ),
         "keywords": ["while i'm away", "check on your own", "chat is closed", "wake up and check", "when will you check"],
         "volunteer": [],
@@ -3095,6 +3096,32 @@ CHANGELOG = [
             "When a branch is already on GitHub, I can now open a pull request for it in its own message, even after an earlier one pushed it. A card shows the branches, title and description first. It opens as you."
         ),
         "keywords": ["open a pr", "open a pull request", "raise a pull request", "create the pr", "make a pull request for the branch"],
+        "volunteer": [],
+    },
+    {
+        "id": "read_whole_ledger",
+        "requires": [
+            "backend/utils/shared_ledger.py::def look_up",
+        ],
+        "month": "2026-12",
+        "title": "Reading the whole shared ledger",
+        "line": (
+            "In a check-in or the shared channel, I can now read the whole shared ledger, not only the ten entries on the list, by searching it by word or number. So can Muse and home Sonnet."
+        ),
+        "keywords": ["read the whole ledger", "search the ledger", "all of the ledger entries", "the older ledger entries"],
+        "volunteer": [],
+    },
+    {
+        "id": "checkin_look_outside",
+        "requires": [
+            "backend/utils/peer_outside.py::def look",
+        ],
+        "month": "2026-12",
+        "title": "Looking outside in a check-in or the shared channel",
+        "line": (
+            "In a check-in or the shared channel, I can now search the web and see my owner's public pull requests, commits and CI, not only the code. So can Muse and home Sonnet."
+        ),
+        "keywords": ["search the web in a check-in", "search in the shared channel", "see merged pull requests in a check-in", "look outside in the channel"],
         "volunteer": [],
     },
 ]

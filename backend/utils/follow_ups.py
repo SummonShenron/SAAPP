@@ -41,8 +41,23 @@ CHECK_FROM_HOUR = 10                      # a check-in or a shelf question is no
 LOOKED = "looked"                         # the shelf was searched today, so it is not searched again (each search costs embedding calls)
 UNSEEN = "unseen"                         # written by the server's own look and not yet handed to an open page
 UNSEEN_DAYS = 2                           # after this the page has loaded it with the rest of the chat
+# The server's own look writes nothing outside these hours on the person's clock: "how did it go?" dated in the middle of the night reads wrong in the morning.
+AWAKE_FROM_HOUR = 8
+AWAKE_UNTIL_HOUR = 22
 
-_looking: set = set()                     # who is being looked at now: the page and the schedule must not both write
+_looking: set = set()                     # who something is being written for now: the page and the schedule must not both write
+
+
+def claim(username: str) -> bool:
+    """Takes the one turn to write for a person; False when someone has it. Give it back with `release`."""
+    if username in _looking:
+        return False
+    _looking.add(username)
+    return True
+
+
+def release(username: str) -> None:
+    _looking.discard(username)
 
 _index_ready = False
 
@@ -265,13 +280,13 @@ async def maybe_follow_up(
     now: Optional[datetime] = None,
     db=None,
     from_schedule: bool = False,
+    claimed: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Sends at most one message: about a plan whose time has passed, else a task due for a check-in, else a write-up made and not yet mentioned,
     else (now and then) a piece from the reading shelf. Appends it to the conversation, saves and returns it, or returns None. `blocked` is why nothing may be said at all
-    ("reach_none", "low_power"), so it can be recorded. `from_schedule`: no page asked, so the message is noted for the next page that does. Never raises."""
-    if username in _looking:
+    ("reach_none", "low_power"), so it can be recorded. `from_schedule`: no page asked, so the message is noted for the next page that does. `claimed`: the caller already holds `claim` for them. Never raises."""
+    if not claimed and not claim(username):
         return None                                       # one look at a time for a person
-    _looking.add(username)
     try:
         limit = per_day()
         if not limit or not ol.open_loops_enabled() or not ini.proactive_opening_enabled():
@@ -332,7 +347,8 @@ async def maybe_follow_up(
         logger.warning("[follow ups] could not follow up.", exc_info=True)
         return None
     finally:
-        _looking.discard(username)
+        if not claimed:
+            release(username)
 
 
 def anything_to_consider(db, username: str, tz_name: Optional[str], now: datetime, can_embed: bool = True) -> bool:
@@ -372,7 +388,8 @@ async def hand_over(username: str, session_id: str, load_transcript: Callable[[]
         if not row:
             return None
         transcript = await load_transcript()
-        await asyncio.to_thread(db[COLLECTION].delete_one, {"_id": row["_id"]})
+        if not (await asyncio.to_thread(db[COLLECTION].delete_one, {"_id": row["_id"]})).deleted_count:
+            return None                                   # another request took it between the two
         for message in reversed(transcript):
             extra = getattr(message, "additional_kwargs", None) or {}
             if extra.get(ini.INITIATED_KEY) and extra.get("sent_at") == row.get("sent_at"):
@@ -421,7 +438,11 @@ def _next_look(loop: Dict[str, Any], now: datetime, tz_name: Optional[str]) -> s
     at = plan_time(loop, local.tzinfo)
     if at is not None and at + delay() > now:
         ask_at = at + delay()
-        return f"May ask how it went {_day_words(ask_at.date(), today)} around {ask_at.strftime('%I:%M %p').lstrip('0')}"
+        sooner = ""
+        if not AWAKE_FROM_HOUR <= ask_at.hour < AWAKE_UNTIL_HOUR:          # an open chat can still be asked then; the server waits for morning
+            morning = ask_at + timedelta(days=1) if ask_at.hour >= AWAKE_UNTIL_HOUR else ask_at
+            ask_at, sooner = morning.replace(hour=AWAKE_FROM_HOUR, minute=0, second=0, microsecond=0), ", or sooner with the chat open"
+        return f"May ask how it went {_day_words(ask_at.date(), today)} around {ask_at.strftime('%I:%M %p').lstrip('0')}{sooner}"
     return f"May ask how it went after {_day_words(due, today)}" if due >= today else ""
 
 

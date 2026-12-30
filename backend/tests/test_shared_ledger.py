@@ -1,5 +1,6 @@
 """The shared ledger (backend/utils/shared_ledger.py): what a line in a message does, what the three are shown, and the whole path through check-ins and the shared channel, over an in-memory database: no model, no network."""
 import asyncio
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,7 @@ from backend.tests import test_checkins as ts
 from backend.tests import test_muse_checkins as tm
 from backend.tests.fake_runner_db import FakeDB
 from backend.utils import agent_channel as ch
+from backend.utils import checkin_tools
 from backend.utils import checkins as ck
 from backend.utils import muse_checkins as mc
 from backend.utils import muse_link as ml
@@ -194,6 +196,12 @@ def test_the_words_about_what_is_left_off_are_in_each_prompt_fingerprint(monkeyp
     before = module.prompt_version()
     monkeypatch.setattr(ledger, "NOT_SHOWN_WORDS", ("other words",))
     assert module.prompt_version() != before
+
+
+@pytest.mark.parametrize("module", [ck, mc, ch])
+def test_sonic_is_told_its_search_reads_the_ledger(module):
+    assert ledger.SEARCH_WORDS in module.system_prompt()
+    assert "`ledger`" in ledger.SEARCH_WORDS
 
 
 def test_the_fingerprinted_words_are_the_ones_that_are_shown(db):
@@ -836,3 +844,171 @@ def test_the_page_is_not_there_for_others(client, db):
     assert client.get("/api/agent-ledger").json() == {"available": False}
     assert client.post("/api/agent-ledger/1/hide", json={"hidden": True}).status_code == 403
     assert ledger.listing(db, USER, NOW)[0]["state"] == "shown"
+
+
+# ---- searching the whole of it ----------------------------------------------------------------------------------------------------------------------------
+
+def fourteen(db):
+    """Fourteen current entries: more than the list holds, the first of them quiet for longer than it keeps one."""
+    write(db, "muse", "LEDGER: entry 1 about parsers", turn="1", now=NOW - timedelta(days=20))
+    for n in range(2, 15):
+        write(db, "muse", f"LEDGER: entry {n}", turn=str(n), now=NOW - timedelta(hours=30 - n))
+
+
+def numbers(text):
+    return [int(n) for n in re.findall(r"^#(\d+) \(", text or "", re.MULTILINE)]
+
+
+def test_searching_the_ledger_reaches_every_entry_the_list_leaves_off(db):
+    fourteen(db)
+    assert numbers(ledger.block(db, USER, NOW)) == list(range(5, 15))
+    found = ledger.look_up(db, USER, "ledger")
+    assert numbers(found) == list(range(1, 15)) and "Looked up: 14 of 14 entries" in found and ledger.CLAIMS in found and "NOT all of them" not in found
+    assert numbers(ledger.look_up(db, USER, "LEDGER 1")) == numbers(ledger.look_up(db, USER, " ledger #1 ")) == [1]
+    assert numbers(ledger.look_up(db, USER, "ledger: parsers")) == numbers(ledger.look_up(db, USER, "ledger parser")) == [1]
+    assert numbers(ledger.look_up(db, USER, "ledger from 12")) == [12, 13, 14] and numbers(ledger.look_up(db, USER, "ledger from 12 muse")) == [12, 13, 14]
+
+
+@pytest.mark.parametrize("query", ["", "parser", "the ledger", "ledgers", "what is in the ledger", None])
+def test_any_other_search_is_left_to_the_earlier_exchanges(db, query):
+    fourteen(db)
+    assert ledger.look_up(db, USER, query) is None
+
+
+@pytest.mark.parametrize("query, found", [
+    ("ledger entry 7", [7]), ("ledger entry #7", [7]), ("ledger: number 7", [7]), ("ledger no. 7", [7]), ("Ledger entry number 7", [7]), ("ledger the entry 7", [7]), ("ledger entries 7 and 9", [7, 9]), ("ledger #7, #9", [7, 9]),
+    ("ledger all", list(range(1, 15))), ("ledger all entries", list(range(1, 15))), ("ledger all of it", list(range(1, 15))), ("ledger from entry 12", [12, 13, 14]), ("ledger entry about parsers", [1]),
+])
+def test_the_ways_a_model_asks_for_an_entry_or_all_of_it_are_understood(db, query, found):
+    fourteen(db)
+    assert numbers(ledger.look_up(db, USER, query)) == found
+
+
+def test_several_numbers_say_which_of_them_is_not_there(db):
+    fourteen(db)
+    text = ledger.look_up(db, USER, "ledger 7, 99")
+    assert numbers(text) == [7] and "Entry #99 is not in the ledger now." in text
+    assert ledger.look_up(db, USER, "ledger 98 and 99") == "Entry #98 is not in the ledger now.\nEntry #99 is not in the ledger now."
+
+
+def test_a_word_that_is_only_no_is_still_searched_for(db):
+    write(db, "muse", "LEDGER: say no when asked", turn="1")
+    write(db, "muse", "LEDGER: know the code", turn="2")
+    assert numbers(ledger.look_up(db, USER, "ledger no")) == [1]
+
+
+def test_what_is_gone_from_the_ledger_stays_gone_and_a_replaced_one_leads_to_the_new(db):
+    write(db, "muse", "LEDGER: withdrawn words", turn="1")
+    write(db, "muse", "LEDGER 1 WITHDRAW", turn="2")
+    write(db, "muse", "LEDGER: first wording", turn="3")
+    write(db, "muse", "LEDGER 2 REPLACE: second wording", turn="4")
+    write(db, "muse", "LEDGER: hidden words", turn="5")
+    ledger.set_hidden(db, USER, 4, True, NOW)
+    whole = ledger.look_up(db, USER, "ledger")
+    assert numbers(whole) == [3] and not any(words in whole for words in ("withdrawn words", "first wording", "hidden words"))
+    assert ledger.look_up(db, USER, "ledger 1") == "Entry #1 is not in the ledger now." and ledger.look_up(db, USER, "ledger 4") == "Entry #4 is not in the ledger now."
+    led = ledger.look_up(db, USER, "ledger 2")
+    assert "#2 was replaced by #3." in led and numbers(led) == [3]
+    assert ledger.look_up(db, USER, "ledger hidden") == "No entry in the ledger matches that."
+    assert ledger.look_up(FakeDB(), USER, "ledger") == "The ledger has no entries."
+    assert ledger.look_up(db, "amy", "ledger") == "The ledger has no entries."
+
+
+def test_a_long_ledger_is_read_in_parts_that_reach_all_of_it(db):
+    for n in range(1, 41):
+        write(db, "muse", f"LEDGER: parser note {n} " + "x" * 260, turn=str(n), now=NOW - timedelta(hours=50 - n))
+    seen, query = [], "ledger parser"
+    while query:
+        part = ledger.look_up(db, USER, query)
+        assert len(part) <= checkin_tools.RESULT_CHARS
+        seen += numbers(part)
+        more = re.search(r"NOT all of them: (\d+) more, from #(\d+) on\. Search `(ledger from \d+ parser)` to read on\.", part)
+        assert not more or int(more.group(1)) == 40 - len(seen)
+        query = more.group(3) if more else ""
+    assert seen == list(range(1, 41)) and ledger.LOOKED_CHARS == checkin_tools.RESULT_CHARS
+
+
+def test_a_short_word_has_to_stand_alone(db):
+    write(db, "muse", "LEDGER: open a PR first", turn="1")
+    write(db, "muse", "LEDGER: express nothing", turn="2")
+    assert numbers(ledger.look_up(db, USER, "ledger pr")) == [1]
+
+
+def test_a_record_of_a_read_keeps_the_numbers_and_none_of_the_words(db):
+    write(db, "muse", "LEDGER: secret words", turn="1")
+    assert ledger.referred(ledger.look_up(db, USER, "ledger")) == "[the ledger was shown here: #1]"
+
+
+def test_the_list_says_how_to_read_the_rest_and_muses_instruction_says_so_too(db):
+    fourteen(db)
+    assert "a query that begins `ledger`" in ledger.block(db, USER, NOW) and "a query that begins `ledger`" in ml.LEDGER_WORDS
+
+
+@pytest.fixture
+def sonic_first(monkeypatch):
+    """Who is offered the start of a check-in is chance: these tests need Sonic to write first."""
+    monkeypatch.setattr(ck, "who_first", lambda seed, key, peer: sl.SONIC)
+
+
+def test_sonic_and_home_sonnet_can_read_all_of_it_in_a_check_in(db, counted, sonic_first):
+    fourteen(db)
+    now = ts.at(22, 0, 30)
+    ts.on(db)
+    ts.home(db, now)
+    got = {}
+
+    async def sonic(model, system, prompt, lookup=None):
+        got["sonic"] = await lookup(checkin_tools.LOOK_UP, {"query": "ledger"})
+        return "Hello.", dict(ts.USED)
+
+    assert ts.tick(db, now, sonic) == "sent"
+    key = ts.home(db, now)
+    thread_id = sl.next_thread(db, key, now, checkins=True)
+    view = sl.claim(db, key, thread_id, now)
+    got["sonnet"] = checkin_service.peer_lookup(db, key, thread_id, view["claim_token"], "ledger", now)
+    assert all(numbers(text) == list(range(1, 15)) for text in got.values())
+    record = ts.today(db, now)
+    kept = [*record["sonic_calls"][0]["lookups"], *db[sl.THREADS].find_one({"_id": thread_id})["lookups"]]
+    assert [one["result"] for one in kept] == ["[the ledger was shown here: " + ", ".join(f"#{n}" for n in range(1, 15)) + "]"] * 2
+
+
+def test_sonic_and_muse_can_read_all_of_it_in_a_check_in(db, counted, sonic_first):
+    fourteen(db)
+    tm.muse(db)
+    tm.on(db)
+    got = {}
+
+    async def reads(lookup):
+        got["sonic"] = await lookup(checkin_tools.LOOK_UP, {"query": "ledger"})
+        return "Hello."
+
+    assert tm.tick(db, tm.Sonic(reads)) == "sent"
+    key = tm.muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    ml.claim(db, key, request_id, NOW)
+    got["muse"] = muse_checkin_service.peer_lookup(db, key, request_id, "ledger", NOW)
+    assert all(numbers(text) == list(range(1, 15)) for text in got.values())
+    record = tm.today(db)
+    kept = [*record["sonic_calls"][0]["lookups"], *db[ml.REQUESTS].find_one({"_id": request_id})["lookups"]]
+    assert len(kept) == 2 and all(one["result"].startswith("[the ledger was shown here: #1, ") for one in kept)
+
+
+def test_all_three_can_read_all_of_it_in_the_channel(db, counted):
+    fourteen(db)
+    one = tc.started(db, "muse", "sonic")
+    key = tc.muse(db)
+    request_id = ml.next_request(db, key, NOW)
+    ml.claim(db, key, request_id, NOW)
+    got = {"muse": channel_service.muse_lookup(db, key, request_id, "ledger", NOW)}
+    ml.submit_result(db, key, request_id, {"status": "found", "reply": "Hello."}, NOW)
+    sonic = tc.Sonic((["ledger"], "Hi."))
+    tc.tick(db, sonic)
+    got["sonic"] = sonic.found[0]
+    key = tc.home(db, NOW)
+    thread_id = sl.next_thread(db, key, NOW, True, True)
+    view = sl.claim(db, key, thread_id, NOW)
+    got["sonnet"] = channel_service.sonnet_lookup(db, key, thread_id, view["claim_token"], "ledger", NOW)
+    assert all(numbers(text) == list(range(1, 15)) for text in got.values()), got
+    made = [made for call in tc.record(db, one)["calls"] for made in call.get("lookups") or []]
+    assert len(made) == 3 and all(m["result"].startswith("[the ledger was shown here: #1, ") for m in made)
+

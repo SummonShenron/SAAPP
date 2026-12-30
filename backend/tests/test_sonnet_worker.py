@@ -866,3 +866,73 @@ def test_a_turn_whose_thread_offers_the_code_can_read_it(db, home):
     assert asyncio.run(code.run({"path": "a.py"})) == {"content": [{"type": "text", "text": "the file"}]}
     (made,) = asked
     assert made[1] == {"path": "a.py"} and made[0]
+
+
+def test_looking_outside_takes_the_words_the_server_sends_and_the_same_arguments():
+    from backend.utils import peer_outside
+
+    assert (w.OUTSIDE_LOOK, w.OUTSIDE_PARAMETERS) == (peer_outside.NAME, peer_outside.PARAMETERS)
+    assert len(peer_outside.words()) <= w.OUTSIDE_WORDS_CHARS
+
+
+@pytest.mark.parametrize("channel", [False, True])
+def test_a_turn_that_offers_looking_outside_gets_the_tool_and_is_told(tmp_path, channel):
+    async def ask(_):
+        return "x"
+
+    sdk = sdk_with_tools()
+    sdk.tool = lambda name, words, parameters: lambda run: SimpleNamespace(name=name, words=words, run=run)
+    base = (w.PLAN_VARIABLE, "sk-ant-TEST"), "model-x", 0.25, 8
+    made = w.make_options(sdk, tmp_path, tmp_path / "config", *base, checkin=not channel, channel=channel, look_up=ask, look_outside=ask, outside_words="The kinds are these.")
+    name = w.CHANNEL_LOOK_UP if channel else w.LOOK_UP
+    assert made.allowed_tools == [f"mcp__sonic__{name}", w.OUTSIDE_TOOL] and made.system_prompt.endswith(w.OUTSIDE_SYSTEM) and "your one tool" not in made.system_prompt.lower()
+    assert [tool.words for tool in made.mcp_servers["sonic"].tools][1] == "The kinds are these."
+    unsaid = w.make_options(sdk, tmp_path, tmp_path / "config", *base, checkin=not channel, channel=channel, look_up=ask, look_outside=ask)
+    assert unsaid.mcp_servers["sonic"].tools[1].words == w.OUTSIDE_WORDS
+    without = w.make_options(sdk, tmp_path, tmp_path / "config", *base, checkin=not channel, channel=channel, look_up=ask)
+    assert w.OUTSIDE_TOOL not in without.allowed_tools and w.OUTSIDE_LOOK not in without.system_prompt
+
+
+def test_looking_outside_is_never_offered_on_a_turn_about_the_project(tmp_path):
+    async def ask(_):
+        return "x"
+
+    made = w.make_options(FakeSDK(), tmp_path, tmp_path / "config", (w.PLAN_VARIABLE, "sk-ant-TEST"), "model-x", 0.25, 12, look_outside=ask)
+    assert w.OUTSIDE_TOOL not in made.allowed_tools and w.OUTSIDE_LOOK not in made.system_prompt
+
+
+def test_the_worker_says_it_can_look_outside_and_sends_it_to_the_server():
+    sent = []
+
+    def send(method, url, headers, body):
+        sent.append((method, url, json.loads(body) if body else None))
+        return 200, json.dumps({"result": "found"}).encode()
+
+    link = w.Link(URL, "key", send=send)
+    link.next(wait=1)
+    assert "&outside=1" in sent[-1][1]
+    link.next(wait=1, quiet=False)
+    assert "outside=1" not in sent[-1][1]
+    assert link.look_outside("t1", "claim", {"what": "merged"}) == "found"
+    assert sent[-1][1].endswith("/api/sonnet/threads/t1/lookup") and sent[-1][2] == {"claim_token": "claim", "outside": {"what": "merged"}}
+
+
+def test_a_turn_whose_thread_offers_looking_outside_can_do_it(db, home):
+    sdk = sdk_with_tools()
+    sdk.replies = [said("Hello.", 0.02)]
+    worker = home(sdk)
+    asked = []
+    worker.link.look_outside = lambda thread_id, token, args: asked.append((thread_id, args)) or "found"
+
+    def turn():
+        sl.check_in(db, sl._live_keys(db, "jack")[0], checkins=True, channel=True, outside=True)
+        sl.open_thread(db, "jack", sl.CHANNEL, sl.MESSAGE, "It is your turn.", tools=(ch.LOOK_UP, w.OUTSIDE_LOOK))
+
+    both(worker, turn)
+    (client,) = sdk.clients
+    assert client.options.max_turns == w.LOOK_UP_TURNS + w.OUTSIDE_TURNS
+    _, outside = client.options.mcp_servers["sonic"].tools
+    assert outside.name == w.OUTSIDE_LOOK
+    assert asyncio.run(outside.run({"what": "merged"})) == {"content": [{"type": "text", "text": "found"}]}
+    (made,) = asked
+    assert made[1] == {"what": "merged"} and made[0]

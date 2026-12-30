@@ -79,3 +79,17 @@ test('a follow-up goes last, or above the turn whose reply is being written', ()
   assert.deepEqual(ids(placeFollowUp(shown, { id: 'again', sentAt: 't1' }, null)), ['a']);
   assert.deepEqual(ids(placeFollowUp(shown, { id: 'new', sentAt: 't2' }, null)), ['a', 'new']);
 });
+
+test('one the server wrote a while ago goes above what was sent since', () => {
+  const ids = list => list.map(m => m.id);
+  const chat = [
+    { id: 'old', sentAt: '2026-10-09T07:00:00+00:00' },
+    { id: 'turn', sentAt: '2026-10-09T08:02:00.000Z' },          // the page's own clock writes Z, the server +00:00
+    { id: 'reply' },
+  ];
+  const question = { id: 'q', sentAt: '2026-10-09T08:00:00.500000+00:00' };
+  assert.deepEqual(ids(placeFollowUp(chat, question, null)), ['old', 'q', 'turn', 'reply']);
+  assert.deepEqual(ids(placeFollowUp(chat, question, 'reply')), ['old', 'q', 'turn', 'reply']);
+  assert.deepEqual(ids(placeFollowUp(chat, { id: 'q', sentAt: '2026-10-09T09:00:00+00:00' }, 'turn')), ['old', 'q', 'turn', 'reply']);
+  assert.deepEqual(ids(placeFollowUp(chat, { id: 'q', sentAt: '2026-10-09T09:00:00+00:00' }, null)), ['old', 'turn', 'reply', 'q']);
+});

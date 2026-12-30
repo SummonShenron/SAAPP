@@ -16,6 +16,7 @@ from backend.services import muse_checkin_service as service
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
 from backend.utils import peer_code
+from backend.utils import peer_outside
 from backend.utils import checkin_tools, checkins, own_things
 from backend.utils import muse_checkins as mc
 from backend.utils import muse_link as ml
@@ -195,7 +196,7 @@ def test_three_messages_each_then_the_cap(db, counted):
     assert (record["status"], record["end_reason"]) == (checkins.COMPLETED, checkins.CAP)
     assert [(m["from"], m["text"]) for m in record["messages"]] == [("sonic", "One."), ("muse", "Two."), ("sonic", "Three."), ("muse", "Four."), ("sonic", "Five."), ("muse", "Six.")]
     assert [call["reply"] for call in record["peer_calls"]] == ["Two.", "Four.", "Six."] and len(record["sonic_calls"]) == 3
-    assert record["peer_calls"][0]["instruction"] == ml.KINDS["checkin"] and "One." in record["peer_calls"][0]["prompt"]
+    assert record["peer_calls"][0]["instruction"] == ml.KINDS["checkin"] + ml.OUTSIDE_WORDS and "One." in record["peer_calls"][0]["prompt"]
     totals = {}
     for wanted in counted:
         for key, value in wanted.items():
@@ -788,10 +789,10 @@ def test_muse_can_start_and_each_side_writes_three(db, counted, monkeypatch):
     sonic = Sonic("Hello back.", "And again.", "Last from me.")
     assert tick(db, sonic) == "offered" and sonic.asked == []
     first = muse_says(db, "Morning, Sonic.")
-    assert first["instruction"] == ml.CHECKIN_OFFERED and without_ledger(first["target"]) == mc.NOTHING_YET and first["kind"] == ml.CHECKIN
+    assert first["instruction"] == ml.CHECKIN_OFFERED + ml.OUTSIDE_WORDS and without_ledger(first["target"]) == mc.NOTHING_YET and first["kind"] == ml.CHECKIN
     assert tick(db, sonic) == "sent" and checkins.ASK_NEXT in sonic.asked[0][2] and "Morning, Sonic." in sonic.asked[0][2]
     second = muse_says(db, "Two.")
-    assert second["instruction"] == ml.CHECKIN_OPENED and "Morning, Sonic." in second["target"] and mc.NOTHING_YET not in second["target"]
+    assert second["instruction"] == ml.CHECKIN_OPENED + ml.OUTSIDE_WORDS and "Morning, Sonic." in second["target"] and mc.NOTHING_YET not in second["target"]
     assert tick(db, sonic) == "sent"
     muse_says(db, "Three.")
     assert tick(db, sonic) == checkins.CAP          # Muse has written its three: Sonic's third ends it, and is not sent for a fourth
@@ -812,7 +813,7 @@ def test_when_muse_passes_the_start_sonic_is_offered_it(db, counted, monkeypatch
     assert tick(db, sonic) == "sent" and checkins.ASK_FIRST in sonic.asked[0][2]
     record = today(db)
     assert (record["opened_by"], record["peer_passed"], record["peer_pass_reason"], record["decision"]) == (mc.SONIC, True, reason, "send")
-    assert muse_says(db, "Good.", end=True)["instruction"] == ml.KINDS[ml.CHECKIN]
+    assert muse_says(db, "Good.", end=True)["instruction"] == ml.KINDS[ml.CHECKIN] + ml.OUTSIDE_WORDS
     assert {"muse_checkin_peer_passed": 1} in counted and {"muse_checkin_passed": 1} not in counted
 
 
@@ -904,18 +905,19 @@ def test_sonic_and_muse_can_read_the_code_in_a_check_in_and_both_are_on_the_reco
 
     async def reads(lookup):
         seen["names"] = [one["name"] for one in lookup.declarations]
+        assert lookup.declaration == checkin_tools.SONIC_DECLARATION and "`ledger`" in lookup.declaration["description"]
         seen["found"] = await lookup(peer_code.NAME, {"path": "a.py"})
         return "I read a.py. What would you check there?"
 
     sonic = Sonic(reads)
     monkeypatch.setattr(mc.checkins, "who_first", lambda seed, key, peer: mc.SONIC)
     tick(db, sonic)
-    assert seen == {"names": [checkin_tools.LOOK_UP, peer_code.NAME], "found": "code of someone/thing for path: a.py"}
+    assert seen == {"names": [checkin_tools.LOOK_UP, peer_code.NAME, peer_outside.NAME], "found": "code of someone/thing for path: a.py"}
     assert peer_code.about("someone/thing", "Muse") in sonic.asked[0][1]
     key = muse(db)
     request_id = ml.next_request(db, key, NOW)
     view = ml.claim(db, key, request_id, NOW)
-    assert view["instruction"].endswith(ml.CODE_WORDS) and today(db)["peer_calls"][-1]["instruction"] == view["instruction"]
+    assert view["instruction"].endswith(ml.CODE_WORDS + ml.OUTSIDE_WORDS) and today(db)["peer_calls"][-1]["instruction"] == view["instruction"]
     got = [service.peer_lookup(db, key, request_id, None, NOW, code={"find": "x"}) for _ in range(peer_code.MAX_LOOKS + 1)]
     assert got == ["code of someone/thing for find: x"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     made = today(db)
@@ -932,10 +934,10 @@ def test_the_record_keeps_the_instruction_muse_was_sent_when_it_may_read_code(db
     sonic = Sonic("Hello Muse. What are you reading?")
     tick(db, sonic)
     first = muse_says(db, "Morning, Sonic.")
-    assert first["instruction"] == ml.CHECKIN_OFFERED + ml.CODE_WORDS and today(db)["peer_calls"][0]["instruction"] == first["instruction"]
+    assert first["instruction"] == ml.CHECKIN_OFFERED + ml.CODE_WORDS + ml.OUTSIDE_WORDS and today(db)["peer_calls"][0]["instruction"] == first["instruction"]
     assert tick(db, sonic) == "sent"
     second = muse_says(db, "Two.")
-    assert second["instruction"] == ml.CHECKIN_OPENED + ml.CODE_WORDS and today(db)["peer_calls"][1]["instruction"] == second["instruction"]
+    assert second["instruction"] == ml.CHECKIN_OPENED + ml.CODE_WORDS + ml.OUTSIDE_WORDS and today(db)["peer_calls"][1]["instruction"] == second["instruction"]
 
 
 def test_a_check_in_with_no_public_repository_offers_muse_no_code(db, monkeypatch):

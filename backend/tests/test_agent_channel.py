@@ -13,6 +13,7 @@ from backend.services import agent_channel_service as service
 from backend.services import checkin_service as shared
 from backend.tests.fake_runner_db import FakeDB
 from backend.utils import peer_code
+from backend.utils import peer_outside
 from backend.utils import checkin_tools, own_things
 from backend.tests.import_app import import_app
 from backend.utils import agent_channel as ch
@@ -86,7 +87,7 @@ class Sonic:
         self.replies, self.asked = list(replies), []
 
     async def __call__(self, model, system, prompt, lookup=None):
-        assert lookup.declaration == ch.DECLARATION              # the channel's one tool, not the check-ins'
+        assert lookup.declaration == ch.SONIC_DECLARATION        # the channel's one tool, not the check-ins'
         self.asked.append((model, system, prompt))
         reply = self.replies.pop(0)
         if isinstance(reply, tuple):                             # (what it searches for, then what it says)
@@ -216,7 +217,7 @@ def test_muse_can_start_and_addressing_decides_who_answers(db, counted):
     one = started(db, "muse")
     assert one["pending"]["who"] == "muse" and one["messages"] == []
     view = muse_says(db, "TO: Home Sonnet\nWhat do you run on?")
-    assert view["kind"] == "channel" and view["instruction"] == ml.KINDS["channel"] and view["rules"] == ml.CHANNEL_RULES and view["lookup_path"].endswith(f"/{view['request_id']}/lookup")
+    assert view["kind"] == "channel" and view["instruction"] == ml.KINDS["channel"] + ml.OUTSIDE_WORDS and view["rules"] == ml.CHANNEL_RULES and view["lookup_path"].endswith(f"/{view['request_id']}/lookup")
     assert ch.ASK_START in view["target"] and "You are Muse." in view["target"]
     sonic = Sonic()                                              # not addressed: asking it would fail the test
     assert tick(db, sonic) == "waiting" and sonic.asked == []
@@ -235,7 +236,7 @@ def test_muse_can_start_and_addressing_decides_who_answers(db, counted):
     by_who = {call["who"]: call for call in done["calls"]}
     assert by_who["sonic"]["system"].startswith("WHO YOU ARE") and by_who["sonic"]["reply"].startswith("TO: Muse")
     assert by_who["sonnet"]["model"] == "claude-test-sonnet" and by_who["sonnet"]["system"] == "You are Claude Sonnet." and by_who["sonnet"]["instruction"] == sonnet_link.INSTRUCTIONS["channel"]
-    assert by_who["muse"]["instruction"] == ml.KINDS["channel"] and by_who["muse"]["prompt"] and len(done["calls"]) == 4
+    assert by_who["muse"]["instruction"] == ml.KINDS["channel"] + ml.OUTSIDE_WORDS and by_who["muse"]["prompt"] and len(done["calls"]) == 4
 
 
 def test_a_turn_home_sonnet_took_as_the_copy_is_labelled_on_the_channels_record(db, counted):
@@ -1047,6 +1048,7 @@ class Reads:
 
     async def __call__(self, model, system, prompt, lookup=None):
         self.system, self.names = system, [one["name"] for one in lookup.declarations]
+        self.told = lookup.declaration["description"]
         self.found = [await lookup(peer_code.NAME, {"find": "parser"}) for _ in range(self.times)]
         return self.say, dict(USED)
 
@@ -1062,7 +1064,8 @@ def test_sonic_reads_the_code_in_the_channel_with_its_own_limit_and_it_is_kept(d
     reading_home(db)
     sonic = Reads(times=peer_code.MAX_LOOKS + 1)
     one = started(db, "sonic", "muse", sonic=sonic)
-    assert sonic.names == [ch.LOOK_UP, peer_code.NAME] and peer_code.about("someone/thing", "Muse and Home Sonnet") in sonic.system
+    assert sonic.names == [ch.LOOK_UP, peer_code.NAME, peer_outside.NAME] and peer_code.about("someone/thing", "Muse and Home Sonnet") in sonic.system
+    assert sonic.told == ch.SONIC_DECLARATION["description"] and "`ledger`" in sonic.told
     assert sonic.found == ["code of someone/thing for find: parser"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     kept = record(db, one)["calls"][0]["lookups"]
     assert [made["tool"] for made in kept] == [peer_code.NAME] * peer_code.MAX_LOOKS and record(db, one)["code_repo"] == "someone/thing"
@@ -1075,7 +1078,7 @@ def test_muse_reads_the_code_on_its_turn_up_to_the_limit(db, monkeypatch, counte
     key = muse(db)
     request_id = ml.next_request(db, key, NOW)
     view = ml.claim(db, key, request_id, NOW)
-    assert view["instruction"].endswith(ml.CODE_WORDS)
+    assert view["instruction"].endswith(ml.CODE_WORDS + ml.OUTSIDE_WORDS)
     got = [service.muse_lookup(db, key, request_id, None, NOW, code={"path": "a.py"}) for _ in range(peer_code.MAX_LOOKS + 1)]
     assert got == ["code of someone/thing for path: a.py"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     assert [made["query"] for made in db[ml.REQUESTS].find_one({"_id": request_id})["lookups"]] == ["path: a.py"] * peer_code.MAX_LOOKS
@@ -1097,7 +1100,7 @@ def test_what_muse_is_shown_of_the_code_stays_on_the_channel_record_with_what_it
     service.muse_lookup(db, key, request_id, None, NOW, code={"path": "a.py"})
     wanted = [(None, "earlier"), (peer_code.NAME, "path: a.py")]
     turn = record(db, one)["calls"][-1]
-    assert read_by(turn) == wanted and turn["instruction"] == view["instruction"] == ml.KINDS[ml.CHANNEL] + ml.CODE_WORDS          # written as it is read, so a turn that fails keeps it
+    assert read_by(turn) == wanted and turn["instruction"] == view["instruction"] == ml.KINDS[ml.CHANNEL] + ml.CODE_WORDS + ml.OUTSIDE_WORDS          # written as it is read, so a turn that fails keeps it
     ml.submit_result(db, key, request_id, {"status": "found", "reply": "TO: Sonic\nIt parses."}, NOW)
     tick(db)
     turn = record(db, one)["calls"][1]
