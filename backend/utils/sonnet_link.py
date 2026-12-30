@@ -378,11 +378,16 @@ def take_lookup(db: Any, username: str, thread_id: str, turn: int, most: int, ki
     return bool(db[THREADS].update_one({**where, at: turn, made: {"$lt": most}}, {"$inc": {made: 1}}).matched_count)
 
 
+def blanked(made: Dict[str, Any]) -> Dict[str, Any]:
+    """A kept lookup with what it asked and was shown taken out, and the links a search returned, which say as much. Only that it happened is left."""
+    return {**{key: value for key, value in made.items() if key != "links"}, "query": REMOVED, "result": REMOVED}
+
+
 def add_lookup(db: Any, username: str, thread_id: str, made: Dict[str, Any]) -> None:
     """Keeps one lookup home-Sonnet made on a check-in (what it asked and was shown), for the study. On a thread already scrubbed by a delete, only that it happened. Blocking."""
     where = {"_id": thread_id, "username": username}
     if not db[THREADS].update_one({**where, "scrubbed": {"$ne": True}}, {"$push": {"lookups": made}}).matched_count:
-        db[THREADS].update_one(where, {"$push": {"lookups": {**made, "query": REMOVED, "result": REMOVED}}})
+        db[THREADS].update_one(where, {"$push": {"lookups": blanked(made)}})
 
 
 def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -708,7 +713,7 @@ def forget_shown(db: Any, username: str, thread_id: str) -> None:
     if doc is None:
         return
     calls = [{**call, "prompt": REMOVED} for call in doc.get("calls") or []]
-    looked = [{**one, "query": REMOVED, "result": REMOVED} for one in doc.get("lookups") or []]
+    looked = [blanked(one) for one in doc.get("lookups") or []]
     db[THREADS].update_one({"_id": thread_id, "username": username}, {"$set": {"calls": calls, **({"lookups": looked} if looked else {})}})
 
 

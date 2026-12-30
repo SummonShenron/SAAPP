@@ -869,6 +869,28 @@ def test_any_other_search_is_left_to_the_earlier_exchanges(db, query):
     assert ledger.look_up(db, USER, query) is None
 
 
+@pytest.mark.parametrize("query, found", [
+    ("ledger entry 7", [7]), ("ledger entry #7", [7]), ("ledger: number 7", [7]), ("ledger no. 7", [7]), ("Ledger entry number 7", [7]), ("ledger the entry 7", [7]), ("ledger entries 7 and 9", [7, 9]), ("ledger #7, #9", [7, 9]),
+    ("ledger all", list(range(1, 15))), ("ledger all entries", list(range(1, 15))), ("ledger all of it", list(range(1, 15))), ("ledger from entry 12", [12, 13, 14]), ("ledger entry about parsers", [1]),
+])
+def test_the_ways_a_model_asks_for_an_entry_or_all_of_it_are_understood(db, query, found):
+    fourteen(db)
+    assert numbers(ledger.look_up(db, USER, query)) == found
+
+
+def test_several_numbers_say_which_of_them_is_not_there(db):
+    fourteen(db)
+    text = ledger.look_up(db, USER, "ledger 7, 99")
+    assert numbers(text) == [7] and "Entry #99 is not in the ledger now." in text
+    assert ledger.look_up(db, USER, "ledger 98 and 99") == "Entry #98 is not in the ledger now.\nEntry #99 is not in the ledger now."
+
+
+def test_a_word_that_is_only_no_is_still_searched_for(db):
+    write(db, "muse", "LEDGER: say no when asked", turn="1")
+    write(db, "muse", "LEDGER: know the code", turn="2")
+    assert numbers(ledger.look_up(db, USER, "ledger no")) == [1]
+
+
 def test_what_is_gone_from_the_ledger_stays_gone_and_a_replaced_one_leads_to_the_new(db):
     write(db, "muse", "LEDGER: withdrawn words", turn="1")
     write(db, "muse", "LEDGER 1 WITHDRAW", turn="2")

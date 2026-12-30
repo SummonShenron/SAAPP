@@ -53,9 +53,14 @@ REPOSITORY_KINDS = ("`merged` (the latest merged pull requests), `pr` (value: it
                     "`ci` (value: a branch, commit or pull request number; none for the default branch) and `log` (value: a job number from `ci`, for why it failed)")
 _REPOSITORY_WHATS = ("merged", "pr", "commits", "ci", "log")
 
-# tool names inside the PR and CI readers' answers, which these assistants do not have
-_RENAMED = (("call read_ci_log with a job id to read why", "`log` with a job number says why"), ("read_pr_file_diff for a file", "`pr` with the number and a file's path for its changes"),
+# tool names inside the PR and CI readers' own words, which these assistants do not have
+_RENAMED = ((" Call read_pull_request with review_comments=1 to read them in full.", ""), ("ci_status gives the jobs and logs", "`ci` gives the jobs and `log` one job's log"),
+            ("read_pr_file_diff gives one file's patch", "`pr` with the number and a file's path gives its patch"), ("job_id must be the number ci_status printed after 'job'. Call ci_status first.", "`log` takes the number `ci` gives after 'job'. Ask for `ci` first."),
+            ("call read_ci_log with a job id to read why", "`log` with a job number says why"), ("read_pr_file_diff for a file", "`pr` with the number and a file's path for its changes"),
             ("list_pull_requests lists them", "`merged` lists the merged ones"), ("read_pull_request listed it", "`pr` listed it"), ("read_pull_request lists the changed files", "`pr` with the number lists them"))
+_NEXT_PART = re.compile(r"call again with part=(\d+) for the rest")
+_PART = re.compile(r"\s+part[ =]?(\d{1,4})\Z", re.IGNORECASE)          # after a file's path: which part of its changes
+_THEIRS = ("  - ", "- run ", "Title: ", "Description: ")          # the lines of those answers that hold what people wrote
 
 
 def about(repo: str, peers: str = "") -> str:
@@ -141,9 +146,23 @@ def _pull_request(fetch: pr_read.Fetch, repo: str, value: str) -> str:
     path = path.strip()
     if not path:
         return pr_read.read_pull_request(fetch, repo, number)
+    part = _PART.search(path)
+    path = (path[:part.start()] if part else path).replace("\\", "/")          # the reader takes either slash, so the check below must see the path it will look for
     if peer_code.is_secret(path):
         return peer_code.NOT_SHOWN
-    return pr_read.read_pr_file_diff(fetch, repo, number, path)
+    return pr_read.read_pr_file_diff(fetch, repo, number, path, part.group(1) if part else None)
+
+
+def _renamed(text: str, quoted: bool) -> str:
+    """A reader's answer with its own words naming what these assistants have. What people wrote is left as it is: with `quoted` (a patch, a log) that is all but the first line and the one saying there is more."""
+    lines = text.split("\n")
+    for at, line in enumerate(lines):
+        if (at and not line.startswith("... part ")) if quoted else line.startswith(_THEIRS):
+            continue
+        for name, plain in _RENAMED:
+            line = line.replace(name, plain)
+        lines[at] = _NEXT_PART.sub(r"give the number, the path and `part \1` for the rest", line)
+    return "\n".join(lines)
 
 
 def _repository(username: str, repo: str, what: str, value: str) -> str:
@@ -167,9 +186,7 @@ def _repository(username: str, repo: str, what: str, value: str) -> str:
         text = ci_status.ci_status(fetch, repo, str(about_repo.json().get("default_branch") or "main"), value or None)
     else:
         text = ci_status.read_ci_log(fetch, repo, value)
-    for name, plain in _RENAMED:
-        text = text.replace(name, plain)
-    return text
+    return _renamed(text, quoted=what == "log" or (what == "pr" and " " in value.strip()))
 
 
 def look(username: str, repo: str, args: Any, found: Set[str]) -> Tuple[str, List[str]]:

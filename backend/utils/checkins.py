@@ -287,7 +287,7 @@ def without_prompts(calls: Any) -> List[Dict[str, Any]]:
 
 def without_lookups(made: Any) -> List[Dict[str, Any]]:
     """What was asked and returned, with both taken out: each can quote an exchange."""
-    return [{**one, "query": sonnet_link.REMOVED, "result": sonnet_link.REMOVED} for one in made or []]
+    return [sonnet_link.blanked(one) for one in made or []]
 
 
 def _forget_copies(db: Any, username: str, removed: set) -> None:

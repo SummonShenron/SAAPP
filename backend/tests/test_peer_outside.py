@@ -1,6 +1,7 @@
 """Looking outside in a check-in or the shared channel (backend/utils/peer_outside.py): a web search, a page it found and the public side of the repository, with the web and GitHub made up here."""
 import asyncio
 import base64
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -149,15 +150,70 @@ def test_commits_show_their_first_line(github):
 def test_a_pull_request_and_one_files_changes_go_to_the_readers_sonic_has(github, monkeypatch):
     seen = []
     monkeypatch.setattr(peer_outside.pr_read, "read_pull_request", lambda fetch, repo, number: seen.append((repo, number)) or "PR text; call read_pr_file_diff for a file")
-    monkeypatch.setattr(peer_outside.pr_read, "read_pr_file_diff", lambda fetch, repo, number, path: seen.append((repo, number, path)) or "patch")
+    monkeypatch.setattr(peer_outside.pr_read, "read_pr_file_diff", lambda fetch, repo, number, path, part: seen.append((repo, number, path, part)) or "patch")
     assert peer_outside.look(USER, REPO, {"what": "pr", "value": "#257"}, set())[0] == "PR text; call `pr` with the number and a file's path for its changes"
     assert peer_outside.look(USER, REPO, {"what": "pr", "value": "257 backend/a b.py"}, set())[0] == "patch"
-    assert seen == [(REPO, "257"), (REPO, "257", "backend/a b.py")]
+    peer_outside.look(USER, REPO, {"what": "pr", "value": "257 backend/a b.py part 2"}, set())
+    peer_outside.look(USER, REPO, {"what": "pr", "value": "257 docs/part 3.md"}, set())
+    assert seen == [(REPO, "257"), (REPO, "257", "backend/a b.py", None), (REPO, "257", "backend/a b.py", "2"), (REPO, "257", "docs/part 3.md", None)]
+
+
+class OnePullRequest(GitHub):
+    """Pull request 7 as GitHub gives it: one long patch, a comment with code in it, and people who write the readers' own tool names."""
+
+    PATCH = "\n".join(["@@ -1 +1,300 @@", *(f"+line {n} " + "x" * 60 for n in range(300)), "+call again with part=9 for the rest"])
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        path, first = url.removeprefix(peer_code.API), (params or {}).get("page", 1) == 1
+        if path == f"/repos/{REPO}/pulls/7":
+            body = {"number": 7, "title": "Rename read_pr_file_diff for a file", "state": "open", "body": "ci_status gives the jobs and logs", "user": {"login": "x"},
+                    "head": {"sha": "abcdef1234", "ref": "h"}, "base": {"ref": "main"}}
+        elif path.endswith("/pulls/7/files"):
+            body = [{"filename": "a/big.py", "status": "modified", "additions": 301, "deletions": 0, "patch": self.PATCH}] if first else []
+        elif path.endswith("/pulls/7/comments"):
+            body = [{"id": 5, "path": "a/big.py", "line": 1, "user": {"login": "x"}, "body": "```\ncode\n```"}] if first else []
+        elif path.endswith("/reviews") or path.endswith("/issues/7/comments"):
+            body = []
+        elif path.endswith("/check-runs"):
+            body = {"check_runs": [{"name": "t", "status": "completed", "conclusion": "success"}]}
+        else:
+            return super().get(url, headers, params, timeout)
+        return SimpleNamespace(status_code=200, json=lambda: body, headers={}, text="")
+
+
+BORROWED = ("ci_status", "read_ci_log", "read_pr_file_diff", "read_pull_request", "list_pull_requests", "review_comments", "job_id", "part=")
+
+
+@pytest.fixture
+def one_pull_request(monkeypatch):
+    monkeypatch.setattr(peer_outside.requests, "get", OnePullRequest().get)
+    monkeypatch.setattr(peer_code, "_headers", lambda username, repo: {})
+    return lambda what, value: peer_outside.look(USER, REPO, {"what": what, "value": value}, set())[0]
+
+
+def test_every_part_of_a_long_patch_can_be_read_by_following_what_each_says(one_pull_request):
+    value, read = "7 a/big.py", ""
+    while value:
+        first, _, rest = one_pull_request("pr", value).partition("\n")
+        body, more, tail = rest.partition("\n... part ")
+        read += body
+        value = f"7 a/big.py {re.search('`(part [0-9]+)` for the rest', tail).group(1)}" if more else ""
+        assert "Part " in first and not any(name in first + tail for name in BORROWED)
+    assert read == OnePullRequest.PATCH          # whole, and what is in the patch is not reworded
+
+
+def test_no_answer_names_a_tool_these_assistants_do_not_have_and_what_people_wrote_is_left_alone(one_pull_request):
+    text = one_pull_request("pr", "7")
+    assert "Title: Rename read_pr_file_diff for a file" in text and "Description: ci_status gives the jobs and logs" in text
+    ours = [line for line in text.splitlines() if not line.startswith(peer_outside._THEIRS)]
+    assert "`ci` gives the jobs" in text and "gives its patch" in text and "Some are cut or lost their layout here.)" in text
+    for said in ("\n".join(ours), one_pull_request("pr", "x"), one_pull_request("pr", "7 nowhere.py"), one_pull_request("log", "x")):
+        assert said and not any(name in said for name in BORROWED), said
 
 
 def test_the_changes_of_a_file_that_may_hold_secrets_are_not_shown(github, monkeypatch):
     monkeypatch.setattr(peer_outside.pr_read, "read_pr_file_diff", lambda *args: pytest.fail("it was read"))
-    for path in (".env", "config/credentials.json", "keys/server.pem"):
+    for path in (".env", "config/credentials.json", "keys/server.pem", "keys/id_rsa", "keys\\id_rsa", "keys\\id_rsa part 2"):
         assert peer_outside.look(USER, REPO, {"what": "pr", "value": f"1 {path}"}, set())[0] == peer_code.NOT_SHOWN
 
 
@@ -253,6 +309,19 @@ def test_sonic_and_home_sonnet_can_look_outside_in_a_check_in(db, web, counted, 
     assert ask({"what": "search", "value": "again"}) == peer_outside.USED_UP
     assert keys(counted).count("peer_outside_read") == 4          # Sonic's two counted together, then the peer's three
     assert sum(counts.get("peer_outside_read", 0) for counts in counted) == 5
+
+
+def test_the_links_of_a_search_go_with_the_rest_of_it_after_a_delete(db):
+    made = {"turn": 1, "tool": NAME, "query": "search: lamps", "result": LINK, "links": [LINK], "at": "now"}
+    able(db, NOW)
+    sl.open_thread(db, USER, sl.CHANNEL, sl.MESSAGE, "Your turn.", NOW, thread_id="t1")
+    sl.add_lookup(db, USER, "t1", made)
+    assert db[sl.THREADS].find_one({"_id": "t1"})["lookups"] == [made]
+    sl.forget_shown(db, USER, "t1")
+    sl.add_lookup(db, USER, "t1", made)          # one that arrives after the delete
+    gone = {"turn": 1, "tool": NAME, "query": sl.REMOVED, "result": sl.REMOVED, "at": "now"}
+    assert db[sl.THREADS].find_one({"_id": "t1"})["lookups"] == [gone, gone]
+    assert ck.without_lookups([made]) == [gone] and ck.without_prompts([{"who": "sonic", "lookups": [made]}])[0]["lookups"] == [gone]
 
 
 def test_a_worker_that_cannot_look_outside_is_not_offered_it(db, web, counted, sonic_first):

@@ -50,7 +50,9 @@ _ENTRY_LINE = re.compile(r"#(\d+) \(")
 _ANSWER_LINE = re.compile(r"\s*(Sonic|Muse|Home Sonnet) (agreed|disagreed)[.:]")
 # a search of earlier exchanges that begins with the word reads the ledger itself (`look_up`)
 _ASKED = re.compile(r"^\s*ledger(?![A-Za-z])[\s:]*(.*)\Z", re.IGNORECASE | re.DOTALL)
-_ONE = re.compile(r"#?(\d{1,6})\Z")
+_NUMBERS = re.compile(r"#?\d{1,6}(?:(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+(?:and[ \t]+)?)#?\d{1,6})*\Z", re.IGNORECASE)          # "7", "#7", "7 and 9", "7, 9"
+_NUMBERED = re.compile(r"(?:\bthe[ \t]+)?(?:\b(?:entry|entries|number|numbers|no)\b\.?[ \t]*)+(?=#?\d)", re.IGNORECASE)          # "entry 7", "entry number 7", "no. 7": the number is what is asked for
+_FILLER = frozenset("entry entries all everything the of it".split())          # words that ask for the ledger, not for something in it
 _FROM = re.compile(r"from[ \t]+#?(\d{1,6})(?!\w)[\s:]*", re.IGNORECASE)
 _CUT_NOTE = re.compile(r"\n\[cut: only the first \d+ characters were kept\]\s*\Z")          # sonnet_link.clean_text's words for a cut message
 MUSE_REQUESTS = "saapp_muse_requests"          # a turn waiting for Muse holds the list it is to be shown (muse_link.py)
@@ -299,26 +301,32 @@ def look_up(db: Any, username: str, query: Any) -> Optional[str]:
     asked = _ASKED.match(str(query or ""))
     if not asked:
         return None
-    rest = asked.group(1).strip().strip("`'\"").strip()
+    rest = _NUMBERED.sub("", asked.group(1).strip().strip("`'\"").strip())
     rows = _rows(db, username)
     replaced = _replaced(rows)
     current = [doc for doc in rows if _current(doc, replaced)]
     if not current:
         return "The ledger has no entries."
     lead, again = "", ""
-    one = _ONE.match(rest)
-    if one:
-        number = wanted = int(one.group(1))
-        while wanted in replaced:
-            wanted = replaced[wanted]
-        picked = [doc for doc in current if doc.get("n") == wanted]
-        if not picked:
-            return f"Entry #{number} is not in the ledger now."
-        lead = f"#{number} was replaced by #{wanted}.\n" if wanted != number else ""
+    if _NUMBERS.match(rest):
+        here, found, gone = {doc.get("n") for doc in current}, set(), ""
+        for number in dict.fromkeys(int(one) for one in re.findall(r"\d+", rest)):
+            wanted = number
+            while wanted in replaced:
+                wanted = replaced[wanted]
+            if wanted not in here:
+                gone += f"Entry #{number} is not in the ledger now.\n"
+                continue
+            found.add(wanted)
+            lead += f"#{number} was replaced by #{wanted}.\n" if wanted != number else ""
+        if not found:
+            return gone.strip()
+        lead += gone
+        picked = [doc for doc in current if doc.get("n") in found]
     else:
         start = _FROM.match(rest)
         rest = rest[start.end():] if start else rest
-        said = re.findall(r"\w+", rest.lower())
+        said = [word for word in re.findall(r"\w+", rest.lower()) if word not in _FILLER]
         words = [word for word in said if len(word) > 2] or said
         again = "".join(f" {word}" for word in words)
         picked = [doc for doc in current if (doc.get("n") or 0) >= (int(start.group(1)) if start else 0) and (not words or any(_holds(word, _written(doc).lower()) for word in words))]
