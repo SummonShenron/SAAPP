@@ -352,7 +352,7 @@ def system_prompt(shared: bool = False, carries: bool = False, own: str = "", co
     about = ABOUT_PEER_SHARED if shared else ABOUT_PEER
     if carries:
         about = _PEER + "In these exchanges it reads no files on your owner's computer." + (_SAME_RECORD if shared else "") + CARRIES + _ANSWER_IT
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{about}{code}{own}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{about}{shared_ledger.SEARCH_WORDS}{code}{own}"
 
 
 def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "") -> str:

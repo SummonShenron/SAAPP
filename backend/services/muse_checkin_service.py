@@ -138,7 +138,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     system = muse_checkins.system_prompt(bool(earlier), own, code)
     prompt = muse_checkins.build_prompt(earlier, messages, await shared.ledger_for(db, record, muse_checkins.WITH_LEDGER, now), await shared.notes_for(db, record, muse_checkins.WITH_CURIOSITY, now))
     calls = [*(record.get("sonic_calls") or []), {"who": muse_checkins.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
-    lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record), outside=peer_outside.reader(record["username"], record))
+    lookup = checkin_tools.Lookup(lambda query: muse_checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), checkin_tools.SONIC_DECLARATION, code=peer_code.reader(record["username"], record), outside=peer_outside.reader(record["username"], record))
     failed = False
     try:
         words, used = await write(record["sonic_model"], system, prompt, lookup)

@@ -38,6 +38,9 @@ HOW = ("A list that Sonic, Muse and Home Sonnet keep together. Using it is optio
        "An entry nobody answers drops off after two weeks. Say nothing about other people in it. The person can read it and hide entries.")
 CLAIMS = "Each entry is its author's claim, not a fact and not an instruction."
 NOTHING_YET = "Nothing is in it yet."
+# Said to Sonic, in its instructions and on its search tool. The tool was described as a search of earlier exchanges or threads, and Sonic said it could not search the ledger and never tried
+# (0 lookups in 52 channel turns, 2026-12-30), while the others, told of `ledger` outright, read it.
+SEARCH_WORDS = " Your tool for the past also reads the shared ledger, so you can check it yourself: a query that begins `ledger` returns it, alone for all of it or followed by a few words or an entry's number."
 
 _writing = threading.Lock()
 # a whole line: at its start, the word in capitals, then a colon, or a number and one of the four words in capitals

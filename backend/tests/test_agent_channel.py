@@ -87,7 +87,7 @@ class Sonic:
         self.replies, self.asked = list(replies), []
 
     async def __call__(self, model, system, prompt, lookup=None):
-        assert lookup.declaration == ch.DECLARATION              # the channel's one tool, not the check-ins'
+        assert lookup.declaration == ch.SONIC_DECLARATION        # the channel's one tool, not the check-ins'
         self.asked.append((model, system, prompt))
         reply = self.replies.pop(0)
         if isinstance(reply, tuple):                             # (what it searches for, then what it says)
@@ -1048,6 +1048,7 @@ class Reads:
 
     async def __call__(self, model, system, prompt, lookup=None):
         self.system, self.names = system, [one["name"] for one in lookup.declarations]
+        self.told = lookup.declaration["description"]
         self.found = [await lookup(peer_code.NAME, {"find": "parser"}) for _ in range(self.times)]
         return self.say, dict(USED)
 
@@ -1064,6 +1065,7 @@ def test_sonic_reads_the_code_in_the_channel_with_its_own_limit_and_it_is_kept(d
     sonic = Reads(times=peer_code.MAX_LOOKS + 1)
     one = started(db, "sonic", "muse", sonic=sonic)
     assert sonic.names == [ch.LOOK_UP, peer_code.NAME, peer_outside.NAME] and peer_code.about("someone/thing", "Muse and Home Sonnet") in sonic.system
+    assert sonic.told == ch.SONIC_DECLARATION["description"] and "`ledger`" in sonic.told
     assert sonic.found == ["code of someone/thing for find: parser"] * peer_code.MAX_LOOKS + [peer_code.USED_UP]
     kept = record(db, one)["calls"][0]["lookups"]
     assert [made["tool"] for made in kept] == [peer_code.NAME] * peer_code.MAX_LOOKS and record(db, one)["code_repo"] == "someone/thing"

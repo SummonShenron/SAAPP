@@ -282,7 +282,7 @@ def history(db: Any, username: str, current: str, ids: Optional[List[str]] = Non
 
 def system_prompt(shared: bool = False, own: str = "", code: str = "") -> str:
     """`own`: backend/utils/own_things.py. `code`: backend/utils/peer_code.py, `about`."""
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_MUSE}{SHARED if shared else ''}{ANSWER_IT}{code}{own}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_MUSE}{SHARED if shared else ''}{ANSWER_IT}{shared_ledger.SEARCH_WORDS}{code}{own}"
 
 
 def _parts(reader: str, earlier: str, messages: List[Dict[str, Any]], mark: str) -> List[str]:

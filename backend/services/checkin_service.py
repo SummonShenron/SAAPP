@@ -303,7 +303,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none
-        lookup = checkin_tools.Lookup(lambda query: checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record),
+        lookup = checkin_tools.Lookup(lambda query: checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), checkin_tools.SONIC_DECLARATION, code=peer_code.reader(record["username"], record),
                                       outside=peer_outside.reader(record["username"], record))
     failed = False
     try:

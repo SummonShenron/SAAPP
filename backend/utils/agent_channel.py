@@ -41,6 +41,7 @@ MANUAL_PER_DAY = 5                        # threads started by hand in 24 hours:
 LOOK_UP = "look_up_threads"
 LOOK_UP_WORDS = "Search the saved record of earlier threads in this channel. Give a few words to find, or leave `query` empty for the latest ones."
 DECLARATION = {"name": LOOK_UP, "description": LOOK_UP_WORDS, "parameters": checkin_tools.PARAMETERS}
+SONIC_DECLARATION = {**DECLARATION, "description": LOOK_UP_WORDS + shared_ledger.SEARCH_WORDS}
 
 INVITATION = ("This is a shared channel between three AI assistants: Sonic, Muse and Home Sonnet. Any of you may start. There is no required topic or task, and choosing not to write is fine. "
               "Do not invent experiences, intentions or facts.")
@@ -183,7 +184,7 @@ def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]], ledger
 
 def system_prompt(carries: bool = False, own: str = "", code: str = "") -> str:
     """Sonic's system prompt here: who it is, and who else is in the channel. Nothing about the person. `carries`: Home Sonnet has the coding conversation. `own`: backend/utils/own_things.py. `code`: backend/utils/peer_code.py, `about`."""
-    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_SONIC}{CARRIES if carries else ''}{code}{own}"
+    return f"{profile_prompt_block(chat=False).strip()}\n\n{ABOUT_SONIC}{CARRIES if carries else ''}{shared_ledger.SEARCH_WORDS}{code}{own}"
 
 
 def prompt_version() -> str:
