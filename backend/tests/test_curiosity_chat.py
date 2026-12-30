@@ -13,7 +13,7 @@ from backend.tests.test_reply_cut import Voice, words
 from backend.tests.test_shared_page_turn import CalmGraph
 from backend.tests.test_support_card_turn import KEY, USER, app_module, of, run, turn
 from backend.tests.test_support_card_turn import world as chat_world  # noqa: F401  (a fixture)
-from backend.utils import curiosity, curiosity_chat as cc, curiosity_file as cf, self_counters
+from backend.utils import app_utils as au, curiosity, curiosity_chat as cc, curiosity_file as cf, self_counters
 
 NOW = datetime.now(timezone.utc)
 
@@ -88,6 +88,9 @@ def test_only_an_ordinary_chat_turn_of_an_admins_uses_the_list(change):
 @pytest.mark.parametrize("message, asking", [
     ("What are you curious about?", True), ("is there anything you're wondering about lately?", True), ("are you curious about anything", True), ("show me your curiosity list", True),
     ("what's in curiosity.md?", True), ("what do you wonder about?", True),
+    ("what are you curious about, Sonic?", True), ("what's something you're curious about lately?", True), ("are you wondering about anything?", True),
+    ("are you curious how the interview went? they offered me the job", False), ("are you wondering why i stopped?", False), ("anything you're wondering about my plan?", False),
+    ("I love your curiosity", False), ("I have a surprise, are you curious?", False), ("what, are you curious how it ends?", False),
     ("I'm curious how this works", False), ("what are you doing", False), ("I was wondering if you could help", False),
 ])
 def test_asking_what_sonic_is_curious_about(message, asking):
@@ -383,7 +386,7 @@ def test_at_a_lull_a_noted_question_is_offered_and_the_next_message_can_close_it
     run(turn("lol yeah"))
     assert cc.ask_words({"n": 1, "text": "which game is it?"}) in voice.prompts[0] and "YOUR CURIOSITY.MD (optional" not in voice.prompts[0]
     assert "OFFER SOMETHING OF YOUR OWN" not in voice.prompts[0] and "OPEN QUESTION (optional" not in voice.prompts[0]          # one thing at a lull
-    assert chat.world.saved[-1][-1][2][cc.ASKED_MARK] == 1
+    assert chat.world.saved[-1][-1][2][cc.ASKED_MARK] == "1"
     assert chat.world.counts["curiosity_file_offered"] == 1 and chat.world.counts["curiosity_file_asked"] == 1
     assert cc.next_to_ask(chat.db, USER) is None
     run(turn("it is Hades, the roguelike one"))
@@ -401,6 +404,77 @@ def test_a_lull_turn_that_cannot_use_the_list_offers_as_it_would_without_one(cha
     run(turn("lol yeah"))
     assert "A QUESTION YOU NOTED" not in voice.prompts[0] and "OFFER SOMETHING OF YOUR OWN" in voice.prompts[0]
     assert cc.next_to_ask(chat.db, USER)["n"] == 1 and "curiosity_offered" not in chat.world.counts
+
+
+@pytest.mark.parametrize("reply, line, asked", [
+    ("Which game is it, by the way?", "which game is it?", True),
+    ("Fair enough. Want me to run the tests next?", "does Muse keep a diary of its own?", False),
+    ("Does that work for you?", "does Muse keep a diary of its own?", False),
+    ("Out of interest, does Muse write a diary?", "does Muse keep a diary of its own?", True),
+    ("Muse keeps a diary. Shall we go on?", "does Muse keep a diary of its own?", False),
+    ("Nice. <<<FOLLOW_UP:which game is it?>>>", "which game is it?", False),
+    ("Why?", "why?", False),
+    ("Did Muse say goodbye?", "does Muse keep a diary of its own?", False),
+    ("Does anything really matter?", "does anything really change over time?", False),
+])
+def test_only_a_reply_that_asks_that_question_has_asked_it(reply, line, asked):
+    assert cc.asked_it(reply, {"n": 1, "text": line}) is asked
+
+
+def test_another_question_at_the_lull_leaves_the_noted_one_unasked(chat):
+    note(chat.db, "CURIOUS: does Muse keep a diary of its own?")
+    quiet_history()
+    voice = chat.use([words("Fair enough. Want me to run the tests next?")], [words("Sure, tomorrow.")])
+    run(turn("lol yeah"))
+    assert cc.ASKED_MARK not in chat.world.saved[-1][-1][2] and "curiosity_file_asked" not in chat.world.counts
+    assert cc.next_to_ask(chat.db, USER)["n"] == 1 and chat.db[cf.COLLECTION].find_one({"username": USER, "n": 1})["passed"] == 1
+    run(turn("no, leave the tests for tomorrow"))
+    assert "YOUR LAST REPLY asked them" not in voice.prompts[1]
+
+
+def test_a_question_passed_over_often_enough_is_not_offered_again():
+    db = FakeDB()
+    note(db, "CURIOUS: first?")
+    note(db, "CURIOUS: second?", turn_id="2")
+    for _ in range(cc.ASK_GIVE_UP - 1):
+        cc.passed_over(db, USER, 1)
+    assert cc.next_to_ask(db, USER)["n"] == 1
+    cc.passed_over(db, USER, 1)
+    assert cc.next_to_ask(db, USER)["n"] == 2 and lines(db)[1]["status"] == "open"
+
+
+def test_subjects_left_alone_are_not_listed_when_they_ask():
+    db = FakeDB()
+    note(db, "CURIOUS: how is the divorce going?", group=cf.CHANNEL)
+    note(db, "CURIOUS: which game?", group=cf.CHANNEL, turn_id="2")
+    note(db, "CURIOUS: how was the week?", group=cf.CHANNEL, turn_id="3")
+    note(db, "CURIOUS 3 ANSWERED: the divorce is final", group=cf.CHANNEL, turn_id="4")
+    told = cc.turn_words(db, USER, "what are you curious about?", None, avoided=lambda text: "divorce" in text)
+    assert "which game?" in told and "divorce" not in told and "how was the week?" not in told
+    assert "divorce" in cc.turn_words(db, USER, "what are you curious about?", None)
+    assert cc.file_chat(db, USER, [("answer", 2, "after the divorce")], "s1", lambda text: "divorce" in text, NOW) == {} and lines(db)[2]["status"] == "open"
+
+
+def test_asked_after_in_chat_the_persons_left_alone_subjects_are_honoured(chat):
+    note(chat.db, "CURIOUS: how is the divorce going?", group=cf.CHANNEL)
+    chat.monkeypatch.setattr(app_module.profile_utils, "touches_avoided", lambda text, profile: "divorce" in str(text))
+    voice = chat.use([words("Nothing much.")])
+    run(turn("what are you curious about?"))
+    assert "Nothing is on it now." in voice.prompts[0] and "divorce" not in voice.prompts[0]
+
+
+def test_a_reply_that_is_only_the_tag_says_something(chat):
+    chat.use([words("<<<CURIOUS: which game is it?>>>")])
+    events = run(turn("i finished the level"))
+    assert final(events) == cc.ONLY_A_NOTE and chat.world.saved[-1][1][:2] == ("ai", cc.ONLY_A_NOTE) and lines(chat.db)[1]["text"] == "which game is it?"
+    assert cc.finished("") == ("", []) and cc.finished("Sure.") == ("Sure.", [])
+
+
+def test_the_asked_question_is_still_waiting_after_the_chat_is_reloaded():
+    reply = au._deserialize_messages(au._serialize_messages([AIMessage(content="made up", additional_kwargs={cc.ASKED_MARK: "1"})]))[0]
+    db = FakeDB()
+    note(db, "CURIOUS: which game?")
+    assert "<<<CURIOUS 1 ANSWERED" in cc.turn_words(db, USER, "it is Hades", reply.additional_kwargs.get(cc.ASKED_MARK))
 
 
 def test_a_question_offered_and_not_asked_is_still_waiting(chat):

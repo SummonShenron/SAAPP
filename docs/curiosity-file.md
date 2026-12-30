@@ -22,9 +22,10 @@ The same three things, written as a hidden tag at the end of a reply (`<<<CURIOU
 
 - Only an ordinary reply to an admin is told about the list: never in a safety context, a low mood, a goodbye, a page being written, or for a guest. A reply that was not told is left exactly as written.
 - A reply that already brings something of Sonic's own (a shelf link, a leaning, a question at a lull) is not told how to note one: with the instruction, the shelf link was dropped.
+- A reply that was nothing but its tag says "Got it." instead of nothing.
 - A chat cleared or deleted while its reply is still being written gets nothing noted from that reply.
-- With ten of the chat's lines open, no more are noted until some close or go stale (two weeks untouched). A question on a subject the person asked to have left alone is not kept, and one noted in an exchange, or before they asked, is not offered at a lull.
-- At a lull, the longest-waiting open line is offered ahead of a leaning or the plain question, under the same limits (once in two hours, not after a question). Once asked, only their very next message closes it. If that one is a goodbye or in a low mood, or the answer comes later, the line stays open and is not offered again, since asking twice could feel like nagging. It can still be closed when they ask what Sonic is curious about.
+- With ten of the chat's lines open, no more are noted until some close or go stale (two weeks untouched). A question on a subject the person asked to have left alone is not kept, and one noted in an exchange, or before they asked, is not offered at a lull or listed when they ask.
+- At a lull, the longest-waiting open line is offered ahead of a leaning or the plain question, under the same limits (once in two hours, not after a question). It counts as asked only when one of the reply's questions shares its words; passed over three times, it is not offered again. Once asked, only their very next message closes it. If that one is a goodbye or in a low mood, or the answer comes later, the line stays open and is not offered again, since asking twice could feel like nagging. It can still be closed when they ask what Sonic is curious about.
 - Asked what it is curious about, Sonic is shown the ten most lately touched open lines, private ones too: it is the person's own chat.
 - A getting-to-know-you question or a life-picture question still takes the turn first.
 

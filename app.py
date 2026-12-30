@@ -2260,7 +2260,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             curiosity_words, curiosity_gate = "", curiosity_chat.Gate()
             if curiosity_ok:
                 curiosity_words = await asyncio.to_thread(curiosity_chat.turn_words, get_db(), username, question, previous_marks.get(curiosity_chat.ASKED_MARK),
-                                                          offering=bool(shelf_offer or lean_entry or curiosity_invited))
+                                                          offering=bool(shelf_offer or lean_entry or curiosity_invited),
+                                                          avoided=lambda text: profile_utils.touches_avoided(text, user_profile))
                 if wondered:
                     curiosity_words += curiosity_chat.ask_words(wondered)
                     tally(turn_counts, "curiosity_file_offered")
@@ -2298,7 +2299,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 await asyncio.sleep(0)
 
             # its note to itself is taken out before anything reads the reply
-            full_response, curiosity_moves = curiosity_chat.take(full_response) if curiosity_words else (full_response, [])
+            full_response, curiosity_moves = curiosity_chat.finished(full_response) if curiosity_words else (full_response, [])
 
             # 4. GROUNDING CHECK & FALLBACK — catches "no data to answer with" (a retrieval
             # problem), fixed by re-retrieving. Distinct from the reward evaluator below, which
@@ -2690,10 +2691,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if callback_offered and material_use.callback_used(full_response, question, memory_source_view):
                 tally(turn_counts, "callback_used")
             # Counted and capped on what Sonic actually did, not on what it was invited to do.
-            if wondered and curiosity_words and curiosity_utils.asked_a_question(full_response):
-                ai_message.additional_kwargs[curiosity_chat.ASKED_MARK] = wondered["n"]          # their next message may answer it
-                tally(turn_counts, "curiosity_file_asked")
-                await asyncio.to_thread(curiosity_chat.asked, get_db(), username, wondered["n"])
+            if wondered and curiosity_words:
+                if curiosity_chat.asked_it(full_response, wondered):          # this question, not just any
+                    ai_message.additional_kwargs[curiosity_chat.ASKED_MARK] = str(wondered["n"])          # their next message may answer it; text, so it is saved with the chat
+                    tally(turn_counts, "curiosity_file_asked")
+                    await asyncio.to_thread(curiosity_chat.asked, get_db(), username, wondered["n"])
+                else:
+                    await asyncio.to_thread(curiosity_chat.passed_over, get_db(), username, wondered["n"])
             if curiosity_moves and risk_level == RISK_NONE and not safety_plan.active:
                 try:
                     noted = await asyncio.to_thread(curiosity_chat.file_chat, get_db(), username, curiosity_moves, session_id,
