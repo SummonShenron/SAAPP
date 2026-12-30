@@ -109,7 +109,7 @@ import { MessageMarkdown } from '../components/MessageMarkdown';
 import PeerNoteCard from '../components/PeerNoteCard';
 import { placePeerNotes, type PeerNote } from '../components/peerNotes';
 import { usePeerNotes } from '../hooks/usePeerNotes';
-import { useFollowUpCheck } from '../hooks/useFollowUpCheck';
+import { useFollowUpCheck } from '../hooks/useFollowUpCheck';
 import { placeFollowUp } from '../components/followUpCheck';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';

@@ -317,10 +317,10 @@ async def maybe_follow_up(
             if already_mentioned(transcript, loop, since):
                 await _skip(db, username, loop["id"], "already_mentioned", moment, today)
                 continue
-            sent = await _ask(db, username, session_id, key, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
+            sent = await _ask(db, username, session_id, key, load_transcript, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
             return await _written(db, username, session_id, sent, moment, from_schedule)
         if look_at_shelf:
-            sent = await _from_the_shelf(db, username, session_id, key, transcript, today, profile, embed, save, busy, moment)
+            sent = await _from_the_shelf(db, username, session_id, key, load_transcript, transcript, today, profile, embed, save, busy, moment)
             return await _written(db, username, session_id, sent, moment, from_schedule)
         return None
     except Exception:
@@ -466,9 +466,11 @@ def _shelf_may_look(db, username: str, today: str, now: datetime) -> bool:
     return shelf_question.spaced_out(shelf_question.sent_days(db, COLLECTION, username, now), today)
 
 
-async def _say(username, session_id, key, transcript, content, marks, length, save, busy, moment) -> Optional[Dict[str, Any]]:
-    """Appends and saves one message, unless they wrote while it was being put together. Raises if it cannot be saved, leaving the thread as it was."""
-    if busy(key) or len(transcript) != length:
+async def _say(username, session_id, key, load, transcript, content, marks, length, save, busy, moment) -> Optional[Dict[str, Any]]:
+    """Appends and saves one message, unless they wrote, or deleted or cleared the conversation, while it was being put together. Raises if it cannot be saved,
+    leaving the thread as it was."""
+    # Asked for again: a deleted or cleared conversation is no longer the one held here, and saving this one would bring it back.
+    if await load() is not transcript or busy(key) or len(transcript) != length:
         return None
     from langchain_core.messages import AIMessage
 
@@ -491,7 +493,7 @@ async def _record(*steps) -> None:
             logger.warning("[follow ups] could not record a sent message.", exc_info=True)
 
 
-async def _ask(db, username, session_id, key, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment) -> Optional[Dict[str, Any]]:
+async def _ask(db, username, session_id, key, load, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment) -> Optional[Dict[str, Any]]:
     """Claims the plan (so two tabs cannot both ask), writes the question and saves it. The claim is given back if nothing was said."""
     if check_in:                                          # the task stays open: it is not over
         claimed = await asyncio.to_thread(ol.claim_check_in, db, username, loop["id"], today)
@@ -506,7 +508,7 @@ async def _ask(db, username, session_id, key, transcript, loop, check_in, today,
         if check_in:
             anchor.update({"check_in": True, "asked_before": bool(loop.get("last_check_day"))})
         written = await ini.write_opening(invoke, anchor, today, tz_name, moment)
-        sent = await _say(username, session_id, key, transcript, written["text"], {ini.KIND_KEY: "loop"}, length, save, busy, moment)
+        sent = await _say(username, session_id, key, load, transcript, written["text"], {ini.KIND_KEY: "loop"}, length, save, busy, moment)
         if sent is None:
             await _skip(db, username, loop["id"], "turn_running", moment, today)
             return None
@@ -526,14 +528,14 @@ async def _ask(db, username, session_id, key, transcript, loop, check_in, today,
     return sent
 
 
-async def _from_the_shelf(db, username, session_id, key, transcript, today, profile, embed, save, busy, moment) -> Optional[Dict[str, Any]]:
+async def _from_the_shelf(db, username, session_id, key, load, transcript, today, profile, embed, save, busy, moment) -> Optional[Dict[str, Any]]:
     await asyncio.to_thread(note, db, username, "shelf", LOOKED, "", moment, today)
     length = len(transcript)
     found = await asyncio.to_thread(shelf_question.find, db, username, today, profile, embed, moment)
     if not found:
         await _skip(db, username, "shelf", "no_shelf_match", moment, today)
         return None
-    sent = await _say(username, session_id, key, transcript, shelf_question.message(found),
+    sent = await _say(username, session_id, key, load, transcript, shelf_question.message(found),
                       {ini.KIND_KEY: "shelf", shelf.SHELF_MARK: True}, length, save, busy, moment)
     if sent is None:
         return None

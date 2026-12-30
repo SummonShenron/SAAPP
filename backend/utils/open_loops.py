@@ -591,13 +591,14 @@ def select_followup(
 
 
 def describe_when(due_date: str, today: str) -> str:
+    """The day a plan was for, which need not be the day they mentioned it."""
     try:
         due = date.fromisoformat(due_date)
         today_date = date.fromisoformat(today)
     except ValueError:
         return "recently"
     if due == today_date:
-        return "earlier today"
+        return "today"
     if due == today_date - timedelta(days=1):
         return "yesterday"
     return f"on {due.strftime('%A, %B')} {due.day}"
