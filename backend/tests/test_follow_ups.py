@@ -183,8 +183,18 @@ def test_it_asks_saves_and_records_it(counted):
     assert len(world.saved) == 1 and world.status() == ol.ASKED
     assert world.rows() == [("p1", "sent", "")]
     assert counted == [{"follow_up_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}]
-    assert "Earlier today they mentioned" in world.prompts[0] and "with Ashlyn" in world.prompts[0]
+    assert "with Ashlyn" in world.prompts[0]
     assert world.ask() is None and len(world.saved) == 1          # once
+
+
+def test_the_day_is_given_as_the_plans_own_not_as_when_they_mentioned_it():
+    world = World()
+    add_plan(world.db)
+    world.db[ol.COLLECTION].update_one({"id": "p1"}, {"$set": {"created_at": (NOW - timedelta(days=4)).isoformat()}})          # told on Monday, for Friday
+    world.ask()
+    assert "Today was the day for something they told you was coming up" in world.prompts[0] and "earlier today" not in world.prompts[0].lower() and "today they mentioned" not in world.prompts[0].lower()
+    task = {"kind": "loop", "text": "plans to apply for an AI job", "due_date": TODAY, "task": True}
+    assert "Today was the day they gave for it" in ini._task(task, TODAY)
 
 
 def test_with_nothing_due_the_conversation_is_not_even_read(counted):
@@ -293,6 +303,46 @@ def test_if_saving_fails_the_message_is_taken_back_and_the_plan_stays_open(count
 
     assert world.ask(save=broken) is None
     assert len(world.transcript) == 2 and world.status() == ol.OPEN and world.rows() == []
+
+
+@pytest.mark.parametrize("what", ["plan", "shelf"])
+def test_a_conversation_deleted_while_it_is_being_written_does_not_come_back(what, goals, monkeypatch):
+    """With the app's own save and delete."""
+    from backend.utils import app_utils
+
+    world = World()
+    db = world.db
+    monkeypatch.setattr(app_utils, "get_db", lambda: db)
+    held = app_utils.TranscriptMessages(world.transcript)
+    app_utils.save_conversation_turn("u", "s1", held)
+    assert db["conversations"].find_one({"session_id": "s1"})
+    sessions = {"u::s1": held}
+
+    async def load():          # as open_for_request does: the copy held, or a new one read from what is stored
+        return sessions.setdefault("u::s1", app_utils.TranscriptMessages())
+
+    def delete():
+        sessions.pop("u::s1", None)
+        app_utils.delete_user_conversation("u", "s1")
+
+    async def writing(prompt):
+        delete()
+        return SimpleNamespace(content=QUESTION)
+
+    def embedding(text):
+        delete()
+        return embed(text)
+
+    if what == "plan":
+        add_plan(db)
+    else:
+        add_piece(db)
+        goals.append("Wants to get an AI job")
+    out = run(fu.maybe_follow_up("u", "s1", load, tz_name=TZ, invoke=writing, save=app_utils.save_conversation_turn, embed=embedding if what == "shelf" else None,
+                                 now=NOW, db=db))
+    assert out is None and sessions["u::s1"] is not held and db["conversations"].find_one({"session_id": "s1"}) is None
+    if what == "plan":
+        assert world.status() == ol.OPEN          # it can be asked about in another conversation
 
 
 def test_only_one_of_two_pages_gets_a_plan():

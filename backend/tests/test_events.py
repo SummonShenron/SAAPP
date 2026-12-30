@@ -93,6 +93,16 @@ def event(fields=None, **over):
     return {"id": "e1", "username": "u", "text": "has a date", "due_date": "2026-10-21", "kind": "social", "status": "open", "fields": fields or {}, **over}
 
 
+def test_a_task_has_no_time_to_be_missing():
+    today = date(2026, 10, 20)
+    task = event(text="plans to apply for an AI job", kind="task")
+    assert ef.build_events_block([task], today).split("\n")[3] == "- To be done by Tomorrow, Wednesday 2026-10-21: the user plans to apply for an AI job."
+    assert "Time: 5 PM" in ef.event_line({**task, "fields": {"time": {"value": "17:00", "said": "5 PM", "ambiguous": False, "assumed": None, "source": "user"}}}, today)
+    reply = "The pharmacy opens at 9 AM."
+    assert ef.reply_issue(reply, [task]) is None
+    assert ef.reply_issue(reply, [task, event()]) == ef.reply_issue(reply, [event()]) is not None          # a plan with no time beside it is still checked
+
+
 # ------------------------------------------------------------------------ the time ------------------------------------
 
 @pytest.mark.parametrize("said,kind,context,value,assumed,ambiguous", [

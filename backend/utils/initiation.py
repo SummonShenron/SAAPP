@@ -257,6 +257,8 @@ def _task(anchor: Dict[str, Any], today: str) -> str:
             return f"ask whether they got to this. {when.capitalize()} was the day they gave for it: \"{anchor['text']}\""
         known = [f"{word} {anchor[key]}" for key, word in (("with", "with"), ("where", "at")) if anchor.get(key)]
         detail = f" ({', '.join(known)}; you may use these names, they told you them)" if known else ""
+        if when == "today":          # they may have mentioned it days ago
+            return f"ask how this went. Today was the day for something they told you was coming up: \"{anchor['text']}\"{detail}"
         return f"ask how this went. {when.capitalize()} they mentioned something coming up: \"{anchor['text']}\"{detail}"
     if anchor["kind"] == interest_anchor.KIND:
         return (

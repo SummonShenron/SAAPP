@@ -334,6 +334,7 @@ def test_the_block_asks_once_defers_to_the_question_and_forbids_a_claim_of_waiti
 
 
 def test_the_day_is_described_the_way_a_person_would():
+    assert ol.describe_when(TODAY, TODAY) == "today"
     assert ol.describe_when("2026-10-08", TODAY) == "yesterday"
     assert ol.describe_when("2026-10-06", TODAY) == "on Tuesday, October 6"
     assert ol.describe_when("garbage", TODAY) == "recently"
