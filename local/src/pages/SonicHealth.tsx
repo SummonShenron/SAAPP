@@ -119,6 +119,7 @@ const INITIATION_REFUSAL_ROWS: Array<[string, string]> = [
 /** Why a plan whose time had passed was not asked about (backend/utils/follow_ups.py), counted under follow_up_skipped_<reason>. */
 const FOLLOW_UP_SKIP_ROWS: Array<[string, string]> = [
   ['already_mentioned', 'you had already brought it up'],
+  ['no_shelf_match', 'nothing on the reading shelf was close'],
   ['already_waiting', 'already waiting for a reply'],
   ['recent_activity', 'you were still active a moment ago'],
   ['turn_running', 'a reply was being written'],
@@ -1094,7 +1095,9 @@ const CountersCard: React.FC<{ counters: CountersSummary }> = ({ counters }) => 
           <tr><td>Messages Sonic started that got a reply</td><td>{pct(rates.initiation_answered)}</td><td>{pct(previous.initiation_answered)}</td><td>{change(changes.initiation_answered)}</td></tr>
           <tr><td>Messages about something they're into that got a reply</td><td>{pct(rates.initiation_interest_answered)}</td><td>{pct(previous.initiation_interest_answered)}</td><td>{change(changes.initiation_interest_answered)}</td></tr>
           <tr><td>Messages Sonic started that fell back to the plain template</td><td>{pct(rates.initiation_fallback)}</td><td>{pct(previous.initiation_fallback)}</td><td>{change(changes.initiation_fallback)}</td></tr>
-          <tr><td>Times Sonic asked about a plan the same day</td><td>{(totals as Record<string, number | undefined>).follow_up_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
+          <tr><td>Messages Sonic sent about plans, tasks or its reading</td><td>{(totals as Record<string, number | undefined>).follow_up_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
+          <tr><td>Of those, check-ins on a task</td><td>{(totals as Record<string, number | undefined>).follow_up_check_in_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_check_in_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
+          <tr><td>Of those, questions from the reading shelf</td><td>{(totals as Record<string, number | undefined>).follow_up_shelf_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_shelf_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
           {FOLLOW_UP_SKIP_ROWS.map(([key, label]) => (
             <tr key={key}>
               <td>Held back asking about a plan: {label}</td>

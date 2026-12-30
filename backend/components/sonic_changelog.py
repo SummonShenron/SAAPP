@@ -1049,6 +1049,34 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "task_check_ins",
+        "requires": [
+            "backend/utils/follow_ups.py::def check_in_due",
+            "backend/utils/open_loops.py::def claim_check_in",
+        ],
+        "month": "2026-12",
+        "title": "Checking in on what you said you'd do",
+        "line": (
+            "Say you'll do something by a day, like applying for a job this week, and I can check in partway through and near the end. Say it's done or drop it and I stop. It needs Message First on."
+        ),
+        "keywords": ["check in on me", "remind me this week", "by friday", "keep me on track", "have i started"],
+        "volunteer": [],
+    },
+    {
+        "id": "shelf_questions",
+        "requires": [
+            "backend/utils/shelf_question.py::def find",
+            "app.py::embed=embed_text",
+        ],
+        "month": "2026-12",
+        "title": "Asking you about something I read",
+        "line": (
+            "Once or twice a week, if something on my reading shelf is close to what you're working on, I may bring it up with a link and a question. It needs Message First on. Some weeks nothing is close."
+        ),
+        "keywords": ["reading shelf question", "ask me about what you read", "send me articles", "share what you read"],
+        "volunteer": [],
+    },
+    {
         "id": "open_loops",
         "requires": [
             "backend/utils/open_loops.py::def select_followup",

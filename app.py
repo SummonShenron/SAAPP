@@ -5694,7 +5694,7 @@ async def open_conversation(payload: OpeningRequest, current_user = Depends(get_
         username, payload.session_id, chat_sessions,
         load=load_session_messages, sync=sync_session_messages, get_timezone=get_user_timezone,
         get_llm=get_stream_llm, save=save_conversation_turn, is_guest=is_guest_username(username),
-        returned=payload.returned, busy=steering.is_running,
+        returned=payload.returned, busy=steering.is_running, embed=embed_text,
     )
     return {"message": message}
 

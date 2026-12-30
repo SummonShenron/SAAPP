@@ -1,4 +1,8 @@
-"""Same-day follow-ups: once the time a person gave for a plan has passed, Sonic asks how it went.
+"""Messages Sonic sends first about what the person has on the go, while the chat page is open or when it is next opened:
+
+1. A same-day follow-up: once the time they gave for a plan has passed, how it went.
+2. A check-in on a task they gave a stretch for ("apply for an AI job this week"): partway through, and again near the end.
+3. A question from the reading shelf (backend/utils/shelf_question.py), once or twice a week, when nothing above is due.
 
 The plans are the open loops (backend/utils/open_loops.py). The ordinary follow-up waits for the next day and for the opener's long spacing
 (backend/utils/initiation.py). This one has a time to go on, so it waits an hour after that time, has its own daily limit, and needs only a few
@@ -18,6 +22,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from backend.utils import initiation as ini
 from backend.utils import open_loops as ol
+from backend.utils import reading_shelf as shelf
+from backend.utils import shelf_question
 from backend.utils.time_utils import local_now, sent_at, stamp
 
 logger = logging.getLogger("SASS Logger")
@@ -29,6 +35,8 @@ DEFAULT_DELAY_MINUTES = 60
 MAX_LATE = timedelta(hours=24)            # after this the ordinary next-day follow-up takes over
 MIN_PAUSE_SECONDS = 5 * 60                # not in the middle of an exchange
 KEEP_DAYS = 90
+CHECK_FROM_HOUR = 10                      # a check-in or a shelf question is not the first thing after midnight
+LOOKED = "looked"                         # the shelf was searched today, so it is not searched again (each search costs embedding calls)
 
 _index_ready = False
 
@@ -113,6 +121,44 @@ def due_now(loops: List[Dict[str, Any]], now: datetime, tz_name: Optional[str]) 
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Tasks with a stretch: when to check in
+# ---------------------------------------------------------------------------------------------------------------
+
+def check_days(created: date, due: date) -> List[date]:
+    """The days to ask on: halfway through the stretch, and the day before its end when there is room. A stretch of under two days gets none (the ordinary follow-up covers it)."""
+    span = (due - created).days
+    if span < 2:
+        return []
+    days = {created + timedelta(days=(span + 1) // 2)}
+    if span >= 4:
+        days.add(due - timedelta(days=1))
+    return sorted(days)
+
+
+def check_in_due(loops: List[Dict[str, Any]], now: datetime, tz_name: Optional[str]) -> List[Dict[str, Any]]:
+    """Open tasks with a check day that has come and not been asked about since. A day that was missed (the page was closed) is made up once, not once per missed day."""
+    local = local_now(tz_name, now)
+    if local.hour < CHECK_FROM_HOUR:
+        return []
+    today = local.date()
+    found = []
+    for loop in loops:
+        if loop.get("status") != ol.OPEN or loop.get("kind") != ol.TASK:
+            continue
+        created = ini._parse(loop.get("created_at"))
+        try:
+            due = date.fromisoformat(str(loop.get("due_date")))
+        except ValueError:
+            continue
+        if created is None or today > due:
+            continue
+        come = [day for day in check_days(created.astimezone(local.tzinfo).date(), due) if day <= today]
+        if come and str(loop.get("last_check_day") or "") < come[-1].isoformat():
+            found.append(loop)
+    return sorted(found, key=lambda loop: loop.get("due_date", ""))
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Whether they have already brought it up
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -153,13 +199,13 @@ def _ensure_indexes(db) -> None:
 
 
 def note(db, username: str, loop_id: str, state: str, reason: str, now: datetime, day: str) -> bool:
-    """One row per plan, state and reason, however often it is looked at. True when this is the first time."""
+    """One row per plan, state, reason and day, however often it is looked at. True when this is the first time."""
     _ensure_indexes(db)
-    key = {"username": username, "loop_id": loop_id, "state": state, "reason": reason}
+    key = {"username": username, "loop_id": loop_id, "state": state, "reason": reason, "day": day}
     if db[COLLECTION].find_one(key):
         db[COLLECTION].update_one(key, {"$set": {"last_at": now.isoformat()}})
         return False
-    db[COLLECTION].insert_one({**key, "day": day, "first_at": now.isoformat(), "last_at": now.isoformat(),
+    db[COLLECTION].insert_one({**key, "first_at": now.isoformat(), "last_at": now.isoformat(),
                                "expires_at": now + timedelta(days=KEEP_DAYS)})
     return True
 
@@ -190,6 +236,8 @@ async def _skip(db, username: str, loop_id: str, reason: str, now: datetime, day
 def _anchor(loop: Dict[str, Any]) -> Dict[str, Any]:
     fields = loop.get("fields") or {}
     anchor = {"kind": "loop", "id": loop["id"], "text": loop["text"], "due_date": loop["due_date"]}
+    if loop.get("kind") == ol.TASK:
+        anchor["task"] = True
     for key in ("with", "where"):
         if (fields.get(key) or {}).get("value"):
             anchor[key] = fields[key]["value"]
@@ -206,11 +254,14 @@ async def maybe_follow_up(
     save: Callable[[str, str, list], Any],
     busy: Callable[[str], bool] = lambda key: False,
     blocked: Optional[str] = None,
+    profile: Optional[Dict[str, Any]] = None,
+    embed: Optional[Callable[[str], Optional[List[float]]]] = None,
     now: Optional[datetime] = None,
     db=None,
 ) -> Optional[Dict[str, Any]]:
-    """Asks about one plan whose time has passed: appends the message to the conversation, saves it and returns it, or returns None.
-    `blocked` is why nothing may be said at all ("reach_none", "low_power"), so it can be recorded. Never raises."""
+    """Sends at most one message: about a plan whose time has passed, else a task due for a check-in, else (now and then) a piece from the
+    reading shelf. Appends it to the conversation, saves and returns it, or returns None. `blocked` is why nothing may be said at all
+    ("reach_none", "low_power"), so it can be recorded. Never raises."""
     try:
         limit = per_day()
         if not limit or not ol.open_loops_enabled() or not ini.proactive_opening_enabled():
@@ -222,12 +273,18 @@ async def maybe_follow_up(
         if db is None:
             return None
         moment = now or datetime.now(timezone.utc)
+        local = local_now(tz_name, moment)
+        today = local.date().isoformat()
         loops = await asyncio.to_thread(ol.list_loops, db, username)
-        due = due_now(loops, moment, tz_name)
-        if not due:
+        start_of_day = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        candidates = [(loop, at, False) for loop, at in due_now(loops, moment, tz_name)]
+        asking = {loop["id"] for loop, _, _ in candidates}
+        candidates += [(loop, start_of_day, True) for loop in check_in_due(loops, moment, tz_name) if loop["id"] not in asking]
+        look_at_shelf = False
+        if not candidates and embed and not blocked and local.hour >= CHECK_FROM_HOUR:
+            look_at_shelf = await asyncio.to_thread(_shelf_may_look, db, username, today, moment)
+        if not candidates and not look_at_shelf:
             return None                                   # the usual case: nothing else is read
-        today = local_now(tz_name, moment).date().isoformat()
-        first = due[0][0]["id"]
 
         state = await asyncio.to_thread(ini.load_state, db, username)
         reason = blocked
@@ -243,48 +300,94 @@ async def maybe_follow_up(
             transcript = await load_transcript()
             reason = ini.thread_refusal(transcript, moment, min_pause=MIN_PAUSE_SECONDS)
         if reason:
-            await _skip(db, username, first, reason, moment, today)
+            if candidates:                                # a shelf question held back is not worth a line in the record
+                await _skip(db, username, candidates[0][0]["id"], reason, moment, today)
             return None
 
-        for loop, at in due:
-            if already_mentioned(transcript, loop, at):
+        for loop, since, check_in in candidates:
+            if already_mentioned(transcript, loop, since):
                 await _skip(db, username, loop["id"], "already_mentioned", moment, today)
                 continue
-            return await _ask(db, username, session_id, key, transcript, loop, today, tz_name, invoke, save, busy, moment)
+            return await _ask(db, username, session_id, key, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
+        if look_at_shelf:
+            return await _from_the_shelf(db, username, session_id, key, transcript, today, profile, embed, save, busy, moment)
         return None
     except Exception:
         logger.warning("[follow ups] could not follow up.", exc_info=True)
         return None
 
 
-async def _ask(db, username, session_id, key, transcript, loop, today, tz_name, invoke, save, busy, moment) -> Optional[Dict[str, Any]]:
-    """Claims the plan (so two tabs cannot both ask), writes the question and saves it. The plan is given back if nothing was said."""
-    if not await asyncio.to_thread(ol.claim_for_follow_up, db, username, loop["id"], moment):
+def _shelf_may_look(db, username: str, today: str, now: datetime) -> bool:
+    """Cheap checks before anything is embedded: not already searched today, and the week's shelf questions are not used up."""
+    if not shelf.shelf_enabled() or db[COLLECTION].find_one({"username": username, "loop_id": "shelf", "state": LOOKED, "day": today}):
+        return False
+    return shelf_question.spaced_out(shelf_question.sent_days(db, COLLECTION, username, now), today)
+
+
+async def _say(username, session_id, key, transcript, content, marks, length, save, busy, moment) -> Optional[Dict[str, Any]]:
+    """Appends and saves one message, unless they wrote while it was being put together. Raises if it cannot be saved, leaving the thread as it was."""
+    if busy(key) or len(transcript) != length:
         return None
-    said = False
+    from langchain_core.messages import AIMessage
+
+    message = stamp(AIMessage(content=content, additional_kwargs={ini.INITIATED_KEY: True, **marks}), moment)
+    transcript.append(message)
+    try:
+        await asyncio.to_thread(save, username, session_id, transcript)
+    except Exception:
+        transcript.remove(message)
+        raise
+    return {"type": "ai", "content": content, "sent_at": message.additional_kwargs.get("sent_at"), ini.INITIATED_KEY: True}
+
+
+async def _ask(db, username, session_id, key, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment) -> Optional[Dict[str, Any]]:
+    """Claims the plan (so two tabs cannot both ask), writes the question and saves it. The claim is given back if nothing was said."""
+    if check_in:                                          # the task stays open: it is not over
+        claimed = await asyncio.to_thread(ol.claim_check_in, db, username, loop["id"], today)
+    else:
+        claimed = await asyncio.to_thread(ol.claim_for_follow_up, db, username, loop["id"], moment)
+    if not claimed:
+        return None
+    sent = None
     try:
         length = len(transcript)
-        written = await ini.write_opening(invoke, _anchor(loop), today, tz_name, moment)
-        if busy(key) or len(transcript) != length:          # they wrote while it was being worded: not now
+        anchor = _anchor(loop)
+        if check_in:
+            anchor.update({"check_in": True, "asked_before": bool(loop.get("last_check_day"))})
+        written = await ini.write_opening(invoke, anchor, today, tz_name, moment)
+        sent = await _say(username, session_id, key, transcript, written["text"], {ini.KIND_KEY: "loop"}, length, save, busy, moment)
+        if sent is None:
             await _skip(db, username, loop["id"], "turn_running", moment, today)
             return None
-        from langchain_core.messages import AIMessage
-
-        message = stamp(AIMessage(content=written["text"], additional_kwargs={ini.INITIATED_KEY: True, ini.KIND_KEY: "loop"}), moment)
-        transcript.append(message)
-        try:
-            await asyncio.to_thread(save, username, session_id, transcript)
-        except Exception:
-            transcript.remove(message)
-            raise
-        said = True
     finally:
-        if not said:
-            await asyncio.to_thread(ol.set_status, db, username, loop["id"], ol.OPEN, moment)
+        if sent is None:
+            if check_in:
+                await asyncio.to_thread(ol.release_check_in, db, username, loop["id"], loop.get("last_check_day"))
+            else:
+                await asyncio.to_thread(ol.set_status, db, username, loop["id"], ol.OPEN, moment)
 
     await asyncio.to_thread(note, db, username, loop["id"], SENT, "", moment, today)
     counts = {"follow_up_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}      # an opener too, so its reply rate stays a rate
+    if check_in:
+        counts["follow_up_check_in_sent"] = 1
     if written["fallback"]:
         counts["initiation_fallback"] = 1
     await asyncio.to_thread(_count, counts)
-    return {"type": "ai", "content": written["text"], "sent_at": message.additional_kwargs.get("sent_at"), ini.INITIATED_KEY: True}
+    return sent
+
+
+async def _from_the_shelf(db, username, session_id, key, transcript, today, profile, embed, save, busy, moment) -> Optional[Dict[str, Any]]:
+    await asyncio.to_thread(note, db, username, "shelf", LOOKED, "", moment, today)
+    length = len(transcript)
+    found = await asyncio.to_thread(shelf_question.find, db, username, today, profile, embed, moment)
+    if not found:
+        await _skip(db, username, "shelf", "no_shelf_match", moment, today)
+        return None
+    sent = await _say(username, session_id, key, transcript, shelf_question.message(found),
+                      {ini.KIND_KEY: "shelf", shelf.SHELF_MARK: True}, length, save, busy, moment)
+    if sent is None:
+        return None
+    await asyncio.to_thread(shelf.mark_offered, db, username, found["item"]["_id"], moment)      # never the same piece twice, here or in a reply
+    await asyncio.to_thread(note, db, username, "shelf", SENT, "", moment, today)
+    await asyncio.to_thread(_count, {"follow_up_sent": 1, "follow_up_shelf_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1})
+    return sent

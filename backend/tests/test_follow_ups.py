@@ -367,3 +367,257 @@ def test_the_counters_know_every_reason():
 
     reasons = ("reach_none", "low_power", "recent_risk", "cap", "turn_running", "new_thread", "already_waiting", "recent_activity", "unknown_gap", "already_mentioned")
     assert {f"follow_up_skipped_{r}" for r in reasons} | {"follow_up_sent"} <= KEYS
+
+
+# ---- tasks: "I'll do it this week" ------------------------------------------------------------------------------------
+
+MONDAY = datetime.fromisoformat(TODAY) - timedelta(days=4)          # NOW is that week's Friday evening
+SUNDAY = (MONDAY + timedelta(days=6)).date().isoformat()
+
+
+def add_task(db, text="plans to apply for an AI job", due=SUNDAY, loop_id="t1", **extra):
+    doc = {"id": loop_id, "username": "u", "text": text, "due_date": due, "kind": ol.TASK, "status": ol.OPEN, "fields": {},
+           "created_at": MONDAY.replace(hour=12, tzinfo=local_now(TZ, NOW).tzinfo).isoformat(), **extra}
+    db[ol.COLLECTION].insert_one(doc)
+    return doc
+
+
+@pytest.mark.parametrize("span, expected", [(0, []), (1, []), (2, [1]), (3, [2]), (4, [2, 3]), (6, [3, 5]), (30, [15, 29])])
+def test_a_stretch_is_checked_halfway_and_the_day_before_it_ends(span, expected):
+    start = MONDAY.date()
+    assert fu.check_days(start, start + timedelta(days=span)) == [start + timedelta(days=d) for d in expected]
+
+
+def test_a_check_in_is_due_from_its_day_at_ten_once_until_the_stretch_ends():
+    tz = local_now(TZ, NOW).tzinfo
+    loop = add_task(FakeDB())
+    at = lambda days, hour=12: (MONDAY + timedelta(days=days)).replace(hour=hour, tzinfo=tz)
+    due = lambda moment, **change: bool(fu.check_in_due([{**loop, **change}], moment, TZ))
+    assert [due(at(d)) for d in (2, 3, 4, 6, 7)] == [False, True, True, True, False]
+    assert not due(at(3, hour=9)) and due(at(3, hour=10))
+    asked_thursday = at(3).date().isoformat()
+    assert not due(at(4), last_check_day=asked_thursday)          # Friday: nothing new since Thursday's
+    assert due(at(5), last_check_day=asked_thursday)              # Saturday is the second one
+    assert not due(at(4), status=ol.RESOLVED) and not due(at(4), kind="social")
+
+
+def test_a_check_in_asks_whether_they_started_and_leaves_the_task_open(counted):
+    world = World(reply="Have you started applying for that AI job yet?")
+    add_task(world.db)
+    assert world.ask()["content"] == "Have you started applying for that AI job yet?"
+    assert world.status("t1") == ol.OPEN and world.db[ol.COLLECTION].find_one({"id": "t1"})["last_check_day"] == TODAY
+    assert "whether they have started on it yet" in world.prompts[0] and "by Sunday" in world.prompts[0]
+    assert counted[-1] == {"follow_up_sent": 1, "follow_up_check_in_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}
+    world.transcript += [human("not yet", 10), ai(minutes_ago=9)]
+    assert world.ask() is None                                    # not twice for the same check day
+
+
+@pytest.mark.parametrize("asked, fine", [
+    ("Have you started applying yet?", True), ("Any luck with that job search?", True), ("Have you booked the flights yet?", False),
+])
+def test_a_check_in_may_word_the_task_its_own_way_but_must_name_it(asked, fine):
+    anchor = {"kind": "loop", "text": "plans to apply for an AI job", "due_date": TODAY, "task": True, "check_in": True}
+    assert (ini.opening_issue(asked, anchor) is None) is fine
+
+
+def test_the_second_check_in_asks_if_it_is_done_and_counts_toward_that_day(monkeypatch, counted):
+    world = World(reply="")                                       # nothing usable from the model: the plain line
+    add_task(world.db)
+    fu.note(world.db, "u", "t1", fu.SENT, "", NOW - timedelta(days=1), (datetime.fromisoformat(TODAY) - timedelta(days=1)).date().isoformat())
+    saturday = NOW + timedelta(days=1)
+    world.db[ol.COLLECTION].update_one({"id": "t1"}, {"$set": {"last_check_day": TODAY}})
+    out = world.ask(now=saturday)
+    assert out["content"] == 'You said you\'d get to this: "plans to apply for an AI job". Is it done yet?'
+    assert fu.sent_today(world.db, "u", local_now(TZ, saturday).date().isoformat()) == 1
+
+
+def test_a_task_they_have_spoken_of_today_is_left_alone(counted):
+    world = World(transcript=[human("that job hunt is going badly", 60), ai(minutes_ago=59)])
+    add_task(world.db)
+    assert world.ask() is None and world.rows() == [("t1", "skipped", "already_mentioned")]
+
+
+def test_a_check_in_that_cannot_be_saved_can_be_tried_again(counted):
+    world = World()
+    add_task(world.db, last_check_day="2000-01-01")
+
+    def broken(*args):
+        raise RuntimeError("disk")
+
+    assert world.ask(save=broken) is None
+    assert world.db[ol.COLLECTION].find_one({"id": "t1"})["last_check_day"] == "2000-01-01"
+    assert ol.claim_check_in(world.db, "u", "t1", TODAY) is True
+    assert ol.claim_check_in(world.db, "u", "t1", TODAY) is False
+
+
+def test_after_its_last_day_a_task_is_asked_about_as_something_to_get_to():
+    anchor = {"kind": "loop", "text": "plans to apply for an AI job", "due_date": TODAY, "task": True}
+    later = (datetime.fromisoformat(TODAY) + timedelta(days=2)).date().isoformat()
+    assert "ask whether they got to this" in ini._task(anchor, later)
+    assert ini.fallback_opening(anchor).endswith("Did you?")
+    picked = ini.pick_anchor("u", later, NOW + timedelta(days=2), None, lambda: [{**anchor, "id": "t1", "status": ol.OPEN, "kind": ol.TASK}], lambda: None)
+    assert picked["task"] is True and picked["kind"] == "loop"
+
+
+def _capture(db, message, answer, now):
+    calls = []
+
+    async def invoke(prompt):
+        calls.append(prompt)
+        return SimpleNamespace(content=json.dumps(answer))
+
+    return run(ol.capture_open_loops("u", message, TZ, now=now, invoke=invoke, get_db_fn=lambda: db)), calls
+
+
+def test_something_to_do_this_week_is_noted_as_a_task_and_done_closes_it():
+    db = FakeDB()
+    monday_noon = MONDAY.replace(hour=17, tzinfo=timezone.utc)
+    said = {"loops": [{"what": "plans to apply for an AI job", "due_date": SUNDAY, "kind": "task", "time_said": "", "with": "", "where": ""}], "resolved_ids": [], "cancelled_ids": []}
+    out, _ = _capture(db, "I'm going to apply for an AI job this week", said, monday_noon)
+    saved = db[ol.COLLECTION].find_one({"username": "u"})
+    assert out["captured"] == 1 and saved["kind"] == ol.TASK
+    assert out["noted"] == ["Noted: you plan to apply for an AI job by Sunday."] or "by Sunday" in out["noted"][0]
+    out, calls = _capture(db, "ok I applied!", {"loops": [], "resolved_ids": [saved["id"]], "cancelled_ids": []}, monday_noon + timedelta(days=2))
+    assert calls and out["resolved"] == 1 and db[ol.COLLECTION].find_one({"id": saved["id"]})["status"] == ol.RESOLVED
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("done!", True), ("finally sent it", True), ("forget it, not going to", True), ("i've cleaned the whole garage", True),
+    ("i watched a movie", False), ("not yet", False), ("how are you", False),
+])
+def test_a_message_is_only_read_for_a_task_when_it_could_be_reporting_on_one(said, expected):
+    tasks = [{"text": "plans to clean the garage"}]
+    assert ol.reports_on_task(said, tasks) is expected
+    assert ol.reports_on_task(said, []) is False
+
+
+def test_with_no_open_task_done_alone_costs_no_model_call():
+    db = FakeDB()
+    out, calls = _capture(db, "done", {"loops": [], "resolved_ids": [], "cancelled_ids": []}, NOW)
+    assert calls == [] and out["captured"] == 0
+
+
+# ---- the reading shelf ------------------------------------------------------------------------------------------------
+
+from backend.utils import reading_shelf as shelf
+from backend.utils import shelf_question as sq
+
+
+def embed(text):
+    return [1.0, 0.0] if "job" in text.lower() or "hiring" in text.lower() else [0.0, 1.0]
+
+
+def add_piece(db, key="k1", title="How teams hire for AI", summary="The piece describes how companies screen applicants for AI roles.", vector=(1.0, 0.0)):
+    db[shelf.COLLECTION].insert_one({"_id": key, "status": shelf.LIVE, "title": title, "summary": summary, "url": f"https://example.org/{key}",
+                                     "topic": "ai", "read_at": (NOW - timedelta(days=2)).isoformat(), "embedding": list(vector)})
+
+
+@pytest.fixture
+def goals(monkeypatch):
+    held = []
+    monkeypatch.setattr(sq, "_goal_texts", lambda username: list(held))
+    return held
+
+
+def test_two_a_week_and_three_days_apart():
+    day = lambda back: (datetime.fromisoformat(TODAY) - timedelta(days=back)).date().isoformat()
+    assert sq.spaced_out([], TODAY) and sq.spaced_out([day(3)], TODAY) and sq.spaced_out([day(8), day(7)], TODAY)
+    assert not sq.spaced_out([day(2)], TODAY)
+    assert not sq.spaced_out([day(6), day(3)], TODAY)
+
+
+def test_what_is_on_the_go_leaves_out_the_private_and_the_past(goals):
+    db = FakeDB()
+    add_task(db)
+    add_task(db, text="plans to renew a prescription", loop_id="t2")
+    add_task(db, text="plans to paint the shed", due="2000-01-01", loop_id="t3")
+    goals.extend(["Wants to quit smoking", "Wants to get an AI job"])
+    assert sq.things_on_the_go(db, "u", TODAY) == ["plans to apply for an AI job", "Wants to get an AI job"]
+
+
+def test_the_shelf_question_is_the_piece_itself_and_a_question(goals, counted):
+    world = World()
+    add_plan(world.db, text="has a job interview", at=None, said=None, due=SUNDAY)          # ahead of them, and nothing due yet
+    add_piece(world.db)
+    add_piece(world.db, key="k2", title="Old compilers", vector=(0.0, 1.0))
+    goals.append("Wants to learn guitar")
+    out = world.ask(embed=lambda text: [1.0, 0.0] if "interview" in text else [0.6, -0.8])
+    assert out["content"] == ('Something on my reading shelf seemed close to this: you have a job interview.\n\n'
+                              '**How teams hire for AI**\nThe piece describes how companies screen applicants for AI roles.\nhttps://example.org/k1\n\n'
+                              'Does that match what you\'re seeing?')
+    assert not world.prompts                                                            # no model wrote it
+    assert world.transcript[-1].additional_kwargs[shelf.SHELF_MARK] is True
+    assert shelf.seen_keys(world.db, "u") == {"k1"} and ("shelf", "sent", "") in world.rows()
+    assert counted[-1] == {"follow_up_sent": 1, "follow_up_shelf_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}
+
+
+def test_the_shelf_is_searched_once_a_day_and_says_when_nothing_is_close(goals, counted):
+    world = World()
+    add_piece(world.db, vector=(0.0, 1.0))
+    goals.append("Wants to get an AI job")
+    embedded = []
+    look = lambda text: embedded.append(text) or embed(text)
+    assert world.ask(embed=look) is None and world.ask(embed=look) is None
+    assert len(embedded) == 1 and ("shelf", "skipped", "no_shelf_match") in world.rows()
+    assert counted == [{"follow_up_skipped_no_shelf_match": 1}]
+
+
+@pytest.mark.parametrize("case", ["early", "blocked", "something due", "no offers", "sent lately", "recent activity"])
+def test_when_the_shelf_is_left_alone(case, goals, counted):
+    transcript = [human(minutes_ago=3), ai(minutes_ago=2)] if case == "recent activity" else [human(minutes_ago=3000), ai(minutes_ago=2999)]
+    world = World(transcript=transcript)
+    add_piece(world.db)
+    goals.append("Wants to get an AI job")
+    kwargs = {"embed": embed}
+    if case == "early":
+        kwargs["now"] = NOW - timedelta(hours=12)          # 8:30 in the morning
+    if case == "blocked":
+        kwargs["blocked"] = "low_power"
+    if case == "something due":
+        add_plan(world.db)
+    if case == "no offers":
+        kwargs["profile"] = {"reach": "none"}
+    if case == "sent lately":
+        fu.note(world.db, "u", "shelf", fu.SENT, "", NOW - timedelta(days=1), (datetime.fromisoformat(TODAY) - timedelta(days=1)).date().isoformat())
+    out = world.ask(**kwargs)
+    assert shelf.seen_keys(world.db, "u") == set()
+    assert not out or "reading shelf" not in out["content"]
+    if case == "recent activity":
+        assert world.rows() == []                          # a question held back is not worth a line
+
+
+def test_a_piece_they_have_already_been_shown_is_not_shown_again(goals):
+    db = FakeDB()
+    add_piece(db)
+    goals.append("Wants to get an AI job")
+    shelf.mark_offered(db, "u", "k1", NOW - timedelta(days=30))
+    assert sq.find(db, "u", TODAY, {}, embed, NOW) is None
+
+
+def test_a_piece_about_something_they_asked_not_to_hear_of_is_not_brought_up(goals):
+    db = FakeDB()
+    add_piece(db)
+    goals.append("Wants to get an AI job")
+    found = lambda profile: sq.find(db, "u", TODAY, profile, embed, NOW)
+    assert found({})["item"]["_id"] == "k1"
+    assert found({"avoid": ["hire"]}) is None
+
+
+def test_the_page_request_can_bring_the_shelf_question(monkeypatch, goals, counted):
+    world = World()
+    add_piece(world.db)
+    goals.append("Wants to get an AI job")
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: world.db)
+    monkeypatch.setattr("backend.utils.user_settings_utils.get_user_profile", lambda username: {})
+    monkeypatch.setattr("backend.utils.budget_guard.current_state", lambda: None)
+    monkeypatch.setattr("backend.utils.budget_guard.low_power", lambda state: False)
+    ini.set_enabled(world.db, "u", True)
+
+    async def load():
+        return world.transcript
+
+    out = run(ini.open_for_request("u", "s1", {}, load=lambda u, s: world.transcript, sync=lambda *a: None, get_timezone=lambda u: TZ,
+                                   get_llm=lambda u: SimpleNamespace(ainvoke=world.invoke), save=lambda *a: None, now=NOW, db=world.db,
+                                   returned=True, embed=embed))
+    assert "reading shelf" in out["content"]
+    assert "embed=embed_text" in pathlib.Path("app.py").read_text(encoding="utf-8")

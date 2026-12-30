@@ -159,8 +159,8 @@ const ProfileCard: React.FC = () => {
           <div>
             <div className="account-label">Let Sonic start conversations</div>
             <div className="account-hint">It may open a chat with one question about something you told it, like how a date went. How often follows the setting above: about once a day and a half
-              when less, once a day when usual, up to a few a day when more, and never twice in a row. When you gave a time for a plan, it also asks about an
-              hour after it, up to 8 a day. Saved as soon as you change it.</div>
+              when less, once a day when usual, up to a few a day when more, and never twice in a row. It also asks about a plan an hour after
+              its time, checks in on things you said you'd do that week, and now and then asks about something it read, up to 8 a day. Saved as soon as you change it.</div>
           </div>
           <input type="checkbox" className="profile-switch" data-help="account.messageFirst" checked={messageFirst && profile.reach !== 'none'} disabled={profile.reach === 'none'} onChange={e => toggleMessageFirst(e.target.checked)} aria-label="Let Sonic start conversations" />
         </div>

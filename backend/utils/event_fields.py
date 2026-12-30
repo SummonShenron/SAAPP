@@ -401,6 +401,8 @@ def noted_line(event: Dict[str, Any], today: date, *, updated: bool = False) -> 
     when = ""
     if due:
         when = " today" if due == today else " tomorrow" if due == today + timedelta(days=1) else f" on {due.strftime('%A')}"
+        if event.get("kind") == "task":      # a task has a day to be done by, not a day it happens
+            when = " by" + (when if when.startswith((" today", " tomorrow")) else f" {due.strftime('%A')}")
     fields = event.get("fields") or {}
     phrase = event.get("text", "")
     bits = [f"{second_person(phrase)}{when}"]

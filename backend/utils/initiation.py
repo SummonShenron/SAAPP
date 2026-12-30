@@ -22,7 +22,7 @@ depends on the model behaving.
 import logging
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 from backend.utils import interest_anchor
@@ -217,7 +217,7 @@ def pick_anchor(
         source_type="conversational", risk_active=False, energy_tier="open", closing=False,
     )
     if loop:
-        return {"kind": "loop", "id": loop["id"], "text": loop["text"], "due_date": loop["due_date"]}
+        return {"kind": "loop", "id": loop["id"], "text": loop["text"], "due_date": loop["due_date"], **({"task": True} if loop.get("kind") == ol.TASK else {})}
     try:
         fact = find_goal()
     except Exception:
@@ -232,11 +232,29 @@ def pick_anchor(
 # Writing it, and checking what was written
 # ---------------------------------------------------------------------------------------------------------------
 
+def _by_day(due_date: str, today: str) -> str:
+    """A task's last day as it is said: "today", "tomorrow", "Friday"."""
+    try:
+        due, now = date.fromisoformat(due_date), date.fromisoformat(today)
+    except ValueError:
+        return "then"
+    ahead = (due - now).days
+    if ahead <= 1:
+        return "today" if ahead <= 0 else "tomorrow"
+    return due.strftime("%A") if ahead < 7 else f"{due.strftime('%A, %B')} {due.day}"
+
+
 def _task(anchor: Dict[str, Any], today: str) -> str:
     if anchor["kind"] == letters.KIND:
         return letters.task(anchor)
+    if anchor["kind"] == "loop" and anchor.get("check_in"):
+        asking = "whether it is done yet" if anchor.get("asked_before") else "whether they have started on it yet"
+        return (f"ask {asking}, make \"not yet\" an easy answer, and give no advice. They said they would get to this by "
+                f"{_by_day(anchor.get('due_date', ''), today)}: \"{anchor['text']}\"")
     if anchor["kind"] == "loop":
         when = ol.describe_when(anchor.get("due_date", ""), today)
+        if anchor.get("task"):
+            return f"ask whether they got to this. {when.capitalize()} was the day they gave for it: \"{anchor['text']}\""
         known = [f"{word} {anchor[key]}" for key, word in (("with", "with"), ("where", "at")) if anchor.get(key)]
         detail = f" ({', '.join(known)}; you may use these names, they told you them)" if known else ""
         return f"ask how this went. {when.capitalize()} they mentioned something coming up: \"{anchor['text']}\"{detail}"
@@ -287,6 +305,11 @@ def _content_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if len(w) > 3 and w not in _STOPWORDS}
 
 
+def _stems(text: str) -> set:
+    """A task is named by its verb and a short noun ("plans to apply for an AI job"), and a question words them differently ("applying"), so these are compared by their start."""
+    return {w[:4] for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if len(w) >= 3 and w not in _STOPWORDS and w not in ("plan", "plans", "you", "get", "out")}
+
+
 def opening_issue(text: str, anchor: Dict[str, Any]) -> Optional[str]:
     """What is wrong with a proposed opener, phrased to follow "it ", or None when it is fine."""
     body = (text or "").strip()
@@ -307,8 +330,9 @@ def opening_issue(text: str, anchor: Dict[str, Any]) -> Optional[str]:
     for pattern, label in _DESIRE_RES:
         if pattern.search(body):
             return label
-    anchor_words = _content_words(anchor.get("text", ""))
-    if anchor_words and not (anchor_words & _content_words(body)):
+    words_of = _stems if anchor.get("task") or anchor.get("check_in") else _content_words
+    anchor_words = words_of(anchor.get("text", ""))
+    if anchor_words and not (anchor_words & words_of(body)):
         return "never referred to what they actually mentioned"
     if anchor.get("kind") == interest_anchor.KIND:
         return interest_anchor.opening_issue(body, anchor.get("text", ""))
@@ -322,6 +346,9 @@ def fallback_opening(anchor: Dict[str, Any]) -> str:
     if anchor["kind"] == letters.KIND:
         return letters.fallback_opening(anchor)
     text = anchor["text"][:MAX_ANCHOR_CHARS].rstrip(" .")
+    if anchor["kind"] == "loop" and (anchor.get("task") or anchor.get("check_in")):
+        ask = "Did you?" if not anchor.get("check_in") else "Is it done yet?" if anchor.get("asked_before") else "Have you started yet?"
+        return f"You said you'd get to this: \"{text}\". {ask}"
     if anchor["kind"] == "loop":
         return f"You mentioned this was coming up: \"{text}\". How did it go?"
     if anchor["kind"] == interest_anchor.KIND:
@@ -516,6 +543,7 @@ async def open_for_request(
     db=None,
     returned: bool = False,
     busy: Callable[[str], bool] = lambda key: False,
+    embed: Optional[Callable[[str], Optional[List[float]]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """The body of POST /api/chat/opening. `returned` is the open page looking again (the tab came back, or some minutes passed): only a
     same-day follow-up (backend/utils/follow_ups.py) is considered then, never an opener or a digest, and a "no" is not counted. It loads the conversation the way a chat turn does (so an opener lands in the same
@@ -533,12 +561,14 @@ async def open_for_request(
     digest_on = False if returned else await asyncio.to_thread(ops_digest.get_enabled, username)  # a separate, admin-only toggle
     held_back = None if opener_on else "opener_off"          # why no opener is possible before any gate looks at the conversation (counted below)
     reach_hours = None
+    profile: Dict[str, Any] = {}
     if opener_on:
         # The person's reach dial (backend/utils/reach.py): "none" turns openers off with everything else, and the other levels set the wait between two.
         from backend.utils import reach
         from backend.utils.user_settings_utils import get_user_profile
 
-        level = reach.reach_of(await asyncio.to_thread(get_user_profile, username))
+        profile = await asyncio.to_thread(get_user_profile, username)
+        level = reach.reach_of(profile)
         reach_hours = level.opener_hours
         opener_on = level.level != reach.NONE
         held_back = None if opener_on else "reach_none"
@@ -570,7 +600,7 @@ async def open_for_request(
         # A plan whose time has passed comes before anything else Sonic might open with. The thread is only read when there is one.
         asked = await follow_ups.maybe_follow_up(
             username, session_id, transcript, tz_name=await asyncio.to_thread(get_timezone, username),
-            invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, now=now, db=db,
+            invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, profile=profile, embed=embed, now=now, db=db,
         )
         if asked:
             return asked

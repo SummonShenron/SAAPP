@@ -45,7 +45,10 @@ MAX_MESSAGE_CHARS = 2000
 OPEN, ASKED, RESOLVED, CANCELLED = "open", "asked", "resolved", "cancelled"      # cancelled: they said it fell through; never asked about, gone with the rest on expiry
 EVENTS_CACHE_SECONDS = 60       # the reply is told what is coming up on every conversational turn, so the read is kept this long (and dropped on any change we make)
 # "sensitive" is something the model may answer with but is never stored.
-ALLOWED_KINDS = ("social", "work", "travel", "errand", "event")
+# A "task" is something they said they would get done within a stretch ("this week", "by Friday"): its due date is the last day of the stretch, and it is asked about along the way
+# (backend/utils/follow_ups.py).
+TASK = "task"
+ALLOWED_KINDS = ("social", "work", "travel", "errand", "event", TASK)
 
 _index_ready = False
 
@@ -103,11 +106,34 @@ _DETAIL_CUE_RE = re.compile(
 )
 
 
-def should_extract(message: str, has_due_loop: bool = False, has_upcoming: bool = False, confirming: bool = False) -> bool:
+# Saying a task is done or dropped, which carries no time word: only worth a look while a task is open.
+_DONE_CUE_RE = re.compile(
+    r"\b(?:done|finished|completed|submitted|sent|applied|did it|did that|got it (?:done|in)|wrapped (?:it )?up|knocked (?:it )?out|drop (?:it|that)|dropped (?:it|that)"
+    r"|never ?mind|forget (?:it|that)|not (?:going to|gonna)|gave up|skipping (?:it|that))\b",
+    re.IGNORECASE,
+)
+_I_DID_RE = re.compile(r"\bi(?:'ve| have)?(?: just| already| finally)? \w+ed\b", re.IGNORECASE)          # "i cleaned", "i've booked": only counts beside the task's own words
+
+
+def _stems(text: str) -> set:
+    return {word[:4] for word in re.findall(r"[a-z]{4,}", (text or "").lower()) if word not in ("plan", "plans", "have", "just", "this", "that", "with", "they", "their")}
+
+
+def reports_on_task(message: str, tasks: Iterable[Dict[str, Any]]) -> bool:
+    """Whether a message may be saying that one of their open tasks is done or dropped."""
+    tasks = list(tasks)
+    if not tasks:
+        return False
+    if _DONE_CUE_RE.search(message or ""):
+        return True
+    return bool(_I_DID_RE.search(message or "")) and any(_stems(message) & _stems(task.get("text", "")) for task in tasks)
+
+
+def should_extract(message: str, has_due_loop: bool = False, has_upcoming: bool = False, confirming: bool = False, about_task: bool = False) -> bool:
     text = (message or "").strip()
     if not text or len(text) > MAX_MESSAGE_CHARS:
         return False
-    if _FUTURE_CUE_RE.search(text):
+    if about_task or _FUTURE_CUE_RE.search(text):
         return True
     # A "yes" to Sonic's own question about a detail ("So the date is at 7 at Tidos, right?") carries no time word of its own, but confirms what the question named.
     if has_upcoming and (confirming or _DETAIL_CUE_RE.search(text)):
@@ -410,6 +436,18 @@ def claim_for_follow_up(db, username: str, loop_id: str, now: datetime) -> bool:
     return getattr(result, "matched_count", 0) > 0
 
 
+def claim_check_in(db, username: str, loop_id: str, day: str) -> bool:
+    """Marks an open task asked about today, only if it was not already: of two pages looking at once, one gets it."""
+    result = db[COLLECTION].update_one({"username": username, "id": loop_id, "status": OPEN, "last_check_day": {"$ne": day}}, {"$set": {"last_check_day": day}})
+    _invalidate(username)
+    return getattr(result, "matched_count", 0) > 0
+
+
+def release_check_in(db, username: str, loop_id: str, previous: Optional[str]) -> None:
+    db[COLLECTION].update_one({"username": username, "id": loop_id}, {"$set": {"last_check_day": previous}})
+    _invalidate(username)
+
+
 def delete_loop(db, username: str, loop_id: str) -> bool:
     _invalidate(username)
     return getattr(db[COLLECTION].delete_one({"username": username, "id": loop_id}), "deleted_count", 0) > 0
@@ -572,10 +610,11 @@ def build_open_loop_block(loop: Optional[Dict[str, Any]], today: str) -> str:
     fields = loop.get("fields") or {}
     known = [f"with {fields['with']['value']}" if fields.get("with") else "", f"at {fields['where']['value']}" if fields.get("where") else ""]
     detail = f" ({', '.join(k for k in known if k)}; you may use these names, they told you them)" if any(known) else ""
+    asking = "whether they got to it" if loop.get("kind") == TASK else "how it went"
     return (
         "\nOPEN LOOP (optional, once): "
         f"{describe_when(loop.get('due_date', ''), today)} the user mentioned something coming up: "
-        f"\"{loop.get('text', '')}\"{detail}. If, and only if, it fits naturally, ask once how it went, as one short, casual "
+        f"\"{loop.get('text', '')}\"{detail}. If, and only if, it fits naturally, ask once {asking}, as one short, casual "
         "clause. Answer what they actually asked first, and don't make it the point of the reply. If they've already "
         "told you how it went, don't ask: respond to what they said. Never say you were thinking about them, waiting, "
         "wondering, or looking forward to hearing; never mention that you keep track of things or remembered it on "
@@ -657,7 +696,8 @@ async def capture_open_loops(
             return result
         # Most messages mention nothing about time at all, so the store isn't even read for them.
         confirming = bool(memory_grounding.confirmed_text(message or "", previous_reply))      # a short yes to a question Sonic just asked
-        if not (_FUTURE_CUE_RE.search(message or "") or _PAST_REPORT_RE.search(message or "") or _DETAIL_CUE_RE.search(message or "") or confirming):
+        cues = (_FUTURE_CUE_RE, _PAST_REPORT_RE, _DETAIL_CUE_RE, _DONE_CUE_RE, _I_DID_RE)
+        if not (confirming or any(cue.search(message or "") for cue in cues)):
             return result
         if get_db_fn is None:
             from backend.utils.db_utils import get_db as get_db_fn
@@ -672,7 +712,8 @@ async def capture_open_loops(
         has_due = any(d.get("due_date", "") <= today.isoformat() for d in existing)
         # Something already noted for today or tomorrow: a message that gives it a time, a person or a place, or says it fell through, is about it.
         has_upcoming = any(today.isoformat() <= d.get("due_date", "") <= (today + timedelta(days=1)).isoformat() for d in existing)
-        if not should_extract(message, has_due, has_upcoming, confirming):
+        about_task = reports_on_task(message, [d for d in existing if d.get("kind") == TASK])
+        if not should_extract(message, has_due, has_upcoming, confirming, about_task):
             return result
 
         from backend.components.constraints import OPEN_LOOP_EXTRACTION_PROMPT
