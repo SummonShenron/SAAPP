@@ -231,6 +231,8 @@ export const MemoryPage: React.FC = () => {
       const saved = await api.updateOpenLoop(loop.id, changes);
       setLoops(prev => prev.map(l => (l.id === saved.id ? saved : l)));
       setEditingLoopId(null);
+      // The answer to a change says nothing about when Sonic will look next, so the list is read again for that line.
+      api.listOpenLoops().then(setLoops).catch(() => { /* the saved row stays as shown */ });
     } catch (err) {
       console.error('Failed to change an upcoming item:', err);
       setLoopError(err instanceof Error ? err.message : 'Failed to save that change.');

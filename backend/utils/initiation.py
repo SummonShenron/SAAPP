@@ -601,29 +601,35 @@ async def open_for_request(
         handed = await follow_ups.hand_over(username, session_id, transcript, db=db)
         if handed:
             return handed
-    if digest_on:
-        # First, and never together with the opener: once a digest is waiting, the opener's own "already waiting" gate holds.
-        posted = await ops_digest.maybe_post_digest(
-            username, session_id, await transcript(), save=save, now=now, is_guest=is_guest, db=db,
+    # One writer per person: the server's own look and an opening page must not each add a message (the opener does not check the thread again before saving).
+    if not follow_ups.claim(username):
+        return None                                   # something is being written for them right now: the next look gets it
+    try:
+        if digest_on:
+            # First, and never together with the opener: once a digest is waiting, the opener's own "already waiting" gate holds.
+            posted = await ops_digest.maybe_post_digest(
+                username, session_id, await transcript(), save=save, now=now, is_guest=is_guest, db=db,
+            )
+            if posted:
+                return posted
+        if opted_in:
+            # A plan whose time has passed comes before anything else Sonic might open with. The thread is only read when there is one.
+            asked = await follow_ups.maybe_follow_up(
+                username, session_id, transcript, tz_name=await asyncio.to_thread(get_timezone, username),
+                invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, profile=profile, embed=embed, now=now, db=db, from_schedule=from_schedule, claimed=True,
+            )
+            if asked:
+                return asked
+        if returned:
+            return None
+        if not opener_on:
+            if not digest_on:
+                await count_refusal(held_back or "opener_off")
+            return None
+        return await maybe_open_conversation(
+            username, session_id, await transcript(),
+            tz_name=await asyncio.to_thread(get_timezone, username),
+            invoke=get_llm(username).ainvoke, save=save, now=now, is_guest=is_guest, db=db, min_hours=reach_hours,
         )
-        if posted:
-            return posted
-    if opted_in:
-        # A plan whose time has passed comes before anything else Sonic might open with. The thread is only read when there is one.
-        asked = await follow_ups.maybe_follow_up(
-            username, session_id, transcript, tz_name=await asyncio.to_thread(get_timezone, username),
-            invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, profile=profile, embed=embed, now=now, db=db, from_schedule=from_schedule,
-        )
-        if asked:
-            return asked
-    if returned:
-        return None
-    if not opener_on:
-        if not digest_on:
-            await count_refusal(held_back or "opener_off")
-        return None
-    return await maybe_open_conversation(
-        username, session_id, await transcript(),
-        tz_name=await asyncio.to_thread(get_timezone, username),
-        invoke=get_llm(username).ainvoke, save=save, now=now, is_guest=is_guest, db=db, min_hours=reach_hours,
-    )
+    finally:
+        follow_ups.release(username)

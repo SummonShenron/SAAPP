@@ -44,7 +44,19 @@ UNSEEN_DAYS = 2                           # after this the page has loaded it wi
 AWAKE_FROM_HOUR = 8
 AWAKE_UNTIL_HOUR = 22
 
-_looking: set = set()                     # who is being looked at now: the page and the schedule must not both write
+_looking: set = set()                     # who something is being written for now: the page and the schedule must not both write
+
+
+def claim(username: str) -> bool:
+    """Takes the one turn to write for a person; False when someone has it. Give it back with `release`."""
+    if username in _looking:
+        return False
+    _looking.add(username)
+    return True
+
+
+def release(username: str) -> None:
+    _looking.discard(username)
 
 _index_ready = False
 
@@ -267,13 +279,13 @@ async def maybe_follow_up(
     now: Optional[datetime] = None,
     db=None,
     from_schedule: bool = False,
+    claimed: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Sends at most one message: about a plan whose time has passed, else a task due for a check-in, else (now and then) a piece from the
     reading shelf. Appends it to the conversation, saves and returns it, or returns None. `blocked` is why nothing may be said at all
-    ("reach_none", "low_power"), so it can be recorded. `from_schedule`: no page asked, so the message is noted for the next page that does. Never raises."""
-    if username in _looking:
+    ("reach_none", "low_power"), so it can be recorded. `from_schedule`: no page asked, so the message is noted for the next page that does. `claimed`: the caller already holds `claim` for them. Never raises."""
+    if not claimed and not claim(username):
         return None                                       # one look at a time for a person
-    _looking.add(username)
     try:
         limit = per_day()
         if not limit or not ol.open_loops_enabled() or not ini.proactive_opening_enabled():
@@ -330,7 +342,8 @@ async def maybe_follow_up(
         logger.warning("[follow ups] could not follow up.", exc_info=True)
         return None
     finally:
-        _looking.discard(username)
+        if not claimed:
+            release(username)
 
 
 def anything_to_consider(db, username: str, tz_name: Optional[str], now: datetime, can_embed: bool = True) -> bool:

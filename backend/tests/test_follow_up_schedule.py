@@ -222,6 +222,34 @@ def test_the_page_gets_what_the_server_wrote_the_next_time_it_asks(monkeypatch):
     assert open_request(world, returned=True) == wrote and len(world.saved) == 1
 
 
+def test_the_server_and_an_opening_page_at_once_add_one_message(monkeypatch):
+    world = World()
+    add_plan(world.db)                                                                       # due now: the server asks about it
+    add_plan(world.db, text="has a dentist visit", at=None, said=None, due=(datetime.fromisoformat(TODAY) - timedelta(days=1)).date().isoformat(), loop_id="p0")
+    switch_on(world.db)
+    monkeypatch.setattr(ini, "get_enabled", lambda username: True)
+    monkeypatch.setattr("backend.utils.user_settings_utils.get_user_profile", lambda username: {})
+    monkeypatch.setattr("backend.utils.budget_guard.current_state", lambda *a, **k: {"level": "off"})
+
+    async def slow(prompt):
+        await asyncio.sleep(0.05)
+        return await world.invoke(prompt)
+
+    chats = {"u::s1": world.transcript}
+
+    def open_for(**kwargs):
+        return ini.open_for_request(
+            "u", "s1", chats, load=lambda *a: world.transcript, sync=lambda *a: None, get_timezone=lambda u: TZ,
+            get_llm=lambda u: type("M", (), {"ainvoke": staticmethod(slow)})(), save=lambda *a: world.saved.append(a), now=NOW, db=world.db, **kwargs)
+
+    async def both():
+        return await asyncio.gather(open_for(from_schedule=True), open_for())
+
+    server, page = run(both())
+    assert server and page is None and len(world.saved) == 1
+    assert not fu._looking                                                                   # given back
+
+
 def test_with_nobody_at_the_keyboard_their_own_budget_counts(monkeypatch):
     world = World()
     add_plan(world.db)
