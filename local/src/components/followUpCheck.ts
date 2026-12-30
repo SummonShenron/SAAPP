@@ -38,8 +38,16 @@ export function watchForFollowUp<T>(watch: FollowUpWatch<T>) {
   };
 }
 
-/** Where a follow-up goes in the chat: at the end, or, when a reply is being written, above the message that started it (the server saved the follow-up first, and the reply must stay last). */
-export function placeFollowUp<M extends { id: string }>(messages: M[], followUp: M, replyingTo: string | null): M[] {
-  const at = replyingTo ? messages.findIndex(m => m.id === replyingTo) : -1;
-  return at < 0 ? [...messages, followUp] : [...messages.slice(0, at), followUp, ...messages.slice(at)];
+/** Where a follow-up goes in the chat: at the end, or, when a reply is being written, above the message that started it (the server saved the follow-up first, and the reply must stay last).
+ * One the chat already shows is not added again: the server can write it, and the page can load it with the chat before it is handed over.
+ * The server may also have written it a while ago, so it goes above anything sent since. */
+export function placeFollowUp<M extends { id: string; sentAt?: string }>(messages: M[], followUp: M, replyingTo: string | null): M[] {
+  if (followUp.sentAt && messages.some(m => m.sentAt === followUp.sentAt)) return messages;
+  const written = Date.parse(followUp.sentAt ?? '');          // NaN when unknown, and nothing is newer than NaN
+  const places = [
+    messages.findIndex(m => Date.parse(m.sentAt ?? '') > written),
+    replyingTo ? messages.findIndex(m => m.id === replyingTo) : -1,
+  ].filter(place => place >= 0);
+  const at = places.length ? Math.min(...places) : messages.length;
+  return [...messages.slice(0, at), followUp, ...messages.slice(at)];
 }

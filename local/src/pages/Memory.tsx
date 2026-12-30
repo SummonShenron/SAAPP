@@ -231,6 +231,8 @@ export const MemoryPage: React.FC = () => {
       const saved = await api.updateOpenLoop(loop.id, changes);
       setLoops(prev => prev.map(l => (l.id === saved.id ? saved : l)));
       setEditingLoopId(null);
+      // The answer to a change says nothing about when Sonic will look next, so the list is read again for that line.
+      api.listOpenLoops().then(setLoops).catch(() => { /* the saved row stays as shown */ });
     } catch (err) {
       console.error('Failed to change an upcoming item:', err);
       setLoopError(err instanceof Error ? err.message : 'Failed to save that change.');
@@ -455,7 +457,7 @@ export const MemoryPage: React.FC = () => {
             <h2>Coming Up</h2>
             <p className="card-description">
               Things you mentioned are on the way, with what Sonic knows about each and where it came from. A detail you never gave shows as not known, and Sonic says so
-              instead of guessing. Fix anything that's wrong, cancel something that fell through, or remove it. Once the day has passed, Sonic may ask how it went, once.
+              instead of guessing. Fix anything that's wrong, cancel something that fell through, or remove it. If Sonic may start conversations, each one says when it will look at it next and what it last decided.
             </p>
             <div className="memory-list">
               {loops.map(loop => {
@@ -496,6 +498,9 @@ export const MemoryPage: React.FC = () => {
                               : <span key={key} className="memory-event-field memory-event-unknown">{label}: not known</span>;
                           })}
                         </div>
+                      )}
+                      {!editing && (loop.follow_up?.next || loop.follow_up?.last) && (
+                        <div className="memory-event-source">{[loop.follow_up.next, loop.follow_up.last].filter(Boolean).join(' · ')}</div>
                       )}
                     </div>
                     <div className="memory-row-actions">

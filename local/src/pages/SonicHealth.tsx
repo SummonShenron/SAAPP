@@ -1098,6 +1098,8 @@ const CountersCard: React.FC<{ counters: CountersSummary }> = ({ counters }) => 
           <tr><td>Messages Sonic sent about plans, tasks or its reading</td><td>{(totals as Record<string, number | undefined>).follow_up_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
           <tr><td>Of those, check-ins on a task</td><td>{(totals as Record<string, number | undefined>).follow_up_check_in_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_check_in_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
           <tr><td>Of those, questions from the reading shelf</td><td>{(totals as Record<string, number | undefined>).follow_up_shelf_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_shelf_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
+          <tr><td>Of those, written with no page asking</td><td>{(totals as Record<string, number | undefined>).follow_up_scheduled_sent ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_scheduled_sent ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
+          <tr><td>Of those, later shown on an open page</td><td>{(totals as Record<string, number | undefined>).follow_up_handed_over ?? 0}</td><td>{(previousTotals as Record<string, number | undefined>).follow_up_handed_over ?? 0}</td><td><span className="sh-flat">count</span></td></tr>
           {FOLLOW_UP_SKIP_ROWS.map(([key, label]) => (
             <tr key={key}>
               <td>Held back asking about a plan: {label}</td>

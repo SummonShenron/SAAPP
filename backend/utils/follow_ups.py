@@ -10,8 +10,9 @@ minutes' quiet. It rides on the same opt-in ("Let Sonic start conversations"), t
 
 Every plan considered leaves a row in `user_follow_ups`: sent, or skipped and why. A row holds no words, only the plan's id and the reason.
 
-Nothing runs in the background: this is asked for by the chat page, when a conversation is opened, when the tab comes back and now and then while it
-is showing. A closed app gets nothing.
+Asked for by the chat page (when a conversation is opened, when the tab comes back and now and then while it is showing), and by the server on its
+own every few minutes (backend/services/follow_up_schedule.py). What the server writes waits in the latest chat: an open page picks it up the next
+time it asks (`hand_over`), and nothing reaches a closed app.
 """
 import asyncio
 import logging
@@ -37,6 +38,25 @@ MIN_PAUSE_SECONDS = 5 * 60                # not in the middle of an exchange
 KEEP_DAYS = 90
 CHECK_FROM_HOUR = 10                      # a check-in or a shelf question is not the first thing after midnight
 LOOKED = "looked"                         # the shelf was searched today, so it is not searched again (each search costs embedding calls)
+UNSEEN = "unseen"                         # written by the server's own look and not yet handed to an open page
+UNSEEN_DAYS = 2                           # after this the page has loaded it with the rest of the chat
+# The server's own look writes nothing outside these hours on the person's clock: "how did it go?" dated in the middle of the night reads wrong in the morning.
+AWAKE_FROM_HOUR = 8
+AWAKE_UNTIL_HOUR = 22
+
+_looking: set = set()                     # who something is being written for now: the page and the schedule must not both write
+
+
+def claim(username: str) -> bool:
+    """Takes the one turn to write for a person; False when someone has it. Give it back with `release`."""
+    if username in _looking:
+        return False
+    _looking.add(username)
+    return True
+
+
+def release(username: str) -> None:
+    _looking.discard(username)
 
 _index_ready = False
 
@@ -258,10 +278,14 @@ async def maybe_follow_up(
     embed: Optional[Callable[[str], Optional[List[float]]]] = None,
     now: Optional[datetime] = None,
     db=None,
+    from_schedule: bool = False,
+    claimed: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Sends at most one message: about a plan whose time has passed, else a task due for a check-in, else (now and then) a piece from the
     reading shelf. Appends it to the conversation, saves and returns it, or returns None. `blocked` is why nothing may be said at all
-    ("reach_none", "low_power"), so it can be recorded. Never raises."""
+    ("reach_none", "low_power"), so it can be recorded. `from_schedule`: no page asked, so the message is noted for the next page that does. `claimed`: the caller already holds `claim` for them. Never raises."""
+    if not claimed and not claim(username):
+        return None                                       # one look at a time for a person
     try:
         limit = per_day()
         if not limit or not ol.open_loops_enabled() or not ini.proactive_opening_enabled():
@@ -308,13 +332,152 @@ async def maybe_follow_up(
             if already_mentioned(transcript, loop, since):
                 await _skip(db, username, loop["id"], "already_mentioned", moment, today)
                 continue
-            return await _ask(db, username, session_id, key, load_transcript, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
+            sent = await _ask(db, username, session_id, key, load_transcript, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
+            return await _written(db, username, session_id, sent, moment, from_schedule)
         if look_at_shelf:
-            return await _from_the_shelf(db, username, session_id, key, load_transcript, transcript, today, profile, embed, save, busy, moment)
+            sent = await _from_the_shelf(db, username, session_id, key, load_transcript, transcript, today, profile, embed, save, busy, moment)
+            return await _written(db, username, session_id, sent, moment, from_schedule)
         return None
     except Exception:
         logger.warning("[follow ups] could not follow up.", exc_info=True)
         return None
+    finally:
+        if not claimed:
+            release(username)
+
+
+def anything_to_consider(db, username: str, tz_name: Optional[str], now: datetime, can_embed: bool = True) -> bool:
+    """Whether a look could send anything, asked before the chat is read. Blocking."""
+    loops = ol.list_loops(db, username)
+    if due_now(loops, now, tz_name) or check_in_due(loops, now, tz_name):
+        return True
+    local = local_now(tz_name, now)
+    return bool(can_embed and local.hour >= CHECK_FROM_HOUR and _shelf_may_look(db, username, local.date().isoformat(), now))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# What the server wrote, given to the page
+# ---------------------------------------------------------------------------------------------------------------
+
+def _leave_for_page(db, username: str, session_id: str, sent_at_text: str, now: datetime) -> None:
+    db[COLLECTION].insert_one({"username": username, "state": UNSEEN, "session_id": session_id, "sent_at": sent_at_text,
+                               "expires_at": now + timedelta(days=UNSEEN_DAYS)})
+
+
+async def _written(db, username, session_id, sent, moment, from_schedule) -> Optional[Dict[str, Any]]:
+    if sent and from_schedule:
+        await _record((_leave_for_page, db, username, session_id, sent["sent_at"], moment), (_count, {"follow_up_scheduled_sent": 1}))
+    return sent
+
+
+async def hand_over(username: str, session_id: str, load_transcript: Callable[[], Awaitable[List[Any]]], db=None) -> Optional[Dict[str, Any]]:
+    """A message the server wrote into this chat that no page has been given yet, or None. The chat is read only when there is one. Never raises."""
+    try:
+        if db is None:
+            from backend.utils.db_utils import get_db
+
+            db = get_db()
+        if db is None:
+            return None
+        row = await asyncio.to_thread(db[COLLECTION].find_one, {"username": username, "state": UNSEEN, "session_id": session_id})
+        if not row:
+            return None
+        transcript = await load_transcript()
+        if not (await asyncio.to_thread(db[COLLECTION].delete_one, {"_id": row["_id"]})).deleted_count:
+            return None                                   # another request took it between the two
+        for message in reversed(transcript):
+            extra = getattr(message, "additional_kwargs", None) or {}
+            if extra.get(ini.INITIATED_KEY) and extra.get("sent_at") == row.get("sent_at"):
+                await asyncio.to_thread(_count, {"follow_up_handed_over": 1})
+                return {"type": "ai", "content": message.content, "sent_at": row["sent_at"], ini.INITIATED_KEY: True}
+        return None                                       # the chat was cleared since
+    except Exception:
+        logger.warning("[follow ups] could not hand a message to the page.", exc_info=True)
+        return None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# What the person can read: the Memory page
+# ---------------------------------------------------------------------------------------------------------------
+
+_WHY = {
+    "already_waiting": "the last message was still unanswered",
+    "recent_activity": "you were in the middle of chatting",
+    "turn_running": "a reply was being written",
+    "cap": "the day's limit was reached",
+    "recent_risk": "a quiet spell",
+    "low_power": "Sonic was in low-power mode",
+    "reach_none": "reaching out is turned off",
+    "already_mentioned": "you had already brought it up",
+    "new_thread": "the chat was empty",
+    "unknown_gap": "the chat's last message had no time on it",
+}
+
+
+def _day_words(day: date, today: date) -> str:
+    return "today" if day == today else f"{day.strftime('%a, %b')} {day.day}"
+
+
+def _next_look(loop: Dict[str, Any], now: datetime, tz_name: Optional[str]) -> str:
+    local = local_now(tz_name, now)
+    today = local.date()
+    try:
+        due = date.fromisoformat(str(loop.get("due_date")))
+    except ValueError:
+        return ""
+    created = ini._parse(loop.get("created_at"))
+    if loop.get("kind") == ol.TASK and created and today <= due:
+        waiting = [day for day in check_days(created.astimezone(local.tzinfo).date(), due) if str(loop.get("last_check_day") or "") < day.isoformat()]
+        if waiting:
+            return f"Checks in {_day_words(max(waiting[0], today), today)}"
+    at = plan_time(loop, local.tzinfo)
+    if at is not None and at + delay() > now:
+        ask_at = at + delay()
+        sooner = ""
+        if not AWAKE_FROM_HOUR <= ask_at.hour < AWAKE_UNTIL_HOUR:          # an open chat can still be asked then; the server waits for morning
+            morning = ask_at + timedelta(days=1) if ask_at.hour >= AWAKE_UNTIL_HOUR else ask_at
+            ask_at, sooner = morning.replace(hour=AWAKE_FROM_HOUR, minute=0, second=0, microsecond=0), ", or sooner with the chat open"
+        return f"May ask how it went {_day_words(ask_at.date(), today)} around {ask_at.strftime('%I:%M %p').lstrip('0')}{sooner}"
+    return f"May ask how it went after {_day_words(due, today)}" if due >= today else ""
+
+
+def _last_decision(rows: List[Dict[str, Any]], today: date) -> str:
+    decided = [row for row in rows if row.get("state") in (SENT, SKIPPED)]
+    if not decided:
+        return ""
+    row = max(decided, key=lambda one: str(one.get("last_at", "")))
+    try:
+        day = _day_words(date.fromisoformat(str(row.get("day"))), today)
+    except ValueError:
+        return ""
+    if row["state"] == SENT:
+        return f"Asked {day}"
+    return f"Held back {day}: {_WHY.get(row.get('reason'), 'not the moment')}"
+
+
+def page_list(db, username: str, now: datetime, tz_name: Optional[str]) -> List[Dict[str, Any]]:
+    """The Memory page's plans, each with when Sonic will look at it next and what it last decided, in words. Nothing about that when Message First is off. Blocking."""
+    docs = ol.list_loops(db, username, (ol.OPEN, ol.CANCELLED))
+    on = ini.load_state(db, username)["enabled"] and per_day() > 0 and ini.proactive_opening_enabled()
+    rows = list(db[COLLECTION].find({"username": username})) if on else []
+    today = local_now(tz_name, now).date()
+    listed = []
+    for doc in docs:
+        view = ol.public_view(doc)
+        view["follow_up"] = None
+        if on and doc.get("status") == ol.OPEN:
+            view["follow_up"] = {"next": _next_look(doc, now, tz_name), "last": _last_decision([row for row in rows if row.get("loop_id") == doc.get("id")], today)}
+        listed.append(view)
+    return listed
+
+
+def upcoming_for_page(username: str) -> List[Dict[str, Any]]:
+    """`page_list` for the endpoint (a database and a clock of its own). Blocking."""
+    from backend.utils.db_utils import get_db
+    from backend.utils.user_settings_utils import get_user_timezone
+
+    db = get_db()
+    return page_list(db, username, datetime.now(timezone.utc), get_user_timezone(username)) if db is not None else []
 
 
 def _shelf_may_look(db, username: str, today: str, now: datetime) -> bool:

@@ -207,7 +207,9 @@ PROACTIVE_KEYS = ("relatable_by_meaning",
                   # A message disputed something said about them (backend/utils/note_fix.py): the card of saved items was shown, or nothing saved looked like the source. Counts only.
                   "dispute_card_shown", "dispute_card_empty",
                   # A same-day follow-up was sent (backend/utils/follow_ups.py). Why one was not is follow_up_skipped_<reason>.
-                  "follow_up_sent", "follow_up_check_in_sent", "follow_up_shelf_sent")
+                  "follow_up_sent", "follow_up_check_in_sent", "follow_up_shelf_sent",
+                  # Of those, written by the server with no page asking, and later handed to an open page (backend/services/follow_up_schedule.py).
+                  "follow_up_scheduled_sent", "follow_up_handed_over")
 _PLAIN_KEYS = _PLAIN_KEYS + RHYTHM_KEYS + MUSIC_KEYS + MAPS_KEYS + READING_KEYS + GUIDANCE_KEYS + PLAN_CHANGE_KEYS + COMBO_KEYS + LESSON_KEYS + APPLY_WAIT_KEYS + CONVSUM_KEYS + LOOK_KEYS + BROWSER_KEYS + PANE_KEYS + MONGO_KEYS + KB_KEYS + CI_KEYS + CHOICE_KEYS + FILE_PANE_KEYS + PROGRESS_KEYS + ANSWER_CHECK_KEYS + VERIFY_KEYS + ADVISOR_KEYS + REASONER_KEYS + SUBSTANCE_KEYS + RUNNER_FILES_KEYS + PATTERN_KEYS + STEPS_KEYS + PROACTIVE_KEYS
 # A model provider refusing Sonic's API key, and accepting it again (backend/utils/provider_health.py). Counted at most once a minute while it lasts: minutes with a refusal, not calls.
 PROVIDER_KEYS = ("llm_key_rejected_claude", "llm_key_rejected_openai", "llm_key_recovered_claude", "llm_key_recovered_openai")
