@@ -262,11 +262,25 @@ def shown(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict[s
     return sorted(picked, key=lambda doc: doc.get("n") or 0)
 
 
+def _not_shown(left: int) -> str:
+    """Said under the list when entries are left off it: a list that does not say so reads as the whole ledger. No count of zero."""
+    if left <= 0:
+        return ""
+    one = left == 1
+    return (f"NOT the whole ledger: {left} more {'entry is' if one else 'entries are'} in it and not shown here, since the list holds only those most lately written or answered. "
+            f"{'It has' if one else 'They have'} not been withdrawn or settled for being left out.")
+
+
 def block(db: Any, username: str, now: Optional[datetime] = None) -> str:
     """What a participant is told about the ledger and shown of it, between a heading and an end line that carry a code made up now, so nothing written inside can pass for the end. Blocking."""
     mark = secrets.token_hex(4)
     entries = [_written(doc) for doc in shown(db, username, now)]
-    body = f"{CLAIMS}\n\n" + "\n".join(entries) if entries else NOTHING_YET
+    rows = _rows(db, username)
+    replaced = _replaced(rows)
+    more = _not_shown(sum(_current(doc, replaced) for doc in rows) - len(entries))
+    body = f"{CLAIMS}\n\n" + "\n".join(entries) if entries else NOTHING_YET if not more else CLAIMS
+    if more:
+        body += f"\n\n{more}"
     return f"THE LEDGER [{mark}]. {HOW}\n\n{body}\n[end of ledger {mark}]"
 
 

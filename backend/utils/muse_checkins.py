@@ -17,8 +17,8 @@ from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, ow
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.8"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read. 0.6: the shared ledger. 0.7: Muse's instruction says it may write in it. 0.8: Sonic has curiosity.md
-RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", "muse-0.5", "muse-0.6", "muse-0.7", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "muse-0.9"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read. 0.6: the shared ledger. 0.7: Muse's instruction says it may write in it. 0.8: Sonic has curiosity.md
+RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", "muse-0.5", "muse-0.6", "muse-0.7", "muse-0.8", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3

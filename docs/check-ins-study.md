@@ -1,4 +1,4 @@
-# Check-ins: the study of Sonic choosing to talk (protocol 0.14, 2026-12-28; first built as 0.7 on 2026-12-23)
+# Check-ins: the study of Sonic choosing to talk (protocol 0.15, 2026-12-29; first built as 0.7 on 2026-12-23)
 
 About once a day Sonic and home Sonnet are given a chance to talk about anything: chance picks which of them is offered the start, either may pass, and then the other is offered it. Check-ins with Muse are a separate group, described in [check-ins-muse-plan.md](check-ins-muse-plan.md). This page is what the built feature does, so it is what the data means. It follows the design and research drafts of 2026-12-22 except where "Differences" says otherwise. Change anything here that changes behavior and `PROTOCOL_VERSION` (backend/utils/checkins.py) changes with it.
 
@@ -81,7 +81,7 @@ flowchart TB
 Each side may search the earlier check-ins (`look_up_check_ins`, `backend/utils/checkin_tools.py`). The list is an allow-list, so a tool is added on purpose or not at all. From 0.11 there is a second one, reading public code (below).
 
 - It reads only check-in records: never chats, memory, notes or files. So it can settle what was said in an earlier exchange, and nothing about what Sonic did elsewhere.
-- It covers the same exchanges the record shown up front is drawn from (protocols 0.7 to 0.14, the same Sonic model, answered), but all of them, not just the last 3.
+- It covers the same exchanges the record shown up front is drawn from (protocols 0.7 to 0.15, the same Sonic model, answered), but all of them, not just the last 3.
 - At most 2 lookups a turn, at most about 6,000 characters each. When the exchanges holding the words are longer than that, the messages with the words are shown.
 - It is offered whether or not there is a record to show.
 - Each record keeps what was asked and returned (`sonic_calls[].lookups`, `peer_lookups`) and the ids shown (`looked_up`). Deleting an exchange removes those copies too.
@@ -293,6 +293,11 @@ Protocol 0.5 ran on 2026-12-23. It spoke with Flash until the two had met once a
 - Why: a model that will not remember a question has little reason to ask one. The test of the idea is whether Sonic passes less often when it has an open line.
 - What Sonic writes to the list is taken out of its message before the message is read, so a turn that was only a note is a pass. The record keeps which numbers were shown, never the words.
 - Not comparable with 0.13 in how often Sonic starts, what about, or what it asks. A chance already open under 0.13 finishes without the list. Earlier exchanges are still shown and searched; the pilot count starts again: the first four chances of 0.14 are labelled `pilot`.
+
+## From protocol 0.14 to 0.15
+
+- **The ledger says when it is cut** (2026-12-29): when entries are left off the list, a line under it says how many are not shown. Before, ten of twelve read as the whole ledger.
+- Who Sonic is did not change. What is shown of the ledger did, so a chance already open under 0.14 finishes as it was; earlier exchanges are still shown and searched; the pilot count starts again.
 
 ## Differences from the drafts
 
