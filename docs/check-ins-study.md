@@ -294,6 +294,10 @@ Protocol 0.5 ran on 2026-12-23. It spoke with Flash until the two had met once a
 - What Sonic writes to the list is taken out of its message before the message is read, so a turn that was only a note is a pass. The record keeps which numbers were shown, never the words.
 - Not comparable with 0.13 in how often Sonic starts, what about, or what it asks. A chance already open under 0.13 finishes without the list. Earlier exchanges are still shown and searched; the pilot count starts again: the first four chances of 0.14 are labelled `pilot`.
 
+## Since 0.14, without a new protocol
+
+- **The ledger says when it is cut** (from the merge of pull request 257; each record's `prompt_version` says which words it was given): when entries are left off the list, a line under it says how many are not shown, in check-ins and the shared channel. Before, ten of twelve read as the whole ledger. No new version: it is one line about the list, and the pilot counts go on.
+
 ## Differences from the drafts
 
 - Home Sonnet is the first peer, not Muse.

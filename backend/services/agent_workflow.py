@@ -69,7 +69,7 @@ from backend.utils import muse_link, muse_reading
 from backend.services import sonnet_consult
 from backend.services import ci_status, commit_flow, git_commit, pr_read
 from backend.utils import untrusted_tools
-from backend.utils import memory_milestones, note_requests, sonic_folder, sonic_notes
+from backend.utils import memory_milestones, note_requests, repo_listing, sonic_folder, sonic_notes
 from backend.utils import read_log
 from backend.utils import cross_file, symbol_refs
 from backend.utils import multi_read
@@ -2793,10 +2793,10 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             paths = _fetch_repo_paths()
             if isinstance(paths, str):
                 return paths  # propagate the "ERROR: ..." string from a failed fetch
-            return "\n".join(paths[:400])
+            return repo_listing.listing(paths, native_loop.result_limit("list_repo_tree"))
 
         def _find_file(query: str):
-            # Local, no-index fuzzy file finder — scores every path list_repo_tree would
+            # Local, no-index fuzzy file finder — scores every path in the repo, not only those list_repo_tree would
             # already return against the query with difflib, entirely client-side. No
             # embeddings, no per-repo setup, no external index to keep in sync — it works
             # identically on any repo/user's tree the moment it's fetched, which is what makes

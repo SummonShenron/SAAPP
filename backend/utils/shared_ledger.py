@@ -246,10 +246,10 @@ def _answer(reply: Dict[str, Any]) -> str:
     return f"{NAMES.get(reply.get('who'), 'Someone')} {said}" + (f": {reply['reason']}" if reply.get("reason") else ".")
 
 
-def shown(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+def shown(db: Any, username: str, now: Optional[datetime] = None, rows: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """The entries on the list now, by number: current, answered or written lately, the most lately active first to get a place. Blocking."""
     now = now or _now()
-    rows = _rows(db, username)
+    rows = _rows(db, username) if rows is None else rows
     replaced = _replaced(rows)
     wanted = sorted((doc for doc in rows if _current(doc, replaced) and _fresh(doc, now)), key=lambda doc: (_aware(doc.get("active_at")) or now, doc.get("n") or 0), reverse=True)
     picked: List[Dict[str, Any]] = []
@@ -262,11 +262,28 @@ def shown(db: Any, username: str, now: Optional[datetime] = None) -> List[Dict[s
     return sorted(picked, key=lambda doc: doc.get("n") or 0)
 
 
+def _not_shown(left: int) -> str:
+    """Said under the list when entries are left off it: a list that does not say so reads as the whole ledger. No count of zero."""
+    if left <= 0:
+        return ""
+    one = left == 1
+    return (f"NOT the whole ledger: {left} more {'entry is' if one else 'entries are'} in it and not shown here, since the list holds only those most lately written or answered. "
+            f"{'It has' if one else 'They have'} not been withdrawn or settled for being left out.")
+
+
+NOT_SHOWN_WORDS = (_not_shown(1), _not_shown(2))          # for the prompt fingerprints: a record says which words it was given
+
+
 def block(db: Any, username: str, now: Optional[datetime] = None) -> str:
     """What a participant is told about the ledger and shown of it, between a heading and an end line that carry a code made up now, so nothing written inside can pass for the end. Blocking."""
     mark = secrets.token_hex(4)
-    entries = [_written(doc) for doc in shown(db, username, now)]
-    body = f"{CLAIMS}\n\n" + "\n".join(entries) if entries else NOTHING_YET
+    rows = _rows(db, username)                       # read once, so the list and the count of what is left off it are of the same moment
+    entries = [_written(doc) for doc in shown(db, username, now, rows)]
+    replaced = _replaced(rows)
+    more = _not_shown(sum(_current(doc, replaced) for doc in rows) - len(entries))
+    body = f"{CLAIMS}\n\n" + "\n".join(entries) if entries else NOTHING_YET if not more else CLAIMS
+    if more:
+        body += f"\n\n{more}"
     return f"THE LEDGER [{mark}]. {HOW}\n\n{body}\n[end of ledger {mark}]"
 
 
@@ -282,7 +299,8 @@ def referred(prompt: Any) -> str:
             elif answer and entries:
                 entries[-1][1].append(f"{answer.group(1)} {answer.group(2)}")
         listed = ", ".join(f"#{number}" + (f" ({'; '.join(said)})" if said else "") for number, said in entries)
-        return f"[the ledger was shown here: {listed or 'nothing in it yet'}]"
+        empty = "none of its entries listed" if "NOT the whole ledger" in found.group(0) else "nothing in it yet"          # entries that all went quiet are not no entries
+        return f"[the ledger was shown here: {listed or empty}]"
 
     return _BLOCK.sub(named, str(prompt or ""))
 

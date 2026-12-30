@@ -177,6 +177,56 @@ def test_the_list_is_no_longer_than_its_room(db, monkeypatch):
     assert [doc["n"] for doc in ledger.shown(db, USER, NOW)] == [3, 4]
 
 
+def test_the_block_says_how_many_entries_are_left_off_it(db):
+    for n in range(10):
+        write(db, "muse", f"LEDGER: entry {n + 1}", turn=str(n), now=NOW - timedelta(hours=20 - n))
+    assert "NOT the whole ledger" not in ledger.block(db, USER, NOW) and "NOT the whole ledger" not in ledger.block(FakeDB(), USER, NOW)
+    write(db, "muse", "LEDGER: entry 11", turn="11")
+    assert "NOT the whole ledger: 1 more entry is in it and not shown here" in ledger.block(db, USER, NOW)
+    write(db, "muse", "LEDGER: entry 12", turn="12")
+    assert "NOT the whole ledger: 2 more entries are" in ledger.block(db, USER, NOW) and "#1 (" not in ledger.block(db, USER, NOW)
+    write(db, "muse", "LEDGER 1 WITHDRAW: no longer so", turn="13")                              # a withdrawn entry is not one left off
+    assert "NOT the whole ledger: 1 more entry is" in ledger.block(db, USER, NOW)
+
+
+@pytest.mark.parametrize("module", [ck, mc, ch])
+def test_the_words_about_what_is_left_off_are_in_each_prompt_fingerprint(monkeypatch, module):
+    before = module.prompt_version()
+    monkeypatch.setattr(ledger, "NOT_SHOWN_WORDS", ("other words",))
+    assert module.prompt_version() != before
+
+
+def test_the_fingerprinted_words_are_the_ones_that_are_shown(db):
+    for n in range(12):
+        write(db, "muse", f"LEDGER: entry {n + 1}", turn=str(n), now=NOW - timedelta(hours=20 - n))
+        if n >= 10:
+            words = ledger.NOT_SHOWN_WORDS[n - 10]
+            assert words.startswith("NOT the whole ledger") and words in ledger.block(db, USER, NOW)
+
+
+def test_entries_that_all_went_quiet_are_not_called_nothing(db):
+    write(db, "muse", "LEDGER: old", now=NOW - timedelta(days=15))
+    told = ledger.block(db, USER, NOW)
+    assert "NOT the whole ledger: 1 more entry is" in told and ledger.NOTHING_YET not in told and ledger.CLAIMS in told
+    assert ledger.referred(told) == "[the ledger was shown here: none of its entries listed]"          # the saved record does not call them nothing
+
+
+def test_an_entry_written_while_the_block_is_made_is_not_counted_as_left_off(db, monkeypatch):
+    for n in range(10):
+        write(db, "muse", f"LEDGER: entry {n + 1}", turn=str(n), now=NOW - timedelta(hours=20 - n))
+    read = ledger._rows
+
+    def then_another_is_written(store, username):
+        rows = read(store, username)
+        monkeypatch.setattr(ledger, "_rows", read)
+        write(db, "muse", "LEDGER: just written", turn="late")
+        return rows
+
+    monkeypatch.setattr(ledger, "_rows", then_another_is_written)
+    told = ledger.block(db, USER, NOW)
+    assert "NOT the whole ledger" not in told and "just written" not in told and len(entries(db)) == 11
+
+
 def test_what_is_shown_says_who_when_and_what_each_holds_now(db):
     write(db, "muse", "LEDGER: Read the file first.")
     write(db, "sonic", "LEDGER 1 DISAGREE: not always", turn="2")

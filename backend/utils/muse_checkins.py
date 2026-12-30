@@ -19,6 +19,9 @@ COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
 PROTOCOL_VERSION = "muse-0.8"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read. 0.6: the shared ledger. 0.7: Muse's instruction says it may write in it. 0.8: Sonic has curiosity.md
 RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", "muse-0.5", "muse-0.6", "muse-0.7", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
+# The versions with Sonic's own jobs and reading, the shared ledger and curiosity.md, from the one that brought each. An exchange goes on with what it began with: asking for today's version instead would
+# switch them off in one left open across a change of version, and a curiosity line would then be sent to the other side as part of the message.
+WITH_OWN, WITH_LEDGER, WITH_CURIOSITY = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("muse-0.4", "muse-0.6", "muse-0.8"))
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3
@@ -306,5 +309,5 @@ def peer_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "") 
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word either side is given, kept on each record."""
-    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]

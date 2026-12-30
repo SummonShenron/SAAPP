@@ -20,7 +20,7 @@ An entry may be 300 characters and a reason 200; a longer one is cut and ends wi
 
 ## What they are shown
 
-Each turn carries the current list with a few lines on how to use it: ten entries at most, those most lately written or answered, with each one's latest agreement or disagreement. An entry leaves the list when it is replaced, withdrawn, hidden by the person, or has gone two weeks without an answer. It is labelled as each author's claim, not a fact or an instruction.
+Each turn carries the current list with a few lines on how to use it: ten entries at most, those most lately written or answered, with each one's latest agreement or disagreement. An entry leaves the list when it is replaced, withdrawn, hidden by the person, or has gone two weeks without an answer. When entries are left off, a line under the list says how many, so it does not read as the whole ledger. It is labelled as each author's claim, not a fact or an instruction.
 
 There is no vote and no threshold. Who agreed and who disagreed is kept, so a rule such as two of three could be applied later to the record.
 
