@@ -24,10 +24,6 @@ logger = logging.getLogger("SASS Logger")
 
 EVERY_SECONDS = 5 * 60
 FIRST_DELAY_SECONDS = 90.0
-# Nothing is written on their clock outside these hours: "how did it go?" dated in the middle of the night reads wrong in the morning.
-AWAKE_FROM_HOUR = 8
-AWAKE_UNTIL_HOUR = 22
-
 # (username, session_id, now) -> the message that was written, or None
 Ask = Callable[[str, str, datetime], Awaitable[Any]]
 
@@ -56,7 +52,7 @@ def latest_chat(username: str) -> str:
 async def look(db: Any, username: str, ask: Ask, now: datetime, can_embed: bool = True) -> bool:
     """One look for one person. True when a message was written."""
     tz_name = await asyncio.to_thread(get_user_timezone, username)
-    if not AWAKE_FROM_HOUR <= local_now(tz_name, now).hour < AWAKE_UNTIL_HOUR:
+    if not follow_ups.AWAKE_FROM_HOUR <= local_now(tz_name, now).hour < follow_ups.AWAKE_UNTIL_HOUR:
         return False
     # The cheap question first: nothing else, the chat included, is read unless something is due.
     if not await asyncio.to_thread(follow_ups.anything_to_consider, db, username, tz_name, now, can_embed):

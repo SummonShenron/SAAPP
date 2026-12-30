@@ -40,6 +40,9 @@ CHECK_FROM_HOUR = 10                      # a check-in or a shelf question is no
 LOOKED = "looked"                         # the shelf was searched today, so it is not searched again (each search costs embedding calls)
 UNSEEN = "unseen"                         # written by the server's own look and not yet handed to an open page
 UNSEEN_DAYS = 2                           # after this the page has loaded it with the rest of the chat
+# The server's own look writes nothing outside these hours on the person's clock: "how did it go?" dated in the middle of the night reads wrong in the morning.
+AWAKE_FROM_HOUR = 8
+AWAKE_UNTIL_HOUR = 22
 
 _looking: set = set()                     # who is being looked at now: the page and the schedule must not both write
 
@@ -416,7 +419,11 @@ def _next_look(loop: Dict[str, Any], now: datetime, tz_name: Optional[str]) -> s
     at = plan_time(loop, local.tzinfo)
     if at is not None and at + delay() > now:
         ask_at = at + delay()
-        return f"May ask how it went {_day_words(ask_at.date(), today)} around {ask_at.strftime('%I:%M %p').lstrip('0')}"
+        sooner = ""
+        if not AWAKE_FROM_HOUR <= ask_at.hour < AWAKE_UNTIL_HOUR:          # an open chat can still be asked then; the server waits for morning
+            morning = ask_at + timedelta(days=1) if ask_at.hour >= AWAKE_UNTIL_HOUR else ask_at
+            ask_at, sooner = morning.replace(hour=AWAKE_FROM_HOUR, minute=0, second=0, microsecond=0), ", or sooner with the chat open"
+        return f"May ask how it went {_day_words(ask_at.date(), today)} around {ask_at.strftime('%I:%M %p').lstrip('0')}{sooner}"
     return f"May ask how it went after {_day_words(due, today)}" if due >= today else ""
 
 

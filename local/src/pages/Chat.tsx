@@ -1234,7 +1234,7 @@ useEffect(() => {
             api.requestConversationOpening(sessionId)
               .then((result) => {
                 if (cancelled || !result.message) return;
-                setMessages(prev => placeFollowUp(prev, mapServerMessage(result.message), null));
+                setMessages(prev => placeFollowUp(prev, mapServerMessage(result.message), abortControllerRef.current ? turnMessageIdRef.current : null));
               })
               .catch(() => { /* no opening message is the normal outcome */ });
           }

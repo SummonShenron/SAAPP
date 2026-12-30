@@ -24,6 +24,13 @@ def _env(monkeypatch):
     ol._events_cache.clear()
 
 
+@pytest.fixture
+def counted(monkeypatch):
+    seen = []
+    monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, now=None: seen.append(dict(counts)))
+    return seen
+
+
 def switch_on(db, username="u", on=True):
     db[ini.SETTINGS_COLLECTION].insert_one({"username": username, "proactive_opening": on})
 
@@ -110,7 +117,7 @@ def test_one_person_failing_does_not_stop_the_rest():
     assert run(schedule.pass_once(db, ask, NOW)) == 1
 
 
-def test_what_the_server_wrote_is_handed_to_the_page_once():
+def test_what_the_server_wrote_is_handed_to_the_page_once(counted):
     world = World()
     add_plan(world.db)
     sent = world.ask(from_schedule=True)
@@ -123,12 +130,14 @@ def test_what_the_server_wrote_is_handed_to_the_page_once():
     handed = run(fu.hand_over("u", "s1", load, db=world.db))
     assert handed == sent
     assert run(fu.hand_over("u", "s1", load, db=world.db)) is None
+    assert counted.count({"follow_up_scheduled_sent": 1}) == 1 and counted.count({"follow_up_handed_over": 1}) == 1
 
 
-def test_what_a_page_asked_for_is_not_handed_out_again_and_the_chat_is_not_read_for_nothing():
+def test_what_a_page_asked_for_is_not_handed_out_again_and_the_chat_is_not_read_for_nothing(counted):
     world = World()
     add_plan(world.db)
     assert world.ask()
+    assert not any("follow_up_scheduled_sent" in counts for counts in counted)
     reads = []
 
     async def load():
@@ -209,11 +218,26 @@ def test_the_memory_page_says_when_it_will_look_and_what_it_decided():
     add_plan(db, text="has a trip", at=None, said=None, due=(datetime.fromisoformat(TODAY) + timedelta(days=3)).date().isoformat(), loop_id="p3")
     fu.note(db, "u", "t1", fu.SKIPPED, "already_waiting", NOW, TODAY)
     listed = {view["id"]: view["follow_up"] for view in fu.page_list(db, "u", NOW, TZ)}
-    assert listed["p1"] == {"next": "May ask how it went Sat, Oct 10 around 12:00 AM", "last": ""}
+    assert listed["p1"] == {"next": "May ask how it went Sat, Oct 10 around 8:00 AM, or sooner with the chat open", "last": ""}
     assert listed["t1"] == {"next": "Checks in today", "last": "Held back today: the last message was still unanswered"}
     assert listed["p3"] == {"next": "May ask how it went after Mon, Oct 12", "last": ""}
     fu.note(db, "u", "t1", fu.SENT, "", NOW + timedelta(minutes=5), TODAY)
     assert {view["id"]: view["follow_up"] for view in fu.page_list(db, "u", NOW, TZ)}["t1"]["last"] == "Asked today"
+
+
+@pytest.mark.parametrize("at, said, expected", [
+    ("21:00", "9pm", "May ask how it went Sat, Oct 10 around 8:00 AM, or sooner with the chat open"),        # asks at ten at night: past the hours
+    ("20:59", "8:59pm", "May ask how it went today around 9:59 PM"),
+    ("06:00", "6am", "May ask how it went Sat, Oct 10 around 8:00 AM, or sooner with the chat open"),        # asks at seven the next morning
+    ("07:00", "7am", "May ask how it went Sat, Oct 10 around 8:00 AM"),
+])
+def test_the_memory_page_names_no_time_the_server_would_not_write_at(at, said, expected):
+    db = FakeDB()
+    switch_on(db)
+    tomorrow = (datetime.fromisoformat(TODAY) + timedelta(days=1)).date().isoformat()
+    add_plan(db, at=at, said=said, due=tomorrow if at < "12:00" else TODAY)
+    now = NOW - timedelta(hours=4)                                    # half past four, before all of these
+    assert fu.page_list(db, "u", now, TZ)[0]["follow_up"]["next"] == expected
 
 
 def test_the_memory_page_says_nothing_of_it_when_sonic_does_not_start_conversations():
