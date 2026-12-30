@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, curiosity_file, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import checkin_tools, curiosity_file, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
@@ -287,7 +287,7 @@ def without_prompts(calls: Any) -> List[Dict[str, Any]]:
 
 def without_lookups(made: Any) -> List[Dict[str, Any]]:
     """What was asked and returned, with both taken out: each can quote an exchange."""
-    return [{**one, "query": sonnet_link.REMOVED, "result": sonnet_link.REMOVED} for one in made or []]
+    return [sonnet_link.blanked(one) for one in made or []]
 
 
 def _forget_copies(db: Any, username: str, removed: set) -> None:
@@ -316,7 +316,10 @@ def _blocks(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
 
 def look_up(db: Any, username: str, current: str, arm: str, query: Any) -> Tuple[str, List[str]]:
     """The lookup tool's answer (backend/utils/checkin_tools.py): (the words, the record ids in them). It reaches further back than the record shown up front, over the same exchanges. What it shows is noted
-    on the `current` record, and one deleted while it was being looked up is searched again without it. Blocking."""
+    on the `current` record, and one deleted while it was being looked up is searched again without it. A query beginning `ledger` reads the shared ledger instead. Blocking."""
+    found = shared_ledger.look_up(db, username, query)
+    if found is not None:
+        return found, []
     while True:
         text, ids = checkin_tools.search(_blocks(_finished(db, username, current, arm)), query)
         note_looked(db, username, current, ids)
@@ -431,4 +434,4 @@ def read_said(words: Any, opening: bool) -> Tuple[str, str, Optional[str]]:
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word Sonic is given, and of those home Sonnet is given when it starts, kept on each record."""
-    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]

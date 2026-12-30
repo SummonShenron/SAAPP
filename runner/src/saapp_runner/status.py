@@ -56,7 +56,7 @@ SENTENCES: Dict[str, str] = {
     CONFIG_PROBLEM: "The runner could not read its config file, so only the checks it finds in the folder are available.",
     NO_CHECKS_FOUND: "No tests or type check was found in the project folder, so there is nothing to run yet.",
     COMMAND_MISSING: "A check's program (for example Python or npm) could not be found on this computer, so that check would fail.",
-    UPDATE_FAILED: "The last update did not work, so this runner is still on its old version. It will not try again for a few hours; run the setup file again to update it now.",
+    UPDATE_FAILED: "The last update did not work, so this runner is still on its old version. It will not try again right away; run the setup file again to update it now.",
     UPDATE_UNAVAILABLE: "This runner was installed from a folder rather than a release, so it cannot update itself. Run the setup file again to update it.",
     OK: "Ready.",
 }

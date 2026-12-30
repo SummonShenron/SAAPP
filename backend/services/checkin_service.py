@@ -15,7 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.utils import budget_guard, checkin_tools, checkins, curiosity_file, llm_usage, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import budget_guard, checkin_tools, checkins, curiosity_file, llm_usage, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -114,7 +114,7 @@ async def _converse(name: str, conversation: List[Any], lookup: Optional[checkin
 
 def _peer_tools(record: Dict[str, Any]) -> List[str]:
     """What home Sonnet's turns may use: the record's search, and the code when its worker could read it as the chance began."""
-    return [*record["tools"], *([peer_code.NAME] if record.get("peer_code") else [])]
+    return [*record["tools"], *([peer_code.NAME] if record.get("peer_code") else []), *([peer_outside.NAME] if record.get("peer_outside") else [])]
 
 
 def may_spend(username: str) -> bool:
@@ -296,12 +296,15 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         earlier, _ = await asyncio.to_thread(checkins.history, db, record["username"], record["_id"], record["history_ids"])
     own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") in checkins.WITH_OWN else ""          # one begun under an earlier version goes on without it
     code = peer_code.about(record["code_repo"], "Home Sonnet" if record.get("peer_code") else "") if record.get("code_repo") else ""
+    if record.get("outside"):
+        code += peer_outside.about(record.get("code_repo") or "", "Home Sonnet" if record.get("peer_outside") else "")
     system = checkins.system_prompt(bool(earlier), bool(record.get("peer_history")), own, code)
     prompt = checkins.build_prompt(earlier, messages, await ledger_for(db, record, checkins.WITH_LEDGER, now), await notes_for(db, record, checkins.WITH_CURIOSITY, now))
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none
-        lookup = checkin_tools.Lookup(lambda query: checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record))
+        lookup = checkin_tools.Lookup(lambda query: checkins.look_up(db, record["username"], record["_id"], str(record.get("sonic_arm") or ""), query), code=peer_code.reader(record["username"], record),
+                                      outside=peer_outside.reader(record["username"], record))
     failed = False
     try:
         words, used = await (write(record["sonic_model"], system, prompt, lookup) if lookup else write(record["sonic_model"], system, prompt))
@@ -310,7 +313,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
         failed, words, used = True, "", getattr(problem, "used", {})     # the lookup steps before it failed were still paid for
     if lookup and lookup.made:
         calls[-1]["lookups"] = lookup.made
-        for key, amount in (("checkin_lookup_sonic", lookup.searches), ("peer_code_read", lookup.code_reads)):
+        for key, amount in (("checkin_lookup_sonic", lookup.searches), ("peer_code_read", lookup.code_reads), ("peer_outside_read", lookup.outside_reads)):
             if amount:
                 await asyncio.to_thread(_count, key, amount)
     # An exchange it was shown, up front or by looking, may have been deleted while it wrote: the copies are then not written back.
@@ -331,7 +334,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 
 
-def peer_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query: Any, now: Optional[datetime] = None, code: Any = None) -> str:
+def peer_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query: Any, now: Optional[datetime] = None, code: Any = None, outside: Any = None) -> str:
     """Home Sonnet's lookup during the turn it holds: the answer, which is also kept on the thread for the study. Raises sonnet_link.Refused. Blocking."""
     now = now or datetime.now(timezone.utc)
     thread = sonnet_link.claimed_checkin(db, key, thread_id, token, now)
@@ -347,11 +350,20 @@ def peer_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query:
         if text != peer_code.USED_UP:
             _count("peer_code_read")
         return text
+    if outside is not None:
+        if peer_outside.NAME not in thread["tools"]:
+            raise sonnet_link.Refused("not_claimable", "That thread is not there, or has no lookup.")
+        text = peer_outside.for_peer(key["username"], record.get("code_repo") or "", outside, thread.get("lookups"),
+                                     lambda: sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, peer_outside.MAX_LOOKS, "outside"),
+                                     lambda made: sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, **made}), now.isoformat())
+        if text != peer_outside.USED_UP:
+            _count("peer_outside_read")
+        return text
     if not sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
     asked = str(query or "")[:checkin_tools.QUERY_CHARS]
     text, ids = checkins.look_up(db, key["username"], record["_id"], str(record.get("sonic_arm") or ""), asked)
-    sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, "query": asked, "result": text, "ids": ids, "at": now.isoformat()})
+    sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, "query": asked, "result": shared_ledger.referred(text), "ids": ids, "at": now.isoformat()})
     _count("checkin_lookup_peer")
     return text
 
@@ -402,6 +414,7 @@ async def _invite(db: Any, settings: Dict[str, Any], day: str, key: str, trigger
                                  sonic_arm=arm, sonic_model=speaker, prompt_version=checkins.prompt_version(), key=key, trigger=trigger, tools=list(checkin_tools.ALLOWED), looked_up=[], **_made_by(settings),
                                  first=checkins.who_first(settings["seed"], key, sonnet_link.SONNET), opened_by="",
                                  code_repo=code_repo, peer_code=bool(code_repo) and await asyncio.to_thread(sonnet_link.code_ready, db, username, now),
+                                 outside=True, peer_outside=await asyncio.to_thread(sonnet_link.outside_ready, db, username, now),
                                  **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))
     _, record["history_ids"] = await asyncio.to_thread(checkins.history, db, username, record["_id"], None, arm)
     if not await asyncio.to_thread(_make_record, db, record):

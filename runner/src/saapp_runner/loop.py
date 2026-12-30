@@ -323,7 +323,7 @@ class Runner:
 
     def _update_to(self, offered: str) -> None:
         """SAAPP says this runner should update (the person pressed Update, or turned on automatic updates, and no check is running). Installs it, and on success stops so the new version can start. On a
-        failure it says why once, tells SAAPP, and does not try again for a few hours."""
+        failure it says why once, tells SAAPP, and does not try again right away (update.py says how long)."""
         try:
             done, message = self.updater(offered)
         except Exception:

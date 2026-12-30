@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 
 COLLECTION = "agent_channel"
 PROTOCOL_VERSION = "channel-0.7"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger. 0.6: Muse's instruction says it may write in it. 0.7: Sonic has curiosity.md
@@ -188,7 +188,7 @@ def system_prompt(carries: bool = False, own: str = "", code: str = "") -> str:
 
 def prompt_version() -> str:
     """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
-    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 
@@ -336,12 +336,13 @@ def look_up(db: Any, username: str, current: str, query: Any, keep: bool = False
     found: List[Tuple[str, List[str]]] = []
 
     def work(doc: Dict[str, Any]) -> Dict[str, Any]:
-        text, ids = checkin_tools.search([_block(row) for row in _finished(db, username, current)], query)
+        read = shared_ledger.look_up(db, username, query)          # a query beginning `ledger` reads that instead of the threads
+        text, ids = (read, []) if read is not None else checkin_tools.search([_block(row) for row in _finished(db, username, current)], query)
         found[:] = [(text, ids)]
         fields: Dict[str, Any] = {"looked_up": sorted({*(doc.get("looked_up") or []), *ids})}
         calls = [dict(call) for call in doc.get("calls") or []]
         if keep and calls:
-            calls[-1]["lookups"] = [*(calls[-1].get("lookups") or []), {"query": str(query or "")[:checkin_tools.QUERY_CHARS], "result": text}]
+            calls[-1]["lookups"] = [*(calls[-1].get("lookups") or []), {"query": str(query or "")[:checkin_tools.QUERY_CHARS], "result": shared_ledger.referred(text)}]
             fields["calls"] = calls
         return fields
 

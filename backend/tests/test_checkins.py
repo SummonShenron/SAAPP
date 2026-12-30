@@ -21,6 +21,7 @@ from backend.utils import checkins as ck
 from backend.utils import memory_erase
 from backend.utils import own_things
 from backend.utils import peer_code
+from backend.utils import peer_outside
 from backend.utils import muse_link as ml_words
 from backend.utils import self_counters
 from backend.utils import curiosity_file, shared_ledger
@@ -472,7 +473,7 @@ def test_both_sides_are_shown_the_same_record(db):
     record, _ = ck.history(db, USER, today(db, now)["_id"], arm="haiku")
     _, system, prompt = sonic.asked[0]
     assert view["earlier"] == record and record in prompt and "  2. Sonnet: The old names." in record and "  1. Sonic: What did you notice?" in record
-    assert system.split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER_SHARED)
+    assert system.split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER_SHARED + peer_outside.about(""))
 
 
 def test_with_nothing_earlier_neither_is_told_of_a_record(db):
@@ -481,7 +482,7 @@ def test_with_nothing_earlier_neither_is_told_of_a_record(db):
     key = home(db, now)
     sonic = Sonic("Hello.")
     tick(db, now, sonic)
-    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER)
+    assert "earlier" not in sl.claim(db, key, sl.next_thread(db, key, now, checkins=True), now) and sonic.asked[0][1].split(own_things.HEADER)[0].endswith(ck.ABOUT_PEER + peer_outside.about(""))
 
 
 def test_only_a_check_in_carries_a_record(db):
@@ -597,10 +598,11 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
                   sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES,
-                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip(), curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW):
+                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip(), curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW,
+                  peer_outside.DESCRIPTION, peer_outside.words(), peer_outside.about("OWNER/REPOSITORY", "Home Sonnet").strip(), worker.OUTSIDE_WORDS, worker.OUTSIDE_SYSTEM.strip()):
         assert words in page, words[:60]
     muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")
-    assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page and ml_words.CODE_WORDS.strip() in muse_page
+    assert ml_words.CHECKIN_OFFERED in muse_page and ml_words.CHECKIN_OPENED in muse_page and ml_words.CODE_WORDS.strip() in muse_page and ml_words.OUTSIDE_WORDS.strip() in muse_page
 
 
 # ---- the edges --------------------------------------------------------------------------------------------------------------------------------------
@@ -1670,7 +1672,7 @@ def test_a_check_in_with_home_sonnet_reads_code_when_there_is_a_repository_and_a
 
     monkeypatch.setattr(ck, "who_first", lambda seed, when, peer: sl.SONIC)
     tick(db, now, Reads())
-    assert seen["names"] == [checkin_tools.LOOK_UP, peer_code.NAME] and seen["found"] == "code of someone/thing for find: parser"
+    assert seen["names"] == [checkin_tools.LOOK_UP, peer_code.NAME, peer_outside.NAME] and seen["found"] == "code of someone/thing for find: parser"
     assert peer_code.about("someone/thing", "Home Sonnet" if worker_reads else "") in seen["system"]
     assert (sl.next_thread(db, key, now, checkins=True) is None) == worker_reads          # one that offers the code is not handed to a worker that cannot read it
     thread_id = sl.next_thread(db, key, now, checkins=True, code=worker_reads)
@@ -1702,8 +1704,8 @@ def test_the_workers_calls_say_whether_it_can_read_code_and_an_older_one_takes_t
 
 def test_a_read_asked_over_either_link_reaches_the_server_as_it_was_asked(server, db, monkeypatch):
     seen = []
-    monkeypatch.setattr(app_module.agent_channel_service, "sonnet_lookup", lambda db, key, thread_id, token, query, now=None, code=None: seen.append(("sonnet", query, code)) or "read")
-    monkeypatch.setattr(app_module.agent_channel_service, "muse_lookup", lambda db, key, request_id, query, now=None, code=None: seen.append(("muse", query, code)) or "read")
+    monkeypatch.setattr(app_module.agent_channel_service, "sonnet_lookup", lambda db, key, thread_id, token, query, now=None, code=None, outside=None: seen.append(("sonnet", query, code)) or "read")
+    monkeypatch.setattr(app_module.agent_channel_service, "muse_lookup", lambda db, key, request_id, query, now=None, code=None, outside=None: seen.append(("muse", query, code)) or "read")
     sonnet = {"Authorization": f"Bearer {sl.create_key(db, USER)['key']}"}
     muse = {"Authorization": f"Bearer {ml_words.create_key(db, USER, datetime.now(timezone.utc))['key']}"}
     assert server.post("/api/sonnet/threads/t/lookup", headers=sonnet, json={"claim_token": "c", "code": {"path": "a.py"}}).json() == {"result": "read"}

@@ -129,6 +129,50 @@ def test_a_failure_is_not_retried_for_a_few_hours_and_a_replaced_runner_is_not_b
     assert update.failed_recently() is False
 
 
+# What pip really printed when an update was offered before the release's tag was pushed (runner.log).
+NOT_FOUND_OUTPUT = ("ERROR: Could not install requirement https://github.com/someone/their-saapp/archive/refs/tags/runner-v9.9.9.zip#subdirectory=runner because of HTTP error 404 Client Error: Not Found "
+                    "for url: https://codeload.github.com/someone/their-saapp/zip/refs/tags/runner-v9.9.9\n")
+
+
+def test_a_release_that_is_not_there_yet_is_tried_again_in_minutes(monkeypatch, runner_home):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    done, message = update.apply(newer(), run=Pip(code=1, output=NOT_FOUND_OUTPUT).run, verify=Pip().verify)
+    assert done is False and "404" in message
+    assert update.failed_recently(newer(), time.time() + 4 * 60) is True and update.failed_recently(newer(), time.time() + 6 * 60) is False
+    assert update.failure_status(time.time()) == "update_failed"
+
+
+def test_a_release_that_never_appears_goes_back_to_the_long_wait(monkeypatch, runner_home):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    pip = Pip(code=1, output=NOT_FOUND_OUTPUT)
+    for _ in range(update.NOT_FOUND_TRIES - 1):
+        update.apply(newer(), run=pip.run, verify=pip.verify)
+    assert update.failed_recently(newer(), time.time() + 6 * 60) is False
+    update.apply(newer(), run=pip.run, verify=pip.verify)
+    assert update.failed_recently(newer(), time.time() + 6 * 60) is True and update.failed_recently(newer(), time.time() + 7 * 3600) is False
+
+
+def test_the_tries_are_counted_for_one_version_only(monkeypatch, runner_home):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    pip = Pip(code=1, output=NOT_FOUND_OUTPUT)
+    for _ in range(update.NOT_FOUND_TRIES):
+        update.apply(newer(), run=pip.run, verify=pip.verify)
+    update.apply("99.0.0", run=pip.run, verify=pip.verify)
+    assert update.failed_recently("99.0.0", time.time() + 6 * 60) is False
+
+
+@pytest.mark.parametrize("damaged", ["x", [], {}, float("inf")])
+def test_a_damaged_record_of_the_last_attempt_stops_nothing(monkeypatch, runner_home, damaged):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    pip = Pip(code=1, output=NOT_FOUND_OUTPUT)
+    update.apply(newer(), run=pip.run, verify=pip.verify)
+    kept = json.loads(update._record_path().read_text(encoding="utf-8"))
+    update._record_path().write_text(json.dumps({**kept, "tries": damaged, "at": damaged}), encoding="utf-8")
+    assert update.failed_recently(newer()) is False and update.failure_status() == ""
+    done, _ = update.apply(newer(), run=pip.run, verify=pip.verify)
+    assert done is False and json.loads(update._record_path().read_text(encoding="utf-8"))["tries"] == 1
+
+
 # ---- the loop -----------------------------------------------------------------------------------------------------------------------------------
 
 class Client2:

@@ -263,7 +263,7 @@ const STATUS_SENTENCES: Record<string, string> = {
   config_problem: "The runner couldn't read its config file, so only the checks it finds in the folder are available.",
   no_checks_found: "No tests or type check was found in the project folder, so there is nothing to run yet. If it has some, add them to the runner's config file: it looks again every minute.",
   command_missing: "A check's program (for example Python or npm) can't be found on that computer, so that check would fail. Install it, or fix the check.",
-  update_failed: "The last update didn't work, so this runner is still on its old version. It won't try again for a few hours; run the setup file again to update it now.",
+  update_failed: "The last update didn't work, so this runner is still on its old version. It won't try again right away; run the setup file again to update it now.",
   update_unavailable: "This runner was installed from a folder rather than a release, so it can't update itself. Choose Add a runner and run the setup file in this same project folder, then remove this old entry.",
 };
 
