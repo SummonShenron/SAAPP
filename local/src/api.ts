@@ -421,12 +421,13 @@ export interface OpeningMessage {
 }
 
 /** `returned` is the open page looking again, not a conversation being opened: only a same-day follow-up can answer that. */
-export async function requestConversationOpening(sessionId: string, returned = false): Promise<{ message: OpeningMessage | null }> {
+export async function requestConversationOpening(sessionId: string, returned = false, signal?: AbortSignal): Promise<{ message: OpeningMessage | null }> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/chat/opening`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders },
-    body: JSON.stringify(returned ? { session_id: sessionId, returned } : { session_id: sessionId })
+    body: JSON.stringify(returned ? { session_id: sessionId, returned } : { session_id: sessionId }),
+    signal
   });
   if (!res.ok) throw new Error("Failed to check for an opening message.");
   return res.json();

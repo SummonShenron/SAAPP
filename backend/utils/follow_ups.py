@@ -340,6 +340,15 @@ async def _say(username, session_id, key, transcript, content, marks, length, sa
     return {"type": "ai", "content": content, "sent_at": message.additional_kwargs.get("sent_at"), ini.INITIATED_KEY: True}
 
 
+async def _record(*steps) -> None:
+    """What is written down once a message is saved. A failure here must not hide the message from the page, so each step stands alone."""
+    for step, *args in steps:
+        try:
+            await asyncio.to_thread(step, *args)
+        except Exception:
+            logger.warning("[follow ups] could not record a sent message.", exc_info=True)
+
+
 async def _ask(db, username, session_id, key, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment) -> Optional[Dict[str, Any]]:
     """Claims the plan (so two tabs cannot both ask), writes the question and saves it. The claim is given back if nothing was said."""
     if check_in:                                          # the task stays open: it is not over
@@ -366,13 +375,12 @@ async def _ask(db, username, session_id, key, transcript, loop, check_in, today,
             else:
                 await asyncio.to_thread(ol.set_status, db, username, loop["id"], ol.OPEN, moment)
 
-    await asyncio.to_thread(note, db, username, loop["id"], SENT, "", moment, today)
     counts = {"follow_up_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}      # an opener too, so its reply rate stays a rate
     if check_in:
         counts["follow_up_check_in_sent"] = 1
     if written["fallback"]:
         counts["initiation_fallback"] = 1
-    await asyncio.to_thread(_count, counts)
+    await _record((note, db, username, loop["id"], SENT, "", moment, today), (_count, counts))
     return sent
 
 
@@ -387,7 +395,7 @@ async def _from_the_shelf(db, username, session_id, key, transcript, today, prof
                       {ini.KIND_KEY: "shelf", shelf.SHELF_MARK: True}, length, save, busy, moment)
     if sent is None:
         return None
-    await asyncio.to_thread(shelf.mark_offered, db, username, found["item"]["_id"], moment)      # never the same piece twice, here or in a reply
-    await asyncio.to_thread(note, db, username, "shelf", SENT, "", moment, today)
-    await asyncio.to_thread(_count, {"follow_up_sent": 1, "follow_up_shelf_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1})
+    await _record((shelf.mark_offered, db, username, found["item"]["_id"], moment),      # never the same piece twice, here or in a reply
+                  (note, db, username, "shelf", SENT, "", moment, today),
+                  (_count, {"follow_up_sent": 1, "follow_up_shelf_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}))
     return sent

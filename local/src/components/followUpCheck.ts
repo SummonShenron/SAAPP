@@ -1,9 +1,12 @@
 /** Looking again, while the chat page is open, for something Sonic has to ask about a plan whose time has passed (backend/utils/follow_ups.py). */
 
 export const LOOK_EVERY_MS = 5 * 60_000;
+/** A look that stalls is given up on, so that it cannot stop the looks after it. */
+export const LOOK_TIMEOUT_MS = 60_000;
 
 export interface FollowUpWatch<T> {
-  ask: () => Promise<{ message: T | null }>;
+  ask: (signal: AbortSignal) => Promise<{ message: T | null }>;
+  timeoutMs?: number;
   /** Not looked for while the tab is hidden (nothing would be seen) or a reply is being written. */
   hidden: () => boolean;
   busy: () => boolean;
@@ -17,12 +20,15 @@ export function watchForFollowUp<T>(watch: FollowUpWatch<T>) {
     async look(): Promise<void> {
       if (over || asking || watch.hidden() || watch.busy()) return;
       asking = true;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), watch.timeoutMs ?? LOOK_TIMEOUT_MS);
       try {
-        const { message } = await watch.ask();
+        const { message } = await watch.ask(controller.signal);
         if (message && !over) watch.arrived(message);
       } catch {
         /* nothing to say is the usual outcome, and a failed look is tried again later */
       } finally {
+        clearTimeout(timer);
         asking = false;
       }
     },
@@ -30,4 +36,10 @@ export function watchForFollowUp<T>(watch: FollowUpWatch<T>) {
       over = true;
     },
   };
+}
+
+/** Where a follow-up goes in the chat: at the end, or, when a reply is being written, above the message that started it (the server saved the follow-up first, and the reply must stay last). */
+export function placeFollowUp<M extends { id: string }>(messages: M[], followUp: M, replyingTo: string | null): M[] {
+  const at = replyingTo ? messages.findIndex(m => m.id === replyingTo) : -1;
+  return at < 0 ? [...messages, followUp] : [...messages.slice(0, at), followUp, ...messages.slice(at)];
 }

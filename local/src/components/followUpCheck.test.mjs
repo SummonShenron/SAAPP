@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { watchForFollowUp } from './followUpCheck.ts';
+import { placeFollowUp, watchForFollowUp } from './followUpCheck.ts';
 
 function setup(overrides = {}) {
   const seen = { asked: 0, arrived: [] };
@@ -56,4 +56,23 @@ test('an answer that arrives after the chat was left is dropped', async () => {
   await looking;
   await watch.look();
   assert.deepEqual(seen.arrived, []);
+});
+
+test('a look that stalls is given up on, and the next one goes ahead', async () => {
+  let asked = 0;
+  const { watch } = setup({
+    timeoutMs: 5,
+    ask: signal => new Promise((_, reject) => { asked += 1; signal.addEventListener('abort', () => reject(new Error('aborted'))); }),
+  });
+  await watch.look();
+  await watch.look();
+  assert.equal(asked, 2);
+});
+
+test('a follow-up goes last, or above the turn whose reply is being written', () => {
+  const chat = [{ id: 'a' }, { id: 'turn' }, { id: 'steer' }, { id: 'reply' }];
+  const ids = list => list.map(m => m.id);
+  assert.deepEqual(ids(placeFollowUp(chat, { id: 'new' }, null)), ['a', 'turn', 'steer', 'reply', 'new']);
+  assert.deepEqual(ids(placeFollowUp(chat, { id: 'new' }, 'turn')), ['a', 'new', 'turn', 'steer', 'reply']);
+  assert.deepEqual(ids(placeFollowUp(chat, { id: 'new' }, 'gone')), ['a', 'turn', 'steer', 'reply', 'new']);
 });

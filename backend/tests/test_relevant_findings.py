@@ -81,6 +81,11 @@ def test_missing_embeddings_are_filled_in_a_few_at_a_time_and_a_failed_one_is_le
     stock(db2, url="https://blog.example.com/x")
     assert shelf.ensure_embeddings(db2, broken) == 0 and shelf.live_items(db2, NOW)[0].get("embedding") is None
 
+    db3, tried = Db(), []
+    for n in range(5):
+        stock(db3, url=f"https://blog.example.com/down{n}", title=f"T{n}", summary=f"S{n}")
+    assert shelf.ensure_embeddings(db3, lambda text: tried.append(text), limit=3) == 0 and len(tried) == 3          # the limit is on tries, not successes
+
 
 def test_offers_are_logged_so_the_daily_limit_can_count_them_and_old_ones_do_not_count():
     db = Db()

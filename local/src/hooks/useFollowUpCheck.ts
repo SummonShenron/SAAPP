@@ -10,7 +10,7 @@ export function useFollowUpCheck(sessionId: string, enabled: boolean, busy: () =
   useEffect(() => {
     if (!enabled || !sessionId) return;
     const watch = watchForFollowUp<OpeningMessage>({
-      ask: () => requestConversationOpening(sessionId, true),
+      ask: signal => requestConversationOpening(sessionId, true, signal),
       hidden: () => document.visibilityState === 'hidden',
       busy: () => latest.current.busy(),
       arrived: message => latest.current.arrived(message),

@@ -412,7 +412,10 @@ def noted_line(event: Dict[str, Any], today: date, *, updated: bool = False) -> 
     if fields.get("where") and " at " not in f" {phrase.lower()} ":
         bits.append(f"at {fields['where']['value']}")
     line = " ".join(bits)
-    line += f", {_short_time(fields['time'])}" if fields.get("time") else ", time not known"
+    if fields.get("time"):
+        line += f", {_short_time(fields['time'])}"
+    elif event.get("kind") != "task":      # a task has no time to be missing
+        line += ", time not known"
     return f"{'Updated' if updated else 'Noted'}: {line}."
 
 

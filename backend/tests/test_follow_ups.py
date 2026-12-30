@@ -476,7 +476,7 @@ def test_something_to_do_this_week_is_noted_as_a_task_and_done_closes_it():
     out, _ = _capture(db, "I'm going to apply for an AI job this week", said, monday_noon)
     saved = db[ol.COLLECTION].find_one({"username": "u"})
     assert out["captured"] == 1 and saved["kind"] == ol.TASK
-    assert out["noted"] == ["Noted: you plan to apply for an AI job by Sunday."] or "by Sunday" in out["noted"][0]
+    assert out["noted"] == ["Noted: you plan to apply for an AI job by Sunday."]
     out, calls = _capture(db, "ok I applied!", {"loops": [], "resolved_ids": [saved["id"]], "cancelled_ids": []}, monday_noon + timedelta(days=2))
     assert calls and out["resolved"] == 1 and db[ol.COLLECTION].find_one({"id": saved["id"]})["status"] == ol.RESOLVED
 
@@ -621,3 +621,49 @@ def test_the_page_request_can_bring_the_shelf_question(monkeypatch, goals, count
                                    returned=True, embed=embed))
     assert "reading shelf" in out["content"]
     assert "embed=embed_text" in pathlib.Path("app.py").read_text(encoding="utf-8")
+
+
+def test_the_extraction_prompt_says_what_a_task_is_and_when_it_is_done():
+    from backend.components.constraints import OPEN_LOOP_EXTRACTION_PROMPT as prompt
+
+    flat = " ".join(prompt.split())
+    assert 'Use kind "task". "what" starts with "plans to"' in flat and '"due_date" is the LAST day of the stretch ("this week" is the coming Sunday' in flat
+    assert "A task is noted even when it is ordinary or ongoing work" in flat and "A wish with no day or stretch" in flat
+    assert "A task is resolved only when they say it is done, not when they have started it." in flat
+
+
+@pytest.mark.parametrize("due, expected", [(0, "by today"), (1, "by tomorrow"), (3, "by Sunday")])
+def test_a_noted_task_says_the_day_it_is_to_be_done_by(due, expected):
+    from backend.utils import event_fields as ef
+
+    today = datetime(2026, 10, 22).date()          # a Thursday; the day is passed in, so no clock is read
+    task = {"text": "plans to finish the write-up", "due_date": (today + timedelta(days=due)).isoformat(), "kind": ol.TASK, "fields": {}}
+    assert ef.noted_line(task, today) == f"Noted: you plan to finish the write-up {expected}."
+
+
+@pytest.mark.parametrize("breaks", ["note", "_count"])
+def test_a_message_that_was_saved_is_shown_even_if_it_cannot_be_written_down(breaks, monkeypatch):
+    world = World()
+    add_plan(world.db)
+    real = getattr(fu, breaks)
+
+    def down(*args, **kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(fu, breaks, down)
+    out = world.ask()
+    assert out and out["content"] == QUESTION and len(world.saved) == 1
+    assert real is not down
+
+
+def test_a_shelf_piece_that_was_saved_is_shown_even_if_it_cannot_be_marked(goals, monkeypatch):
+    world = World()
+    add_piece(world.db)
+    goals.append("Wants to get an AI job")
+
+    def down(*args, **kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(fu.shelf, "mark_offered", down)
+    out = world.ask(embed=embed)
+    assert out and "reading shelf" in out["content"] and ("shelf", "sent", "") in world.rows()
