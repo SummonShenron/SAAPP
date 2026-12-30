@@ -18,6 +18,7 @@ KNOWN LIMIT: the archive is not checked against a published hash. GitHub archive
 protection today is the address (the owner's own repository, over https) and that only a newer release is accepted.
 """
 import json
+import math
 import re
 import subprocess
 import sys
@@ -96,7 +97,7 @@ def record_attempt(version: str, ok: bool, reason: str = "") -> None:
     if reason == NOT_FOUND:
         last = _last_attempt()
         same = (last.get("reason"), last.get("version"), last.get("from")) == (NOT_FOUND, version, __version__)
-        extra["tries"] = (int(last.get("tries") or 0) if same else 0) + 1
+        extra["tries"] = (int(_number(last.get("tries"))) if same else 0) + 1
     try:
         home().mkdir(parents=True, exist_ok=True)
         _record_path().write_text(json.dumps({"version": version, "from": __version__, "ok": ok, "at": time.time(), **extra}), encoding="utf-8")
@@ -112,6 +113,11 @@ def _last_attempt() -> Dict[str, Any]:
         return {}
 
 
+def _number(value: Any) -> float:
+    """A number out of the record, 0 for anything else: a damaged file must not stop the runner's polling."""
+    return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0.0
+
+
 def failure_status(now: Optional[float] = None) -> str:
     """What the hello says about updating: "update_unavailable" when the last attempt found this runner cannot update itself, "update_failed" for another recent failure, or ""."""
     if not failed_recently(now=now):
@@ -125,9 +131,9 @@ def failed_recently(version: Optional[str] = None, now: Optional[float] = None) 
     last = _last_attempt()
     if not last or last.get("ok") or last.get("from") != __version__ or (version is not None and last.get("version") != version):
         return False
-    soon = last.get("reason") == NOT_FOUND and int(last.get("tries") or 0) < NOT_FOUND_TRIES
+    soon = last.get("reason") == NOT_FOUND and _number(last.get("tries")) < NOT_FOUND_TRIES
     wait = RETRY_AFTER_NOT_FOUND_MINUTES * 60 if soon else RETRY_AFTER_FAILURE_HOURS * 3600
-    return ((now if now is not None else time.time()) - float(last.get("at") or 0)) < wait
+    return ((now if now is not None else time.time()) - _number(last.get("at"))) < wait
 
 
 # ---------------------------------------------------------------------------------------------------------------

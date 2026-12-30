@@ -161,6 +161,18 @@ def test_the_tries_are_counted_for_one_version_only(monkeypatch, runner_home):
     assert update.failed_recently("99.0.0", time.time() + 6 * 60) is False
 
 
+@pytest.mark.parametrize("damaged", ["x", [], {}, float("inf")])
+def test_a_damaged_record_of_the_last_attempt_stops_nothing(monkeypatch, runner_home, damaged):
+    monkeypatch.setattr(update, "_direct_url_text", lambda: direct_url())
+    pip = Pip(code=1, output=NOT_FOUND_OUTPUT)
+    update.apply(newer(), run=pip.run, verify=pip.verify)
+    kept = json.loads(update._record_path().read_text(encoding="utf-8"))
+    update._record_path().write_text(json.dumps({**kept, "tries": damaged, "at": damaged}), encoding="utf-8")
+    assert update.failed_recently(newer()) is False and update.failure_status() == ""
+    done, _ = update.apply(newer(), run=pip.run, verify=pip.verify)
+    assert done is False and json.loads(update._record_path().read_text(encoding="utf-8"))["tries"] == 1
+
+
 # ---- the loop -----------------------------------------------------------------------------------------------------------------------------------
 
 class Client2:

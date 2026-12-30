@@ -80,7 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, curiosity_chat, curiosity_file, muse_checkins, muse_link, peer_asks, shared_ledger, sonnet_access, sonnet_link
+from backend.utils import agent_channel, agent_talks, checkin_tools, checkins, cloud_tasks, curiosity_chat, curiosity_file, muse_checkins, muse_link, peer_asks, shared_ledger, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
 from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service, peer_ask_service
 from backend.utils import sonic_folder as sonic_folder_utils
@@ -3529,7 +3529,7 @@ async def checkins_delete_one(day: str, current_user = Depends(get_member_user))
 async def sonnet_lookup(thread_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_sonnet_key)):
     """Home Sonnet's search of what was said before, during a check-in or shared channel turn it holds."""
     try:
-        return {"result": await asyncio.to_thread(agent_channel_service.sonnet_lookup, sonnet_gate.db_or_503(), key, thread_id, str(body.get("claim_token") or ""), body.get("query"), code=body.get("code"), outside=body.get("outside"))}
+        return {"result": await asyncio.to_thread(agent_channel_service.sonnet_lookup, sonnet_gate.db_or_503(), key, thread_id, str(body.get("claim_token") or ""), body.get("query"), code=checkin_tools.asked_for(body, "code"), outside=checkin_tools.asked_for(body, "outside"))}
     except sonnet_link.Refused as refused:
         raise sonnet_access.http_error(refused)
 
@@ -3550,7 +3550,7 @@ async def _muse_checkin_person(current_user) -> str:
 async def muse_lookup(request_id: str, body: Dict[str, Any] = Body(default={}), key = Depends(get_muse_key)):
     """Muse's search of what was said before, during a check-in or shared channel turn it holds."""
     try:
-        return {"result": await asyncio.to_thread(agent_channel_service.muse_lookup, _muse_db_or_503(), key, request_id, body.get("query"), code=body.get("code"), outside=body.get("outside"))}
+        return {"result": await asyncio.to_thread(agent_channel_service.muse_lookup, _muse_db_or_503(), key, request_id, body.get("query"), code=checkin_tools.asked_for(body, "code"), outside=checkin_tools.asked_for(body, "outside"))}
     except muse_link.Refused as refused:
         raise _muse_http_error(refused)
 

@@ -31,6 +31,13 @@ NO_SUCH_TOOL = "There is no such tool."
 
 Search = Callable[[str], Tuple[str, List[str]]]
 
+
+def asked_for(body: Dict[str, Any], name: str) -> Any:
+    """What a peer's lookup asks of one of the other tools (`code`, `outside`), or None when it asks nothing of it: a `false` or an empty string beside a query is an ordinary search, not one of the turn's looks."""
+    value = body.get(name)
+    return value if value or isinstance(value, dict) else None
+
+
 # ---- fitting a long record ------------------------------------------------------------------------------------------------------------------------------
 # A record is a heading line and its messages. How an exchange ended is what the next one follows from, so a record too long to show loses its start, never its end.
 

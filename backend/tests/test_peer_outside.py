@@ -350,3 +350,9 @@ def test_the_endpoints_pass_it_on(monkeypatch, path, service, name):
     monkeypatch.setitem(application.app.dependency_overrides, getattr(application, name), lambda: {"username": USER})
     found = TestClient(application.app).post(path, json={"outside": {"what": "merged"}})
     assert found.json() == {"result": "ok"} and seen["outside"] == {"what": "merged"}
+    for nothing in (False, "", 0, None):          # an ordinary search, not one of the turn's looks
+        TestClient(application.app).post(path, json={"query": "x", "outside": nothing, "code": nothing})
+        assert seen["outside"] is None and seen["code"] is None
+    for asked in ({}, "search"):                  # asked for, if badly: it is told so, not given a search it did not ask for
+        TestClient(application.app).post(path, json={"outside": asked, "code": asked})
+        assert seen["outside"] == asked and seen["code"] == asked
