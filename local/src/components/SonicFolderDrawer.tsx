@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SonicFolder, type SonicFolderItem } from '../api';
 import { MEMORY_SAVED_EVENT, afterReload, editorState, tabDownloadName } from './sonicFolderCore';
+import CuriosityFile from './CuriosityFile';
+import type { CuriosityPage } from './curiosityCore';
 import { PROJECT_FILES_CHANGED_EVENT, listProjectSonic, projectDownloadName, readProjectSonicFile, type ProjectSonicFile } from './projectSonic';
 import { hasReadPermission, isSecretName, loadFolderHandle, type FsDirectoryHandle } from '../localWorkspace';
 import './__styles__/SonicFolderDrawer.css';
 
 const MEMORY = 'memory.md';
+const CURIOSITY = 'curiosity.md';
 
 interface SonicFolderDrawerProps {
   onClose: () => void;
@@ -40,6 +43,7 @@ function GroupHeader({ label, id, expanded, onToggle }: { label: string; id: str
 
 export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
   const [folder, setFolder] = useState<SonicFolder | null>(null);
+  const [curiosity, setCuriosity] = useState<CuriosityPage | null>(null);
   const [open, setOpen] = useState<string>(MEMORY);          // memory.md, or a scratch file's or tab's id
   const [editor, setEditor] = useState({ draft: '', saved: '', rev: 0 });
   const [changedUnderneath, setChangedUnderneath] = useState(false);
@@ -111,6 +115,9 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
       setError(problem instanceof Error ? problem.message : 'Could not open the folder.');
     }
   }, []);
+
+  // beside the folder, not part of it: when it cannot be had (not an admin, or the request fails), the rest of the folder still opens
+  useEffect(() => { api.getCuriosity().then(setCuriosity).catch(() => setCuriosity(null)); }, []);
 
   useEffect(() => {
     void load();
@@ -269,6 +276,7 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
           <div className="sonic-folder-body">
             <nav className="sonic-folder-files" aria-label="Files" data-help="folder.files">
               <button type="button" className="sonic-folder-file" aria-pressed={open === MEMORY} onClick={() => setOpen(MEMORY)}>{MEMORY}</button>
+              {curiosity?.available && <button type="button" className="sonic-folder-file" aria-pressed={open === CURIOSITY} onClick={() => setOpen(CURIOSITY)}>{CURIOSITY}</button>}
               {notes.length > 0 && <GroupHeader label="notes/" id="notes" expanded={!collapsed.has('notes')} onToggle={toggleGroup} />}
               {!collapsed.has('notes') && notes.map(f => (
                 <button type="button" key={f.id} className="sonic-folder-file sonic-folder-nested" aria-pressed={open === f.id} onClick={() => { setOpen(f.id); setStatus(''); setError(''); }}>
@@ -308,7 +316,9 @@ export default function SonicFolderDrawer({ onClose }: SonicFolderDrawerProps) {
               {project.status === 'ok' && project.truncated && <p className="sonic-folder-note">Only the first {projectFiles.length} files are listed.</p>}
             </nav>
 
-            {viewingProject && projectFile ? (
+            {open === CURIOSITY && curiosity ? (
+              <CuriosityFile page={curiosity} onChange={setCuriosity} />
+            ) : viewingProject && projectFile ? (
               <div className="sonic-folder-view">
                 <p className="sonic-folder-note">A file in your project's .sonic folder (<code>.sonic/{projectFile.path}</code>). Read only here: Sonic changes it through an edit card, and you can change it in your editor.</p>
                 {projectFile.problem

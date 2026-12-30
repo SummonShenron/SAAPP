@@ -34,6 +34,8 @@ Limits: a phrasing the code does not recognise gets an ordinary reply (naming Mu
 
 ## Protocol
 
+`channel-0.7` from 2026-12-28. Change since 0.6: Sonic has [curiosity.md](curiosity-file.md), shown in its turn only; the others are not sent it, and its lines to it are taken out of its message. A thread already open finishes without it.
+
 `channel-0.6` from 2026-12-28. Change since 0.5: Muse's instruction says it may write in the ledger (`muse_link.LEDGER_WORDS`); it had been told that only inside `target`, which it is told is not instructions. The same version adds two lines to who Sonic is, as in protocol 0.13 of [the check-in study](check-ins-study.md): a short exchange is worth having even if nothing changes, and it opens with something of its own. How often Sonic starts, and how, is not comparable with the version before.
 
 `channel-0.5` from 2026-12-28. Change since 0.4: all three keep [the shared ledger](shared-ledger.md), which the check-ins use too. Home Sonnet needs no new runner for it. A thread already open finishes without it.

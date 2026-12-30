@@ -80,7 +80,7 @@ from backend.utils.app_utils import (
 )
 from backend.utils.attachment_utils import attachments_earlier_in, copy_chat_photo, delete_session_attachments, earlier_attachments_block, ingest_doc_to_session, process_chat_attachments
 from backend.utils import progress_notes as progress_notes_utils
-from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, muse_checkins, muse_link, peer_asks, shared_ledger, sonnet_access, sonnet_link
+from backend.utils import agent_channel, agent_talks, checkins, cloud_tasks, curiosity_chat, curiosity_file, muse_checkins, muse_link, peer_asks, shared_ledger, sonnet_access, sonnet_link
 from backend.services import sonnet_consult
 from backend.services import agent_channel_service, checkin_service, muse_ask, muse_checkin_service, peer_ask_service
 from backend.utils import sonic_folder as sonic_folder_utils
@@ -998,6 +998,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     previous_reply = open_loops_utils.previous_reply(chat_sessions[history_key])  # so "Friday at 2" can be tied to what Sonic just asked about
     picture_before = life_picture.asked_before(previous_marks)  # Sonic's last reply asked about a part of their life (backend/utils/life_picture.py)
     support_pick = request.support_choice if request.support_choice in support_choice_utils.KEYS else None
+    turn_began = datetime.now(timezone.utc)          # a chat cleared or deleted after this gets no notes from this reply (backend/utils/curiosity_chat.py)
     turn_message = stamp(HumanMessage(content=question, additional_kwargs={support_choice_utils.MODE_MARK: support_pick} if support_pick else {}))     # this turn's own message
     chat_sessions[history_key].append(turn_message)
 
@@ -1958,6 +1959,12 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # turn's one proactive slot, so they only get it when nothing else took it, and share the per-conversation and per-person limits.
             # Asking what it has been reading is answered from the shelf whatever else is going on.
             curiosity_invited = False
+            wondered = None          # a question off curiosity.md offered at this lull (backend/utils/curiosity_chat.py)
+            # A page, chart or the like asked for (backend/utils/page_requests.py). Decided here because a turn that writes one has nothing to do with curiosity.md.
+            page_kind_asked = None if (risk_level != RISK_NONE or username == "guest_bty") else page_requests.kind(final_state.get("original_question", question), chat_sessions[history_key], folder=folder_usable_here)
+            # Whether this turn has anything to do with curiosity.md, decided once: a question picked for the lull is then certain to reach the model.
+            curiosity_ok = get_db() is not None and curiosity_chat.may_use(source_type=source_type, guest=is_guest_username(username), allowed=await asyncio.to_thread(sonnet_gate.allowed, username), risk=risk_level != RISK_NONE or safety_plan.active,
+                                                                          closing=is_closing_message(question), page=bool(page_kind_asked), open_mood=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)) == "open")
             shelf_offer = None
             clarify_entry = None
             # A question about its reading, or a short retry of one ("can you try now?"): see backend/utils/reading_shelf.py.
@@ -2035,6 +2042,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                             f"{shelf_offer['item'].get('title', '')} {shelf_offer['item'].get('summary', '')} {shelf_offer['item'].get('topic', '')}", user_profile):
                         shelf_offer = None  # the person asked not to have this subject brought up
                     if shelf_offer is None and lull_ok:
+                        if curiosity_ok:          # a question off curiosity.md comes first
+                            wondered = await asyncio.to_thread(curiosity_chat.next_to_ask, get_db(), username, lambda text: profile_utils.touches_avoided(text, user_profile))
+                            curiosity_invited = bool(wondered)
+                    if shelf_offer is None and lull_ok and not wondered:
                         # Nothing on the shelf this person has not seen and no earlier conversation to pick back up: one of Sonic's own leanings
                         # (curated, said once to each person), and only with none left, the plain open question.
                         from backend.components.sonic_profile import INTERESTS as _LEANINGS
@@ -2046,6 +2057,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         else:
                             prompt = prompt + curiosity_utils.build_curiosity_block()
                             curiosity_invited = True
+                            tally(turn_counts, "curiosity_invited")
                 if shelf_offer:
                     prompt = prompt + (shelf_utils.build_listing_block(shelf_offer) if shelf_offer["kind"] == "listing" else shelf_utils.build_shelf_block(shelf_offer))
                 elif finding_offer:
@@ -2209,7 +2221,6 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if closing_turn:
                 prompt = prompt + CLOSING_DIRECTIVE
             # A page, chart or the like asked for, or a change to the one just written (backend/utils/page_requests.py): how to write it for the panel beside the chat. Not in a safety context or the embedded view.
-            page_kind_asked = None if (risk_level != RISK_NONE or username == "guest_bty") else page_requests.kind(final_state.get("original_question", question), chat_sessions[history_key], folder=folder_usable_here)
             if page_kind_asked:
                 prompt = prompt + page_requests.block(page_kind_asked)
                 tally(turn_counts, "page_asked")
@@ -2245,13 +2256,23 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if page_kind_asked:
                 turn_llm = with_page_room(turn_llm)      # a short-reply voice would cut a page off half way
             reply_was_cut = False          # the model stopped for length (backend/utils/reply_cut.py): said under the reply once everything else has been done to it
-            token_stream = turn_llm.astream(prompt)
+            # curiosity.md (backend/utils/curiosity_chat.py). Its words go to the model alone: `prompt`, which is checked, rewritten and saved, never holds them.
+            curiosity_words, curiosity_gate = "", curiosity_chat.Gate()
+            if curiosity_ok:
+                curiosity_words = await asyncio.to_thread(curiosity_chat.turn_words, get_db(), username, question, previous_marks.get(curiosity_chat.ASKED_MARK),
+                                                          offering=bool(shelf_offer or lean_entry or curiosity_invited),
+                                                          avoided=lambda text: profile_utils.touches_avoided(text, user_profile))
+                if wondered:
+                    curiosity_words += curiosity_chat.ask_words(wondered)
+                    tally(turn_counts, "curiosity_file_offered")
+            token_stream = turn_llm.astream(curiosity_chat.placed(prompt, curiosity_words))
             async for chunk in token_stream:
                 # Same Stop check as the graph phase above — a person cutting off a response that's clearly going the wrong way shouldn't leave the LLM
                 # generating the rest of it into the void. A dropped connection is not a Stop (the reply is finished and saved for when the page comes back).
                 if steering.stop_requested(history_key):
                     logger.info(f"[secure_chat] Stop requested mid-response for {history_key}; stopping token stream.")
                     await token_stream.aclose()
+                    full_response = curiosity_chat.take(full_response)[0] if curiosity_words else full_response
                     stopped_note = f"{full_response}\n\n_[Stopped by user]_" if full_response else "_[Stopped by user before responding]_"
                     chat_sessions[history_key].append(stamp(AIMessage(content=stopped_note, additional_kwargs=turn_tokens.marks(llm_turn, is_guest_username(username)))))
                     await asyncio.to_thread(save_conversation_turn, username, session_id, chat_sessions[history_key])
@@ -2272,8 +2293,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     continue
 
                 full_response += token
-                yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"
+                shown_now = curiosity_gate.feed(token) if curiosity_words else token          # only a turn told of the list can carry its tag
+                if shown_now:
+                    yield f"data: {json.dumps({'event': 'token', 'text': shown_now})}\n\n"
                 await asyncio.sleep(0)
+
+            # its note to itself is taken out before anything reads the reply
+            full_response, curiosity_moves = curiosity_chat.finished(full_response) if curiosity_words else (full_response, [])
 
             # 4. GROUNDING CHECK & FALLBACK — catches "no data to answer with" (a retrieval
             # problem), fixed by re-retrieving. Distinct from the reward evaluator below, which
@@ -2575,7 +2601,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     username, page_can_answer=bool(request.ab_picks) and choice_cards.enabled(), conversational=source_type == "conversational", risk_active=risk_level != RISK_NONE or safety_plan.active, tools_used=llm_turn.tools, closing=closing_turn, page_asked=bool(page_kind_asked),
                     cut=reply_was_cut, revised=bool(source_type == "conversational" and revision_prompt), placed=full_response != own_words, attachments=bool(request.attachments or shared_page),
                     folder_work=bool(llm_turn.proposal_files),
-                    other_checks=bool(shelf_offer or events_shown or self_report_kind or routines_context or encouragement_entry or goal_entries or view_asked or llm_turn.experience_offered or llm_turn.shape_offered)) is None and ab_picks.roll():
+                    other_checks=bool(wondered or (curiosity_words and curiosity_chat.asks(question)) or shelf_offer or events_shown or self_report_kind or routines_context or encouragement_entry or goal_entries or view_asked or llm_turn.experience_offered or llm_turn.shape_offered)) is None and ab_picks.roll():
                 yield f"data: {json.dumps({'event': 'node_progress', 'node': 'ab_pick', 'title': 'Writing a second version to compare...', 'detail': 'You may be asked which reads better.'})}\n\n"
                 ab_offer, ab_dropped = await ab_picks.prepare(
                     turn_llm, prompt, full_response, get_db(), username, emotional_state=final_state.get("emotional_state"), earlier_replies=earlier_ai_replies(chat_sessions[history_key], RECYCLE_WINDOW),
@@ -2665,6 +2691,21 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if callback_offered and material_use.callback_used(full_response, question, memory_source_view):
                 tally(turn_counts, "callback_used")
             # Counted and capped on what Sonic actually did, not on what it was invited to do.
+            if wondered and curiosity_words:
+                if curiosity_chat.asked_it(full_response, wondered):          # this question, not just any
+                    ai_message.additional_kwargs[curiosity_chat.ASKED_MARK] = str(wondered["n"])          # their next message may answer it; text, so it is saved with the chat
+                    tally(turn_counts, "curiosity_file_asked")
+                    await asyncio.to_thread(curiosity_chat.asked, get_db(), username, wondered["n"])
+                else:
+                    await asyncio.to_thread(curiosity_chat.passed_over, get_db(), username, wondered["n"])
+            if curiosity_moves and risk_level == RISK_NONE and not safety_plan.active:
+                try:
+                    noted = await asyncio.to_thread(curiosity_chat.file_chat, get_db(), username, curiosity_moves, session_id,
+                                                    lambda text: profile_utils.touches_avoided(text, user_profile), turn_began)
+                    for key, amount in noted.items():
+                        turn_counts[key] = turn_counts.get(key, 0) + amount
+                except Exception as problem:
+                    logger.warning("[curiosity] filing a reply's note failed (%s).", type(problem).__name__)
             if curiosity_invited and curiosity_utils.asked_a_question(full_response):
                 ai_message.additional_kwargs[curiosity_utils.CURIOSITY_MARK] = True
                 tally(turn_counts, "curiosity_offered")
@@ -2678,6 +2719,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 tally(turn_counts, "lean_offered")
                 await asyncio.to_thread(curiosity_utils.record_offer, username)
                 await asyncio.to_thread(curiosity_utils.mark_lean, username, lean_entry["id"])
+            elif lean_entry:
+                tally(turn_counts, "lean_ignored")
+                await asyncio.to_thread(curiosity_utils.note_lean_ignored, username, lean_entry["id"])
             if shelf_offer and shelf_offer["kind"] == "listing":
                 tally(turn_counts, "shelf_listed")
             elif shelf_offer and shelf_utils.reply_used_item(full_response, shelf_offer["item"]):
@@ -3856,6 +3900,7 @@ async def clear_chat(request: Request, user = Depends(get_current_user)):
         await asyncio.to_thread(conversation_summary_utils.clear, get_db(), username, session_id)
         await asyncio.to_thread(read_log_utils.clear, get_db(), username, session_id)
         await asyncio.to_thread(sonic_folder_utils.delete_session_scratch, get_db(), username, session_id)
+        await asyncio.to_thread(curiosity_file.forget_chats, get_db(), username, session_id)
         await asyncio.to_thread(training_pairs.clear, get_db(), username, session_id)
         return {"status": "cleared", "count": 1}
 
@@ -3868,6 +3913,7 @@ async def clear_chat(request: Request, user = Depends(get_current_user)):
     await asyncio.to_thread(conversation_summary_utils.clear_all, get_db(), username)
     await asyncio.to_thread(read_log_utils.clear_all, get_db(), username)
     await asyncio.to_thread(sonic_folder_utils.delete_all_scratch, get_db(), username)
+    await asyncio.to_thread(curiosity_file.forget_chats, get_db(), username)
     await asyncio.to_thread(training_pairs.clear_all, get_db(), username)
     await asyncio.to_thread(peer_asks.unlink, get_db(), username)
     return {"status": "cleared", "count": len(conversations)}
@@ -4172,6 +4218,7 @@ async def remove_conversation(session_id: str, current_user = Depends(get_curren
     await asyncio.to_thread(conversation_summary_utils.clear, get_db(), username, session_id)
     await asyncio.to_thread(read_log_utils.clear, get_db(), username, session_id)
     await asyncio.to_thread(sonic_folder_utils.delete_session_scratch, get_db(), username, session_id)
+    await asyncio.to_thread(curiosity_file.forget_chats, get_db(), username, session_id)
     await asyncio.to_thread(training_pairs.clear, get_db(), username, session_id)
     return {"status": "deleted", "session_id": session_id}
 
@@ -5095,6 +5142,54 @@ async def delete_progress_note(note_id: str, current_user = Depends(get_member_u
     if not await asyncio.to_thread(progress_notes_utils.delete_note, _meetings_db_or_503(), username, note_id):
         raise HTTPException(status_code=404, detail="That note was not found.")
     return {"status": "deleted"}
+
+
+# ---- Sonic's curiosity.md, the questions it noted to come back to, shown in the .sonic folder (docs/curiosity-file.md, backend/utils/curiosity_file.py). The person edits and deletes lines, and says which may be raised with the others. ------
+
+@app.get("/api/curiosity")
+async def curiosity_page(current_user = Depends(get_member_user)):
+    username = current_user.get("sub")
+    if is_guest_username(username) or not await asyncio.to_thread(sonnet_gate.allowed, username):
+        return {"available": False}
+    return {"available": True, **await asyncio.to_thread(curiosity_file.listing, sonnet_gate.db_or_503(), username)}
+
+
+@app.post("/api/curiosity/share-chats")
+async def curiosity_share_chats(body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
+    """The one setting: whether lines from their own chats may be raised with Muse and home Sonnet: {"on": true}."""
+    username = await sonnet_gate.person(current_user)
+    on = body.get("on")
+    if not isinstance(on, bool):
+        raise HTTPException(status_code=400, detail="Say whether it is on: true or false.")
+    await asyncio.to_thread(curiosity_file.set_share_chat, sonnet_gate.db_or_503(), username, on)
+    await asyncio.to_thread(record_turn_counts, {"curiosity_file_chats_on" if on else "curiosity_file_chats_off": 1})
+    return await asyncio.to_thread(curiosity_file.listing, sonnet_gate.db_or_503(), username)
+
+
+@app.patch("/api/curiosity/{number}")
+async def curiosity_change(number: int, body: Dict[str, Any] = Body(...), current_user = Depends(get_member_user)):
+    """Rewrites a line ({"text": ...}), or says whether it may be raised with the others ({"share": true})."""
+    username = await sonnet_gate.person(current_user)
+    text, share = body.get("text"), body.get("share")
+    if (text is None) == (share is None):
+        raise HTTPException(status_code=400, detail="Send the new words, or whether it may be shared: one of the two.")
+    if text is not None and not (isinstance(text, str) and curiosity_file.clean(text)):
+        raise HTTPException(status_code=400, detail="A line needs some words. To remove it, delete it.")
+    if share is not None and not isinstance(share, bool):
+        raise HTTPException(status_code=400, detail="Say whether it may be shared: true or false.")
+    if not await asyncio.to_thread(curiosity_file.change, sonnet_gate.db_or_503(), username, number, text, share):
+        raise HTTPException(status_code=404, detail="There is no such line.")
+    await asyncio.to_thread(record_turn_counts, {"curiosity_file_edited" if share is None else "curiosity_file_opened" if share else "curiosity_file_held": 1})
+    return await asyncio.to_thread(curiosity_file.listing, sonnet_gate.db_or_503(), username)
+
+
+@app.delete("/api/curiosity/{number}")
+async def curiosity_delete(number: int, current_user = Depends(get_member_user)):
+    username = await sonnet_gate.person(current_user)
+    if not await asyncio.to_thread(curiosity_file.remove, sonnet_gate.db_or_503(), username, number):
+        raise HTTPException(status_code=404, detail="There is no such line.")
+    await asyncio.to_thread(record_turn_counts, {"curiosity_file_deleted": 1})
+    return await asyncio.to_thread(curiosity_file.listing, sonnet_gate.db_or_503(), username)
 
 
 @app.get("/api/sonic-folder")

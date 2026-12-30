@@ -201,7 +201,7 @@ def test_the_turn_is_wired_and_counted():
     assert 'chat_sessions[history_key], folder=folder_usable_here)' in source
     asked = source.index("prompt = prompt + page_requests.block(page_kind_asked)")
     assert asked < source.index("tier, tier_reason = reply_tier.pick(")
-    assert source.index("turn_llm = with_page_room(turn_llm)") < source.index("token_stream = turn_llm.astream(prompt)")
+    assert source.index("turn_llm = with_page_room(turn_llm)") < source.index("token_stream = turn_llm.astream(curiosity_chat.placed(prompt, curiosity_words))")
     assert source.index("written_tier = reply_tier.STANDARD") < source.index("turn_llm = with_page_room(turn_llm)"), "the tier is read before the model is swapped for the roomy one"
     assert "source_type in REWARD_EVAL_SOURCE_TYPES and not (page_kind_asked and page_requests.has_page(full_response))" in source
     claim = source.index("if claim_check.unbacked_edit_claim(full_response, llm_turn.tools):")

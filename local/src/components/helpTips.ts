@@ -12,6 +12,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'folder.drawer': { title: '.sonic folder', what: 'Sonic\'s own folder, kept in SAAPP. memory.md is the note file it can propose changes to; tabs/ holds practice tabs it saved for you; scratch files are throwaway.' },
   'folder.files': { title: 'Files', what: 'The files in the folder. Press one to see it.' },
   'folder.memory': { title: 'memory.md', what: 'Your note file with Sonic. Type and press Save. Sonic sees the start of it with your messages, so keep what matters at the top.', wont: 'Save until you press Save.' },
+  'folder.curiosity': { title: 'curiosity.md', what: 'Questions Sonic noted to come back to, from your chats, check-ins and the shared channel. Edit or delete any, and say which may be asked of Muse and Home Sonnet.', wont: 'Raise a question from your chats with them unless you say so.' },
   'topbar.tagline': { title: 'Sonic', what: 'The name and one line about what this is.' },
 
   // ---- the navigation ----

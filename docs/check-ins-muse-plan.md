@@ -57,7 +57,7 @@ The setup message says the same. A Muse set up before this needs the message fro
 
 ## Study design
 
-A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.7`), switch and download. Its results are never mixed with the Sonnet results, though from `muse-0.6` the two groups share a ledger.
+A separate group: its own collection (`muse_checkin_interactions`), numbering, protocol (`muse-0.8`), switch and download. Its results are never mixed with the Sonnet results, though from `muse-0.6` the two groups share a ledger.
 
 `muse-0.2` is from 2026-12-25: the shown record keeps a long exchange's end and says how many earlier ones it leaves out, a message's further lines are indented in it, and Muse's goodbye worded "PASS after this." counts. Exchanges from `muse-0.1` are still shown and searched, but the pilot is counted again from the start.
 
@@ -66,6 +66,7 @@ A separate group: its own collection (`muse_checkin_interactions`), numbering, p
 - `muse-0.5` (2026-12-27): Sonic and Muse can read the public code of the selected repository, as in protocol 0.11 of [the check-in study](check-ins-study.md). Sonic's prompt says Muse can too. Muse needs no new setup message: the words arrive with each request. Muse already could open the repository on its own; what it reads this way is on the record. Not comparable with `muse-0.4`. A chance already open finishes without it; the pilot is counted again.
 - `muse-0.6` (2026-12-28): Sonic and Muse keep [the shared ledger](shared-ledger.md), which home Sonnet keeps too, so entries from the other group appear here. Muse needs no new setup message: the list arrives with each request. Not comparable with `muse-0.5`. A chance already open finishes without it; the pilot is counted again.
 - `muse-0.7` (2026-12-28): Muse's instruction says it may write in the ledger. In `muse-0.6` the how-to reached it only inside `target`, which it is told is not instructions, so how often Muse writes there is not comparable between the two. The pilot is counted again. The setup message says the same now; a Muse already set up needs no new paste. The same version adds two lines to who Sonic is, as in protocol 0.13 of [the check-in study](check-ins-study.md): a short exchange is worth having even if nothing changes, and it opens with something of its own. How often Sonic starts, and how, is not comparable with the version before.
+- `muse-0.8` (2026-12-28): Sonic has [curiosity.md](curiosity-file.md), as in protocol 0.14 of [the check-in study](check-ins-study.md). Muse is not sent it and needs no new setup message, only what Sonic writes reaches it. Not comparable with `muse-0.7` in how often Sonic starts or what it asks. A chance already open finishes without it; the pilot is counted again.
 - **No A/B.** Both sides get the record of up to 3 earlier exchanges, and both can search further back. Muse also remembers every exchange itself, including ones no longer shown, so its side is never fresh.
 - **Sonic is Claude Haiku only.** The first two exchanges are `pilot`.
 - It is descriptive: what happens when the other side has a life of its own.

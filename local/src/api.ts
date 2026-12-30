@@ -1,5 +1,6 @@
 // src/api.ts
 import { deletePath, type CheckinPage, type LedgerEntry, type LedgerPage } from './pages/connectionsLogic';
+import type { CuriosityPage } from './components/curiosityCore';
 import type { PeerNote } from './components/peerNotes';
 import type { SessionCheck } from './utils/authReady';
 import { IDLE_LIMIT_MS, isKeepaliveLine, readOrGiveUp } from './streamWatchdog';
@@ -3022,6 +3023,13 @@ export const deleteChannel = (day?: string): Promise<{ deleted: number }> =>
   taskRequest(deletePath(day, '/api/agent-channel'), { method: 'DELETE' }, 'Could not delete that.');
 
 /** The ledger Sonic, their Muse and home Sonnet keep together (backend/utils/shared_ledger.py). */
+// Sonic's curiosity.md (backend/utils/curiosity_file.py): the questions it noted, and what the person may do to them.
+export const getCuriosity = (): Promise<CuriosityPage> => taskRequest('/api/curiosity', {}, 'Could not load curiosity.md.');
+export const changeCuriosityLine = (number: number, change: { text: string } | { share: boolean }): Promise<CuriosityPage> =>
+  taskRequest(`/api/curiosity/${number}`, { method: 'PATCH', body: JSON.stringify(change) }, 'Could not change that.');
+export const deleteCuriosityLine = (number: number): Promise<CuriosityPage> => taskRequest(`/api/curiosity/${number}`, { method: 'DELETE' }, 'Could not delete that.');
+export const shareCuriosityChats = (on: boolean): Promise<CuriosityPage> => taskRequest('/api/curiosity/share-chats', { method: 'POST', body: JSON.stringify({ on }) }, 'Could not change that.');
+
 export const getLedger = (): Promise<LedgerPage> => taskRequest('/api/agent-ledger', {}, 'Could not load the ledger.');
 export const hideLedgerEntry = (number: number, hidden: boolean): Promise<{ entries: LedgerEntry[] }> =>
   taskRequest(`/api/agent-ledger/${number}/hide`, { method: 'POST', body: JSON.stringify({ hidden }) }, 'Could not change that.');
@@ -3379,6 +3387,7 @@ export const api = {
   getSonicFolder,
   saveSonicMemory,
   deleteSonicItem,
+  getCuriosity,
   listOpenLoops,
   deleteOpenLoop,
   updateOpenLoop,

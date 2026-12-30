@@ -15,7 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.utils import budget_guard, checkin_tools, checkins, llm_usage, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import budget_guard, checkin_tools, checkins, curiosity_file, llm_usage, own_things, peer_code, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -144,6 +144,27 @@ async def file_ledger(db: Any, record: Dict[str, Any], version: str, group: str,
                 await asyncio.to_thread(_count, key, amount)
         except Exception as problem:
             logger.warning("[ledger] filing a check-in's lines failed (%s).", type(problem).__name__)
+
+
+async def notes_for(db: Any, record: Dict[str, Any], version: str, now: datetime) -> str:
+    """Sonic's curiosity.md as this turn is shown it (backend/utils/curiosity_file.py); "" for an exchange begun before there was one."""
+    if record.get("protocol_version") != version:
+        return ""
+    shown = await asyncio.to_thread(curiosity_file.block, db, record["username"], now)
+    if curiosity_file.listed(shown):
+        await asyncio.to_thread(_count, "curiosity_file_shown")
+    return shown
+
+
+async def file_notes(db: Any, record: Dict[str, Any], moves: List[curiosity_file.Move], group: str, turn: Any, now: datetime) -> None:
+    """Does what the curiosity lines of one of Sonic's turns ask. A failure is logged by its kind and costs only the lines, not the turn."""
+    if moves:
+        try:
+            done = await asyncio.to_thread(curiosity_file.file_turn, db, record["username"], moves, group, record["_id"], str(turn), now)
+            for key, amount in done.items():
+                await asyncio.to_thread(_count, key, amount)
+        except Exception as problem:
+            logger.warning("[curiosity] filing a turn's lines failed (%s).", type(problem).__name__)
 
 
 async def _file_sonnets(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], now: datetime) -> None:
@@ -276,7 +297,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     own = await asyncio.to_thread(own_things.block, db, now) if record.get("protocol_version") == checkins.PROTOCOL_VERSION else ""          # one begun under an earlier version goes on without it
     code = peer_code.about(record["code_repo"], "Home Sonnet" if record.get("peer_code") else "") if record.get("code_repo") else ""
     system = checkins.system_prompt(bool(earlier), bool(record.get("peer_history")), own, code)
-    prompt = checkins.build_prompt(earlier, messages, await ledger_for(db, record, checkins.PROTOCOL_VERSION, now))
+    prompt = checkins.build_prompt(earlier, messages, await ledger_for(db, record, checkins.PROTOCOL_VERSION, now), await notes_for(db, record, checkins.PROTOCOL_VERSION, now))
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none
@@ -300,9 +321,12 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     if failed:
         return "none", "", {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls}
     calls[-1]["reply"] = str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]      # as it came: what follows may strip a PASS line or cut it, and a pass is otherwise only its reason
+    # its notes to itself are taken out before the message is read, so they are never sent
+    said, noted = curiosity_file.aside(words) if record.get("protocol_version") == checkins.PROTOCOL_VERSION else (words, [])
     if not deleted:                                     # a reply that may quote a deleted exchange files nothing; neither does one stopped meanwhile (file_turn)
-        await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONIC, words, len(messages), now)
-    kind, text, leaving = checkins.read_said(words, not messages)
+        await file_ledger(db, record, checkins.PROTOCOL_VERSION, shared_ledger.SONNET_CHECKINS, sonnet_link.SONIC, said, len(messages), now)
+        await file_notes(db, record, noted, curiosity_file.SONNET_CHECKINS, len(messages), now)
+    kind, text, leaving = checkins.read_said(said, not messages)
     parting = {} if leaving is None else {"sonic_done": True, "pass_reason": leaving}     # it said goodbye: home Sonnet may answer, and Sonic takes no more turns
     return kind, text, {"usage": _add_usage(record.get("usage") or {}, used), "sonic_calls": calls, **parting}
 

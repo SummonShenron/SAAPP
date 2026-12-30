@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service
 from backend.utils import agent_channel as channel
-from backend.utils import checkin_tools, checkins, muse_link, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -162,7 +162,7 @@ async def _file(db: Any, record: Dict[str, Any], who: str, said: str, turn: int,
 
 
 async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now: datetime, text: str = "", to: Optional[list] = None, reason: str = "",
-                   call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None, leaving: Optional[str] = None, said: str = "") -> Optional[Dict[str, Any]]:
+                   call: Optional[Dict[str, Any]] = None, usage: Optional[Dict[str, int]] = None, leaving: Optional[str] = None, said: str = "", noted: Optional[list] = None) -> Optional[Dict[str, Any]]:
     """Writes how one turn ended, and whatever was sent and said for it. Returns the record after it, or None when it was stopped meanwhile or `record`'s turn is no longer the one out (another server
     finished it): then nothing is written."""
     seen = _turn_of(record)
@@ -189,6 +189,8 @@ async def _decided(db: Any, record: Dict[str, Any], who: str, outcome: str, now:
         return None
     if outcome in (channel.WROTE, channel.PASSED):
         await _file(db, after, who, said, len(after.get("turns") or []), now)
+        if noted and not after.get("history_removed"):          # Sonic's alone; one that may quote a deleted exchange notes nothing
+            await shared.file_notes(db, after, noted, curiosity_file.CHANNEL, len(after.get("turns") or []), now)
     if outcome == channel.WROTE:
         await asyncio.to_thread(_count, "channel_said")
         if len(after.get("messages") or []) == 1:
@@ -212,7 +214,8 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if record.get("code_repo"):
         sonnet_too = await asyncio.to_thread(sonnet_link.code_ready, db, record["username"], now)
         code = peer_code.about(record["code_repo"], "Muse and Home Sonnet" if sonnet_too else "Muse")
-    system, prompt = channel.system_prompt(bool(record.get("peer_history")), own, code), channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now))
+    system = channel.system_prompt(bool(record.get("peer_history")), own, code)
+    prompt = channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now), await shared.notes_for(db, record, channel.PROTOCOL_VERSION, now))
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION, code=peer_code.reader(record["username"], record))
     words, used, problem_used = "", {}, None
@@ -230,10 +233,12 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
                 await asyncio.to_thread(_count, key, amount)
     if problem_used is not None:
         return await _decided(db, record, channel.SONIC, channel.BROKE, now, call={**call, "reply": ""}, usage=problem_used)
-    outcome, text, to = channel.read_turn(words, channel.SONIC, not messages)
-    leaving = channel.goodbye(words, channel.SONIC, not messages)
+    # its notes to itself are taken out before the message is read, so they are never sent
+    said, noted = curiosity_file.aside(words) if record.get("protocol_version") == channel.PROTOCOL_VERSION else (str(words or ""), [])
+    outcome, text, to = channel.read_turn(said, channel.SONIC, not messages)
+    leaving = channel.goodbye(said, channel.SONIC, not messages)
     reason = text if outcome == channel.PASSED else ""
-    return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving, said=str(words or ""))
+    return await _decided(db, record, channel.SONIC, outcome, now, text if outcome == channel.WROTE else "", to, reason, call={**call, "reply": str(words or "")[:sonnet_link.SENT_PROMPT_CHARS]}, usage=used, leaving=leaving, said=said, noted=noted)
 
 
 def _still_wanted(db: Any, username: str, record: str, ref: str, shown: List[str]) -> bool:
