@@ -109,6 +109,7 @@ import { MessageMarkdown } from '../components/MessageMarkdown';
 import PeerNoteCard from '../components/PeerNoteCard';
 import { placePeerNotes, type PeerNote } from '../components/peerNotes';
 import { usePeerNotes } from '../hooks/usePeerNotes';
+import { useFollowUpCheck } from '../hooks/useFollowUpCheck';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';
 import { StreamFollower } from './streamFollow';
@@ -1322,6 +1323,9 @@ useEffect(() => {
 
   // What home Sonnet or Muse passed to Sonic that this chat shows (hooks/usePeerNotes.ts). A guest has neither.
   const peerNotes = usePeerNotes(sessionId, !isEmbedded && !isGuestPrincipal(principal), messages.length);
+  // A plan's time can pass while the chat stays open: look again when the tab comes back and every few minutes (never while a reply is being written).
+  useFollowUpCheck(sessionId, !isEmbedded && !isGuestPrincipal(principal), () => !!abortControllerRef.current,
+    message => setMessages(prev => [...prev, mapServerMessage(message)]));
 
   // A passed-on message that arrives while they are at the end of the chat is scrolled into view, as a new message would be.
   useEffect(() => {

@@ -178,7 +178,7 @@ def refusal_reason(
     return thread_refusal(transcript, now)
 
 
-def thread_refusal(transcript: List[Any], now: datetime) -> Optional[str]:
+def thread_refusal(transcript: List[Any], now: datetime, min_pause: Optional[float] = None) -> Optional[str]:
     """The checks about the conversation itself, shared by every message Sonic writes first (the opener here and the admin
     digest in ops_digest.py): an existing thread, nothing already waiting, and a real pause since the last message."""
     if not any(_type_of(m) == "human" for m in transcript):
@@ -189,7 +189,7 @@ def thread_refusal(transcript: List[Any], now: datetime) -> Optional[str]:
     seconds = gap_seconds(sent_at(final), now)
     if seconds is None:
         return "unknown_gap"  # an unstamped (older) thread: an unknown time is never guessed
-    if seconds < MIN_PAUSE_SECONDS:
+    if seconds < (MIN_PAUSE_SECONDS if min_pause is None else min_pause):
         return "recent_activity"
     return None
 
@@ -237,7 +237,9 @@ def _task(anchor: Dict[str, Any], today: str) -> str:
         return letters.task(anchor)
     if anchor["kind"] == "loop":
         when = ol.describe_when(anchor.get("due_date", ""), today)
-        return f"ask how this went. {when.capitalize()} they mentioned something coming up: \"{anchor['text']}\""
+        known = [f"{word} {anchor[key]}" for key, word in (("with", "with"), ("where", "at")) if anchor.get(key)]
+        detail = f" ({', '.join(known)}; you may use these names, they told you them)" if known else ""
+        return f"ask how this went. {when.capitalize()} they mentioned something coming up: \"{anchor['text']}\"{detail}"
     if anchor["kind"] == interest_anchor.KIND:
         return (
             "ask ONE short, plain question (under 20 words) that invites them to tell you more about something they said "
@@ -512,19 +514,23 @@ async def open_for_request(
     is_guest: bool = False,
     now: Optional[datetime] = None,
     db=None,
+    returned: bool = False,
+    busy: Callable[[str], bool] = lambda key: False,
 ) -> Optional[Dict[str, Any]]:
-    """The body of POST /api/chat/opening: loads the conversation the way a chat turn does (so an opener lands in the same
+    """The body of POST /api/chat/opening. `returned` is the open page looking again (the tab came back, or some minutes passed): only a
+    same-day follow-up (backend/utils/follow_ups.py) is considered then, never an opener or a digest, and a "no" is not counted. It loads the conversation the way a chat turn does (so an opener lands in the same
     in-memory transcript the next turn will use) and decides. For a user who hasn't opted in, nothing is loaded at all."""
     import asyncio
 
-    from backend.utils import ops_digest
+    from backend.utils import follow_ups, ops_digest
     from backend.utils.user_settings_utils import TOGGLE_LOCKED_USERS
 
     session_id = (session_id or "").strip()
     if not session_id or is_guest or username in TOGGLE_LOCKED_USERS:
         return None
     opener_on = await asyncio.to_thread(get_enabled, username)
-    digest_on = await asyncio.to_thread(ops_digest.get_enabled, username)  # a separate, admin-only toggle
+    opted_in = opener_on
+    digest_on = False if returned else await asyncio.to_thread(ops_digest.get_enabled, username)  # a separate, admin-only toggle
     held_back = None if opener_on else "opener_off"          # why no opener is possible before any gate looks at the conversation (counted below)
     reach_hours = None
     if opener_on:
@@ -543,26 +549,39 @@ async def open_for_request(
         if budget_guard.low_power(await asyncio.to_thread(budget_guard.current_state)):
             opener_on = False
             held_back = "low_power"
-    if not (opener_on or digest_on):
-        await count_refusal(held_back or "opener_off")
-        return None
     key = f"{username}::{session_id}"
-    # Both read the stored thread, megabytes for a long one: on the event loop that froze every request for as long as the database took.
-    if key not in chat_sessions:
-        chat_sessions[key] = await asyncio.to_thread(load, username, session_id)
-    else:
-        await asyncio.to_thread(sync, username, session_id, chat_sessions[key])
+
+    async def transcript() -> List[Any]:
+        # Reads the stored thread, megabytes for a long one: on the event loop that froze every request for as long as the database took.
+        if key not in chat_sessions:
+            chat_sessions[key] = await asyncio.to_thread(load, username, session_id)
+        else:
+            await asyncio.to_thread(sync, username, session_id, chat_sessions[key])
+        return chat_sessions[key]
+
     if digest_on:
         # First, and never together with the opener: once a digest is waiting, the opener's own "already waiting" gate holds.
         posted = await ops_digest.maybe_post_digest(
-            username, session_id, chat_sessions[key], save=save, now=now, is_guest=is_guest, db=db,
+            username, session_id, await transcript(), save=save, now=now, is_guest=is_guest, db=db,
         )
         if posted:
             return posted
+    if opted_in:
+        # A plan whose time has passed comes before anything else Sonic might open with. The thread is only read when there is one.
+        asked = await follow_ups.maybe_follow_up(
+            username, session_id, transcript, tz_name=await asyncio.to_thread(get_timezone, username),
+            invoke=lambda prompt: get_llm(username).ainvoke(prompt), save=save, busy=busy, blocked=held_back, now=now, db=db,
+        )
+        if asked:
+            return asked
+    if returned:
+        return None
     if not opener_on:
+        if not digest_on:
+            await count_refusal(held_back or "opener_off")
         return None
     return await maybe_open_conversation(
-        username, session_id, chat_sessions[key],
+        username, session_id, await transcript(),
         tz_name=await asyncio.to_thread(get_timezone, username),
         invoke=get_llm(username).ainvoke, save=save, now=now, is_guest=is_guest, db=db, min_hours=reach_hours,
     )

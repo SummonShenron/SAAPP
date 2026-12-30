@@ -1034,6 +1034,21 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "same_day_follow_up",
+        "requires": [
+            "backend/utils/follow_ups.py::def maybe_follow_up",
+            "app.py::busy=steering.is_running",
+        ],
+        "month": "2026-12",
+        "title": "Asking how it went the same day",
+        "line": (
+            "I can ask how a plan went the same day: give me a time, like a date at 7, and about an hour after I ask, while the chat is open or "
+            "the next time you open it. It needs Message First on, stops at 8 a day, and can't reach a closed app."
+        ),
+        "keywords": ["same day", "after the date", "ask me after", "how it went today", "follow up today"],
+        "volunteer": [],
+    },
+    {
         "id": "open_loops",
         "requires": [
             "backend/utils/open_loops.py::def select_followup",

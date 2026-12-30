@@ -79,6 +79,10 @@ _FUTURE_CUE_RE = re.compile(
     r"|at \d{1,2}(?::\d{2})? ?(?:am|pm)"
     r"|(?:leaves|leaving|departs|starts|begins|kicks off|is due|are due) at"
     r"|" + _EVENT_NOUN + r"s?\b[^.!?\n]{0,40}\blater"
+    # A bare hour beside something that happens ("a date at 7"), or after saying they have or need to do something ("I have to be there at 7").
+    r"|" + _EVENT_NOUN + r"s?\b[^.!?\n]{0,40}\bat \d{1,2}(?::\d{2})?"
+    r"|at \d{1,2}(?::\d{2})?\b[^.!?\n]{0,40}\b" + _EVENT_NOUN + r"s?"
+    r"|(?:i'?m|i am|i have|i've got|i got|i need to|i have to|i gotta)\b[^.!?\n]{0,60}\bat \d{1,2}(?::\d{2})?(?!\s*(?:%|percent))"
     r")\b",
     re.IGNORECASE,
 )
@@ -141,7 +145,29 @@ _WEEKDAY_WORD_RE = re.compile(r"\b(monday|tuesday|wednesday|thursday|friday|satu
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
-def due_date_issue(due: str, *, user_text: str, previous_reply: str = "", known_dates: Iterable[str] = ()) -> Optional[str]:
+_CLOCK_RE = re.compile(r"\b(?:at|by|@)\s*(\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?(?![\d%:/])|\b(\d{1,2})(?::(\d{2}))?\s?([ap])\.?m\b", re.IGNORECASE)
+
+
+def _day_of_clock(source: str, now_local: datetime) -> Optional[date]:
+    """The day a time with no day means: today while it is still ahead, else tomorrow when am or pm was said. An hour with neither is read
+    as its later one, and only counts for today. None when there is no time."""
+    match = _CLOCK_RE.search(source)
+    if not match:
+        return None
+    hour, minute = int(match.group(1) or match.group(4)), int(match.group(2) or match.group(5) or 0)
+    half = (match.group(3) or match.group(6) or "").lower()
+    if hour > 23 or minute > 59:
+        return None
+    if half:
+        hour = hour % 12 + (12 if half == "p" else 0)
+    elif 1 <= hour <= 11:
+        hour += 12
+    if (hour, minute) > (now_local.hour, now_local.minute):
+        return now_local.date()
+    return now_local.date() + timedelta(days=1) if half else None
+
+
+def due_date_issue(due: str, *, user_text: str, previous_reply: str = "", known_dates: Iterable[str] = (), now_local: Optional[datetime] = None) -> Optional[str]:
     """Why the date on a loop is not the person's own, or None when it is. The model is asked for a calendar date, and when the person gave no day it filled one in (an interview
     mentioned in passing was dated "today", and a reply then wished them luck with it). A date counts as the person's when their words (or the question they just said yes to) hold a
     day word, or when it is the date of something already noted (a later detail of the same event). When the only day they gave is a weekday, the date has to fall on it.
@@ -151,7 +177,8 @@ def due_date_issue(due: str, *, user_text: str, previous_reply: str = "", known_
             return None
         source = f"{user_text or ''}\n{memory_grounding.confirmed_text(user_text or '', previous_reply)}"
         if not _DATE_CUE_RE.search(source):
-            return "no day given"
+            day = _day_of_clock(source, now_local) if now_local else None
+            return None if day and day.isoformat() == due else "no day given"
         said = {w.lower() for w in _WEEKDAY_WORD_RE.findall(source)}
         others = _DATE_CUE_RE.sub(lambda m: "" if _WEEKDAY_WORD_RE.fullmatch(m.group(0)) else "x", source)
         if said and "x" not in others and _WEEKDAYS[date.fromisoformat(due).weekday()] not in said:
@@ -376,6 +403,13 @@ def set_status(db, username: str, loop_id: str, status: str, now: datetime) -> b
     return getattr(result, "matched_count", 0) > 0
 
 
+def claim_for_follow_up(db, username: str, loop_id: str, now: datetime) -> bool:
+    """Marks an open loop asked, only if it is still open: of two pages looking at once, one gets it."""
+    result = db[COLLECTION].update_one({"username": username, "id": loop_id, "status": OPEN}, {"$set": {"status": ASKED, "asked_at": now.isoformat()}})
+    _invalidate(username)
+    return getattr(result, "matched_count", 0) > 0
+
+
 def delete_loop(db, username: str, loop_id: str) -> bool:
     _invalidate(username)
     return getattr(db[COLLECTION].delete_one({"username": username, "id": loop_id}), "deleted_count", 0) > 0
@@ -524,6 +558,8 @@ def describe_when(due_date: str, today: str) -> str:
         today_date = date.fromisoformat(today)
     except ValueError:
         return "recently"
+    if due == today_date:
+        return "earlier today"
     if due == today_date - timedelta(days=1):
         return "yesterday"
     return f"on {due.strftime('%A, %B')} {due.day}"
@@ -659,7 +695,7 @@ async def capture_open_loops(
             if not loop or memory_grounding.ground_note(loop["text"], user_text=message, previous_reply=previous_reply).dropped:
                 continue
             # Its DATE has to be the person's too: with no day in their words the model had to guess one, and a guess saved as an event gets said back as fact.
-            issue = due_date_issue(loop["due_date"], user_text=message, previous_reply=previous_reply, known_dates=[d.get("due_date", "") for d in existing])
+            issue = due_date_issue(loop["due_date"], user_text=message, previous_reply=previous_reply, known_dates=[d.get("due_date", "") for d in existing], now_local=local)
             if issue:
                 logger.info("[open loops] a loop whose date was not the person's own was not saved (%s).", issue)
                 continue

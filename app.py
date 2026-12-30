@@ -619,6 +619,7 @@ class ProactiveOpeningUpdate(BaseModel):
 
 class OpeningRequest(BaseModel):
     session_id: str
+    returned: bool = False      # the open page looking again, not a conversation being opened (backend/utils/follow_ups.py)
 
 class SaveConversationRequest(BaseModel):
     title: str
@@ -5693,6 +5694,7 @@ async def open_conversation(payload: OpeningRequest, current_user = Depends(get_
         username, payload.session_id, chat_sessions,
         load=load_session_messages, sync=sync_session_messages, get_timezone=get_user_timezone,
         get_llm=get_stream_llm, save=save_conversation_turn, is_guest=is_guest_username(username),
+        returned=payload.returned, busy=steering.is_running,
     )
     return {"message": message}
 
