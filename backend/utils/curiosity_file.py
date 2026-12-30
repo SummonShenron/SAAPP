@@ -19,6 +19,8 @@ logger = logging.getLogger("SASS Logger")
 COLLECTION = "agent_curiosity"
 SETTINGS = "user_settings"
 SHARE_CHAT = "curiosity_share_chat"          # the one setting: lines from their chats may be raised with the others
+CLEARED = "curiosity_chats_cleared"          # which chats were cleared or deleted and when, so a reply still being written notes nothing for them
+CLEARED_KEPT = 20
 SHOWN_MOST = 5                               # open lines put in front of Sonic in one turn: the most lately touched
 STALE_DAYS = 14                              # an open line nobody touches for this long is no longer shown
 LEARNED_MOST = 3                             # closed questions read back to Sonic with their answers: the latest ones
@@ -201,11 +203,21 @@ def file_turn(db: Any, username: str, moves: List[Move], group: str, record: str
     return done
 
 
-def forget_chats(db: Any, username: str, session_id: Optional[str] = None) -> None:
+def chat_cleared(db: Any, username: str, session_id: str, since: datetime) -> bool:
+    """Whether this chat (or all of them) was cleared or deleted at or after `since`. Blocking."""
+    doc = db[SETTINGS].find_one({"username": username}, {"_id": 0, CLEARED: 1}) or {}
+    return any(entry.get("session") in (None, session_id) and (_aware(entry.get("at")) or since) >= since for entry in doc.get(CLEARED) or [])
+
+
+def forget_chats(db: Any, username: str, session_id: Optional[str] = None, now: Optional[datetime] = None) -> None:
     """The person cleared or deleted a chat, or all of them: the lines noted there go, and answers given there lose their words. Blocking; a failure is logged, as for the chat's scratch files."""
     def here(doc: Dict[str, Any], group: str, source: str) -> bool:
         return doc.get(group) == CHAT and (session_id is None or (doc.get(source) or {}).get("record") == session_id)
 
+    try:          # first, so that a reply filing at this moment either sees the mark or has its line seen below
+        db[SETTINGS].update_one({"username": username}, {"$push": {CLEARED: {"$each": [{"session": session_id, "at": now or _now()}], "$slice": -CLEARED_KEPT}}}, upsert=True)
+    except Exception as problem:
+        logger.warning("[curiosity] a cleared chat was not marked (%s).", type(problem).__name__)
     try:
         with _writing:
             for doc in _rows(db, username):
@@ -328,7 +340,7 @@ def remove(db: Any, username: str, number: int) -> bool:
 
 
 def change(db: Any, username: str, number: int, text: Optional[str] = None, share: Optional[bool] = None, now: Optional[datetime] = None) -> bool:
-    """Rewrites a line, or sets whether it may be raised with the others. Either counts as touching it, except holding it back. False when there is no such line of this person's. Blocking."""
+    """Rewrites a line (not an answered one), or sets whether it may be raised with the others. Either counts as touching it, except holding it back. False when there is no such line of this person's. Blocking."""
     now = now or _now()
     fields: Dict[str, Any] = {}
     if text is not None:
@@ -339,6 +351,8 @@ def change(db: Any, username: str, number: int, text: Optional[str] = None, shar
         fields["active_at"] = now
     with _writing:
         doc = _get(db, username, number)
+        if doc and doc.get("status") == ANSWERED:          # the answer belongs to these words
+            fields.pop("text", None)
         if doc and fields:
             _set(db, username, doc, fields)
     return bool(doc)

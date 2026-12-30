@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { answerWords, followsSetting, settingNote, stateWords, toMarkdown, whereWords } from './curiosityCore.ts';
+import { answerWords, canReword, followsSetting, settingNote, stateWords, toMarkdown, whereWords } from './curiosityCore.ts';
 
 const line = (over = {}) => ({ number: 1, text: 'What keeps a note?', origin: 'channel', at: '2026-12-28T10:00:00+00:00', status: 'open', answer: '', answered_in: '', answered_at: '', shared: true, chosen: false, ...over });
 const answered = line({ number: 2, status: 'answered', answer: 'Muse says a file.', answered_in: 'muse_checkins', answered_at: '2026-12-29T10:00:00+00:00' });
@@ -18,6 +18,11 @@ test('an answer whose conversation was deleted says so, and only an answered lin
   assert.equal(answerWords(answered), 'Muse says a file.');
   assert.match(answerWords({ ...answered, answer: '' }), /deleted/);
   assert.equal(answerWords(line({ answer: 'left over' })), '');
+});
+
+test('an answered question is not offered for rewording', () => {
+  assert.equal(canReword(answered), false);
+  assert.deepEqual(['open', 'stale', 'dropped'].map(status => canReword(line({ status }))), [true, true, true]);
 });
 
 test('the one setting counts only chat lines without their own switch', () => {

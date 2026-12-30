@@ -22,6 +22,7 @@ The same three things, written as a hidden tag at the end of a reply (`<<<CURIOU
 
 - Only an ordinary reply to an admin is told about the list: never in a safety context, a low mood, a goodbye, a page being written, or for a guest. A reply that was not told is left exactly as written.
 - A reply that already brings something of Sonic's own (a shelf link, a leaning, a question at a lull) is not told how to note one: with the instruction, the shelf link was dropped.
+- A chat cleared or deleted while its reply is still being written gets nothing noted from that reply.
 - With ten of the chat's lines open, no more are noted until some close. A question on a subject the person asked to have left alone is not kept.
 - At a lull, the longest-waiting open line is offered ahead of a leaning or the plain question, under the same limits (once in two hours, not after a question). Once asked, the next message may close it.
 - Asked what it is curious about, Sonic is shown the open lines, private ones too: it is the person's own chat.
@@ -42,4 +43,4 @@ With them, the three latest answered lines of the last thirty days, each with wh
 
 ## What the person can do
 
-Read, edit, delete and download; switch each line; set the one setting. Deleting a line removes its words and keeps its number. Deleting a check-in, thread or chat, or clearing all chats, removes the lines noted in it and the answers given in it. A saved prompt names a line by number and keeps none of its words. Nothing here is written to a log or into memory by the list itself; a question Sonic says aloud is part of that chat like any other words. Switching a line off cannot take back what was already said from it.
+Read, edit, delete and download; switch each line; set the one setting. An answered line's words cannot be changed, since the answer belongs to them. Deleting a line removes its words and keeps its number. Deleting a check-in, thread or chat, or clearing all chats, removes the lines noted in it and the answers given in it. A saved prompt names a line by number and keeps none of its words. Nothing here is written to a log or into memory by the list itself; a question Sonic says aloud is part of that chat like any other words. Switching a line off cannot take back what was already said from it.

@@ -41,6 +41,9 @@ export const followsSetting = (lines: CuriosityLine[]): number => lines.filter(l
 
 export const fromChats = (lines: CuriosityLine[]): number => lines.filter(line => line.origin === 'chat').length;
 
+// an answer belongs to the words it was given to, so an answered line is not reworded
+export const canReword = (line: CuriosityLine): boolean => line.status !== 'answered';
+
 export function settingNote(page: CuriosityPage): string {
   if (!fromChats(page.lines)) return 'No question from your chats yet. This will apply to any Sonic notes.';
   const count = followsSetting(page.lines);

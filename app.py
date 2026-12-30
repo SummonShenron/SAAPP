@@ -998,6 +998,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     previous_reply = open_loops_utils.previous_reply(chat_sessions[history_key])  # so "Friday at 2" can be tied to what Sonic just asked about
     picture_before = life_picture.asked_before(previous_marks)  # Sonic's last reply asked about a part of their life (backend/utils/life_picture.py)
     support_pick = request.support_choice if request.support_choice in support_choice_utils.KEYS else None
+    turn_began = datetime.now(timezone.utc)          # a chat cleared or deleted after this gets no notes from this reply (backend/utils/curiosity_chat.py)
     turn_message = stamp(HumanMessage(content=question, additional_kwargs={support_choice_utils.MODE_MARK: support_pick} if support_pick else {}))     # this turn's own message
     chat_sessions[history_key].append(turn_message)
 
@@ -1959,6 +1960,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             # Asking what it has been reading is answered from the shelf whatever else is going on.
             curiosity_invited = False
             wondered = None          # a question off curiosity.md offered at this lull (backend/utils/curiosity_chat.py)
+            # A page, chart or the like asked for (backend/utils/page_requests.py). Decided here because a turn that writes one has nothing to do with curiosity.md.
+            page_kind_asked = None if (risk_level != RISK_NONE or username == "guest_bty") else page_requests.kind(final_state.get("original_question", question), chat_sessions[history_key], folder=folder_usable_here)
+            # Whether this turn has anything to do with curiosity.md, decided once: a question picked for the lull is then certain to reach the model.
+            curiosity_ok = get_db() is not None and curiosity_chat.may_use(source_type=source_type, guest=is_guest_username(username), allowed=await asyncio.to_thread(sonnet_gate.allowed, username), risk=risk_level != RISK_NONE or safety_plan.active,
+                                                                          closing=is_closing_message(question), page=bool(page_kind_asked), open_mood=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)) == "open")
             shelf_offer = None
             clarify_entry = None
             # A question about its reading, or a short retry of one ("can you try now?"): see backend/utils/reading_shelf.py.
@@ -2036,7 +2042,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                             f"{shelf_offer['item'].get('title', '')} {shelf_offer['item'].get('summary', '')} {shelf_offer['item'].get('topic', '')}", user_profile):
                         shelf_offer = None  # the person asked not to have this subject brought up
                     if shelf_offer is None and lull_ok:
-                        if get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):          # a question off curiosity.md comes first
+                        if curiosity_ok:          # a question off curiosity.md comes first
                             wondered = await asyncio.to_thread(curiosity_chat.next_to_ask, get_db(), username)
                             curiosity_invited = bool(wondered)
                     if shelf_offer is None and lull_ok and not wondered:
@@ -2215,7 +2221,6 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if closing_turn:
                 prompt = prompt + CLOSING_DIRECTIVE
             # A page, chart or the like asked for, or a change to the one just written (backend/utils/page_requests.py): how to write it for the panel beside the chat. Not in a safety context or the embedded view.
-            page_kind_asked = None if (risk_level != RISK_NONE or username == "guest_bty") else page_requests.kind(final_state.get("original_question", question), chat_sessions[history_key], folder=folder_usable_here)
             if page_kind_asked:
                 prompt = prompt + page_requests.block(page_kind_asked)
                 tally(turn_counts, "page_asked")
@@ -2253,8 +2258,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             reply_was_cut = False          # the model stopped for length (backend/utils/reply_cut.py): said under the reply once everything else has been done to it
             # curiosity.md (backend/utils/curiosity_chat.py). Its words go to the model alone: `prompt`, which is checked, rewritten and saved, never holds them.
             curiosity_words, curiosity_gate = "", curiosity_chat.Gate()
-            if (get_db() is not None and curiosity_chat.may_use(source_type=source_type, guest=is_guest_username(username), allowed=await asyncio.to_thread(sonnet_gate.allowed, username), risk=risk_level != RISK_NONE or safety_plan.active,
-                                                               closing=is_closing_message(question), page=bool(page_kind_asked), open_mood=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)) == "open")):
+            if curiosity_ok:
                 curiosity_words = await asyncio.to_thread(curiosity_chat.turn_words, get_db(), username, question, previous_marks.get(curiosity_chat.ASKED_MARK),
                                                           offering=bool(shelf_offer or lean_entry or curiosity_invited))
                 if wondered:
@@ -2693,7 +2697,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             if curiosity_moves and risk_level == RISK_NONE and not safety_plan.active:
                 try:
                     noted = await asyncio.to_thread(curiosity_chat.file_chat, get_db(), username, curiosity_moves, session_id,
-                                                    lambda text: profile_utils.touches_avoided(text, user_profile))
+                                                    lambda text: profile_utils.touches_avoided(text, user_profile), turn_began)
                     for key, amount in noted.items():
                         turn_counts[key] = turn_counts.get(key, 0) + amount
                 except Exception as problem:

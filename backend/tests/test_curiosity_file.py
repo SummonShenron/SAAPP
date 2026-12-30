@@ -228,6 +228,14 @@ def test_an_old_answer_or_one_whose_words_were_deleted_is_not_read_back(db):
     assert cf.learned(db, USER, NOW, own_chat=True) == [] and lines(db)[2]["status"] == "answered"
 
 
+def test_an_answered_line_keeps_its_words_so_the_answer_stays_with_its_question(db):
+    answered(db, "why is the tide high?", "the moon", "1")
+    assert cf.change(db, USER, 1, text="what is a cyclone?", now=NOW) is True
+    assert lines(db)[1]["text"] == "why is the tide high?" and "Learned: the moon" in cf.block(db, USER, NOW)
+    cf.change(db, USER, 1, share=False, now=NOW)          # the switch still works on it
+    assert lines(db)[1]["shared"] is False
+
+
 def test_each_persons_list_is_their_own(db):
     note(db, "CURIOUS: mine?")
     cf.file(db, "someone", cf.split("CURIOUS: theirs?")[1], cf.CHANNEL, "someone:r", "1", NOW)

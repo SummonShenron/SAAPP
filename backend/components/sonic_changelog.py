@@ -2800,8 +2800,8 @@ CHANGELOG = [
     {
         "id": "curiosity_file",
         "requires": [
-            "backend/utils/curiosity_file.py::def file",
-            "backend/utils/curiosity_chat.py::def take",
+            "backend/utils/curiosity_file.py::def file(",
+            "backend/utils/curiosity_chat.py::def take(",
             "local/src/components/CuriosityFile.tsx",
         ],
         "month": "2026-12",

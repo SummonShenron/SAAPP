@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { changeCuriosityLine, deleteCuriosityLine, shareCuriosityChats } from '../api';
-import { answerWords, settingNote, stateWords, toMarkdown, whereWords, type CuriosityLine, type CuriosityPage } from './curiosityCore';
+import { answerWords, canReword, settingNote, stateWords, toMarkdown, whereWords, type CuriosityLine, type CuriosityPage } from './curiosityCore';
 
 interface CuriosityFileProps {
   page: CuriosityPage;
@@ -71,7 +71,7 @@ const CuriosityFile: React.FC<CuriosityFileProps> = ({ page, onChange }) => {
                   <button type="button" className="sonic-folder-btn" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
                   <button type="button" className="sonic-folder-btn sonic-folder-primary" disabled={busy || !editing.text.trim()} onClick={() => { void run(() => changeCuriosityLine(line.number, { text: editing.text }), () => setEditing(null)); }}>Save</button>
                 </>
-              ) : (
+              ) : canReword(line) && (
                 <button type="button" className="sonic-folder-btn" disabled={busy} onClick={() => setEditing({ number: line.number, text: line.text })}>Edit</button>
               )}
               <button type="button" className="sonic-folder-btn" disabled={busy} onClick={() => remove(line)}>Delete</button>

@@ -163,17 +163,53 @@ def test_the_question_for_a_lull_is_the_longest_waiting_one_never_asked():
 def test_a_chat_may_close_any_line_of_theirs_and_keeps_nothing_on_an_avoided_subject():
     db = FakeDB()
     note(db, "CURIOUS: from a chat?")
-    assert cc.file_chat(db, USER, [("answer", 1, "yes")], "s1", lambda text: False) == {"curiosity_file_answered": 1}
+    assert cc.file_chat(db, USER, [("answer", 1, "yes")], "s1", lambda text: False, NOW) == {"curiosity_file_answered": 1}
     assert lines(db)[1]["answered_in"] == "chat"
-    assert cc.file_chat(db, USER, [("add", None, "about the divorce?")], "s1", lambda text: "divorce" in text) == {}
+    assert cc.file_chat(db, USER, [("add", None, "about the divorce?")], "s1", lambda text: "divorce" in text, NOW) == {}
     assert list(lines(db)) == [1]
 
 
 def test_two_turns_of_one_chat_can_each_note_a_question():
     db = FakeDB()
     for text in ("first?", "second?"):
-        assert cc.file_chat(db, USER, [("add", None, text)], "s1", lambda words: False) == {"curiosity_file_added": 1}
+        assert cc.file_chat(db, USER, [("add", None, text)], "s1", lambda words: False, NOW) == {"curiosity_file_added": 1}
     assert sorted(lines(db)) == [1, 2]
+
+
+@pytest.mark.parametrize("cleared, kept", [("s1", False), (None, False), ("s2", True)])
+def test_a_chat_cleared_or_deleted_while_its_reply_was_coming_notes_nothing(cleared, kept):
+    db = FakeDB()
+    cf.forget_chats(db, USER, cleared, now=NOW)
+    done = cc.file_chat(db, USER, [("add", None, "why?")], "s1", lambda text: False, NOW - timedelta(seconds=30))
+    assert bool(done) is kept and bool(lines(db)) is kept
+    assert cc.file_chat(db, USER, [("add", None, "after?")], "s1", lambda text: False, NOW + timedelta(seconds=30))          # a turn begun after the clear notes as usual
+
+
+def test_a_reply_of_a_deleted_chat_closes_no_question_from_elsewhere():
+    db = FakeDB()
+    note(db, "CURIOUS: from the channel?", group=cf.CHANNEL)
+    cf.forget_chats(db, USER, "s1", now=NOW)
+    assert cc.file_chat(db, USER, [("answer", 1, "said in the deleted chat")], "s1", lambda text: False, NOW - timedelta(seconds=30)) == {}
+    assert lines(db)[1]["status"] == "open"
+
+
+def test_a_delete_that_lands_while_the_line_is_written_takes_it_too(monkeypatch):
+    db, real = FakeDB(), cf.file
+
+    def deleted_meanwhile(*args, **kwargs):
+        done = real(*args, **kwargs)
+        cf.forget_chats(db, USER, "s1")
+        return done
+
+    monkeypatch.setattr(cf, "file", deleted_meanwhile)
+    assert cc.file_chat(db, USER, [("add", None, "why?")], "s1", lambda text: False, NOW) == {} and lines(db) == {}
+
+
+def test_only_the_latest_clears_are_remembered():
+    db = FakeDB()
+    for n in range(cf.CLEARED_KEPT + 3):
+        cf.forget_chats(db, USER, f"s{n}")
+    assert len(db[cf.SETTINGS].find_one({"username": USER})[cf.CLEARED]) == cf.CLEARED_KEPT
 
 
 def test_clearing_a_chat_takes_its_lines_and_its_answers():
@@ -282,6 +318,16 @@ def test_a_stopped_reply_is_saved_without_the_tag(chat):
     assert chat.world.saved[-1][1][1] == "Partly.\n\n_[Stopped by user]_" and lines(chat.db) == {}
 
 
+def test_a_chat_deleted_while_the_reply_streams_keeps_no_note_from_it(chat):
+    class Deleted(Voice):
+        async def astream(self, prompt):
+            cf.forget_chats(chat.db, USER, "s1")
+            yield words("Sure.\n<<<CURIOUS: which game?>>>")
+
+    chat.monkeypatch.setattr(app_module, "get_stream_llm", lambda *a, **k: Deleted())
+    assert final(run(turn("i finished the level"))) == "Sure." and lines(chat.db) == {}
+
+
 def quiet_history():
     said = []
     for text in ("i have been playing a lot", "the second world is hard", "the boss took an hour"):
@@ -302,6 +348,18 @@ def test_at_a_lull_a_noted_question_is_offered_and_the_next_message_can_close_it
     run(turn("it is Hades, the roguelike one"))
     assert "<<<CURIOUS 1 ANSWERED" in voice.prompts[1]
     assert (lines(chat.db)[1]["status"], lines(chat.db)[1]["answer"], lines(chat.db)[1]["answered_in"]) == ("answered", "Hades", "chat")
+
+
+def test_a_lull_turn_that_cannot_use_the_list_offers_as_it_would_without_one(chat):
+    """A page asked for at a lull: the noted question could not be sent, so it must not take the lull's place."""
+    note(chat.db, "CURIOUS: which game is it?")
+    quiet_history()
+    chat.monkeypatch.setattr(app_module.page_requests, "kind", lambda *a, **k: "page")
+    chat.monkeypatch.setattr(app_module.page_requests, "block", lambda kind: "")
+    voice = chat.use([words("Nice work. Anything else on today?")])
+    run(turn("lol yeah"))
+    assert "A QUESTION YOU NOTED" not in voice.prompts[0] and "OFFER SOMETHING OF YOUR OWN" in voice.prompts[0]
+    assert cc.next_to_ask(chat.db, USER)["n"] == 1 and "curiosity_offered" not in chat.world.counts
 
 
 def test_a_question_offered_and_not_asked_is_still_waiting(chat):

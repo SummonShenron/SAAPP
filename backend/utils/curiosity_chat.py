@@ -158,7 +158,14 @@ class Gate:
             self.held = self.held[end + len(TAG_CLOSE):]
 
 
-def file_chat(db: Any, username: str, moves: List[notes.Move], session_id: str, avoided: Callable[[str], bool], now: Optional[datetime] = None) -> Dict[str, int]:
-    """Does what a chat reply's tags ask. A question on a subject they asked to have left alone is not kept. Blocking."""
+def file_chat(db: Any, username: str, moves: List[notes.Move], session_id: str, avoided: Callable[[str], bool], since: datetime, now: Optional[datetime] = None) -> Dict[str, int]:
+    """Does what a chat reply's tags ask. A question on a subject they asked to have left alone is not kept, and nothing is for a chat cleared or deleted since `since`, when the turn began. It is looked at
+    again afterwards, because a delete may land while the lines are written. Blocking."""
     wanted = [move for move in moves if not (move[0] == notes.ADD and avoided(move[2]))]
-    return notes.file(db, username, wanted, notes.CHAT, session_id, secrets.token_hex(8), now) if wanted else {}          # its own id: a history's length can repeat
+    if not wanted or notes.chat_cleared(db, username, session_id, since):
+        return {}
+    done = notes.file(db, username, wanted, notes.CHAT, session_id, secrets.token_hex(8), now)          # its own id: a history's length can repeat
+    if notes.chat_cleared(db, username, session_id, since):
+        notes.forget_chats(db, username, session_id)
+        return {}
+    return done
