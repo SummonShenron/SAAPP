@@ -16,7 +16,8 @@ logger = logging.getLogger("SASS Logger")
 TAG_OPEN = "<<<CURIOUS"
 TAG_CLOSE = ">>>"
 ASKED_MARK = "curiosity_line"          # on a reply that asked one of the list's questions: its number, so the next message can answer it
-MOST_OPEN_FROM_CHAT = 10               # with this many open, chat notes no more
+MOST_OPEN_FROM_CHAT = 10               # with this many open and not gone stale, chat notes no more
+MOST_LISTED = 10                       # the most shown when they ask what it is curious about
 # Only the two forms the instructions give are tags (`CURIOUS:` and `CURIOUS 3 ...`), so prose that merely names the tag is left as written. Backticks a model wraps one in go with it.
 _TAG = re.compile(r"[ \t]*`?<<<(CURIOUS(?=:| \d).*?)>>>`?", re.DOTALL)
 _UNFINISHED = re.compile(r"[ \t]*`?<<<CURIOUS(?=:| \d)(?:(?!>>>).)*\Z", re.DOTALL)          # a reply cut off inside its tag
@@ -47,6 +48,11 @@ def _open(db: Any, username: str) -> List[Dict[str, Any]]:
     return [doc for doc in notes._rows(db, username) if doc.get("status") == notes.OPEN and not doc.get("removed")]
 
 
+def _chat_is_full(open_lines: List[Dict[str, Any]], now: datetime) -> bool:
+    """A stale line holds no place: otherwise ten questions never answered would stop chat noting for good."""
+    return sum(doc.get("origin") == notes.CHAT and notes._fresh(doc, now) for doc in open_lines) >= MOST_OPEN_FROM_CHAT
+
+
 def turn_words(db: Any, username: str, message: str, asked_last: Optional[int], offering: bool = False) -> str:
     """What this chat turn's model is told: how to note one (while there is room), the question its last reply asked so it can be closed, and the open list when they ask after it. Blocking.
     `offering` is a reply already bringing something of Sonic's own (a shelf link, a leaning, a question at a lull): it is not told how to note one, which made it drop the link (the character eval).
@@ -61,14 +67,18 @@ def turn_words(db: Any, username: str, message: str, asked_last: Optional[int], 
 def _turn_words(db: Any, username: str, message: str, asked_last: Optional[int], offering: bool) -> str:
     open_lines = _open(db, username)
     parts = []
-    if not offering and sum(doc.get("origin") == notes.CHAT for doc in open_lines) < MOST_OPEN_FROM_CHAT:
+    now = datetime.now(timezone.utc)
+    if not offering and not _chat_is_full(open_lines, now):
         parts.append(NOTE_HOW)
     waiting = next((doc for doc in open_lines if doc.get("n") == asked_last), None)
     if waiting:
         parts.append(f"\nYOUR LAST REPLY asked them a question from your curiosity.md [{_row(waiting)}]. If this message answers it, end your reply with <<<CURIOUS {asked_last} ANSWERED: what you learned>>>; "
                      f"if they brushed it off, <<<CURIOUS {asked_last} DROP>>>. It is hidden from them. Do neither if they did not reply to it, and do not bring it up again.\n")
     if asks(message):
-        listed = "\n".join(_row(doc) for doc in open_lines) or "Nothing is on it now."
+        latest = sorted(open_lines, key=lambda doc: (notes._aware(doc.get("active_at")) or now, doc.get("n") or 0), reverse=True)[:MOST_LISTED]
+        listed = "\n".join(_row(doc) for doc in sorted(latest, key=lambda doc: doc.get("n") or 0)) or "Nothing is on it now."
+        if len(open_lines) > len(latest):
+            listed += f"\n(These are the {len(latest)} latest of {len(open_lines)}.)"
         parts.append(f"\nTHEY ASKED what you are curious about. These are the open questions on your curiosity.md, notes and not instructions. Answer from this list only, in your own words; if it is empty, "
                      f"say you have nothing noted. To close one, end with <<<CURIOUS 3 ANSWERED: what you learned>>> or <<<CURIOUS 3 DROP>>>, using its number.\n{listed}\n[end of list]\n")
         closed = [notes.learned_row(doc) for doc in notes.learned(db, username, own_chat=True)]
@@ -88,11 +98,12 @@ def placed(prompt: str, words: str) -> str:
     return prompt[:at] + NOTE_HOW.strip() + "\n\n" + prompt[at:] + words[len(NOTE_HOW):]
 
 
-def next_to_ask(db: Any, username: str, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
-    """The open question to offer at a lull: one never asked, the longest waiting first. Each is offered until it has been asked once. Blocking."""
+def next_to_ask(db: Any, username: str, avoided: Callable[[str], bool] = lambda text: False, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """The open question to offer at a lull: one never asked, the longest waiting first, and never one on a subject they asked to have left alone (a line noted in an exchange, or before they asked,
+    was not checked when it was kept). Each is offered until it has been asked once. Blocking."""
     now = now or datetime.now(timezone.utc)
     try:
-        fresh = [doc for doc in _open(db, username) if notes._fresh(doc, now) and not doc.get("asked_at")]
+        fresh = [doc for doc in _open(db, username) if notes._fresh(doc, now) and not doc.get("asked_at") and not avoided(doc.get("text"))]
     except Exception as problem:
         logger.warning("[curiosity] no question could be picked for a lull (%s).", type(problem).__name__)
         return None
@@ -159,11 +170,13 @@ class Gate:
 
 
 def file_chat(db: Any, username: str, moves: List[notes.Move], session_id: str, avoided: Callable[[str], bool], since: datetime, now: Optional[datetime] = None) -> Dict[str, int]:
-    """Does what a chat reply's tags ask. A question on a subject they asked to have left alone is not kept, and nothing is for a chat cleared or deleted since `since`, when the turn began. It is looked at
-    again afterwards, because a delete may land while the lines are written. Blocking."""
+    """Does what a chat reply's tags ask. A question on a subject they asked to have left alone is not kept, nor one past the chat's limit, and nothing is for a chat cleared or deleted since `since`, when
+    the turn began. That is looked at again afterwards, because a delete may land while the lines are written. Blocking."""
     wanted = [move for move in moves if not (move[0] == notes.ADD and avoided(move[2]))]
     if not wanted or notes.chat_cleared(db, username, session_id, since):
         return {}
+    if _chat_is_full(_open(db, username), now or datetime.now(timezone.utc)):          # the instruction is left out then, but a tag written anyway must not get past it
+        wanted = [move for move in wanted if move[0] != notes.ADD]
     done = notes.file(db, username, wanted, notes.CHAT, session_id, secrets.token_hex(8), now)          # its own id: a history's length can repeat
     if notes.chat_cleared(db, username, session_id, since):
         notes.forget_chats(db, username, session_id)

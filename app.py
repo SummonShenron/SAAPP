@@ -2043,7 +2043,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         shelf_offer = None  # the person asked not to have this subject brought up
                     if shelf_offer is None and lull_ok:
                         if curiosity_ok:          # a question off curiosity.md comes first
-                            wondered = await asyncio.to_thread(curiosity_chat.next_to_ask, get_db(), username)
+                            wondered = await asyncio.to_thread(curiosity_chat.next_to_ask, get_db(), username, lambda text: profile_utils.touches_avoided(text, user_profile))
                             curiosity_invited = bool(wondered)
                     if shelf_offer is None and lull_ok and not wondered:
                         # Nothing on the shelf this person has not seen and no earlier conversation to pick back up: one of Sonic's own leanings

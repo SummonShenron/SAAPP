@@ -104,6 +104,47 @@ def test_a_turn_is_told_how_to_note_until_ten_chat_lines_are_open():
     assert cc.turn_words(db, USER, "hi", None) == cc.NOTE_HOW
 
 
+def test_a_tag_written_anyway_does_not_get_past_the_chats_limit_and_stale_lines_hold_no_place():
+    db = FakeDB()
+    for n in range(cc.MOST_OPEN_FROM_CHAT - 1):
+        note(db, f"CURIOUS: q{n}?", turn_id=str(n))
+    note(db, "CURIOUS: long ago?", turn_id="old", now=NOW - timedelta(days=30))
+    add = lambda text: cc.file_chat(db, USER, [("add", None, text)], "s1", lambda words: False, NOW)
+    assert add("the tenth?") == {"curiosity_file_added": 1} and cc.turn_words(db, USER, "hi", None) == ""
+    assert add("one too many?") == {}
+    assert cc.file_chat(db, USER, [("answer", 1, "done"), ("add", None, "still full?")], "s1", lambda words: False, NOW) == {"curiosity_file_answered": 1}
+    assert add("room again?") == {"curiosity_file_added": 1}
+
+
+def test_asked_after_only_the_latest_touched_are_listed():
+    db = FakeDB()
+    for n in range(cc.MOST_LISTED + 2):
+        note(db, f"CURIOUS: q{n}?", group=cf.CHANNEL, turn_id=str(n), now=NOW - timedelta(days=20 - n))
+    told = cc.turn_words(db, USER, "what are you curious about?", None)
+    assert "#1: q0?" not in told and "#2: q1?" not in told and "\n#3: q2?" in told and f"#12: q11?\n(These are the 10 latest of 12.)\n[end of list]" in told
+    note(db, "CURIOUS 1 DROP", turn_id="a")
+    note(db, "CURIOUS 2 DROP", turn_id="b")
+    assert "latest of" not in cc.turn_words(db, USER, "what are you curious about?", None)
+
+
+def test_a_question_on_a_subject_left_alone_is_never_the_one_for_a_lull():
+    db = FakeDB()
+    note(db, "CURIOUS: how is the divorce going?", group=cf.CHANNEL)
+    note(db, "CURIOUS: which game?", group=cf.CHANNEL, turn_id="2")
+    assert cc.next_to_ask(db, USER, lambda text: "divorce" in text)["n"] == 2
+    assert cc.next_to_ask(db, USER)["n"] == 1
+
+
+def test_at_a_lull_the_persons_left_alone_subjects_are_honoured(chat):
+    note(chat.db, "CURIOUS: how is the divorce going?", group=cf.CHANNEL)
+    quiet_history()
+    seen = []
+    chat.monkeypatch.setattr(app_module.profile_utils, "touches_avoided", lambda text, profile: seen.append((text, type(profile))) or "divorce" in str(text))
+    voice = chat.use([words("Nice work.")])
+    run(turn("lol yeah"))
+    assert "A QUESTION YOU NOTED" not in voice.prompts[0] and ("how is the divorce going?", dict) in seen
+
+
 def test_a_reply_already_bringing_something_of_its_own_is_not_told_how_to_note_but_the_rest_still_reaches_it():
     db = FakeDB()
     note(db, "CURIOUS: which game?")
