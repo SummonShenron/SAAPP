@@ -92,7 +92,8 @@ def check_points(points: Any, pages: List[Dict[str, Any]]) -> List[Dict[str, Any
             continue
         text = _LINK_RE.sub("", _flat(point.get("text"), POINT_CHARS)).strip()
         named = point.get("sources") if isinstance(point.get("sources"), list) else []
-        numbers = [n for n in dict.fromkeys(named) if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(pages)]
+        # Kept to whole numbers before repeats are dropped: the model can send anything here, and a list inside the list cannot be compared.
+        numbers = list(dict.fromkeys(n for n in named if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(pages)))
         if not text or not numbers:
             continue
         there = _numbers(" ".join(f"{pages[n - 1].get('title', '')} {pages[n - 1].get('text', '')}" for n in numbers))
@@ -146,11 +147,14 @@ def mark_told(db, username: str, write_up_id: str) -> None:
 
 
 def mark_opened(db, username: str, write_up_id: str, now: Optional[datetime] = None) -> bool:
-    """True the first time."""
+    """Marks it read and counts it. True the first time."""
     doc = db[COLLECTION].find_one({"username": username, "id": write_up_id})
     if not doc or doc.get("opened_at"):
         return False
     db[COLLECTION].update_one({"username": username, "id": write_up_id}, {"$set": {"opened_at": (now or datetime.now(timezone.utc)).isoformat()}})
+    from backend.utils.self_counters import record_turn_counts
+
+    record_turn_counts({"write_up_opened": 1})
     return True
 
 

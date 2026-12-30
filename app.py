@@ -399,7 +399,7 @@ async def lifespan(app: FastAPI):
     follow_up_task = spawn_background_task(follow_up_schedule.run_schedule(get_db, lambda username, session_id, now: initiation_utils.open_for_request(
         username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, get_timezone=get_user_timezone,
         get_llm=get_stream_llm, save=save_conversation_turn, busy=steering.is_running, embed=embed_text, now=now, from_schedule=True),
-        write=lambda db, username, now: write_up_service.maybe_write(db, username, get_user_timezone(username), get_stream_llm, now=now)))
+        write=lambda db, username, now: write_up_service.maybe_write(db, username, get_user_timezone, get_stream_llm, now=now)))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -6661,8 +6661,7 @@ async def list_write_ups(current_user = Depends(get_current_user)):
 @app.post("/api/write-ups/{write_up_id}/opened")
 async def open_write_up(write_up_id: str, current_user = Depends(get_member_user)):
     username = _tasks_user(current_user)
-    if await asyncio.to_thread(write_ups_utils.mark_opened, _tasks_db_or_503(), username, write_up_id):
-        await asyncio.to_thread(record_turn_counts, {"write_up_opened": 1})
+    await asyncio.to_thread(write_ups_utils.mark_opened, _tasks_db_or_503(), username, write_up_id)
     return {"status": "ok"}
 
 

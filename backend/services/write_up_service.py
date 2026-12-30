@@ -24,6 +24,7 @@ CHATS_READ = 2                       # their newest chats, for what they have be
 DAYS_BACK = 7
 FROM_HOUR = 10                       # not before this on their clock, so a day's talk is not half missed
 TIMEOUT_SECONDS = 180
+_FENCE_RE = re.compile(r"<{3,}|>{3,}")          # the marks the prompts put around page text, which a page must not be able to write
 
 Invoke = Callable[[str], Awaitable[Any]]
 
@@ -149,7 +150,7 @@ def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Call
 async def maybe_write(
     db,
     username: str,
-    tz_name: Optional[str],
+    get_timezone: Callable[[str], Optional[str]],
     get_llm: Callable[[str], Any],
     *,
     now: Optional[datetime] = None,
@@ -161,6 +162,7 @@ async def maybe_write(
     """The write-up made, or None. Never raises."""
     moment = now or datetime.now(timezone.utc)
     try:
+        tz_name = await asyncio.to_thread(get_timezone, username)          # a database read, so never on the event loop
         found = await asyncio.to_thread(_ready, db, username, tz_name, moment, chats)
         if found is None:
             return None
@@ -179,7 +181,10 @@ async def maybe_write(
         turn = llm_turns.begin(username)
         try:
             invoke = get_llm(username).ainvoke
-            return await asyncio.wait_for(_write(db, username, today, moment, lines, profile, invoke, search, fetch), TIMEOUT_SECONDS)
+            done = [doc["title"] for doc in await asyncio.to_thread(write_ups.of, db, username)]
+            # The time limit is on the model and the web only: a save cut off half way would be recorded as failed and still happen.
+            draft = await asyncio.wait_for(_draft(db, lines, done, profile, invoke, search, fetch), TIMEOUT_SECONDS)
+            return await _keep(db, username, today, moment, draft)
         except Exception as problem:
             logger.warning("[write ups] a look failed (%s).", type(problem).__name__)
             await asyncio.to_thread(write_ups.record_look, db, username, today, write_ups.FAILED, moment)
@@ -193,20 +198,17 @@ async def maybe_write(
         return None
 
 
-async def _write(db, username, today, now, lines, profile, invoke, search, fetch) -> Optional[Dict[str, Any]]:
-    async def came_to(reason: str, title: str = "") -> None:
-        await asyncio.to_thread(write_ups.record_look, db, username, today, write_ups.NOTHING, now, title, reason)
-        await asyncio.to_thread(_count, "write_up_nothing")
-
-    done = [doc["title"] for doc in await asyncio.to_thread(write_ups.of, db, username)]
+async def _draft(db, lines, done, profile, invoke, search, fetch) -> Dict[str, Any]:
+    """What the model and the web came to, with nothing written down: {"reason", "title"} for nothing, else {"pick", "points", "pages", "next_step"}."""
     chosen = _json(await invoke(pick_prompt(lines, done))).get("pick")
     pick = write_ups.check_pick(chosen, lines, done, profile)
     if pick is None:
-        return await came_to("refused_pick" if chosen else "nothing_worth_it")
-    pages = await user_task_runner.web_candidates(db, {"details": "", "seen_urls": []}, pick["query"], search, fetch)
-    pages = [page for page in pages if page.get("text")]
+        return {"reason": "refused_pick" if chosen else "nothing_worth_it", "title": ""}
+    found = await user_task_runner.web_candidates(db, {"details": "", "seen_urls": []}, pick["query"], search, fetch)
+    # Once each: a search can list a page twice, and one page is never two sources.
+    pages = list({page["url"]: {**page, "title": _FENCE_RE.sub("", page["title"]), "text": _FENCE_RE.sub("", page["text"])} for page in found if page.get("text")}.values())
     if len(pages) < 2:
-        return await came_to("not_enough_found", pick["title"])
+        return {"reason": "not_enough_found", "title": pick["title"]}
     draft = _json(await invoke(write_prompt(pick, pages)))
     points = write_ups.check_points(draft.get("points"), pages)
     if points:
@@ -214,8 +216,17 @@ async def _write(db, username, today, now, lines, profile, invoke, search, fetch
         supported = set(n for n in supported if isinstance(n, int)) if isinstance(supported, list) else set()
         points = [point for i, point in enumerate(points, start=1) if i in supported]
     if len(points) < write_ups.MIN_POINTS:
-        return await came_to("not_supported", pick["title"])
-    doc = await asyncio.to_thread(write_ups.save, db, username, pick, points, pages, str(draft.get("next_step") or ""), now)
-    await asyncio.to_thread(write_ups.record_look, db, username, today, write_ups.WRITTEN, now, pick["title"])
+        return {"reason": "not_supported", "title": pick["title"]}
+    return {"pick": pick, "points": points, "pages": pages, "next_step": str(draft.get("next_step") or "")}
+
+
+async def _keep(db, username, today, now, draft) -> Optional[Dict[str, Any]]:
+    """Saves the write-up, or records why there is none."""
+    if "pick" not in draft:
+        await asyncio.to_thread(write_ups.record_look, db, username, today, write_ups.NOTHING, now, draft["title"], draft["reason"])
+        await asyncio.to_thread(_count, "write_up_nothing")
+        return None
+    doc = await asyncio.to_thread(write_ups.save, db, username, draft["pick"], draft["points"], draft["pages"], draft["next_step"], now)
+    await asyncio.to_thread(write_ups.record_look, db, username, today, write_ups.WRITTEN, now, draft["pick"]["title"])
     await asyncio.to_thread(_count, "write_up_written")
     return doc
