@@ -10,6 +10,8 @@ import asyncio
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from backend.utils import shared_ledger
+
 LOOK_UP = "look_up_check_ins"
 ALLOWED = (LOOK_UP,)
 MAX_LOOKUPS = 2                       # for one turn, on either side
@@ -162,14 +164,14 @@ class Lookup:
     """One turn's tool calls: `await lookup(name, args)` returns the words the model is given back. `made` is what was asked and returned; `ids` the records that were shown.
     `declaration` is the search it answers: the check-ins' own, or the shared channel's (backend/utils/agent_channel.py). `code` (backend/utils/peer_code.py, `Reader`) is the second tool, with its own limit."""
 
-    def __init__(self, find: Search, declaration: Dict[str, Any] = DECLARATION, code: Optional[Any] = None) -> None:
-        self._find, self.declaration, self.code = find, declaration, code
+    def __init__(self, find: Search, declaration: Dict[str, Any] = DECLARATION, code: Optional[Any] = None, outside: Optional[Any] = None) -> None:
+        self._find, self.declaration, self.code, self.outside = find, declaration, code, outside
         self.made: List[Dict[str, str]] = []
         self.ids: Set[str] = set()
 
     @property
     def declarations(self) -> List[Dict[str, Any]]:
-        return [self.declaration, *([self.code.declaration] if self.code else [])]
+        return [self.declaration, *(reader.declaration for reader in (self.code, self.outside) if reader)]
 
     @property
     def searches(self) -> int:
@@ -177,19 +179,28 @@ class Lookup:
 
     @property
     def code_reads(self) -> int:
-        return len(self.made) - self.searches
+        return self._used(self.code)
+
+    @property
+    def outside_reads(self) -> int:
+        return self._used(self.outside)
+
+    def _used(self, reader: Optional[Any]) -> int:
+        return sum(one.get("tool") == reader.name for one in self.made) if reader else 0
 
     @property
     def steps(self) -> int:
         """How many tool calls a turn can have answered."""
-        return MAX_LOOKUPS + (self.code.most if self.code else 0)
+        return MAX_LOOKUPS + sum(reader.most for reader in (self.code, self.outside) if reader)
 
     async def __call__(self, name: str, args: Any) -> str:
-        if self.code and name == self.code.name:
-            if self.code_reads >= self.code.most:
-                return self.code.used_up
-            text = await asyncio.to_thread(self.code.look, args)
-            self.made.append({"tool": name, "query": self.code.asked(args), "result": text})
+        reader = next((one for one in (self.code, self.outside) if one and one.name == name), None)
+        if reader:
+            if self._used(reader) >= reader.most:
+                return reader.used_up
+            text = await asyncio.to_thread(reader.look, args)
+            links = getattr(reader, "links", None)
+            self.made.append({"tool": name, "query": reader.asked(args), "result": text, **({"links": list(links)} if links else {})})
             return text
         if name != self.declaration["name"]:
             return NO_SUCH_TOOL
@@ -197,6 +208,6 @@ class Lookup:
             return USED_UP
         query = str((args.get("query") if isinstance(args, dict) else "") or "")[:QUERY_CHARS]
         text, ids = await asyncio.to_thread(self._find, query)
-        self.made.append({"query": query, "result": text})
+        self.made.append({"query": query, "result": shared_ledger.referred(text)})          # a ledger read is kept as its entry numbers
         self.ids.update(ids)
         return text

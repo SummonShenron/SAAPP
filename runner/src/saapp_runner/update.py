@@ -11,7 +11,8 @@ Scheduler's restart on failure, launchd's keep-alive, systemd's restart on failu
 running (SAAPP does not offer one then).
 
 A FAILED UPDATE leaves the old runner in place (pip builds the new one before it removes the old), is remembered for a few hours so it is not retried every few seconds, and is reported to SAAPP as the
-status `update_failed`, which the page turns into a sentence.
+status `update_failed`, which the page turns into a sentence. A release that was NOT FOUND waits only minutes: SAAPP can ask for a version a moment before its tag is pushed. After `NOT_FOUND_TRIES`
+of those in a row it waits the few hours like any other failure.
 
 KNOWN LIMIT: the archive is not checked against a published hash. GitHub archives are not guaranteed to be byte-identical from one request to the next, so a hash would need a published artifact; the
 protection today is the address (the owner's own repository, over https) and that only a newer release is accepted.
@@ -29,6 +30,8 @@ from .execute import no_window
 
 EXIT_RESTART = 75                 # EX_TEMPFAIL: "try again" to every system's start-at-login entry
 RETRY_AFTER_FAILURE_HOURS = 6.0
+RETRY_AFTER_NOT_FOUND_MINUTES = 5.0       # the release's tag is not pushed yet
+NOT_FOUND_TRIES = 12                      # about an hour of those, then the long wait
 _VERSION_RE = re.compile(r"^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$")
 _SOURCE_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})/archive/refs/tags/runner-v\d{1,4}\.\d{1,4}\.\d{1,4}\.zip$")
 
@@ -85,12 +88,18 @@ def _record_path():
 
 
 NOT_A_RELEASE = "not_release"      # the reason recorded when this runner cannot update itself at all (installed from a folder)
+NOT_FOUND = "not_found"            # the reason recorded when the release's archive is not there (yet)
 
 
 def record_attempt(version: str, ok: bool, reason: str = "") -> None:
+    extra: Dict[str, Any] = {"reason": reason} if reason else {}
+    if reason == NOT_FOUND:
+        last = _last_attempt()
+        same = (last.get("reason"), last.get("version"), last.get("from")) == (NOT_FOUND, version, __version__)
+        extra["tries"] = (int(last.get("tries") or 0) if same else 0) + 1
     try:
         home().mkdir(parents=True, exist_ok=True)
-        _record_path().write_text(json.dumps({"version": version, "from": __version__, "ok": ok, "at": time.time(), **({"reason": reason} if reason else {})}), encoding="utf-8")
+        _record_path().write_text(json.dumps({"version": version, "from": __version__, "ok": ok, "at": time.time(), **extra}), encoding="utf-8")
     except OSError:
         pass
 
@@ -111,11 +120,14 @@ def failure_status(now: Optional[float] = None) -> str:
 
 
 def failed_recently(version: Optional[str] = None, now: Optional[float] = None) -> bool:
-    """Whether the last update attempt from THIS version failed within the last few hours (for `version` when given). A runner that has since been replaced by hand is no longer the one that failed."""
+    """Whether the last update attempt from THIS version failed recently (for `version` when given): within a few hours, or a few minutes when the release was not found. A runner that has since been
+    replaced by hand is no longer the one that failed."""
     last = _last_attempt()
     if not last or last.get("ok") or last.get("from") != __version__ or (version is not None and last.get("version") != version):
         return False
-    return ((now if now is not None else time.time()) - float(last.get("at") or 0)) < RETRY_AFTER_FAILURE_HOURS * 3600
+    soon = last.get("reason") == NOT_FOUND and int(last.get("tries") or 0) < NOT_FOUND_TRIES
+    wait = RETRY_AFTER_NOT_FOUND_MINUTES * 60 if soon else RETRY_AFTER_FAILURE_HOURS * 3600
+    return ((now if now is not None else time.time()) - float(last.get("at") or 0)) < wait
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -156,7 +168,7 @@ def apply(offered: Any, run: Run = _pip, verify: Callable[[], str] = _installed_
         url = archive_url(repo[0], repo[1], target)
     code, output = run([sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check", url])
     if code != 0:
-        record_attempt(target, False)
+        record_attempt(target, False, NOT_FOUND if "404 Client Error" in output else "")
         return False, f"The update to {target} did not install (pip exit code {code}). {_last_line(output)} The current version keeps running."
     installed = verify()
     if installed != target:

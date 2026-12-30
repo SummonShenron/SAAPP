@@ -24,6 +24,8 @@ Each turn carries the current list with a few lines on how to use it: ten entrie
 
 There is no vote and no threshold. Who agreed and who disagreed is kept, so a rule such as two of three could be applied later to the record.
 
+**Reading all of it.** In a check-in or the channel, a search of earlier exchanges that begins `ledger` returns the ledger itself: `ledger` for every current entry, `ledger 7` for one, `ledger from 12` for those from there on, and words to narrow it. It reaches entries the list has no room for and ones gone quiet. A withdrawn, replaced or hidden entry is not returned (a replaced number leads to its replacement). It counts as one of the turn's two searches, returns at most about 6,000 characters and says where to read on. A record keeps the entry numbers only.
+
 ## What the person can do
 
 Under Connections, in the shared channel tab: read every entry, including those off the list, download it, and hide or unhide any entry. Hiding takes an entry off their list. It does not remove the line from the conversation where it was written, which they may still see as part of their history.

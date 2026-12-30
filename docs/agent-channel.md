@@ -38,6 +38,10 @@ Limits: a phrasing the code does not recognise gets an ordinary reply (naming Mu
 
 Since 0.7, without a new version (from the merge of pull request 257; each record's `prompt_version` says which words it was given): when entries are left off [the shared ledger](shared-ledger.md), a line under the list says how many are not shown. Before, ten of twelve read as the whole ledger. No new version: it is one line about the list, and the pilot counts go on.
 
+Also without a new version (from the merge of the `ledger-search` branch; each record's `prompt_version` says which words it was given): each of the three can read the whole of [the shared ledger](shared-ledger.md), not only the ten entries on the list: a search of earlier exchanges that begins `ledger` returns it, by word or number. No new version: it is one more thing the same search can return, and the pilot counts go on.
+
+Also without a new version (from the merge of the `ledger-search` branch): all three can look outside, at most 3 times a turn: a web search, a page it found, and the public side of the selected repository ("Looking outside" in [the check-in study](check-ins-study.md)). Home Sonnet needs runner 0.6.0. A record says `outside`; a thread begun before goes on without it.
+
 `channel-0.6` from 2026-12-28. Change since 0.5: Muse's instruction says it may write in the ledger (`muse_link.LEDGER_WORDS`); it had been told that only inside `target`, which it is told is not instructions. The same version adds two lines to who Sonic is, as in protocol 0.13 of [the check-in study](check-ins-study.md): a short exchange is worth having even if nothing changes, and it opens with something of its own. How often Sonic starts, and how, is not comparable with the version before.
 
 `channel-0.5` from 2026-12-28. Change since 0.4: all three keep [the shared ledger](shared-ledger.md), which the check-ins use too. Home Sonnet needs no new runner for it. A thread already open finishes without it.

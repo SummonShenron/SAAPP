@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pymongo.errors import DuplicateKeyError
 
-from backend.utils import peer_code, shared_ledger
+from backend.utils import peer_code, peer_outside, shared_ledger
 
 KEYS, THREADS = "saapp_sonnet_keys", "saapp_sonnet_threads"
 
@@ -218,12 +218,12 @@ def authenticate(db: Any, presented: Any, now: Optional[datetime] = None) -> Opt
     return doc
 
 
-def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, history: Optional[bool] = None, holding: Optional[bool] = None, code: Optional[bool] = None) -> None:
+def check_in(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, history: Optional[bool] = None, holding: Optional[bool] = None, code: Optional[bool] = None, outside: Optional[bool] = None) -> None:
     """The home WORKER is there: it asked to be given work, or took some (`sonnet_say.py`, which uses the same key to send or to look, does neither). Writes `last_seen_at`, at most every
     LAST_SEEN_EVERY_SECONDS. `history`: it answers quiet turns as a copy of the person's coding conversation. `holding`: it is leaving quiet turns for now, for the plan's limits. `code`: it can give a quiet turn the
     reading of public code. None leaves any of them as it was. Blocking."""
     now = now or _now()
-    for name, value in (("history", history), ("holding", holding), ("code", code)):
+    for name, value in (("history", history), ("holding", holding), ("code", code), ("outside", outside)):
         if value is not None and bool(key.get(name)) != value:
             db[KEYS].update_one({"_id": key["_id"]}, {"$set": {name: value}})
             key[name] = value
@@ -253,10 +253,19 @@ def channel_ready(db: Any, username: str, now: Optional[datetime] = None, within
     return any(not doc.get("holding") and (_aware(doc.get("channel_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=within) for doc in _live_keys(db, username))
 
 
+def outside_ready(db: Any, username: str, now: Optional[datetime] = None) -> bool:
+    """Whether a home worker seen lately can look outside on a quiet turn (backend/utils/peer_outside.py), as `code_ready`. Blocking."""
+    return _ready(db, username, "outside", now)
+
+
 def code_ready(db: Any, username: str, now: Optional[datetime] = None) -> bool:
     """Whether a home worker seen lately can read public code on a quiet turn. An older one is not offered it, so no record says it had it. Blocking."""
+    return _ready(db, username, "code", now)
+
+
+def _ready(db: Any, username: str, able: str, now: Optional[datetime]) -> bool:
     now = now or _now()
-    return any(doc.get("code") and not doc.get("holding") and (_aware(doc.get("last_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CHANNEL_AROUND_SECONDS)
+    return any(doc.get(able) and not doc.get("holding") and (_aware(doc.get("last_seen_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= now - timedelta(seconds=CHANNEL_AROUND_SECONDS)
                for doc in _live_keys(db, username))
 
 
@@ -383,7 +392,8 @@ def _view(doc: Dict[str, Any]) -> Dict[str, Any]:
             "rounds": _rounds(doc), "messages": messages, "error": doc.get("error") or "", "delivered": bool(doc.get("delivered")), "peer_model": doc.get("peer_model") or "",
             **({"calls": doc["calls"]} if doc.get("calls") else {}), **({"earlier": doc["earlier"]} if doc.get("earlier") else {}),
             **({"conversation": doc["conversation"]} if doc.get("conversation") else {}),
-            **({"tools": doc["tools"]} if doc.get("tools") else {}), **({"lookups": doc["lookups"]} if doc.get("lookups") else {})}
+            **({"tools": doc["tools"]} if doc.get("tools") else {}), **({"outside_words": peer_outside.words()} if peer_outside.NAME in (doc.get("tools") or []) else {}),
+            **({"lookups": doc["lookups"]} if doc.get("lookups") else {})}
 
 
 def ensure_room(db: Any, username: str, purpose: str, now: Optional[datetime] = None) -> None:
@@ -657,12 +667,12 @@ def status(db: Any, username: str, now: Optional[datetime] = None) -> Dict[str, 
 # The home side
 # ---------------------------------------------------------------------------------------------------------------
 
-def next_thread(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, code: bool = False) -> Optional[str]:
+def next_thread(db: Any, key: Dict[str, Any], now: Optional[datetime] = None, checkins: bool = False, channel: bool = False, code: bool = False, outside: bool = False) -> Optional[str]:
     """The id of the person's oldest thread waiting for home-Sonnet, or None. It does NOT claim it. One that offers code reading waits for a worker that can do it, so no record says a worker had a tool it did not. Blocking."""
     now = now or _now()
     _sweep(db, key["username"], now)
     left_out = {purpose for purpose, able in ((CHECKIN, checkins), (CHANNEL, channel)) if not able}
-    waiting = [doc for doc in db[THREADS].find({"username": key["username"], "status": WAITING, "waiting_on": SONNET}) if doc.get("purpose") not in left_out and (code or peer_code.NAME not in (doc.get("tools") or []))]
+    waiting = [doc for doc in db[THREADS].find({"username": key["username"], "status": WAITING, "waiting_on": SONNET}) if doc.get("purpose") not in left_out and (code or peer_code.NAME not in (doc.get("tools") or [])) and (outside or peer_outside.NAME not in (doc.get("tools") or []))]
     waiting.sort(key=lambda doc: _aware(doc.get("created_at")) or now)
     return waiting[0]["_id"] if waiting else None
 
@@ -806,7 +816,7 @@ def notify(username: str) -> None:
             pass                                      # that call's loop has gone away; the call ends by itself
 
 
-async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS, checkins: bool = False, channel: bool = False, history: bool = False, holding: bool = False, code: bool = False) -> Optional[str]:
+async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS, checkins: bool = False, channel: bool = False, history: bool = False, holding: bool = False, code: bool = False, outside: bool = False) -> Optional[str]:
     """What the endpoint behind `next` does: the id of a thread waiting for home-Sonnet now, or held for up to `wait` seconds until one is saved. One database read when it arrives and one when it wakes. Raises
     Refused("too_many_held") when too many are already held."""
     global _held
@@ -819,15 +829,15 @@ async def wait_for_work(db: Any, key: Dict[str, Any], wait: float = HOLD_SECONDS
     _waiters.setdefault(username, []).append(entry)         # before the first read, so a thread saved between the read and the wait is not missed
     try:
         if wait > 0:                                        # the worker waiting for work; `--check` and a dry run only look
-            await asyncio.to_thread(check_in, db, key, None, checkins, channel, history, holding, code)
-        found = await asyncio.to_thread(next_thread, db, key, None, checkins, channel, code)
+            await asyncio.to_thread(check_in, db, key, None, checkins, channel, history, holding, code, outside)
+        found = await asyncio.to_thread(next_thread, db, key, None, checkins, channel, code, outside)
         if found or wait <= 0:
             return found
         try:
             await asyncio.wait_for(entry[1].wait(), wait)
         except asyncio.TimeoutError:
             return None
-        return await asyncio.to_thread(next_thread, db, key, None, checkins, channel, code)
+        return await asyncio.to_thread(next_thread, db, key, None, checkins, channel, code, outside)
     finally:
         _held -= 1
         mine = _waiters.get(username, [])

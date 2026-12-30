@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from backend.services import checkin_service as shared
 from backend.services import muse_checkin_service
 from backend.utils import agent_channel as channel
-from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, shared_ledger, sonnet_link
+from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -214,10 +214,14 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     if record.get("code_repo"):
         sonnet_too = await asyncio.to_thread(sonnet_link.code_ready, db, record["username"], now)
         code = peer_code.about(record["code_repo"], "Muse and Home Sonnet" if sonnet_too else "Muse")
+    if record.get("outside"):
+        sonnet_too = await asyncio.to_thread(sonnet_link.outside_ready, db, record["username"], now)
+        code += peer_outside.about(record.get("code_repo") or "", "Muse and Home Sonnet" if sonnet_too else "Muse")
     system = channel.system_prompt(bool(record.get("peer_history")), own, code)
     prompt = channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now), await shared.notes_for(db, record, channel.WITH_CURIOSITY, now))
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
-    lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION, code=peer_code.reader(record["username"], record))
+    lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.DECLARATION, code=peer_code.reader(record["username"], record),
+                                  outside=peer_outside.reader(record["username"], record))
     words, used, problem_used = "", {}, None
     asked = monotonic()
     try:
@@ -228,7 +232,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
     now += timedelta(seconds=monotonic() - asked)          # the turn is dated when its words came, not when it was asked for
     if lookup.made:
         call["lookups"] = lookup.made
-        for key, amount in (("channel_lookup_sonic", lookup.searches), ("channel_code_read", lookup.code_reads)):
+        for key, amount in (("channel_lookup_sonic", lookup.searches), ("channel_code_read", lookup.code_reads), ("channel_outside_read", lookup.outside_reads)):
             if amount:
                 await asyncio.to_thread(_count, key, amount)
     if problem_used is not None:
@@ -261,7 +265,8 @@ async def _send_turn(db: Any, record: Dict[str, Any], who: str, earlier: str, sh
     prompt = channel.prompt_for(who, earlier, record.get("messages") or [], await _ledger(db, record, now))
     ref = uuid.uuid4().hex[:16] if who == channel.MUSE else sonnet_link.new_thread_id()
     can_read = bool(record.get("code_repo")) and (who == channel.MUSE or await asyncio.to_thread(sonnet_link.code_ready, db, username, now))
-    tools = (channel.LOOK_UP, peer_code.NAME) if can_read else (channel.LOOK_UP,)
+    can_look = bool(record.get("outside")) and (who == channel.MUSE or await asyncio.to_thread(sonnet_link.outside_ready, db, username, now))
+    tools = (channel.LOOK_UP, *((peer_code.NAME,) if can_read else ()), *((peer_outside.NAME,) if can_look else ()))
     told = {"instruction": muse_link.instruction(muse_link.CHANNEL, "", tools), "rules": muse_link.CHANNEL_RULES} if who == channel.MUSE else {"instruction": sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL]}
     call = {"who": who, "prompt": prompt, "at": now.isoformat(), **told}
     noted = await _claim(db, record, who, ref, now, refs={"who": who, "id": ref}, calls=call)
@@ -334,12 +339,12 @@ def _peer_found(db: Any, record: Dict[str, Any], query: Any) -> str:
     return text
 
 
-def muse_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: Optional[datetime] = None, code: Any = None) -> str:
+def muse_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: Optional[datetime] = None, code: Any = None, outside: Any = None) -> str:
     """Muse's search during a turn it holds: a channel turn's here, any other handed to the check-ins' own. Raises muse_link.Refused. Blocking."""
     now = now or datetime.now(timezone.utc)
     request = muse_link.claimed_checkin(db, key, request_id, now, muse_link.CHANNEL)
     if request is None:
-        return muse_checkin_service.peer_lookup(db, key, request_id, query, now, code)
+        return muse_checkin_service.peer_lookup(db, key, request_id, query, now, code, outside)
     record = _waiting_on(db, key["username"], channel.MUSE, str(request_id))
     if not record or channel.LOOK_UP not in (request.get("tools") or []):
         raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
@@ -355,17 +360,30 @@ def muse_lookup(db: Any, key: Dict[str, Any], request_id: str, query: Any, now: 
         if text != peer_code.USED_UP:
             _count("channel_code_read")
         return text
+    if outside is not None:
+        if peer_outside.NAME not in request["tools"]:
+            raise muse_link.Refused("not_claimable", "That request is not there, or has no lookup.")
+
+        def keep_outside(made: Dict[str, Any]) -> None:
+            muse_link.add_lookup(db, key["username"], str(request_id), made)
+            channel.keep_lookup(db, key["username"], record["_id"], str(request_id), made)
+
+        text = peer_outside.for_peer(key["username"], record.get("code_repo") or "", outside, request.get("lookups"),
+                                     lambda: muse_link.take_lookup(db, key["username"], str(request_id), peer_outside.MAX_LOOKS, "outside_made"), keep_outside, now.isoformat())
+        if text != peer_outside.USED_UP:
+            _count("channel_outside_read")
+        return text
     if not muse_link.take_lookup(db, key["username"], str(request_id), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
     return _peer_found(db, record, query)
 
 
-def sonnet_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query: Any, now: Optional[datetime] = None, code: Any = None) -> str:
+def sonnet_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, query: Any, now: Optional[datetime] = None, code: Any = None, outside: Any = None) -> str:
     """Home Sonnet's search during a turn it holds: a channel turn's here, any other handed to the check-ins' own. Raises sonnet_link.Refused. Blocking."""
     now = now or datetime.now(timezone.utc)
     thread = sonnet_link.claimed_checkin(db, key, thread_id, token, now, sonnet_link.CHANNEL)
     if thread is None:
-        return shared.peer_lookup(db, key, thread_id, token, query, now, code)
+        return shared.peer_lookup(db, key, thread_id, token, query, now, code, outside)
     record = _waiting_on(db, key["username"], channel.SONNET, str(thread_id))
     if not record or channel.LOOK_UP not in (thread.get("tools") or []):
         raise sonnet_link.Refused("not_claimable", "That thread is not there, or has no lookup.")
@@ -381,6 +399,20 @@ def sonnet_lookup(db: Any, key: Dict[str, Any], thread_id: str, token: str, quer
         text = peer_code.for_peer(key["username"], record["code_repo"], code, lambda: sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, peer_code.MAX_LOOKS, "code"), keep, now.isoformat())
         if text != peer_code.USED_UP:
             _count("channel_code_read")
+        return text
+    if outside is not None:
+        if peer_outside.NAME not in thread["tools"]:
+            raise sonnet_link.Refused("not_claimable", "That thread is not there, or has no lookup.")
+        turn = len(thread.get("messages") or [])
+
+        def keep_outside(made: Dict[str, Any]) -> None:
+            sonnet_link.add_lookup(db, key["username"], str(thread_id), {"turn": turn, **made})
+            channel.keep_lookup(db, key["username"], record["_id"], str(thread_id), made)
+
+        text = peer_outside.for_peer(key["username"], record.get("code_repo") or "", outside, thread.get("lookups"),
+                                     lambda: sonnet_link.take_lookup(db, key["username"], str(thread_id), turn, peer_outside.MAX_LOOKS, "outside"), keep_outside, now.isoformat())
+        if text != peer_outside.USED_UP:
+            _count("channel_outside_read")
         return text
     if not sonnet_link.take_lookup(db, key["username"], str(thread_id), len(thread.get("messages") or []), checkin_tools.MAX_LOOKUPS):
         return checkin_tools.USED_UP
@@ -434,7 +466,7 @@ async def start(db: Any, settings: Dict[str, Any], day: str, key: str, trigger: 
     username = settings["username"]
     order = channel.opening_order(settings["seed"], key)
     code_repo = await asyncio.to_thread(peer_code.repo_for, username)
-    record = channel.new_record(username, day, key, channel.OPEN, "", now, trigger=trigger, order=order, queue=list(order), sonic_model=shared.model_for(channel.SPEAKS_AS_SONIC), code_repo=code_repo,
+    record = channel.new_record(username, day, key, channel.OPEN, "", now, trigger=trigger, order=order, queue=list(order), sonic_model=shared.model_for(channel.SPEAKS_AS_SONIC), code_repo=code_repo, outside=True,
                                 prompt_version=channel.prompt_version(), **shared._made_by(settings), **await asyncio.to_thread(sonnet_link.peer_state, db, username, now))
     _, record["history_ids"] = await asyncio.to_thread(channel.history, db, username, record["_id"])
     if not await asyncio.to_thread(_make_record, db, record):
