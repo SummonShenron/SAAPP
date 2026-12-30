@@ -193,7 +193,23 @@ def test_entries_that_all_went_quiet_are_not_called_nothing(db):
     write(db, "muse", "LEDGER: old", now=NOW - timedelta(days=15))
     told = ledger.block(db, USER, NOW)
     assert "NOT the whole ledger: 1 more entry is" in told and ledger.NOTHING_YET not in told and ledger.CLAIMS in told
-    assert ledger.referred(told) == "[the ledger was shown here: nothing in it yet]"          # the saved record keeps the numbers shown and none of the words
+    assert ledger.referred(told) == "[the ledger was shown here: none of its entries listed]"          # the saved record does not call them nothing
+
+
+def test_an_entry_written_while_the_block_is_made_is_not_counted_as_left_off(db, monkeypatch):
+    for n in range(10):
+        write(db, "muse", f"LEDGER: entry {n + 1}", turn=str(n), now=NOW - timedelta(hours=20 - n))
+    read = ledger._rows
+
+    def then_another_is_written(store, username):
+        rows = read(store, username)
+        monkeypatch.setattr(ledger, "_rows", read)
+        write(db, "muse", "LEDGER: just written", turn="late")
+        return rows
+
+    monkeypatch.setattr(ledger, "_rows", then_another_is_written)
+    told = ledger.block(db, USER, NOW)
+    assert "NOT the whole ledger" not in told and "just written" not in told and len(entries(db)) == 11
 
 
 def test_what_is_shown_says_who_when_and_what_each_holds_now(db):
