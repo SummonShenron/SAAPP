@@ -131,7 +131,7 @@ def test_nothing_worth_it_is_recorded_and_costs_one_call(counted):
 @pytest.mark.parametrize("pick", [
     {**PICK, "quote": "I want to open a bakery"},                                  # not their words
     {**PICK, "quote": "desktop"},                                                  # too little to be a quote
-    {**PICK, "query": "desktop apps jack.h@acme.ai"},
+    {**PICK, "query": "desktop apps someone@acme.ai"},
     {**PICK, "query": "desktop app help 312 555 0148"},
     {**PICK, "query": "see https://example.com/desktop"},
     {**PICK, "query": "desktop app while in therapy"},
