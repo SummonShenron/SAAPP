@@ -23,6 +23,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from backend.utils import initiation as ini
 from backend.utils import open_loops as ol
+from backend.utils import write_ups
 from backend.utils import reading_shelf as shelf
 from backend.utils import shelf_question
 from backend.utils.time_utils import local_now, sent_at, stamp
@@ -265,8 +266,8 @@ async def maybe_follow_up(
     db=None,
     from_schedule: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Sends at most one message: about a plan whose time has passed, else a task due for a check-in, else (now and then) a piece from the
-    reading shelf. Appends it to the conversation, saves and returns it, or returns None. `blocked` is why nothing may be said at all
+    """Sends at most one message: about a plan whose time has passed, else a task due for a check-in, else a write-up made and not yet mentioned,
+    else (now and then) a piece from the reading shelf. Appends it to the conversation, saves and returns it, or returns None. `blocked` is why nothing may be said at all
     ("reach_none", "low_power"), so it can be recorded. `from_schedule`: no page asked, so the message is noted for the next page that does. Never raises."""
     if username in _looking:
         return None                                       # one look at a time for a person
@@ -289,10 +290,11 @@ async def maybe_follow_up(
         candidates = [(loop, at, False) for loop, at in due_now(loops, moment, tz_name)]
         asking = {loop["id"] for loop, _, _ in candidates}
         candidates += [(loop, start_of_day, True) for loop in check_in_due(loops, moment, tz_name) if loop["id"] not in asking]
+        write_up = await asyncio.to_thread(write_ups.untold, db, username)
         look_at_shelf = False
-        if not candidates and embed and not blocked and local.hour >= CHECK_FROM_HOUR:
+        if not candidates and not write_up and embed and not blocked and local.hour >= CHECK_FROM_HOUR:
             look_at_shelf = await asyncio.to_thread(_shelf_may_look, db, username, today, moment)
-        if not candidates and not look_at_shelf:
+        if not candidates and not write_up and not look_at_shelf:
             return None                                   # the usual case: nothing else is read
 
         state = await asyncio.to_thread(ini.load_state, db, username)
@@ -319,6 +321,9 @@ async def maybe_follow_up(
                 continue
             sent = await _ask(db, username, session_id, key, load_transcript, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
             return await _written(db, username, session_id, sent, moment, from_schedule)
+        if write_up:
+            sent = await _about_write_up(db, username, session_id, key, load_transcript, transcript, write_up, today, save, busy, moment)
+            return await _written(db, username, session_id, sent, moment, from_schedule)
         if look_at_shelf:
             sent = await _from_the_shelf(db, username, session_id, key, load_transcript, transcript, today, profile, embed, save, busy, moment)
             return await _written(db, username, session_id, sent, moment, from_schedule)
@@ -333,7 +338,7 @@ async def maybe_follow_up(
 def anything_to_consider(db, username: str, tz_name: Optional[str], now: datetime, can_embed: bool = True) -> bool:
     """Whether a look could send anything, asked before the chat is read. Blocking."""
     loops = ol.list_loops(db, username)
-    if due_now(loops, now, tz_name) or check_in_due(loops, now, tz_name):
+    if due_now(loops, now, tz_name) or check_in_due(loops, now, tz_name) or write_ups.untold(db, username):
         return True
     local = local_now(tz_name, now)
     return bool(can_embed and local.hour >= CHECK_FROM_HOUR and _shelf_may_look(db, username, local.date().isoformat(), now))
@@ -525,6 +530,21 @@ async def _ask(db, username, session_id, key, load, transcript, loop, check_in, 
     if written["fallback"]:
         counts["initiation_fallback"] = 1
     await _record((note, db, username, loop["id"], SENT, "", moment, today), (_count, counts))
+    return sent
+
+
+def write_up_message(doc: Dict[str, Any]) -> str:
+    """Fixed words around theirs and the title: nothing from the web goes into the chat."""
+    return f'You mentioned "{doc["quote"]}", so I looked into it. There is a short write-up, "{doc["title"]}", on the Tasks page.'
+
+
+async def _about_write_up(db, username, session_id, key, load, transcript, doc, today, save, busy, moment) -> Optional[Dict[str, Any]]:
+    sent = await _say(username, session_id, key, load, transcript, write_up_message(doc), {ini.KIND_KEY: "write_up"}, len(transcript), save, busy, moment)
+    if sent is None:
+        return None
+    await _record((write_ups.mark_told, db, username, doc["id"]),
+                  (note, db, username, f"writeup:{doc['id']}", SENT, "", moment, today),
+                  (_count, {"follow_up_sent": 1, "follow_up_write_up_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1}))
     return sent
 
 

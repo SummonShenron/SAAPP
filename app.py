@@ -178,8 +178,9 @@ from backend.components.sonic_profile import SONIC_PROFILE
 from backend.utils.time_utils import build_time_context, local_today, sent_at, stamp
 from backend.utils import compaction_meter
 from backend.utils import open_loops as open_loops_utils
-from backend.services import follow_up_schedule
+from backend.services import follow_up_schedule, write_up_service
 from backend.utils import follow_ups
+from backend.utils import write_ups as write_ups_utils
 from backend.utils import plan_changes as plan_changes_utils
 from backend.utils import claim_check
 from backend.utils import reply_cut
@@ -397,7 +398,8 @@ async def lifespan(app: FastAPI):
     # Sonic's own look for something to follow up, with the chat closed (backend/services/follow_up_schedule.py).
     follow_up_task = spawn_background_task(follow_up_schedule.run_schedule(get_db, lambda username, session_id, now: initiation_utils.open_for_request(
         username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, get_timezone=get_user_timezone,
-        get_llm=get_stream_llm, save=save_conversation_turn, busy=steering.is_running, embed=embed_text, now=now, from_schedule=True)))
+        get_llm=get_stream_llm, save=save_conversation_turn, busy=steering.is_running, embed=embed_text, now=now, from_schedule=True),
+        write=lambda db, username, now: write_up_service.maybe_write(db, username, get_user_timezone(username), get_stream_llm, now=now)))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -4849,6 +4851,7 @@ async def clear_memory(current_user = Depends(get_member_user)):
     result = await asyncio.to_thread(memory_erase.erase_user_memory, get_db(), username)
     await asyncio.to_thread(open_loops_utils.forget_all_loops, username)
     await asyncio.to_thread(user_tasks_utils.forget_all, username)
+    await asyncio.to_thread(write_ups_utils.forget_all, username)
     await asyncio.to_thread(user_activity.forget_all, username)
     await asyncio.to_thread(name_aliases.forget_all, username)
     await asyncio.to_thread(offer_response.forget_all, username)
@@ -6646,6 +6649,29 @@ async def compact_conversation_summary(session_id: str = Query(...), current_use
         await asyncio.to_thread(sync_session_messages, username, session_id, chat_sessions[history_key])
     outcome = await conversation_summary_utils.capture(username, session_id, chat_sessions[history_key], force=True)
     return {**(await asyncio.to_thread(conversation_summary_utils.page_view, get_db(), username, session_id)), "compacted": bool(outcome["ran"] or outcome["folded"])}
+
+
+@app.get("/api/write-ups")
+async def list_write_ups(current_user = Depends(get_current_user)):
+    """What Sonic looked into on its own, and what came of the last look."""
+    username = _tasks_user(current_user)
+    return await asyncio.to_thread(write_ups_utils.page, _tasks_db_or_503(), username)
+
+
+@app.post("/api/write-ups/{write_up_id}/opened")
+async def open_write_up(write_up_id: str, current_user = Depends(get_member_user)):
+    username = _tasks_user(current_user)
+    if await asyncio.to_thread(write_ups_utils.mark_opened, _tasks_db_or_503(), username, write_up_id):
+        await asyncio.to_thread(record_turn_counts, {"write_up_opened": 1})
+    return {"status": "ok"}
+
+
+@app.delete("/api/write-ups/{write_up_id}")
+async def delete_write_up(write_up_id: str, current_user = Depends(get_member_user)):
+    username = _tasks_user(current_user)
+    if not await asyncio.to_thread(write_ups_utils.delete, _tasks_db_or_503(), username, write_up_id):
+        raise HTTPException(status_code=404, detail="That write-up isn't there.")
+    return {"status": "deleted", "id": write_up_id}
 
 
 @app.get("/api/reading-shelf")

@@ -30,6 +30,8 @@ AWAKE_UNTIL_HOUR = 22
 
 # (username, session_id, now) -> the message that was written, or None
 Ask = Callable[[str, str, datetime], Awaitable[Any]]
+# (db, username, now): the once-a-day look for something to write up (backend/services/write_up_service.py)
+Write = Callable[[Any, str, datetime], Awaitable[Any]]
 
 
 def runs_here() -> bool:
@@ -72,20 +74,25 @@ async def look(db: Any, username: str, ask: Ask, now: datetime, can_embed: bool 
         await asyncio.to_thread(user_usage.add, username, turn.input + turn.output, turn.calls, None, turn.cost_micro)
 
 
-async def pass_once(db: Any, ask: Ask, now: Optional[datetime] = None, can_embed: bool = True) -> int:
+async def pass_once(db: Any, ask: Ask, now: Optional[datetime] = None, can_embed: bool = True, write: Optional[Write] = None) -> int:
     """One look for everyone who has it on. How many messages were written."""
-    if not follow_ups.per_day() or not open_loops.open_loops_enabled() or not initiation.proactive_opening_enabled():
+    if not initiation.proactive_opening_enabled():
         return 0
+    asking = bool(follow_ups.per_day() and open_loops.open_loops_enabled())
     written = 0
     for username in await asyncio.to_thread(switched_on, db):
         try:
-            written += await look(db, username, ask, now or datetime.now(timezone.utc), can_embed)
+            moment = now or datetime.now(timezone.utc)
+            if write:                                    # first, so what it makes can be mentioned in the same pass
+                await write(db, username, moment)
+            if asking:
+                written += await look(db, username, ask, moment, can_embed)
         except Exception as problem:
             logger.warning("[follow ups] a scheduled look failed (%s).", type(problem).__name__)
     return written
 
 
-async def run_schedule(get_db: Callable[[], Any], ask: Ask) -> None:
+async def run_schedule(get_db: Callable[[], Any], ask: Ask, write: Optional[Write] = None) -> None:
     if not runs_here():
         return
     await asyncio.sleep(FIRST_DELAY_SECONDS)
@@ -93,7 +100,7 @@ async def run_schedule(get_db: Callable[[], Any], ask: Ask) -> None:
         try:
             db = await asyncio.to_thread(get_db)
             if db is not None:
-                await pass_once(db, ask)
+                await pass_once(db, ask, write=write)
         except Exception as problem:
             logger.warning("[follow ups] the schedule could not look (%s).", type(problem).__name__)
         await asyncio.sleep(EVERY_SECONDS)

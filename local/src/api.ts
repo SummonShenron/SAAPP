@@ -2217,6 +2217,26 @@ export const markTaskSeen = (id: string): Promise<{ status: string }> =>
 export const runTaskNow = (id: string): Promise<{ status: string }> =>
   taskRequest(`/api/tasks/${encodeURIComponent(id)}/run`, { method: 'POST' }, 'Failed to start that task.');
 
+/** Something Sonic looked into on its own (backend/utils/write_ups.py): each claim names the pages it came from. */
+export interface WriteUp {
+  id: string;
+  title: string;
+  quote: string;
+  points: { text: string; sources: { url: string; title: string; domain: string }[] }[];
+  next_step: string;
+  created_at: string;
+  opened_at: string | null;
+}
+export interface WriteUpsResponse {
+  write_ups: WriteUp[];
+  last_look: { at: string; outcome: string; title: string; reason: string } | null;
+}
+export const listWriteUps = (): Promise<WriteUpsResponse> => taskRequest('/api/write-ups', {}, 'Failed to load what Sonic looked into.');
+export const markWriteUpOpened = (id: string): Promise<{ status: string }> =>
+  taskRequest(`/api/write-ups/${encodeURIComponent(id)}/opened`, { method: 'POST' }, 'Failed to update that write-up.');
+export const deleteWriteUp = (id: string): Promise<{ status: string }> =>
+  taskRequest(`/api/write-ups/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Failed to delete that write-up.');
+
 /** A standing meeting the person has with Sonic (a weekly check-in), run as an agenda inside a chat. */
 export interface Meeting {
   id: string;
@@ -3408,6 +3428,9 @@ export const api = {
   listTaskRuns,
   markTaskSeen,
   runTaskNow,
+  listWriteUps,
+  markWriteUpOpened,
+  deleteWriteUp,
   listMeetings,
   getMeetingsState,
   getWorkingNotes,

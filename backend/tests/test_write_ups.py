@@ -1,0 +1,329 @@
+"""The write-ups Sonic makes on its own (backend/utils/write_ups.py, backend/services/write_up_service.py): what may be looked into, what may be claimed, when it
+looks at all, and how the person hears of it. The model, the search and the pages are stand-ins; nothing here reaches a network or a real database."""
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from backend.services import follow_up_schedule as schedule
+from backend.services import write_up_service as service
+from backend.tests.fake_runner_db import FakeDB
+from backend.tests.test_follow_ups import NOW, TODAY, TZ, World, add_plan, run
+from backend.utils import follow_ups as fu
+from backend.utils import initiation as ini
+from backend.utils import open_loops as ol
+from backend.utils import write_ups as wu
+
+SAID = "I want to build a little desktop app for Sonic once we self host"
+QUOTE = "build a little desktop app for Sonic"
+PICK = {"title": "Desktop apps around a web app", "query": "wrapping a web app as a desktop app", "quote": QUOTE}
+PAGES = {
+    "https://example.org/a": "Tauri builds a desktop app around a web page and ships a small installer of about 3 MB.",
+    "https://example.net/b": "Electron bundles a browser, so its installer is far larger, often over 80 MB.",
+}
+POINTS = [{"text": "Tauri wraps a web page and its installer is about 3 MB.", "sources": [1]},
+          {"text": "Electron bundles a browser, so installers are often over 80 MB.", "sources": [2]}]
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    for name in ("SONIC_WRITE_UPS_PER_WEEK", "PROACTIVE_OPENING_ENABLED", "OPEN_LOOPS_ENABLED", "SAME_DAY_FOLLOW_UPS_PER_DAY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(ol, "_index_ready", False)
+    monkeypatch.setattr(fu, "_index_ready", False)
+    monkeypatch.setattr(service, "may_spend", lambda username: True)
+    monkeypatch.setattr(service.budget_guard, "current_state", lambda *a, **k: {"level": "off"})
+    monkeypatch.setattr("backend.utils.shelf_question._goal_texts", lambda username: [])
+    monkeypatch.setattr("backend.utils.user_settings_utils.get_user_profile", lambda username: {})
+    monkeypatch.setattr("backend.utils.user_usage.add", lambda *a, **k: None)
+    fu._looking.clear()
+    ol._events_cache.clear()
+
+
+@pytest.fixture
+def counted(monkeypatch):
+    seen = []
+    monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, now=None: seen.append(dict(counts)))
+    return seen
+
+
+def said(text=SAID, minutes_ago=600):
+    return SimpleNamespace(type="human", content=text, additional_kwargs={"sent_at": (NOW - timedelta(minutes=minutes_ago)).isoformat()})
+
+
+class Look:
+    """One person, their chats, and a model and a web that answer from a script."""
+
+    def __init__(self, pick=PICK, points=POINTS, supported=(1, 2), messages=None, pages=PAGES):
+        self.db = FakeDB()
+        self.messages = [said()] if messages is None else messages
+        self.updated = (NOW - timedelta(hours=10)).isoformat()
+        self.pick, self.points, self.supported, self.pages = pick, points, list(supported), pages
+        self.prompts, self.searches = [], []
+
+    async def ainvoke(self, prompt):
+        self.prompts.append(prompt)
+        if "You may research ONE thing" in prompt:
+            return SimpleNamespace(content=json.dumps({"pick": self.pick}))
+        if "Write a short research note" in prompt:
+            return SimpleNamespace(content=json.dumps({"points": self.points, "next_step": "Try Tauri on one screen."}))
+        return SimpleNamespace(content=json.dumps({"supported": self.supported}))
+
+    def search(self, query):
+        self.searches.append(query)
+        return [{"link": url, "title": url.split("/")[-1], "snippet": ""} for url in self.pages]
+
+    def fetch(self, url):
+        return SimpleNamespace(text=self.pages[url], final_url=url)
+
+    def write(self, now=NOW):
+        return run(service.maybe_write(
+            self.db, "u", TZ, lambda username: self, now=now, chats=lambda username: [{"session_id": "s1", "updated_at": self.updated}],
+            load=lambda username, session_id: self.messages, search=self.search, fetch=self.fetch))
+
+    def looked(self):
+        return [(r["outcome"], r["reason"]) for r in self.db[wu.LOOKS_COLLECTION].find({})]
+
+
+def test_a_write_up_is_made_from_what_they_said_and_the_pages_found(counted):
+    look = Look()
+    doc = look.write()
+    assert doc["title"] == PICK["title"] and doc["quote"] == QUOTE and doc["next_step"] == "Try Tauri on one screen."
+    assert [p["text"] for p in doc["points"]] == [p["text"] for p in POINTS]
+    assert doc["points"][0]["sources"] == [{"url": "https://example.org/a", "title": "a", "domain": "example.org"}]
+    assert look.searches == [PICK["query"]] and SAID in look.prompts[0]
+    assert look.looked() == [("written", "")] and {"write_up_written": 1} in counted
+
+
+def test_it_looks_once_a_day_and_again_only_when_something_new_was_said(counted):
+    look = Look()
+    assert look.write()
+    assert look.write() is None and len(look.prompts) == 3
+    tomorrow = NOW + timedelta(days=1)
+    look.pick = None
+    assert look.write(tomorrow) is None and len(look.prompts) == 3            # nothing said since
+    look.updated = (NOW + timedelta(hours=3)).isoformat()
+    assert look.write(tomorrow) is None and len(look.prompts) == 4
+
+
+def test_something_new_said_the_same_day_does_not_bring_a_second_look(counted):
+    look = Look()
+    assert look.write()
+    look.updated = (NOW + timedelta(minutes=5)).isoformat()
+    assert look.write(NOW + timedelta(minutes=10)) is None and len(look.prompts) == 3
+
+
+def test_what_was_written_up_before_is_not_written_again(counted):
+    look = Look()
+    assert look.write()
+    look.updated = (NOW + timedelta(hours=3)).isoformat()
+    assert look.write(NOW + timedelta(days=1)) is None and len(wu.of(look.db, "u")) == 1
+    assert look.looked()[-1] == ("nothing", "refused_pick")
+
+
+def test_nothing_worth_it_is_recorded_and_costs_one_call(counted):
+    look = Look(pick=None)
+    assert look.write() is None and len(look.prompts) == 1 and look.searches == []
+    assert look.looked() == [("nothing", "nothing_worth_it")] and {"write_up_nothing": 1} in counted
+
+
+@pytest.mark.parametrize("pick", [
+    {**PICK, "quote": "I want to open a bakery"},                                  # not their words
+    {**PICK, "quote": "desktop"},                                                  # too little to be a quote
+    {**PICK, "query": "desktop apps jack.h@acme.ai"},
+    {**PICK, "query": "desktop app help 312 555 0148"},
+    {**PICK, "query": "see https://example.com/desktop"},
+    {**PICK, "query": "desktop app while in therapy"},
+    {**PICK, "title": ""},
+])
+def test_a_topic_that_breaks_a_rule_is_never_searched(pick, counted):
+    look = Look(pick=pick)
+    assert look.write() is None and look.searches == []
+    assert look.looked() == [("nothing", "refused_pick")]
+
+
+def test_private_lines_never_reach_the_model_and_with_nothing_else_nothing_is_spent(counted):
+    look = Look(messages=[said("my therapy session was rough"), said()])
+    assert look.write()
+    assert all("rough" not in prompt for prompt in look.prompts)
+    alone = Look(messages=[said("my therapy session was rough")])
+    assert alone.write() is None and alone.prompts == [] and alone.looked() == [("nothing", "nothing_said")]
+
+
+def test_something_they_asked_not_to_hear_about_is_left_out(monkeypatch, counted):
+    monkeypatch.setattr("backend.utils.user_settings_utils.get_user_profile", lambda username: {"avoid": ["desktop"]})
+    look = Look()
+    assert look.write() is None and look.prompts == []
+
+
+def test_old_talk_and_what_sonic_said_are_not_material():
+    look = Look(messages=[said("an idea from long ago about boats", minutes_ago=60 * 24 * 9),
+                          SimpleNamespace(type="ai", content="Sonic said this", additional_kwargs={"sent_at": NOW.isoformat()}), said()])
+    assert service.said_lately("u", [{"session_id": "s1"}], NOW, lambda u, s: look.messages) == [SAID]
+
+
+def test_a_claim_needs_a_page_it_was_given_and_its_numbers_on_it():
+    pages = [{"title": "a", "text": "about 3 MB"}, {"title": "b", "text": "over 1,200 stars"}]
+    kept = wu.check_points([
+        {"text": "It is about 3 MB.", "sources": [1]},
+        {"text": "It is about 30 MB.", "sources": [1]},                  # not on the page
+        {"text": "It has 1200 stars.", "sources": [2]},
+        {"text": "It has 1200 stars.", "sources": [1]},                  # on another page than the one named
+        {"text": "No page at all.", "sources": []},
+        {"text": "A page that does not exist.", "sources": [3]},
+        {"text": "Read https://evil.example now about 3 MB.", "sources": [1, 1, True]},
+    ], pages)
+    assert kept == [{"text": "It is about 3 MB.", "sources": [1]}, {"text": "It has 1200 stars.", "sources": [2]}, {"text": "Read  now about 3 MB.", "sources": [1]}]
+
+
+@pytest.mark.parametrize("supported", [[1], [], None])
+def test_claims_the_second_look_does_not_back_are_dropped_and_one_alone_is_not_a_write_up(supported, counted):
+    look = Look(supported=supported or [])
+    assert look.write() is None and wu.of(look.db, "u") == []
+    assert look.looked() == [("nothing", "not_supported")]
+
+
+def test_too_little_found_is_no_write_up(counted):
+    look = Look(pages={"https://example.org/a": "Only one page."})
+    assert look.write() is None and len(look.prompts) == 1
+    assert look.looked() == [("nothing", "not_enough_found")]
+
+
+def test_a_failure_is_recorded_and_not_tried_again_that_day(counted):
+    look = Look()
+
+    async def down(prompt):
+        look.prompts.append(prompt)
+        raise RuntimeError("down")
+
+    look.ainvoke = down
+    assert look.write() is None and look.write() is None and len(look.prompts) == 1
+    assert look.looked() == [("failed", "")] and {"write_up_failed": 1} in counted
+
+
+def held(db, n, opened=False, days_ago=1):
+    db[wu.COLLECTION].insert_one({"id": f"w{n}", "username": "u", "title": f"t{n}", "quote": "q", "created_at": (NOW - timedelta(days=days_ago, minutes=n)).isoformat(),
+                                  "opened_at": "x" if opened else None, "told": False})
+
+
+@pytest.mark.parametrize("case", ["early", "off", "server switch", "quiet", "no chats", "no budget", "resting", "week full"])
+def test_when_it_does_not_look_at_all(case, monkeypatch, counted):
+    look = Look()
+    now = NOW
+    if case == "early":
+        now = NOW - timedelta(hours=11)                                    # half past nine in the morning
+    if case == "off":
+        monkeypatch.setenv("SONIC_WRITE_UPS_PER_WEEK", "0")
+    if case == "server switch":
+        monkeypatch.setenv("PROACTIVE_OPENING_ENABLED", "false")
+    if case == "quiet":
+        look.db[ini.SETTINGS_COLLECTION].insert_one({"username": "u", "no_initiation_until": (NOW + timedelta(days=1)).isoformat()})
+    if case == "no chats":
+        assert run(service.maybe_write(look.db, "u", TZ, lambda u: look, now=NOW, chats=lambda u: [])) is None
+        assert look.prompts == []
+        return
+    if case == "no budget":
+        monkeypatch.setattr(service, "may_spend", lambda username: False)
+    if case == "resting":
+        held(look.db, 1)
+        held(look.db, 2)
+    if case == "week full":
+        monkeypatch.setenv("SONIC_WRITE_UPS_PER_WEEK", "1")
+        held(look.db, 1, opened=True)
+    assert look.write(now) is None and look.prompts == [] and look.looked() == []
+
+
+def test_it_rests_only_while_the_newest_two_are_unopened_and_recent():
+    db = FakeDB()
+    held(db, 1)
+    assert not wu.resting(wu.of(db, "u"), NOW)
+    held(db, 2)
+    assert wu.resting(wu.of(db, "u"), NOW)
+    assert not wu.resting(wu.of(db, "u"), NOW + timedelta(days=8))
+    wu.mark_opened(db, "u", "w2", NOW)
+    assert not wu.resting(wu.of(db, "u"), NOW)
+
+
+def test_the_person_is_told_once_in_fixed_words_with_their_own_quoted(counted):
+    world = World()
+    wu.save(world.db, "u", PICK, POINTS, [{"url": "u1", "title": "t", "domain": "d"}, {"url": "u2", "title": "t", "domain": "d"}], "", NOW)
+    assert fu.anything_to_consider(world.db, "u", TZ, NOW, can_embed=False)
+    out = world.ask()
+    assert out["content"] == f'You mentioned "{QUOTE}", so I looked into it. There is a short write-up, "{PICK["title"]}", on the Tasks page.'
+    assert world.prompts == [] and len(world.saved) == 1
+    assert not fu.anything_to_consider(world.db, "u", TZ, NOW, can_embed=False)
+    assert {"follow_up_sent": 1, "follow_up_write_up_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1} in counted
+
+
+def test_a_plan_that_is_due_comes_before_a_write_up_and_an_opened_one_is_not_mentioned(counted):
+    world = World()
+    wu.save(world.db, "u", PICK, [], [], "", NOW)
+    add_plan(world.db)
+    assert "write-up" not in world.ask()["content"]
+    other = World()
+    doc = wu.save(other.db, "u", PICK, [], [], "", NOW)
+    wu.mark_opened(other.db, "u", doc["id"], NOW)
+    assert other.ask() is None
+
+
+def test_a_plan_they_already_spoke_of_does_not_hold_the_write_up_back(counted):
+    world = World()
+    add_plan(world.db)
+    world.transcript.append(SimpleNamespace(type="human", content="the first date was lovely", additional_kwargs={"sent_at": (NOW - timedelta(minutes=20)).isoformat()}))
+    world.transcript.append(SimpleNamespace(type="ai", content="glad", additional_kwargs={"sent_at": (NOW - timedelta(minutes=19)).isoformat()}))
+    wu.save(world.db, "u", PICK, [], [], "", NOW)
+    assert "write-up" in world.ask()["content"]
+
+
+def test_the_schedule_writes_first_and_still_does_when_follow_ups_are_off(monkeypatch):
+    db = FakeDB()
+    db[ini.SETTINGS_COLLECTION].insert_one({"username": "u", "proactive_opening": True})
+    order = []
+
+    async def write(db_, username, now):
+        order.append("write")
+
+    async def look(*args, **kwargs):
+        order.append("ask")
+        return False
+
+    monkeypatch.setattr(schedule, "look", look)
+    run(schedule.pass_once(db, None, NOW, write=write))
+    assert order == ["write", "ask"]
+    monkeypatch.setenv("SAME_DAY_FOLLOW_UPS_PER_DAY", "0")
+    order.clear()
+    run(schedule.pass_once(db, None, NOW, write=write))
+    assert order == ["write"]
+    monkeypatch.setenv("PROACTIVE_OPENING_ENABLED", "false")
+    order.clear()
+    run(schedule.pass_once(db, None, NOW, write=write))
+    assert order == []
+
+
+def test_the_page_shows_what_was_written_and_what_came_of_the_last_look(counted):
+    look = Look()
+    doc = look.write()
+    shown = wu.page(look.db, "u")
+    assert [w["id"] for w in shown["write_ups"]] == [doc["id"]] and "query" not in shown["write_ups"][0] and "username" not in shown["write_ups"][0]
+    assert shown["last_look"]["outcome"] == "written" and shown["last_look"]["title"] == PICK["title"]
+    assert wu.mark_opened(look.db, "u", doc["id"], NOW) and not wu.mark_opened(look.db, "u", doc["id"], NOW)
+    assert not wu.delete(look.db, "someone else", doc["id"]) and wu.delete(look.db, "u", doc["id"]) and wu.page(look.db, "u")["write_ups"] == []
+
+
+def test_clearing_memory_takes_the_write_ups_with_it(monkeypatch, counted):
+    look = Look()
+    assert look.write()
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
+    wu.forget_all("u")
+    assert wu.of(look.db, "u") == [] and look.looked() == []
+    source = open("app.py", encoding="utf-8").read()
+    assert "write_ups_utils.forget_all" in source[source.index('@app.delete("/api/memory")\n'):][:2000]
+
+
+def test_the_endpoints_are_the_signed_in_persons_own():
+    source = open("app.py", encoding="utf-8").read()
+    for route, guard in (('@app.get("/api/write-ups")', "Depends(get_current_user)"), ('@app.post("/api/write-ups/{write_up_id}/opened")', "Depends(get_member_user)"),
+                         ('@app.delete("/api/write-ups/{write_up_id}")', "Depends(get_member_user)")):
+        body = source[source.index(route):][:600]
+        assert guard in body and "_tasks_user(current_user)" in body

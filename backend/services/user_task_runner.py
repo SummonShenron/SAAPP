@@ -92,7 +92,7 @@ def parse_choice(raw: Any, candidates: List[Dict[str, Any]], limit: int = tasks.
     return {"headline": headline, "items": items}
 
 
-async def _web_candidates(db, task: Dict[str, Any], topic: str, search: Callable[[str], List[Dict[str, Any]]], fetch: Callable[[str], Any]) -> List[Dict[str, Any]]:
+async def web_candidates(db, task: Dict[str, Any], topic: str, search: Callable[[str], List[Dict[str, Any]]], fetch: Callable[[str], Any]) -> List[Dict[str, Any]]:
     query = " ".join(filter(None, [topic, task.get("details")]))[:200]
     results = await asyncio.to_thread(search, query)
     blocked = await asyncio.to_thread(shelf.blocked_domains, db)
@@ -139,7 +139,7 @@ async def _gather_candidates(
     work, owners = [], []
     for topic in topics:
         if tasks.DEFAULT_SOURCE in sources:
-            work.append(_web_candidates(db, task, topic, search, fetch))
+            work.append(web_candidates(db, task, topic, search, fetch))
             owners.append(topic)
         for source in jobs:
             work.append(_job_candidates(task, topic, source, job_search))

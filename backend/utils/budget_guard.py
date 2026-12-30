@@ -82,6 +82,7 @@ PAUSED_FEATURES = [
     "extra tool-agent steps",
     "summarising conversations into memory",
     "noting upcoming things",
+    "writing things up on its own",
     "keeping working notes",
     "folding long conversations into a summary",
     "re-checking grounded answers",

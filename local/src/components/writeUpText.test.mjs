@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { lastLookLine, writeUpMarkdown } from './writeUpText.ts';
+
+const day = () => 'today';
+
+test('the last look is said in words', () => {
+  assert.equal(lastLookLine(null, day), '');
+  assert.equal(lastLookLine({ at: 'x', outcome: 'written', title: 'Desktop apps', reason: '' }, day), 'Last looked today: wrote "Desktop apps".');
+  assert.equal(lastLookLine({ at: 'x', outcome: 'nothing', title: '', reason: 'nothing_worth_it' }, day), 'Last looked today: nothing seemed worth a write-up.');
+  assert.equal(lastLookLine({ at: 'x', outcome: 'nothing', title: 'Boats', reason: 'not_supported' }, day),
+    'Last looked today: considered "Boats", but the pages did not back up enough of it.');
+  assert.match(lastLookLine({ at: 'x', outcome: 'failed', title: '', reason: '' }, day), /something went wrong/);
+});
+
+test('a download numbers each page once, in the order first named', () => {
+  const a = { url: 'https://a.example', title: 'A [beta]', domain: 'a.example' };
+  const b = { url: 'https://b.example', title: 'B', domain: 'b.example' };
+  const text = writeUpMarkdown({ id: '1', title: 'T', quote: 'q', next_step: 'try it', created_at: '', opened_at: null,
+    points: [{ text: 'One.', sources: [b] }, { text: 'Two.', sources: [a, b] }] });
+  assert.match(text, /^# T\n\nYou said: "q"\n\n- One\. \[1\]\n- Two\. \[2\]\[1\]\n/);
+  assert.match(text, /1\. \[B\]\(https:\/\/b\.example\)\n2\. \[A beta\]\(https:\/\/a\.example\)/);
+  assert.match(text, /Next step, if you want one: try it/);
+});
