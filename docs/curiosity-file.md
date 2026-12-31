@@ -20,6 +20,7 @@ The lines are taken out before the message is read or sent. Where a line came fr
 
 The same three things, written as a hidden tag at the end of a reply (`<<<CURIOUS: one question>>>`, `<<<CURIOUS 3 ANSWERED: ...>>>`, `<<<CURIOUS 3 DROP>>>`). It is held back while the reply streams and is not saved with it. No extra model call is made.
 
+- Chat replies told how to note one are counted (`curiosity_file_told`), so that few notes can be told from few replies asked.
 - Only an ordinary reply to an admin is told about the list: never in a safety context, a low mood, a goodbye, a page being written, or for a guest. A reply that was not told is left exactly as written.
 - A reply that already brings something of Sonic's own (a shelf link, a leaning, a question at a lull) is not told how to note one: with the instruction, the shelf link was dropped.
 - A reply that was nothing but its tag says "Got it." instead of nothing.

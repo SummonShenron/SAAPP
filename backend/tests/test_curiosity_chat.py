@@ -160,7 +160,8 @@ def test_a_lull_that_offers_a_leaning_is_not_told_how_to_note(chat):
     quiet_history()
     voice = chat.use([words("Nice work.")])
     run(turn("lol yeah"))
-    assert "OFFER SOMETHING OF YOUR OWN" in voice.prompts[0] and "YOUR CURIOSITY.MD (optional" not in voice.prompts[0]
+    assert "OFFER SOMETHING OF YOUR OWN" in voice.prompts[0] and cc.NOTE_HOW not in voice.prompts[0]
+    assert not chat.world.counts.get("curiosity_file_told")
 
 
 def test_a_turn_after_a_question_may_close_that_one_only_while_it_is_open():
@@ -320,7 +321,7 @@ def test_a_question_is_noted_and_never_reaches_the_page_or_the_saved_chat(chat):
     assert final(events) == "Sure thing." and "<<<" not in streamed(events) and chat.world.saved[-1][1][:2] == ("ai", "Sure thing.")
     row = lines(chat.db)[1]
     assert (row["text"], row["origin"], row["shared"]) == ("which game is it?", "chat", False)
-    assert chat.world.counts["curiosity_file_added"] == 1
+    assert chat.world.counts["curiosity_file_added"] == 1 and chat.world.counts["curiosity_file_told"] == 1
 
 
 @pytest.mark.parametrize("message, admin", [("goodnight!", True), ("i finished the level", False)])
@@ -329,6 +330,7 @@ def test_a_turn_not_told_of_the_list_is_untouched_and_writes_nothing_to_it(chat,
     voice = chat.use([words("Night.\n<<<CURIOUS: which game?>>>")])
     events = run(turn(message))
     assert "CURIOUS" not in voice.prompts[0] and final(events) == "Night.\n<<<CURIOUS: which game?>>>" and lines(chat.db) == {}
+    assert not chat.world.counts.get("curiosity_file_told")
 
 
 def test_a_turn_that_reads_or_asks_off_the_list_is_never_one_of_two_replies_to_pick_between(chat):

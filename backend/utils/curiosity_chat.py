@@ -34,9 +34,10 @@ _ASKS = re.compile(
     + r"|\bwhat do you wonder\b" + _ASKS_END
     + r"|\bcuriosity(?:\.md\b| (?:list|file)\b)", re.IGNORECASE)
 
-NOTE_HOW = ("\nYOUR CURIOSITY.MD (optional, and never mentioned): if something here leaves you with a question you would like to come back to and cannot settle yourself, you may note it by ending your reply "
-            "with <<<CURIOUS: the question>>> (plain, not in code). It is taken out before they see your reply; they can read the list later. Most replies need none. One at most, and nothing about their health or feelings, "
-            "other people, or anything they asked you to leave alone.\n")
+NOTE_HOW = ("\nYOUR CURIOSITY.MD (never mentioned): a list of questions to come back to. When something here leaves a question open, such as how it works or how it turns out, "
+            "note it by ending your reply with <<<CURIOUS: the question>>> (plain, not in code). Small questions count. Make it something they could tell you, or that "
+            "is still open. It is taken out before they see your reply, they can read the list later, and it comes back to you at a quiet moment so you can ask it. One at most, and nothing about their health "
+            "or feelings, other people, or anything they asked you to leave alone.\n")
 
 
 def may_use(*, source_type: str, guest: bool, allowed: bool, risk: bool, closing: bool, open_mood: bool, page: bool) -> bool:
