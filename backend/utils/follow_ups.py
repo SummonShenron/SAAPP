@@ -555,12 +555,14 @@ async def _ask(db, username, session_id, key, load, transcript, loop, check_in, 
 
 
 def write_up_message(doc: Dict[str, Any]) -> str:
-    """Fixed words around theirs and the title: nothing from the web goes into the chat."""
-    return f'You mentioned "{doc["quote"]}", so I looked into it. There is a short write-up, "{doc["title"]}", on the Tasks page.'
+    """Fixed words around theirs and the title: nothing from the web goes into the chat. Only words they typed are called something they mentioned."""
+    opening = f'You mentioned "{doc["quote"]}", so I looked into it.' if doc.get("source") == write_ups.SAID else "I looked into something from your saved plans and goals."
+    return f'{opening} There is a short write-up, "{doc["title"]}", on the Tasks page.'
 
 
 async def _about_write_up(db, username, session_id, key, load, transcript, doc, today, save, busy, moment) -> Optional[Dict[str, Any]]:
-    sent = await _say(username, session_id, key, load, transcript, write_up_message(doc), {ini.KIND_KEY: "write_up"}, len(transcript), save, busy, moment)
+    marks = {ini.KIND_KEY: "write_up", write_ups.REPLY_MARK: doc["id"]}
+    sent = await _say(username, session_id, key, load, transcript, write_up_message(doc), marks, len(transcript), save, busy, moment)
     if sent is None:
         return None
     await _record((write_ups.mark_told, db, username, doc["id"]),

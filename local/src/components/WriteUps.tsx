@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, type WriteUp, type WriteUpsResponse } from '../api';
-import { lastLookLine, writeUpMarkdown } from './writeUpText';
+import { lastLookLine, quoteLabel, writeUpMarkdown } from './writeUpText';
 
 const day = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
@@ -29,13 +29,23 @@ export const WriteUps: React.FC = () => {
 
   if (!data || (data.write_ups.length === 0 && !data.last_look)) return null;
 
-  const toggle = async (doc: WriteUp) => {
-    setOpenId(openId === doc.id ? null : doc.id);
-    if (openId === doc.id || doc.opened_at) return;
+  const markOpened = async (doc: WriteUp) => {
+    if (doc.opened_at) return;
     try {
       await api.markWriteUpOpened(doc.id);
       setData(prev => prev && { ...prev, write_ups: prev.write_ups.map(one => one.id === doc.id ? { ...one, opened_at: new Date().toISOString() } : one) });
     } catch { /* it stays marked new, and is marked the next time */ }
+  };
+
+  const toggle = async (doc: WriteUp) => {
+    setOpenId(openId === doc.id ? null : doc.id);
+    if (openId !== doc.id) await markOpened(doc);
+  };
+
+  // Taking a copy away is reading it too: two never opened would rest the write-ups for a week.
+  const save = async (doc: WriteUp) => {
+    download(doc);
+    await markOpened(doc);
   };
 
   const remove = async (doc: WriteUp) => {
@@ -62,11 +72,11 @@ export const WriteUps: React.FC = () => {
             <div className="memory-row task-row">
               <div>
                 <div className="task-title">{doc.title} {!doc.opened_at && <span className="memory-badge task-new-badge">new</span>}</div>
-                <div className="task-meta">{day(doc.created_at)} &middot; You said: &ldquo;{doc.quote}&rdquo;</div>
+                <div className="task-meta">{day(doc.created_at)} &middot; {quoteLabel(doc)}: &ldquo;{doc.quote}&rdquo;</div>
               </div>
               <div className="task-actions">
                 <button type="button" className="memory-edit-cancel" aria-expanded={openId === doc.id} onClick={() => void toggle(doc)}>{openId === doc.id ? 'Close' : 'Read'}</button>
-                <button type="button" className="memory-edit-cancel" onClick={() => download(doc)}>Download</button>
+                <button type="button" className="memory-edit-cancel" onClick={() => void save(doc)}>Download</button>
                 <button type="button" className="memory-edit-cancel" onClick={() => void remove(doc)}>Delete</button>
               </div>
             </div>

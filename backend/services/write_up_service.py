@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from backend.services import user_task_runner
 from backend.services.shelf_refresh import default_fetch, default_search
@@ -56,16 +56,21 @@ def _json(raw: Any) -> Dict[str, Any]:
 # What there is to go on
 # ---------------------------------------------------------------------------------------------------------------
 
-def said_lately(username: str, chats: List[Dict[str, Any]], now: datetime, load: Callable[..., List[Any]]) -> List[str]:
-    """What they typed in their newest chats over the last week, oldest first. Blocking."""
+def own_messages(username: str, chats: List[Dict[str, Any]], now: datetime, load: Callable[..., List[Any]]) -> List[Tuple[str, str]]:
+    """(when, what) for what they typed in their newest chats over the last week. Blocking."""
     since = (now - timedelta(days=DAYS_BACK)).astimezone(timezone.utc).isoformat()
-    lines: List[str] = []
+    heard: List[Tuple[str, str]] = []
     for chat in reversed(chats[:CHATS_READ]):
         for message in load(username, chat["session_id"]):
             stamp = str((getattr(message, "additional_kwargs", None) or {}).get("sent_at") or "")
             if getattr(message, "type", "") == "human" and isinstance(message.content, str) and stamp >= since:
-                lines.append(message.content)
-    return lines
+                heard.append((stamp, message.content))
+    return heard
+
+
+def said_lately(username: str, chats: List[Dict[str, Any]], now: datetime, load: Callable[..., List[Any]]) -> List[str]:
+    """What they typed in their newest chats over the last week, oldest first. Blocking."""
+    return [text for _, text in own_messages(username, chats, now, load)]
 
 
 def noted(db, username: str, today: str) -> List[str]:
@@ -124,8 +129,8 @@ def support_prompt(points: List[Dict[str, Any]], pages: List[Dict[str, Any]]) ->
 # One look
 # ---------------------------------------------------------------------------------------------------------------
 
-def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Callable[[str], List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
-    """Their chats when a look is due, else None. Everything here is a database read and a rule: nothing is spent. Blocking."""
+def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Callable[[str], List[Dict[str, Any]]]) -> Optional[Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]]:
+    """(their chats, the last look) when a look is due, else None. Everything here is a database read and a rule: nothing is spent. Blocking."""
     local = local_now(tz_name, now)
     if local.hour < FROM_HOUR or not write_ups.per_week() or not initiation.proactive_opening_enabled():
         return None
@@ -142,8 +147,8 @@ def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Call
     if not found:
         return None
     if look and str(found[0].get("updated_at") or "") <= str(look.get("at", "")):
-        return None                                       # nothing said since the last look
-    return found if may_spend(username) else None
+        return None                                       # no chat has changed since the last look
+    return (found, look) if may_spend(username) else None
 
 
 def _still_wanted(db, username: str, today: str, now: datetime, quote: str, profile, chats, load) -> bool:
@@ -171,16 +176,22 @@ async def maybe_write(
     moment = now or datetime.now(timezone.utc)
     try:
         tz_name = await asyncio.to_thread(get_timezone, username)          # a database read, so never on the event loop
-        found = await asyncio.to_thread(_ready, db, username, tz_name, moment, chats)
-        if found is None:
+        ready = await asyncio.to_thread(_ready, db, username, tz_name, moment, chats)
+        if ready is None:
             return None
+        found, look = ready
         from backend.utils.user_settings_utils import get_user_profile
 
         profile = await asyncio.to_thread(get_user_profile, username)
         if not write_ups.profile_utils.offers_allowed(profile):
             return None
         today = local_now(tz_name, moment).date().isoformat()
-        said = await asyncio.to_thread(said_lately, username, found, moment, load)
+        heard = await asyncio.to_thread(own_messages, username, found, moment, load)
+        if look:
+            since = max(str(look.get("at", "")), str(look.get("cleared", "")))
+            if not any(stamp > since for stamp, _ in heard):
+                return None                                   # a chat changed, but only Sonic had written in it
+        said = [text for _, text in heard]
         lines = write_ups.material(await asyncio.to_thread(noted, db, username, today), said, profile)
         # Claimed before anything is spent, so a failure is not tried again until tomorrow.
         if not await asyncio.to_thread(write_ups.claim_look, db, username, today, moment, "nothing_said" if not lines else "nothing_worth_it"):
@@ -190,9 +201,9 @@ async def maybe_write(
         turn = llm_turns.begin(username)
         try:
             invoke = get_llm(username).ainvoke
-            done = [doc["title"] for doc in await asyncio.to_thread(write_ups.of, db, username)]
+            past = await asyncio.to_thread(write_ups.of, db, username)
             # The time limit is on the model and the web only: a save cut off half way would be recorded as failed and still happen.
-            draft = await asyncio.wait_for(_draft(db, lines, done, profile, invoke, search, fetch), TIMEOUT_SECONDS)
+            draft = await asyncio.wait_for(_draft(db, lines, said, past, profile, invoke, search, fetch), TIMEOUT_SECONDS)
             if not await asyncio.to_thread(write_ups.claimed, db, username, today):
                 return None                                   # memory was cleared while it worked: nothing is written back
             if "pick" in draft and not await asyncio.to_thread(_still_wanted, db, username, today, moment, draft["pick"]["quote"], profile, chats, load):
@@ -211,12 +222,14 @@ async def maybe_write(
         return None
 
 
-async def _draft(db, lines, done, profile, invoke, search, fetch) -> Dict[str, Any]:
+async def _draft(db, lines, said, past, profile, invoke, search, fetch) -> Dict[str, Any]:
     """What the model and the web came to, with nothing written down: {"reason", "title"} for nothing, else {"pick", "points", "pages", "next_step"}."""
+    done = [doc["title"] for doc in past]
     chosen = _json(await invoke(pick_prompt(lines, done))).get("pick")
-    pick = write_ups.check_pick(chosen, lines, done, profile)
+    pick = write_ups.check_pick(chosen, lines, done, profile, [doc.get("quote", "") for doc in past])
     if pick is None:
         return {"reason": "refused_pick" if chosen else "nothing_worth_it", "title": ""}
+    pick["source"] = write_ups.SAID if write_ups.quoted(pick["quote"], write_ups.own_lines(said, profile)) else write_ups.NOTED
     found = await user_task_runner.web_candidates(db, {"details": "", "seen_urls": []}, pick["query"], search, fetch)
     # Once each: a search can list a page twice, and one page is never two sources.
     pages = list({page["url"]: {**page, "title": write_ups.unfenced(page["title"]), "text": write_ups.unfenced(page["text"])} for page in found if page.get("text")}.values())

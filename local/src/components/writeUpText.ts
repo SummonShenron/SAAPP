@@ -18,6 +18,9 @@ export function lastLookLine(look: WriteUpsResponse['last_look'], day: (iso: str
   return `Last looked ${day(look.at)}: ${look.title ? `considered "${look.title}", but ${why}` : why}.`;
 }
 
+/** What goes before the quote: only words they typed are called something they said. */
+export const quoteLabel = (doc: Pick<WriteUp, 'source'>): string => doc.source === 'said' ? 'You said' : 'From your saved plans and goals';
+
 /** The write-up as a Markdown file, with its sources numbered at the end. */
 export function writeUpMarkdown(doc: WriteUp): string {
   const sources: { url: string; title: string }[] = [];
@@ -30,7 +33,7 @@ export function writeUpMarkdown(doc: WriteUp): string {
     return `- ${point.text} ${marks.join('')}`;
   });
   return [
-    `# ${doc.title}`, '', `You said: "${doc.quote}"`, '', ...points, '',
+    `# ${doc.title}`, '', `${quoteLabel(doc)}: "${doc.quote}"`, '', ...points, '',
     ...(doc.next_step ? [`Next step, if you want one: ${doc.next_step}`, ''] : []),
     '## Sources', '', ...sources.map((source, i) => `${i + 1}. [${source.title.replace(/[[\]]/g, '')}](${source.url})`), '',
   ].join('\n');

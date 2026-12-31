@@ -1920,8 +1920,13 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 if agent_talks.NOTHING_ON_RECORD not in talks_block:
                     tally(turn_counts, "talks_recalled")
                 yield f"data: {json.dumps({'event': 'node_progress', 'node': 'agent_talks', 'title': 'Reading back my check-ins and group chats', 'detail': 'Answering from the saved record.'})}\n\n"
+            # The message before this one was Sonic mentioning a write-up of its own: this reply is given what it found (backend/utils/write_ups.py).
+            write_up_block = ""
+            if previous_marks.get(write_ups_utils.REPLY_MARK) and risk_level == RISK_NONE and not meeting_context and not is_guest_username(username) and get_db() is not None:
+                write_up_block = await asyncio.to_thread(write_ups_utils.reply_block, get_db(), username, previous_marks[write_ups_utils.REPLY_MARK])
+                prompt = prompt + write_up_block
             finding_offer = None
-            if source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context and not talks_block and not shelf_utils.asks_what_reading(question):
+            if source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context and not talks_block and not write_up_block and not shelf_utils.asks_what_reading(question):
                 finding_offer = await asyncio.to_thread(
                     relevant_findings.select, get_db(), username, question, chat_sessions[history_key],
                     source_type=source_type, risk_active=False, energy_tier=energy_tier(final_state.get("emotional_state"), datetime.now(timezone.utc)),
@@ -2761,7 +2766,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         guest=False, risk_active=risk_level != RISK_NONE, energy_tier=own_tier,
                         tools_used=list(llm_turn.tools),
                     ))
-            if shared_page or talks_block or notes_block or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
+            if shared_page or talks_block or notes_block or write_up_block or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
                 ai_message.additional_kwargs[experience_capture.UNTRUSTED_MARK] = True       # text someone else wrote went into this turn: no note is ever written from a signal about it
             if llm_turn.leanings and code_outcomes.LEANINGS_MARK not in ai_message.additional_kwargs:
                 # A plain conversation turn that used working leanings: stamped the same way, so the next message is counted against them.
@@ -2836,6 +2841,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                     yield f"data: {json.dumps({'event': 'tokens', **token_figures})}\n\n"
             # A false "I can't edit files" reply would otherwise be remembered and recalled into
             # later prompts as if it were a fact (a real memory chunk did exactly that).
+            write_up_unremembered = bool(write_up_block) and not pane_questions.asks_to_remember(question)       # web text again: kept out unless they ask to remember
             talks_unremembered = bool(talks_block) and not pane_questions.asks_to_remember(question)       # the same for what was said in a check-in
             if talks_unremembered:
                 tally(turn_counts, "talks_turn_not_remembered")
@@ -2856,7 +2862,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
             sonnet_unremembered = "consult_sonnet" in llm_turn.tools and not pane_questions.asks_to_remember(question)       # another model's words are not theirs
             if sonnet_unremembered:
                 tally(turn_counts, "sonnet_turn_not_remembered")
-            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not talks_unremembered and not notes_unremembered and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
+            if budget_guard.allows("memory_summaries", budget_state) and not (folder_usable_here and is_stale_capability_denial(full_response)) and not talks_unremembered and not write_up_unremembered and not notes_unremembered and not page_unremembered and not pane_unremembered and not muse_unremembered and not sonnet_unremembered:
                 spawn_background_task(index_conversation_turn(services.get("user_memory_vector_store"), username, question, own_words, session_id, previous_reply))
             # Once enough unfolded messages have piled up, the older ones are folded into the conversation's summary (one small model call, off the response path:
             # backend/utils/conversation_summary.py). The size test is plain code on what is already in memory, so an ordinary turn costs nothing here.

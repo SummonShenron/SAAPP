@@ -1054,11 +1054,12 @@ CHANGELOG = [
             "backend/services/write_up_service.py::async def maybe_write",
             "app.py::write_up_service.maybe_write",
             "backend/services/follow_up_schedule.py::def runs_here",
+            "backend/utils/write_ups.py::def reply_block",
         ],
         "month": "2026-12",
         "title": "Writing things up on my own",
         "line": (
-            "I can now look into something you've mentioned, on my own (on the hosted app), and leave a short sourced write-up on the Tasks page. At most one a day, often none. Needs Message First; the search wording goes to the web."
+            "I can now look into something you've mentioned, on my own (on the hosted app), and leave a short sourced write-up on the Tasks page. At most one a day, often none. Needs Message First; the search wording goes to the web. Ask me what I found."
         ),
         "keywords": ["write-up", "writeup", "research on your own", "look into it for me", "while i'm not here"],
         "volunteer": [],

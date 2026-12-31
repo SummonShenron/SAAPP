@@ -3,14 +3,20 @@ looks at all, and how the person hears of it. The model, the search and the page
 import json
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.services import follow_up_schedule as schedule
 from backend.services import write_up_service as service
 from backend.tests.fake_runner_db import FakeDB
+from backend.tests.test_shared_page_turn import CalmGraph, indexed
+from backend.tests.test_support_card_turn import USER, app_module, turn
+from backend.tests.test_support_card_turn import world as chat_world  # noqa: F401  (a fixture)
+from backend.utils import app_utils, experience_capture
+from backend.utils.time_utils import stamp
 from backend.tests.test_follow_ups import NOW, TODAY, TZ, World, add_plan, run
 from backend.utils import follow_ups as fu
 from backend.utils import initiation as ini
@@ -90,6 +96,10 @@ class Look:
             self.db, "u", lambda username: TZ, lambda username: self, now=now, chats=lambda username: [{"session_id": "s1", "updated_at": self.updated}],
             load=lambda username, session_id: self.messages, search=self.search, fetch=self.fetch))
 
+    def say_again(self, hours=3, text="still thinking about that app"):
+        self.updated = (NOW + timedelta(hours=hours)).isoformat()
+        self.messages.append(said(text, minutes_ago=-60 * hours))
+
     def looked(self):
         return [(r["outcome"], r["reason"]) for r in self.db[wu.LOOKS_COLLECTION].find({})]
 
@@ -112,6 +122,10 @@ def test_it_looks_once_a_day_and_again_only_when_something_new_was_said(counted)
     look.pick = None
     assert look.write(tomorrow) is None and len(look.prompts) == 3            # nothing said since
     look.updated = (NOW + timedelta(hours=3)).isoformat()
+    assert look.write(tomorrow) is None and len(look.prompts) == 3            # the chat changed, but only Sonic wrote in it
+    look.messages.append(SimpleNamespace(type="ai", content="Sonic mentions it", additional_kwargs={"sent_at": look.updated}))
+    assert look.write(tomorrow) is None and len(look.prompts) == 3 and len(wu.of(look.db, "u")) == 1
+    look.messages.append(said("anyway, back to the app", minutes_ago=-180))
     assert look.write(tomorrow) is None and len(look.prompts) == 4
 
 
@@ -125,7 +139,7 @@ def test_something_new_said_the_same_day_does_not_bring_a_second_look(counted):
 def test_what_was_written_up_before_is_not_written_again(counted):
     look = Look()
     assert look.write()
-    look.updated = (NOW + timedelta(hours=3)).isoformat()
+    look.say_again()
     assert look.write(NOW + timedelta(days=1)) is None and len(wu.of(look.db, "u")) == 1
     assert look.looked()[-1] == ("nothing", "refused_pick")
 
@@ -254,17 +268,20 @@ def test_a_busy_week_does_not_push_the_plans_out(monkeypatch, counted):
 
 
 @pytest.mark.parametrize("case", ["switched off", "quiet", "chat deleted", "memory cleared"])
-def test_nothing_is_kept_when_things_change_while_it_works(case, counted):
+def test_nothing_is_kept_when_things_change_while_it_works(case, monkeypatch, counted):
     look = Look()
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
     change = {
         "switched off": lambda: look.db[ini.SETTINGS_COLLECTION].update_one({"username": "u"}, {"$set": {"proactive_opening": False}}),
         "quiet": lambda: look.db[ini.SETTINGS_COLLECTION].update_one({"username": "u"}, {"$set": {"no_initiation_until": (NOW + timedelta(days=1)).isoformat()}}),
         "chat deleted": lambda: look.messages.clear(),
-        "memory cleared": lambda: look.db[wu.LOOKS_COLLECTION].delete_many({"username": "u"}),
+        "memory cleared": None,
     }
+    if case == "memory cleared":
+        change[case] = lambda: wu.forget_all("u")
     look.during = change[case]
     assert look.write() is None and wu.of(look.db, "u") == []
-    assert look.looked() == ([] if case == "memory cleared" else [("nothing", "called_off")])
+    assert look.looked() == ([("nothing", "")] if case == "memory cleared" else [("nothing", "called_off")])
     assert {"write_up_written": 1} not in counted
 
 
@@ -355,10 +372,11 @@ def test_it_rests_only_while_the_newest_two_are_unopened_and_recent():
 
 def test_the_person_is_told_once_in_fixed_words_with_their_own_quoted(counted):
     world = World()
-    wu.save(world.db, "u", PICK, POINTS, [{"url": "u1", "title": "t", "domain": "d"}, {"url": "u2", "title": "t", "domain": "d"}], "", NOW)
+    wu.save(world.db, "u", {**PICK, "source": wu.SAID}, POINTS, [{"url": "u1", "title": "t", "domain": "d"}, {"url": "u2", "title": "t", "domain": "d"}], "", NOW)
     assert fu.anything_to_consider(world.db, "u", TZ, NOW, can_embed=False)
     out = world.ask()
     assert out["content"] == f'You mentioned "{QUOTE}", so I looked into it. There is a short write-up, "{PICK["title"]}", on the Tasks page.'
+    assert world.saved[-1][-1][-1].additional_kwargs[wu.REPLY_MARK] == wu.of(world.db, "u")[0]["id"]
     assert world.prompts == [] and len(world.saved) == 1
     assert not fu.anything_to_consider(world.db, "u", TZ, NOW, can_embed=False)
     assert {"follow_up_sent": 1, "follow_up_write_up_sent": 1, "initiation_offered": 1, "offer_made_kind_opener": 1} in counted
@@ -424,9 +442,119 @@ def test_clearing_memory_takes_the_write_ups_with_it(monkeypatch, counted):
     assert look.write()
     monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
     wu.forget_all("u")
-    assert wu.of(look.db, "u") == [] and look.looked() == []
+    assert wu.of(look.db, "u") == [] and wu.page(look.db, "u") == {"write_ups": [], "last_look": None}
+    rows = list(look.db[wu.LOOKS_COLLECTION].find({}))
+    assert [(r["title"], r["reason"], bool(r["cleared"])) for r in rows] == [("", "", True)]          # the day stays, with no words in it
     source = open("app.py", encoding="utf-8").read()
     assert "write_ups_utils.forget_all" in source[source.index('@app.delete("/api/memory")\n'):][:2000]
+
+
+def test_a_deleted_write_up_is_not_written_again_and_still_counts(monkeypatch, counted):
+    look = Look()
+    doc = look.write()
+    assert wu.delete(look.db, "u", doc["id"]) and not wu.delete(look.db, "u", doc["id"])
+    assert wu.page(look.db, "u")["write_ups"] == [] and wu.untold(look.db, "u") is None and not wu.mark_opened(look.db, "u", doc["id"])
+    kept = wu.of(look.db, "u")[0]
+    assert kept["title"] == PICK["title"] and kept["quote"] == QUOTE and not {"points", "query", "next_step"} & set(kept)
+    look.say_again()
+    assert look.write(NOW + timedelta(days=1)) is None and look.looked()[-1] == ("nothing", "refused_pick")
+    look.say_again(hours=30)
+    look.pick = {**PICK, "title": "Something else to call it"}                 # the same line under another name
+    assert look.write(NOW + timedelta(days=2)) is None and look.looked()[-1] == ("nothing", "refused_pick")
+    assert wu.this_week(wu.of(look.db, "u"), NOW) == 1
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
+    wu.forget_all("u")
+    assert wu.of(look.db, "u") == []
+
+
+def test_after_memory_is_cleared_it_waits_for_something_new(monkeypatch, counted):
+    look = Look()
+    assert look.write()
+    look.messages.append(said("said after that look and before the clear", minutes_ago=-1))
+    look.updated = (NOW + timedelta(minutes=2)).isoformat()
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
+    wu.forget_all("u")
+    cleared = datetime.fromisoformat(list(look.db[wu.LOOKS_COLLECTION].find({}))[0]["cleared"])
+    spent = len(look.prompts)
+    assert look.write(NOW + timedelta(minutes=5)) is None and look.write(NOW + timedelta(days=1)) is None and len(look.prompts) == spent
+    look.messages.append(SimpleNamespace(type="human", content=SAID, additional_kwargs={"sent_at": (cleared + timedelta(seconds=1)).isoformat()}))
+    look.updated = (cleared + timedelta(seconds=1)).isoformat()
+    assert look.write(max(cleared, NOW) + timedelta(days=1))
+
+
+def test_only_their_own_words_are_called_something_they_said(monkeypatch, counted):
+    goal = "User wants to launch a small desktop app"
+    monkeypatch.setattr(service, "noted", lambda db, username, today: [goal])
+    look = Look(pick={**PICK, "quote": "launch a small desktop app"})
+    doc = look.write()
+    assert doc["source"] == wu.NOTED and wu.page(look.db, "u")["write_ups"][0]["source"] == wu.NOTED
+    assert fu.write_up_message(doc) == f'I looked into something from your saved plans and goals. There is a short write-up, "{PICK["title"]}", on the Tasks page.'
+    own = Look().write()
+    assert own["source"] == wu.SAID and fu.write_up_message(own).startswith(f'You mentioned "{QUOTE}"')
+
+
+def test_both_kinds_of_row_are_set_to_expire(monkeypatch, counted):
+    made = []
+    monkeypatch.setattr(wu, "_index_ready", False)
+    look = Look()
+    for name in (wu.COLLECTION, wu.LOOKS_COLLECTION):
+        monkeypatch.setattr(look.db[name], "create_index", lambda keys, name=name, **options: made.append((name, keys, options)))
+    assert look.write()
+    for name in (wu.COLLECTION, wu.LOOKS_COLLECTION):
+        assert (name, "expires_at", {"expireAfterSeconds": 0}) in made
+        assert all(isinstance(row["expires_at"], datetime) for row in look.db[name].find({}))
+
+
+def test_the_next_reply_is_given_what_was_found_and_only_for_their_own_write_up(counted):
+    look = Look()
+    doc = look.write()
+    block = wu.reply_block(look.db, "u", doc["id"])
+    assert all(point["text"] in block for point in POINTS) and "https://example.org/a" in block and "Try Tauri on one screen." in block
+    assert "UNTRUSTED DATA" in block and block.count("<<<") == 1 and block.count(">>>") == 1
+    assert wu.reply_block(look.db, "someone else", doc["id"]) == "" and wu.reply_block(look.db, "u", "nope") == ""
+    wu.delete(look.db, "u", doc["id"])
+    assert wu.reply_block(look.db, "u", doc["id"]) == ""
+
+
+def test_the_mark_that_says_which_write_up_is_saved_with_the_chat():
+    message = stamp(AIMessage(content="m", additional_kwargs={ini.INITIATED_KEY: True, ini.KIND_KEY: "write_up", wu.REPLY_MARK: "abc123"}), NOW)
+    again = app_utils._deserialize_messages(app_utils._serialize_messages([message]))[0]
+    assert again.additional_kwargs[wu.REPLY_MARK] == "abc123"
+
+
+@pytest.fixture()
+def chat(chat_world, monkeypatch):
+    """A real chat turn whose last message was Sonic mentioning a write-up."""
+    db = FakeDB()
+    doc = wu.save(db, USER, {**PICK, "source": wu.SAID}, [{"text": "Tauri makes small installers.", "sources": [1]}],
+                  [{"url": "https://example.org/a", "title": "a", "domain": "example.org"}], "", NOW)
+    mention = stamp(AIMessage(content=fu.write_up_message(doc), additional_kwargs={ini.INITIATED_KEY: True, ini.KIND_KEY: "write_up", wu.REPLY_MARK: doc["id"]}))
+    chat_world.graph = CalmGraph()
+    monkeypatch.setitem(app_module.services, "compiled_workflow", chat_world.graph)
+    monkeypatch.setattr(app_module, "get_db", lambda: db)
+    monkeypatch.setattr(app_module, "load_session_messages", lambda username, session_id: [HumanMessage(content=SAID), mention])
+    return chat_world
+
+
+def test_asking_about_it_gets_an_answer_from_the_write_up_and_the_turn_is_not_remembered(chat):
+    run(turn("what did you find?"))
+    prompt = chat.voice.prompts[0]
+    assert "Tauri makes small installers." in prompt and "UNTRUSTED DATA" in prompt
+    assert chat.saved[-1][-1][2][experience_capture.UNTRUSTED_MARK] is True and indexed(chat) == []
+    run(turn("thanks, and how do I make bread?"))
+    assert "Tauri makes small installers." not in chat.voice.prompts[1]              # only the reply right after the mention
+
+
+@pytest.mark.parametrize("held_back", ["a safety concern", "a meeting", "a guest"])
+def test_these_turns_get_no_write_up(chat, monkeypatch, held_back):
+    if held_back == "a safety concern":
+        monkeypatch.setattr(app_module, "effective_risk", lambda *args, **kwargs: "elevated")
+    elif held_back == "a meeting":
+        monkeypatch.setattr(app_module.meetings_utils, "build_context_for_session", lambda *args, **kwargs: "\n\nOFFICE HOURS are running.")
+    else:
+        monkeypatch.setattr(app_module, "is_guest_username", lambda username: True)
+    run(turn("what did you find?"))
+    assert chat.voice.prompts and "Tauri makes small installers." not in chat.voice.prompts[0]
 
 
 def test_the_endpoints_are_the_signed_in_persons_own():

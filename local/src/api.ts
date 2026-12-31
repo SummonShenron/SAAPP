@@ -2222,6 +2222,7 @@ export interface WriteUp {
   id: string;
   title: string;
   quote: string;
+  source?: string;      // 'said': the quote is their own words; otherwise a saved plan or goal
   points: { text: string; sources: { url: string; title: string; domain: string }[] }[];
   next_step: string;
   created_at: string;
