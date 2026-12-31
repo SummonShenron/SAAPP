@@ -81,6 +81,10 @@ class FakeCollection:
         doc = copy.deepcopy(doc)
         self._inserted += 1
         doc.setdefault("_id", f"inserted-{self._inserted}")             # as Mongo does when none is given: never an id that a deleted document had or that is held now
+        if doc["_id"] in self.docs:
+            from pymongo.errors import DuplicateKeyError
+
+            raise DuplicateKeyError("duplicate _id")
         self.docs[doc["_id"]] = doc
 
     @_one_step

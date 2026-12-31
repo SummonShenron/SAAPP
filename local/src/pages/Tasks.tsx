@@ -4,6 +4,7 @@ import { api, type TaskKind, type UserTask, type TaskRun, type TaskSpec, type Ta
 import './__styles__/SelfService.css';
 import './__styles__/Memory.css';
 import './__styles__/Tasks.css';
+import { WriteUps } from '../components/WriteUps';
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const FALLBACK_SOURCE_LABELS: Record<string, string> = { web: 'The web', jooble: 'Jooble (job listings)', adzuna: 'Adzuna (job listings)' };
@@ -246,6 +247,7 @@ export const TasksPage: React.FC = () => {
       </header>
 
       <div className="vertical-card-stack">
+        <WriteUps />
         <section className="service-card memory-card">
           <div className="card-badge">{tasks.length}{limits ? ` OF ${limits.max_tasks}` : ''}</div>
           <h2>Your Tasks</h2>

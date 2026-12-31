@@ -190,6 +190,7 @@ export const HELP_TIPS: Record<string, HelpTip> = {
   'tasks.pause': { title: 'Pause or resume', what: 'Pauses the task so it stops running on its schedule, or starts it again.' },
   'tasks.edit': { title: 'Edit a task', what: 'Lets you change what it looks for and when.' },
   'tasks.delete': { title: 'Delete a task', what: 'Removes the task and stops it running.' },
+  'tasks.writeups': { title: 'What Sonic looked into', what: 'Short write-ups Sonic made on its own about something you said, with the pages each point came from. At most one a day, and it stops for a while if you leave them unread.' },
   'tasks.wizard': { title: 'Setting up a task', what: 'Two short steps: what kind of task, then what to look for and how often. Nothing starts until you create it.' },
   'tasks.kind': { title: 'What kind of task', what: 'Look something up (searches the web and job boards and keeps what is new), review your pull requests (what a careful reviewer would flag), or audit your code (security problems and risky code).' },
   'tasks.cadence': { title: 'How often', what: 'Every day or every week, at roughly the time you choose.' },

@@ -206,3 +206,20 @@
 .task-extra-row .manifest-search-input { flex: 1; min-width: 0; }
 
 .task-add-search { margin-top: 0.5rem; align-self: flex-start; }
+
+.write-up-body ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  line-height: 1.5;
+}
+
+.write-up-body li {
+  margin-bottom: 0.4rem;
+}
+
+.write-up-source {
+  color: var(--accent-primary);
+  font-size: 0.8rem;
+  margin-right: 0.5rem;
+  white-space: nowrap;
+}
