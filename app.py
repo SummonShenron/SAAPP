@@ -2277,6 +2277,8 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 curiosity_words = await asyncio.to_thread(curiosity_chat.turn_words, get_db(), username, question, previous_marks.get(curiosity_chat.ASKED_MARK),
                                                           offering=bool(shelf_offer or lean_entry or curiosity_invited),
                                                           avoided=lambda text: profile_utils.touches_avoided(text, user_profile))
+                if curiosity_words.startswith(curiosity_chat.NOTE_HOW):          # so that few notes can be told from few replies asked
+                    tally(turn_counts, "curiosity_file_told")
                 if wondered:
                     curiosity_words += curiosity_chat.ask_words(wondered)
                     tally(turn_counts, "curiosity_file_offered")

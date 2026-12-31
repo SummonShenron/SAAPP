@@ -309,7 +309,7 @@ def test_a_delete_that_lands_while_the_line_is_written_still_takes_it(db, monkey
 
 
 def test_every_curiosity_counter_is_a_known_key():
-    assert len(self_counters.CURIOSITY_FILE_KEYS) == 12 and set(self_counters.CURIOSITY_FILE_KEYS) <= set(self_counters._PLAIN_KEYS)
+    assert len(self_counters.CURIOSITY_FILE_KEYS) == 13 and set(self_counters.CURIOSITY_FILE_KEYS) <= set(self_counters._PLAIN_KEYS)
 
 
 # ---- in a check-in with home Sonnet --------------------------------------------------------------------------------------------------------------------
