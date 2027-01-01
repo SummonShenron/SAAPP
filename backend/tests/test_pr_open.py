@@ -217,7 +217,7 @@ def test_a_pull_request_the_reasoner_reads_goes_to_the_tool_agent_whatever_the_w
 
 
 @pytest.mark.parametrize("flags", [{"needs_create_pr": True}, {"needs_create_issue": True}, {"needs_send_email": True}, {"needs_create_calendar_event": True}])
-@pytest.mark.parametrize("text", ["Reject", "no thanks", "Cancel that.", "never mind"])
+@pytest.mark.parametrize("text", ["Reject", "no thanks", "Cancel that.", "never mind", "Reject it", "reject that.", "no, reject it", "please cancel both"])
 def test_a_plain_rejection_cancels_instead_of_drawing_another_card(monkeypatch, flags, text):
     monkeypatch.setattr(cards, "enabled", lambda: True)
     for change_cards in (False, True):

@@ -80,12 +80,13 @@ _FOR_REVIEW = re.compile(r"\b(?:for|up for|to be|awaiting|pending)\s+(?:a\s+|the
 _REVIEW_THEN_POST = re.compile(r"\breview\b[^.\n]{0,80}?\b(?:post|publish|submit)\s+(?:(?:it|that|this|them)\b|(?:to|on|onto)\b)", re.IGNORECASE)
 _NAMED_PR = re.compile(r"(?:\bprs?|\bpull[- ]?requests?|/pull/)\s*#?(\d+)\b", re.IGNORECASE)
 _HASH_NUMBER = re.compile(r"(?<![\w&/])#(\d+)\b")
+_ISSUE_NUMBER = re.compile(r"\bissues?\s*(?:number\s*)?#\d+", re.IGNORECASE)          # GitHub numbers issues in the same run as pull requests
 
 
 def named_pr_number(text: Any) -> Optional[int]:
-    """The pull request a message names outright ("PR 7", "pull request #7", "#7", a /pull/7 link), or None. A bare number or a word like "first" names none. Pure."""
+    """The pull request a message names outright ("PR 7", "pull request #7", "#7", a /pull/7 link), or None. A bare number, a word like "first", or "issue #7" names none. Pure."""
     sample = str(text or "")
-    match = _NAMED_PR.search(sample) or _HASH_NUMBER.search(sample)
+    match = _NAMED_PR.search(sample) or _HASH_NUMBER.search(_ISSUE_NUMBER.sub(" ", sample))
     return int(match.group(1)) if match else None
 
 
