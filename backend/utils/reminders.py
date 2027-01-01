@@ -57,8 +57,12 @@ _MORNING_THING = re.compile(r"\b(?:wake|get(?:ting)? up)\b", re.IGNORECASE)
 _CANCEL = re.compile(r"\b(?:cancel|delete|remove|drop|forget|scrap|nevermind|never mind)\s+(?:(?P<all>all(?: of)?|both(?: of)?)\s+)?(?:(?P<det>my|the|that|this|those|these)\s+)?"
                      r"(?P<which>(?:(?!(?:reminders?|alarms?)\b)[\w:'-]+\s+){0,4})(?P<noun>reminders?|alarms?)\b(?P<tail>\s+(?:for|at|to|about|on)\b[^.!?\n]{0,60}?)?"
                      r"(?=\s*(?:$|[.!?;,\n]|(?:please|thanks|thank you|lol|now|today|tonight|tomorrow|and|but|except|instead)\b))", re.IGNORECASE)
-_COMMAND_LEAD = re.compile(r"^(?:[\s,]|\b(?:please|pls|can you|could you|would you|will you|hey|sonic|ok|okay|actually|also|and|then|so|oh|um|just|i (?:want|need|would like)(?: you)? to|i'?d like(?: you)? to|let'?s)\b)*$",
+_COMMAND_LEAD = re.compile(r"^(?:[\s,]|\b(?:yes|yeah|yep|no|nope|never ?mind|you can|you may|go ahead(?: and)?|now|please|pls|can you|could you|would you|will you|hey|sonic|ok|okay|actually|also|and|then|so|oh|um|just|i (?:want|need|would like)(?: you)? to|i'?d like(?: you)? to|let'?s)\b)*$",
                            re.IGNORECASE)
+_CLAUSE = re.compile(r",|\bso\b(?!\s+that\b)", re.IGNORECASE)          # "i'm home now so cancel my reminder": the command is what follows the last one
+# A sentence that sets a condition, or is about building the app, removes nothing however it ends: "if it rains, cancel the reminder", "fix the card so you can cancel the reminder".
+_NOT_NOW = re.compile(r"^[\s,]*(?:(?:and|but|so|oh|ok|okay|please)\b[\s,]*)*(?:(?:if|unless)\b(?!\s+you\s+(?:can|could|would))|(?:add|make|build|fix|write|change|update|create|implement)\b)"
+                      r"|\b(?:page|button|banner|screen|component|endpoint|function|panel)\b", re.IGNORECASE)
 _NOT_ALL = re.compile(r"\b(?:except|but|keep|other than)\b", re.IGNORECASE)
 _CLOCK_SAID = re.compile(r"\b(?:(?P<word>noon|midnight)|(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?:\s?(?P<half>am|pm)\b)?)(?![\d:A-Za-z])", re.IGNORECASE)
 _FILLER = {"for", "the", "and", "about", "one", "that", "this", "with", "reminder", "reminders", "alarm", "alarms", "please", "today", "tonight", "tomorrow", "clock", "set", "instead", "noon", "midnight", "keep", "other",
@@ -68,8 +72,12 @@ _DURATION = r"(?:\d+|a|an|one|two|three|five|ten|fifteen|thirty|half an|a few)\s
 _BEFORE_EVENT = re.compile(r"^[\s,]*(?:(?:again|please|also|about it|of it)\b[\s,]*)*(?:" + _DURATION + r"\s+(?:before|beforehand|earlier|ahead|prior)\b|before\s+(?:my|the|that|it)\b)"
                            r"|" + _DURATION + r"\s+(?:before|beforehand|earlier|prior)(?:\s+(?:it|that))?[\s,]*(?:please)?[\s,]*$", re.IGNORECASE)
 _ON_CALENDAR = re.compile(r"^\s*(?:on|in|to) (?:my|the) (?:google |outlook )?calendar\b", re.IGNORECASE)          # "set a reminder on my calendar"
-_EVENT = re.compile(r"\b(?:add|create|schedule|book|put)\b[^.!?\n]{0,60}\b(?:appointment|meeting|event|call|calendar|invite)\b|\b(?:calendar|meeting|event|appointment) reminders?\b|\bon (?:my|the) calendar\b",
-                    re.IGNORECASE)
+# Only a command to add the event counts ("schedule a call ... and remind me"), not a mention of one ("i need to book the dentist, remind me at 5"), unless the calendar itself is named.
+_EVENT = re.compile(r"^(?:[\s,]|\b(?:please|pls|can you|could you|would you|will you|hey|sonic|ok|okay|actually|also|and|then|so|oh|um|just|yes|yeah|go ahead and|today|tomorrow|i (?:want|need|would like) you to|i'?d like you to|let'?s)\b)*"
+                    r"(?:add|create|schedule|book|put)\b[^.!?\n]{0,60}\b(?:appointment|meeting|event|call|calendar|invite)\b", re.IGNORECASE)
+_CALENDAR_NAMED = re.compile(r"\b(?:calendar|meeting|event|appointment) reminders?\b|\b(?:on|to|in) (?:my|the) (?:google |outlook )?calendar\b", re.IGNORECASE)
+_ALARMS_TIME = re.compile(r"\bto\s+(?:set|give)(?: me)? (?:a |an |another )?(?:reminder|alarm)\s+for\s+$", re.IGNORECASE)          # "remind me to set an alarm for 6am": 6am is the alarm's
+_AFTER_TO = re.compile(r"\bto\s+(?:(?:also|please)\s+)?$", re.IGNORECASE)          # "remind me at 9 to set an alarm for 6": part of what to remember
 _LEADS = re.compile(r"^(?:[\s,]|\b(?:today|tonight|tomorrow|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|on|this|next|can you|could you|will you|would you|please|hey|sonic|then|ok|okay|so|also|and|oh)\b)*$", re.IGNORECASE)    # all that may sit around "at 7" before "remind me"
 _LIST = re.compile(r"\b(?:what|which|any|list|show)\b[^.!?\n]{0,30}\breminders?\b", re.IGNORECASE)
 _SENTENCE_END = r"[\n!?]|\.(?=\s|$)"
@@ -99,7 +107,12 @@ def _asks(message: str) -> List[Tuple[str, str, str]]:
         rest = re.split(_SENTENCE_END, text[found.end():found.end() + 500], maxsplit=1)[0]
         kind = found.group(1).lower()
         same_sentence = re.split(_SENTENCE_END, text[max(0, found.start() - 200):found.start()])[-1]
-        if (kind == "remind me" and _RECALL.search(rest)) or _BEFORE_EVENT.search(rest) or _EVENT.search(same_sentence) or _ON_CALENDAR.search(rest):
+        if (kind == "remind me" and _RECALL.search(rest)) or _BEFORE_EVENT.search(rest) or _ON_CALENDAR.search(rest):
+            continue
+        if _CALENDAR_NAMED.search(same_sentence) or any(_EVENT.match(part) for part in _CLAUSE.split(same_sentence)):
+            continue
+        # A later one counts only when it stands on its own: not after "to", and "set an alarm" needs its own time ("lock up and set the alarm" is one thing to remember).
+        if taken and (_AFTER_TO.search(text[max(0, found.start() - 30):found.start()]) or (kind.startswith(("set", "give")) and not (_IN.search(rest) or _clock_match(kind, rest)))):
             continue
         taken.append((found, kind))
         if len(taken) == 5:          # only the first is set: the rest only need to be known about
@@ -134,8 +147,7 @@ def _days_beside(text: str, start: int, end: int) -> List["re.Match[str]"]:
 
 
 def _day_words(found: List["re.Match[str]"]) -> List[str]:
-    words = [word.lower() for m in found for word in (m.group("day"), m.group("part"), m.group("when")) if word]
-    return ["evening" if word == "night" else word for word in words]
+    return [word.lower() for m in found for word in (m.group("day"), m.group("part"), m.group("when")) if word]
 
 
 def _on_clock(found: "re.Match[str]", days: List[str], morning: bool, now: datetime) -> Tuple[Optional[datetime], str]:
@@ -152,18 +164,26 @@ def _on_clock(found: "re.Match[str]", days: List[str], morning: bool, now: datet
     def on(day: date, at_hour: int) -> datetime:
         return datetime.combine(day, time(at_hour, minute), tzinfo=now.tzinfo)
 
-    # "tonight at 12", "tonight at 1": the night that follows the day, not the noon or afternoon of it.
-    if "tonight" in days and word != "noon" and half != "pm" and (word == "midnight" or (hour <= 5 if half == "am" else hour == 12 or 1 <= hour <= 4)):
-        evening = now.date() - timedelta(days=1 if now.hour < 5 else 0)
+    # "tonight at 12", "friday night at 1": the night that follows that day, not its noon or afternoon.
+    if {"tonight", "night"} & set(days) and word != "noon" and half != "pm" and (word == "midnight" or (hour <= 5 if half == "am" else hour == 12 or 1 <= hour <= 4)):
+        today = now.date()
+        if weekday:
+            evening = today + timedelta(days=(_WEEKDAYS.index(weekday) - today.weekday()) % 7)
+        elif "tomorrow" in days:
+            evening = today + timedelta(days=1)
+        else:
+            evening = today - timedelta(days=1 if now.hour < 5 else 0)          # before 5 AM, "tonight" is still last evening's night
         when = on(evening + timedelta(days=1), 0 if word or hour == 12 else hour)
+        if when <= now and weekday:
+            when += timedelta(days=7)
         return (when, "") if when > now else (None, PASSED)
     if half:
         hours = [hour % 12 + (12 if half == "pm" else 0)]
     elif word or hour == 0 or hour > 12:
         hours = [hour]
-    elif "morning" in days or (morning and not {"tonight", "evening", "afternoon"} & set(days)):
+    elif "morning" in days or (morning and not {"tonight", "night", "evening", "afternoon"} & set(days)):
         hours = [hour % 12]
-    elif {"tonight", "evening", "afternoon"} & set(days):
+    elif {"tonight", "night", "evening", "afternoon"} & set(days):
         hours = [hour % 12 + 12]
     elif later_day:
         hours = [hour % 12 if 7 <= hour <= 11 else hour % 12 + 12]          # "tomorrow at 9" is the morning, "tomorrow at 3" the afternoon
@@ -217,6 +237,8 @@ def _read_one(kind: str, rest: str, lead: str, now: datetime, tz_name: Optional[
     if not _IN.search(rest) and not _clock_match(kind, rest) and _leading_time(lead):
         rest = lead                                     # the time, and its day, are read from before "remind me"; the words stay the ones after it
     after, clock = _IN.search(rest), _clock_match(kind, rest)
+    if clock and _ALARMS_TIME.search(rest[:clock.start()]):
+        clock = None
     if after and (not clock or after.start() < clock.start()):
         if after.group("half"):
             minutes = 30.0
@@ -285,7 +307,7 @@ def _cancel_request(text: str) -> Optional["re.Match[str]"]:
     """The command in a message that removes reminders, or None."""
     for found in _CANCEL.finditer(text):
         lead = re.split(_SENTENCE_END, text[max(0, found.start() - 120):found.start()])[-1]
-        if _COMMAND_LEAD.match(lead):
+        if not _NOT_NOW.search(lead) and _COMMAND_LEAD.match(_CLAUSE.split(lead)[-1]):
             return found
     return None
 

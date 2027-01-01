@@ -367,6 +367,9 @@ def test_hours_and_minutes_are_one_length(message, minutes):
     "cancel my Thursday dentist appointment",
     "add lunch with Sam to my calendar and remind me at 11",
     "set a reminder on my calendar for 5pm",
+    "lunch with Sam goes on my calendar, remind me at 11",
+    "schedule a call with Sam tomorrow at 2pm and remind me",
+    "i'm busy, can you add a meeting friday at 3 and set a reminder",
     "delete the standup series",
 ])
 def test_a_calendar_events_reminder_is_left_to_the_calendar(db, message):
@@ -454,3 +457,72 @@ def test_a_reminder_under_a_card_leaves_the_reply_answering_the_card(db, chats, 
     messages = app_utils._deserialize_messages(app_utils._serialize_messages(chats.saved[CHAT])) + [HumanMessage(content=reply)]          # as read back after a restart
     assert messages[-2].content.startswith("Hey, it's 7:00 AM")
     assert agent_workflow.classify_intent(reply, state={"messages": messages}) == intent
+
+
+# ---- from the recheck of pull request 266 ------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message", [
+    "i need to book a dentist appointment, remind me at 5",
+    "i have to schedule a call with Sam so remind me at 5pm",
+])
+def test_mentioning_something_to_book_still_sets_the_reminder(db, message):
+    assert "REMINDER SET" in reminders.turn_line(db, USER, CHAT, message, monday(10))
+    assert local_now(TZ, reminders.moment(reminders.pending(db, USER)[0])) == monday(17)
+
+
+@pytest.mark.parametrize("message", [
+    "i already left, cancel the reminder",
+    "i'm home now so cancel my reminder",
+    "nevermind, cancel that reminder",
+    "yes cancel the reminder",
+    "no, cancel the reminder",
+    "you can cancel the reminder",
+    "i'm home so you can cancel the reminder",
+    "if you can, cancel the reminder",
+])
+def test_a_cancel_said_after_something_else_still_removes(db, message):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to leave", monday(10))
+    assert "removed" in reminders.turn_line(db, USER, CHAT, message, monday(10)) and words_left(db) == []
+
+
+@pytest.mark.parametrize("message", [
+    "if it rains, cancel the reminder",
+    "fix the card so you can cancel the reminder",
+    "on the memory page, remove the reminders",
+    "make it so that cancel reminder works",
+    "add a button, cancel the reminder",
+    "no, don't cancel the reminder",
+])
+def test_a_condition_or_work_on_the_app_removes_nothing(db, message):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to leave", monday(10))
+    reminders.turn_line(db, USER, CHAT, message, monday(10))
+    assert words_left(db) == ["leave"]
+
+
+@pytest.mark.parametrize("message, words, more", [
+    ("remind me at 9pm to set an alarm for 6am", "set an alarm for 6am", False),
+    ("remind me at 9pm to lock up and set the alarm", "lock up and set the alarm", False),
+    ("remind me at 9pm to lock up and also to set an alarm", "lock up and also to set an alarm", False),
+    ("remind me at 9pm to lock up and set an alarm for 6am", "lock up", True),
+    ("remind me at 9pm to lock up and remind me to eat", "lock up", True),
+])
+def test_a_second_request_counts_only_when_it_stands_on_its_own(message, words, more):
+    found = read(message, monday(14))
+    assert (local_now(TZ, found["at"]), found["text"], bool(found.get("more"))) == (monday(21), words, more)
+
+
+@pytest.mark.parametrize("message, now, hour, days", [
+    ("remind me tomorrow night at 12 to post", 10, 0, 2),
+    ("remind me at 12 tomorrow night to post", 10, 0, 2),
+    ("remind me friday night at 12 to post", 10, 0, 5),
+    ("remind me tomorrow night at 9 to post", 10, 21, 1),
+    ("remind me monday night at 1 to post", 10, 1, 1),
+])
+def test_night_with_any_day_is_the_night_that_follows_it(message, now, hour, days):
+    assert local_now(TZ, read(message, monday(now))["at"]) == monday(hour, days=days)
+
+
+def test_an_alarms_own_time_is_not_taken_as_the_reminders():
+    assert "why" in read("remind me to set an alarm for 6am", monday(14))
+    found = read("remind me to set an alarm at 9pm", monday(14))
+    assert local_now(TZ, found["at"]) == monday(21)
