@@ -1798,6 +1798,17 @@ CHANGELOG = [
         "keywords": ["memory", "remember", "earlier conversations", "tool agent"],
         "volunteer": [],
     },
+    {
+        "id": "background_runs",
+        "requires": [
+            "backend/services/background_runs.py::async def deliver",
+        ],
+        "month": "2027-01",
+        "title": "Runs in the background",
+        "line": "Ask me to run a check or command in the background and the chat stays free while it runs. When it finishes, I write the result here myself.",
+        "keywords": ["in the background", "background run", "while it runs"],
+        "volunteer": [],
+    },
     # Describes the crisis layer, so it is only ever said when asked (select_self_history is silent under any safety
     # context). Remove it if you'd rather Sonic not describe that.
     {

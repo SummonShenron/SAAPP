@@ -40,6 +40,30 @@ export function watchForFollowUp<T>(watch: FollowUpWatch<T>) {
   };
 }
 
+/** While a run they asked to have in the background is going, how soon to look again for its reply. */
+export const RUNNING_EVERY_MS = 10_000;
+
+export function soonClock(look: () => void, everyMs = RUNNING_EVERY_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let over = false;
+  return {
+    /** What the last look said: whether something is still running. */
+    expect(running: boolean | undefined): void {
+      clearTimeout(timer);
+      if (running && !over) timer = setTimeout(look, everyMs);
+    },
+    end(): void {
+      over = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
+/** Everything one look was handed to put in the chat; the chat skips what it already shows. */
+export function postedIn<T>(answer: { message: T | null; recent?: T[]; results?: T[] }): T[] {
+  return [...(answer.recent ?? []), ...(answer.results ?? []), ...(answer.message ? [answer.message] : [])];
+}
+
 /** How soon the look for a due reminder is tried again when it could not ask. */
 export const DUE_RETRY_MS = 1000;
 
@@ -75,11 +99,12 @@ export function dueClock(look: () => void) {
   };
 }
 
-type Placed = { id: string; sentAt?: string; reminderId?: string };
+type Placed = { id: string; sentAt?: string; reminderId?: string; taskJobId?: string };
 
-/** Whether the chat already shows it: a reminder by its own id (two posted in one pass share a time), anything else by when it was written. */
+/** Whether the chat already shows it: a reminder or a run's reply by its own id (two posted in one pass share a time), anything else by when it was written. */
 export function isShown<M extends Placed>(messages: M[], arriving: M): boolean {
   if (arriving.reminderId) return messages.some(m => m.reminderId === arriving.reminderId);
+  if (arriving.taskJobId) return messages.some(m => m.taskJobId === arriving.taskJobId);
   return !!arriving.sentAt && messages.some(m => m.sentAt === arriving.sentAt);
 }
 

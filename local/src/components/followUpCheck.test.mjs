@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { DUE_RETRY_MS, dueClock, isShown, placeFollowUp, watchForFollowUp, writeOut } from './followUpCheck.ts';
+import { DUE_RETRY_MS, RUNNING_EVERY_MS, dueClock, isShown, placeFollowUp, postedIn, soonClock, watchForFollowUp, writeOut } from './followUpCheck.ts';
 
 function setup(overrides = {}) {
   const seen = { asked: 0, arrived: [] };
@@ -228,4 +228,61 @@ test('the chat page writes a reminder out through these', () => {
   assert.match(page, /if \(isShown\(shownMessagesRef\.current, arriving\)\) return;/);
   assert.match(page, /writeOut\(arriving, abortControllerRef\.current \? turnMessageIdRef\.current : null, setMessages, release => new StreamPacer\(release\)\);/);
   assert.match(page, /reminderId: typeof m\.reminder_id === 'string' \? m\.reminder_id : undefined,/);
+});
+
+test('while a run is going the next look comes sooner, and stops when it is over or the chat is left', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let looks = 0;
+  const soon = soonClock(() => { looks += 1; });
+  soon.expect(false);
+  soon.expect(undefined);
+  t.mock.timers.tick(60_000);
+  assert.equal(looks, 0);
+  soon.expect(true);
+  t.mock.timers.tick(RUNNING_EVERY_MS - 1);
+  assert.equal(looks, 0);
+  t.mock.timers.tick(1);
+  assert.equal(looks, 1);
+  soon.expect(true);
+  soon.expect(true);          // one timer however many looks said so
+  t.mock.timers.tick(RUNNING_EVERY_MS);
+  assert.equal(looks, 2);
+  soon.expect(true);
+  soon.expect(false);
+  t.mock.timers.tick(60_000);
+  assert.equal(looks, 2);
+  soon.expect(true);
+  soon.end();
+  soon.expect(true);
+  t.mock.timers.tick(60_000);
+  assert.equal(looks, 2);
+});
+
+test('a look hands over the reminders and the replies for runs, oldest kinds first', () => {
+  assert.deepEqual(postedIn({ message: 'due', recent: ['earlier'], results: ['ran'] }), ['earlier', 'ran', 'due']);
+  assert.deepEqual(postedIn({ message: null }), []);
+});
+
+test('the look for reminders also brings runs and comes round sooner for them', () => {
+  const hook = readFileSync(new URL('../hooks/useFollowUpCheck.ts', import.meta.url), 'utf8');
+  assert.match(hook, /const soon = soonClock\(\(\) => remind\(\)\);/);
+  assert.match(hook, /soon\.expect\(answer\.running\);/);
+  assert.match(hook, /const posted = postedIn\(answer\);/);
+  assert.match(hook, /soon\.end\(\);/);
+});
+
+test('two replies for runs written in the same pass are both shown, and neither twice', () => {
+  const at = '2026-01-01T10:00:00Z';
+  const first = { id: 'a', sentAt: at, taskJobId: 'job-1' };
+  const second = { id: 'b', sentAt: at, taskJobId: 'job-2' };
+  const one = placeFollowUp([], first, null);
+  const both = placeFollowUp(one, second, null);
+  assert.deepEqual(both.map(m => m.taskJobId), ['job-1', 'job-2']);
+  assert.equal(isShown(both, { ...second, id: 'c' }), true);
+  assert.deepEqual(placeFollowUp(both, { ...first, id: 'd' }, null), both);
+});
+
+test('the chat page reads the id of a run\'s reply from the server', () => {
+  const page = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
+  assert.match(page, /taskJobId: typeof m\.task_job_id === 'string' \? m\.task_job_id : undefined,/);
 });

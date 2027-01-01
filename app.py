@@ -180,7 +180,7 @@ from backend.utils import compaction_meter
 from backend.utils import open_loops as open_loops_utils
 from backend.services import follow_up_schedule, write_up_service
 from backend.utils import follow_ups
-from backend.services import reminder_service
+from backend.services import background_runs, reminder_service
 from backend.utils import reminders
 from backend.utils import write_ups as write_ups_utils
 from backend.utils import plan_changes as plan_changes_utils
@@ -405,6 +405,9 @@ async def lifespan(app: FastAPI):
     # Reminders at a named time, posted when no chat page is open to ask for them (backend/services/reminder_service.py).
     reminder_task = spawn_background_task(reminder_service.run_schedule(get_db, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn, busy=steering.is_running,
                                                                         write=reminder_service.write_with_their_model))
+    # Replies for runs they asked to have in the background that the runner's report did not deliver (backend/services/background_runs.py).
+    background_run_task = spawn_background_task(background_runs.run_schedule(get_db, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn,
+                                                                             busy=steering.is_running, write=reminder_service.write_with_their_model))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -439,6 +442,7 @@ async def lifespan(app: FastAPI):
     channel_task.cancel()
     follow_up_task.cancel()
     reminder_task.cancel()
+    background_run_task.cancel()
     for pane_owner in list(browser_pane.panes._panes):
         await browser_pane.panes.close(pane_owner, "server_stopped")
     watchdog_task.cancel()
@@ -4488,9 +4492,14 @@ async def runner_heartbeat(job_id: str, body: Optional[Dict[str, Any]] = Body(de
 @app.post("/api/runner/jobs/{job_id}/result")
 async def runner_result(job_id: str, body: Dict[str, Any], key = Depends(get_runner_key)):
     try:
-        return await asyncio.to_thread(runner_jobs.api_result, _runner_db_or_503(), key, job_id, body)
+        db = _runner_db_or_503()
+        answer = await asyncio.to_thread(runner_jobs.api_result, db, key, job_id, body)
     except runner_jobs.RunnerError as problem:
         raise _runner_http_error(problem)
+    # If a chat is waiting for this run, Sonic answers it now; the runner is not kept waiting (backend/services/background_runs.py).
+    spawn_background_task(background_runs.on_result(db, job_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn,
+                                                    busy=steering.is_running, write=reminder_service.write_with_their_model))
+    return answer
 
 
 @app.get("/api/runner/runners")
@@ -5773,7 +5782,9 @@ async def reminder_due(payload: ReminderCheck, current_user = Depends(get_member
     username, session_id, db = current_user.get("sub"), payload.session_id.strip(), get_db()
     message = await reminder_service.for_page(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn,
                                               busy=steering.is_running, write=reminder_service.write_with_their_model, hidden=payload.hidden)
-    return {"message": message, **await reminder_service.page_extras(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, busy=steering.is_running)}
+    return {"message": message, **await reminder_service.page_extras(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, busy=steering.is_running),
+            **await background_runs.page_extras(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn,
+                                                busy=steering.is_running, write=reminder_service.write_with_their_model)}
 
 
 @app.get("/api/settings/target-doc")

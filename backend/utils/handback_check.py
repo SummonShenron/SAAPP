@@ -20,6 +20,7 @@ from typing import Iterable, Optional, Tuple
 from backend.utils import after_edit_check
 
 TAIL_CHARS = 700
+RUN_STARTED_HEAD = "RUNNING IN THE BACKGROUND:"          # how a tool result starts when a run was left going and the reply for it will follow (backend/services/background_runs.py)
 _FOLLOW_UP_TAG_RE = re.compile(r"<<<.*?>>>", re.DOTALL)
 _CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 
@@ -100,6 +101,11 @@ def last_check_failed(attempts) -> bool:
     return False
 
 
+def waiting_on_run(attempts) -> bool:
+    """Whether this turn left a run going in the background. Pure."""
+    return any(str(attempt.get("observation", "")).startswith(RUN_STARTED_HEAD) for attempt in attempts)
+
+
 def says_unfinished(text: str) -> bool:
     """Whether a reply says the work is not finished or promises the next step in words (the same test the loop's send-back uses). Pure."""
     plain = _FOLLOW_UP_TAG_RE.sub("", str(text or ""))
@@ -112,9 +118,9 @@ def tail_of(answer: str) -> str:
     return text[-TAIL_CHARS:]
 
 
-def kind(answer: str, *, coding_turn: bool, edited: bool, offered: Iterable[str], steps_left: int, checked: bool = False, check_failed: bool = False) -> Optional[str]:
+def kind(answer: str, *, coding_turn: bool, edited: bool, offered: Iterable[str], steps_left: int, checked: bool = False, check_failed: bool = False, waiting: bool = False) -> Optional[str]:
     """"failed", "offer", "verify", "unfinished" or None. `edited` is whether an edit was applied this turn, `checked` whether the turn already ran a check, `check_failed` whether the last thing it did was a failed check, `offered`
-    the tool names this turn has, `steps_left` the tool steps still available. Pure."""
+    the tool names this turn has, `steps_left` the tool steps still available, `waiting` whether a run was left going in the background (then "I'll write the result here" is a true promise, not work left). Pure."""
     if not coding_turn or steps_left < 1:
         return None
     if check_failed:
@@ -128,7 +134,7 @@ def kind(answer: str, *, coding_turn: bool, edited: bool, offered: Iterable[str]
         return "choice"
     if _OFFER_RE.search(tail) and "?" in tail[-250:]:
         return "offer"
-    if _UNFINISHED_RE.search(_FOLLOW_UP_TAG_RE.sub("", str(answer or ""))[-UNFINISHED_CHARS:]) or _PROMISE_RE.search(tail):
+    if not waiting and (_UNFINISHED_RE.search(_FOLLOW_UP_TAG_RE.sub("", str(answer or ""))[-UNFINISHED_CHARS:]) or _PROMISE_RE.search(tail)):
         return "unfinished"
     return None
 

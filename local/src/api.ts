@@ -416,6 +416,8 @@ export interface ReminderMessage {
   content: string;
   sent_at?: string;
   reminder_id?: string;
+  /** On the reply for a run they asked to have in the background (backend/services/background_runs.py). */
+  task_job_id?: string;
 }
 
 export interface OpeningMessage {
@@ -445,6 +447,9 @@ export interface ReminderAnswer {
   message: ReminderMessage | null;
   recent?: ReminderMessage[];
   next_in?: number | null;
+  /** This chat is waiting for a run they asked to have in the background, and the replies for runs posted lately (backend/services/background_runs.py). */
+  running?: boolean;
+  results?: ReminderMessage[];
 }
 
 /** Whether a reminder the person asked for is due in this chat (backend/services/reminder_service.py). */
