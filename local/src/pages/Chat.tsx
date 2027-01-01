@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import React, { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAffiliateScope } from '../hooks/useAffiliateScope';
@@ -19,7 +19,8 @@ import PrReviewCard from '../components/PrReviewCard';
 import { parseReviewCard, withReviewCard, type PrReviewCardData } from '../components/prReviewCardLogic';
 import ChangeCard from '../components/ChangeCard';
 import { LetterReply } from '../components/LetterReply';
-import { parseChangeCard, type ChangeCardData } from '../components/changeCardLogic';
+import { parseChangeCard, withChangeCard, type ChangeCardData } from '../components/changeCardLogic';
+import { inArrivalOrder, noteCard } from '../components/cardOrder';
 import { parseChoiceCard, type ChoiceCardData } from '../components/choiceCardLogic';
 import AbPickCard from '../components/AbPickCard';
 import { closedAbPick, parseAbPick, type AbPickData } from '../components/abPickLogic';
@@ -156,7 +157,8 @@ interface Message {
   liveBrowserUrl?: string; // view-only browserless.io LiveURL — see browser_live_view handling
   editProposals?: EditProposal[]; // diff cards for edits proposed to the connected local folder: one per proposal, in the order they came (a reply can carry several)
   runnerChecks?: RunnerCardEntry[]; // the checks, commands and servers Sonic asked to run on the person's own machine (a Run / Cancel card each; one turn can ask for several)
-  changeCard?: ChangeCardData; // one change to the person's Google Calendar (its propose_calendar_change tool): Apply / Decline, the turn is waiting for the press
+  changeCards?: ChangeCardData[]; // changes waiting for a press (a calendar change, an offer to watch a pull request): one card each, and the turn is waiting on it
+  cardOrder?: string[]; // the reply's cards in the order they were shown (components/cardOrder.ts)
   memoryProposals?: MemoryProposal[]; // changes Sonic proposes to their .sonic/memory.md (its save_note tool): a diff card each, saved only on Apply (or their edit-approval setting)
   reviewCards?: PrReviewCardData[]; // one card per finished pull request review (its review_pull_request tool): the findings with Fix this / Dismiss / Copy; not saved with the chat
   choiceCard?: ChoiceCardData; // one question from Sonic with a few options (its ask_choice tool): the card answers it straight back to the turn that is waiting
@@ -506,28 +508,33 @@ const ChatMessageList = React.memo(function ChatMessageList({
                 </div>
               )}
               {msg.abPick && <AbPickCard key={msg.abPick.choice_id} card={msg.abPick} />}
-              {msg.reviewCards?.map(reviewCard => <PrReviewCard key={reviewCard.review_id} card={reviewCard} onSendMessage={text => sendFromCardRef.current(text)} />)}
-              {msg.choiceCard && <ChoiceCard key={msg.choiceCard.choice_id} card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} />}
-              {memoryCards(false)}
-              {msg.commandSteps && <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} />}
-              {/* After the command card: a change card (the offer to watch a pull request, a calendar change) comes from a later step of the turn than the commit or command the person approved above it. */}
-              {msg.changeCard && <ChangeCard key={msg.changeCard.proposal_id} card={msg.changeCard} />}
-              {msg.editProposals?.map(proposal => (
+              {/* The cards, in the order they were shown (components/cardOrder.ts). One with no noted place keeps the place it has in this list. */}
+              {inArrivalOrder([
+                ...(msg.reviewCards ?? []).map(reviewCard => ({ key: `review:${reviewCard.review_id}`, node: <PrReviewCard card={reviewCard} onSendMessage={text => sendFromCardRef.current(text)} /> })),
+                ...(msg.choiceCard ? [{ key: `choice:${msg.choiceCard.choice_id}`, node: <ChoiceCard card={msg.choiceCard} onSendMessage={(text, key) => sendFromCardRef.current(text, key)} /> }] : []),
+                ...(memoryCards(false) ?? []).map(node => ({ key: `memory:${node.key}`, node })),
+                ...(msg.commandSteps ? [{ key: 'steps', node: <CommandStepsCard key={msg.commandSteps.steps.map(s => s.id).join('-') + msg.id} steps={msg.commandSteps.steps} runner={msg.commandSteps.runner} onTell={putInComposer} /> }] : []),
+                ...(msg.changeCards ?? []).map(card => ({ key: `change:${card.proposal_id}`, node: <ChangeCard card={card} /> })),
                 // Keyed by the proposal: a card keeps its own Apply/Undo state, so a second proposal in the same reply must be a new card, not the first one showing different files.
-                <LocalEditCard
-                  key={proposal.proposal_id}
-                  proposal={proposal}
-                  canApply={canEditLocal}
-                  onApply={proposal => localEditActionsRef.current.apply(proposal)}
-                  onUndo={proposalId => localEditActionsRef.current.undo(proposalId)}
-                  onDecision={(proposalId, outcome, reason) => localEditActionsRef.current.decide(proposalId, outcome, reason)}
-                  // The demo project's diff has nothing to apply to: a guest is offered sign-up, a signed-in person is offered the way to connect their own project (where Apply works).
-                  onSignUp={() => { if (isGuestPrincipal(getEffectivePrincipal())) void api.guestSignUp('demo_diff'); else void localEditActionsRef.current.connect(); }}
-                  demoLabel={isGuestPrincipal(getEffectivePrincipal()) ? undefined : localEditActionsRef.current.canConnect ? 'Connect your own project to apply this' : 'Connecting a project needs Chrome or Edge on a computer'}
-                  demoDisabled={!isGuestPrincipal(getEffectivePrincipal()) && !localEditActionsRef.current.canConnect}
-                />
-              ))}
-              {msg.runnerChecks?.map(card => <RunnerCheckCard key={card.job.id} job={card.job} runner={card.runner} />)}
+                ...(msg.editProposals ?? []).map(proposal => ({
+                  key: `edit:${proposal.proposal_id}`,
+                  node: (
+                    <LocalEditCard
+                      key={proposal.proposal_id}
+                      proposal={proposal}
+                      canApply={canEditLocal}
+                      onApply={proposal => localEditActionsRef.current.apply(proposal)}
+                      onUndo={proposalId => localEditActionsRef.current.undo(proposalId)}
+                      onDecision={(proposalId, outcome, reason) => localEditActionsRef.current.decide(proposalId, outcome, reason)}
+                      // The demo project's diff has nothing to apply to: a guest is offered sign-up, a signed-in person is offered the way to connect their own project (where Apply works).
+                      onSignUp={() => { if (isGuestPrincipal(getEffectivePrincipal())) void api.guestSignUp('demo_diff'); else void localEditActionsRef.current.connect(); }}
+                      demoLabel={isGuestPrincipal(getEffectivePrincipal()) ? undefined : localEditActionsRef.current.canConnect ? 'Connect your own project to apply this' : 'Connecting a project needs Chrome or Edge on a computer'}
+                      demoDisabled={!isGuestPrincipal(getEffectivePrincipal()) && !localEditActionsRef.current.canConnect}
+                    />
+                  ),
+                })),
+                ...(msg.runnerChecks ?? []).map(card => ({ key: `runner:${card.job.id}`, node: <RunnerCheckCard job={card.job} runner={card.runner} /> })),
+              ], msg.cardOrder).map(card => <Fragment key={card.key}>{card.node}</Fragment>)}
               <div className="message-text">{messageBody}</div>
               {memoryCards(true)}
               {msg.letterId && <LetterReply letterId={msg.letterId} />}
@@ -2235,7 +2242,7 @@ useEffect(() => {
                   const updated = [...prev];
                   const lastIndex = updated.length - 1;
                   if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                    updated[lastIndex] = { ...updated[lastIndex], editProposals: withProposal(updated[lastIndex].editProposals, proposal) };
+                    updated[lastIndex] = { ...updated[lastIndex], editProposals: withProposal(updated[lastIndex].editProposals, proposal), cardOrder: noteCard(updated[lastIndex].cardOrder, `edit:${proposal.proposal_id}`) };
                   }
                   return updated;
                 });
@@ -2252,7 +2259,7 @@ useEffect(() => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                      updated[lastIndex] = { ...updated[lastIndex], reviewCards: withReviewCard(updated[lastIndex].reviewCards, reviewCard) };
+                      updated[lastIndex] = { ...updated[lastIndex], reviewCards: withReviewCard(updated[lastIndex].reviewCards, reviewCard), cardOrder: noteCard(updated[lastIndex].cardOrder, `review:${reviewCard.review_id}`) };
                     }
                     return updated;
                   });
@@ -2272,7 +2279,7 @@ useEffect(() => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                      updated[lastIndex] = { ...updated[lastIndex], choiceCard: card };
+                      updated[lastIndex] = { ...updated[lastIndex], choiceCard: card, cardOrder: noteCard(updated[lastIndex].cardOrder, `choice:${card.choice_id}`) };
                     }
                     return updated;
                   });
@@ -2296,7 +2303,7 @@ useEffect(() => {
                 }
               }
               if (payload.event === 'change_card') {
-                // A change to the person's Google Calendar: a card on the in-progress AI bubble. Sonic's turn is waiting for Apply or Decline, which the card sends straight back.
+                // A change waiting for their press: a card on the in-progress AI bubble, beside any it already has. Sonic's turn is waiting for Apply or Decline, which the card sends straight back.
                 const card = parseChangeCard(payload);
                 if (card) {
                   turnAsked(card.proposal_id);
@@ -2304,7 +2311,7 @@ useEffect(() => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                      updated[lastIndex] = { ...updated[lastIndex], changeCard: card };
+                      updated[lastIndex] = { ...updated[lastIndex], changeCards: withChangeCard(updated[lastIndex].changeCards, card), cardOrder: noteCard(updated[lastIndex].cardOrder, `change:${card.proposal_id}`) };
                     }
                     return updated;
                   });
@@ -2326,7 +2333,7 @@ useEffect(() => {
                     const updated = [...prev];
                     const lastIndex = updated.length - 1;
                     if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                      updated[lastIndex] = { ...updated[lastIndex], memoryProposals: withMemoryProposal(updated[lastIndex].memoryProposals, proposal) };
+                      updated[lastIndex] = { ...updated[lastIndex], memoryProposals: withMemoryProposal(updated[lastIndex].memoryProposals, proposal), cardOrder: noteCard(updated[lastIndex].cardOrder, `memory:${proposal.proposal_id}`) };
                     }
                     return updated;
                   });
@@ -2338,7 +2345,7 @@ useEffect(() => {
                   const updated = [...prev];
                   const lastIndex = updated.length - 1;
                   if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                    updated[lastIndex] = { ...updated[lastIndex], commandSteps: { steps: payload.steps as CommandStep[], runner: payload.runner } };
+                    updated[lastIndex] = { ...updated[lastIndex], commandSteps: { steps: payload.steps as CommandStep[], runner: payload.runner }, cardOrder: noteCard(updated[lastIndex].cardOrder, 'steps') };
                   }
                   return updated;
                 });
@@ -2350,7 +2357,7 @@ useEffect(() => {
                   const updated = [...prev];
                   const lastIndex = updated.length - 1;
                   if (updated[lastIndex] && updated[lastIndex].sender === 'ai') {
-                    updated[lastIndex] = { ...updated[lastIndex], runnerChecks: withRunnerCard(updated[lastIndex].runnerChecks, { job: payload.job as RunnerJob, runner: payload.runner }) };
+                    updated[lastIndex] = { ...updated[lastIndex], runnerChecks: withRunnerCard(updated[lastIndex].runnerChecks, { job: payload.job as RunnerJob, runner: payload.runner }), cardOrder: noteCard(updated[lastIndex].cardOrder, `runner:${(payload.job as RunnerJob).id}`) };
                   }
                   return updated;
                 });

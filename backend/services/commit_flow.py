@@ -72,10 +72,16 @@ _OPEN_PR = re.compile(
     r"(?:pr|pull[- ]?request)\b(?!\s*#?\d)(?!\s+(?:review|comments?|findings?|threads?|repl(?:y|ies)|descriptions?|titles?|diffs?|checks?|status|feedback|approvals?|notes?)\b)", re.IGNORECASE)
 
 
+# Several at once ("open 2 pull requests"). Only verbs that can mean nothing but opening them.
+_OPEN_PRS = re.compile(
+    r"\b(?:open(?:ing)?|creat(?:e|ing)|mak(?:e|ing)|rais(?:e|ing)|put(?:ting)?\s+up)\s+(?:(?:the|those|these|my|our)\s+)?(?:\d+|two|three|four|both|a couple(?:\s+of)?|separate)\s+"
+    r"(?:(?:new|draft|separate|more)\s+)*(?:prs|pull[- ]?requests)\b", re.IGNORECASE)
+
+
 def wants_open_pr(text: Any) -> bool:
     """True when a message asks to open a pull request ("now open a PR", "can you raise a pull request for that branch"), as opposed to naming one ("open PR 12"). Asked on its own, after the branch was pushed in an
     earlier message, it is the tool agent's open_pull_request, not the older drafter, which read the branch the browser last reported. Pure."""
-    return bool(_OPEN_PR.search(str(text or "")))
+    return bool(_OPEN_PR.search(str(text or "")) or _OPEN_PRS.search(str(text or "")))
 
 
 _FIRST_CLAUSE_END = re.compile(r"(?<=[.!?])\s|\n|:")

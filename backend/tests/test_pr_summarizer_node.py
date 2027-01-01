@@ -3,6 +3,7 @@ import functools
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from langchain_core.messages import HumanMessage
 
 from backend.services import agent_workflow as aw
@@ -92,3 +93,30 @@ async def test_pr_summarizer_resolves_pr_number_from_an_earlier_turn(monkeypatch
 
     assert any("/pulls/7/files" in url for url in requested_urls)
     assert "Could not locate" not in result.get("content_to_format", "")
+
+
+@pytest.mark.parametrize("earlier,expected", [
+    (["here is the plan:\n1. move the header\n2. the first draft of the styles"], None),          # a numbered list and "first" name no pull request
+    (["### PR Review Summary for SummonShenron/SAAPP #7\n\n1. one note"], 7),
+    (["open https://github.com/SummonShenron/SAAPP/pull/7", "thanks, 3 more things"], 7),
+])
+def test_an_earlier_message_picks_a_pull_request_only_when_it_names_one(monkeypatch, earlier, expected):
+    monkeypatch.setenv("GITHUB_TOKEN", "fake-token")
+    requested_urls = []
+
+    def fake_requests_get(url, headers=None, params=None, **kwargs):
+        requested_urls.append(url)
+        if url.endswith("/files"):
+            return _http_response(200, [{"filename": "app.py", "status": "modified", "patch": "@@ -1 +1 @@"}])
+        return _http_response(200, {"number": 7})
+
+    monkeypatch.setattr(aw.requests, "get", fake_requests_get)
+    monkeypatch.setattr(aw.lite_llm, "ainvoke", AsyncMock(return_value=SimpleNamespace(content="Looks good.")))
+    state = {"username": "jack", "messages": [HumanMessage(content=c) for c in [*earlier, "any concerns with it?"]]}
+
+    result = asyncio.run(aw.pr_summarizer_node(state))
+
+    if expected is None:
+        assert "Could not locate" in result["content_to_format"] and not requested_urls, requested_urls
+    else:
+        assert any(url.endswith(f"/pulls/{expected}/files") for url in requested_urls), requested_urls

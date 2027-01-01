@@ -661,6 +661,21 @@ REJECTION_PATTERN = re.compile(
     r"\b(reject(?:ed)?|cancel(?:led|ed)?|no|nah|nope|stop|don'?t|never ?mind|hold off)\b",
     re.IGNORECASE,
 )
+# A reply that is only a refusal (the card's Reject button, "no thanks"), as opposed to "no, do it this other way".
+_PLAIN_REJECTION = re.compile(
+    r"^\W*(?:reject(?:ed)?|cancel(?:led|ed)?(?:\s+(?:it|that))?|no|nah|nope|stop|don'?t|never ?mind|hold off)(?:\W+(?:thanks|thank you|please|sonic))*\W*$",
+    re.IGNORECASE,
+)
+
+
+def _cancelled_plan(state: dict) -> dict:
+    state["pending_action"] = None
+    state["insight_answer"] = (
+        "The user's pending action was just cancelled/rejected. Acknowledge this briefly "
+        "and naturally, then continue the conversation normally."
+    )
+    state["last_intent"] = "cancel_action"
+    return {"agents": ["conversational"], "skip": []}
 
 
 def classify_intent(message: str, state: dict = None) -> str:
@@ -816,6 +831,9 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     # A request to commit, push or open a new branch (with or without the pull request after it) is the tool agent's propose_commit, not this drafter: the drafter only compares two
     # branches that already differ, and for "open a new branch called x and commit our changes" it invented a head branch that did not exist.
     _last = _content_of(state["messages"][-1]) if state.get("messages") else ""
+    # A plain "Reject" comes before every flag below: the reasoner still reads the conversation as being about a pull request or an issue, and drew a new card each time it was refused.
+    if intent == "cancel_action" and _PLAIN_REJECTION.match(_last):
+        return _cancelled_plan(state)
     # A message that itself asks to commit, push, branch or merge goes there whatever the classifier and the reasoner said: "commit and push the working tree please" has no pull-request wording, the
     # reasoner did not always set needs_create_pr for it, and the turn then went to the plain conversational answer, which has no tools and told the person to run git themselves (2026-11-06). A short
     # follow-up ("make the message shorter") is still the tool agent's only when the turn was also read as a pull-request one.
@@ -824,9 +842,9 @@ def build_agent_plan(intent: str, state: dict) -> dict:
         state["last_intent"] = "tool_agent"
         return {"agents": ["tool_agent", "formatter"], "skip": []}
 
-    # "now open a PR" after the branch was pushed in an earlier message: the tool agent's open_pull_request (one card, the branch named from the conversation) when the page can show the card. The older drafter
-    # below compares two branches it guesses from the request and the folder's last reported branch, and told the person it could not (2026-12-21).
-    if commit_flow.wants_open_pr(_last) and state.get("change_cards") and change_cards.enabled() and state.get("username") and not is_guest_username(str(state.get("username"))) and not _outside_repo(state):
+    # Every request for a pull request is the tool agent's open_pull_request (one card each, the branch named from the conversation) when the page can show the card. The older drafter below compares two
+    # branches it guesses from the request and the folder's last reported branch: it told the person it could not (2026-12-21), and drew its text card with the wrong branch for "open 2 pull requests".
+    if (intent == "create_pr" or flags.get("needs_create_pr") or commit_flow.wants_open_pr(_last)) and state.get("change_cards") and change_cards.enabled() and state.get("username") and not is_guest_username(str(state.get("username"))) and not _outside_repo(state):
         llm_turns.note_route(["pr_open"])
         state["last_intent"] = "tool_agent"
         return {"agents": ["tool_agent", "formatter"], "skip": []}
@@ -883,13 +901,7 @@ def build_agent_plan(intent: str, state: dict) -> dict:
         return {"agents": ["tool_agent", "formatter"], "skip": []}
 
     if intent == "cancel_action":
-        state["pending_action"] = None
-        state["insight_answer"] = (
-            "The user's pending action was just cancelled/rejected. Acknowledge this briefly "
-            "and naturally, then continue the conversation normally."
-        )
-        state["last_intent"] = "cancel_action"
-        return {"agents": ["conversational"], "skip": []}
+        return _cancelled_plan(state)
 
     # Words on a photo ("put Merry Christmas across the bottom of this"), or a short change to the card just made. Noticed here, in code, so no other turn pays
     # anything for it (backend/services/photo_cards.py); the node itself can still hand the message back if it turns out not to be about a picture.
@@ -1018,7 +1030,8 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     if route_reasons:
         llm_turns.note_route(route_reasons)  # counted per turn: why the dear path was taken (backend/utils/llm_turns.py)
         agents.append("tool_agent")
-    if is_pr_request:
+    # Never beside the tool agent: the one-shot overview runs after it and replaces its reply, so a turn that had reviewed and posted answered with a summary of some other pull request and doubted its own work.
+    if is_pr_request and "tool_agent" not in agents:
         agents.append("pr_summary")
 
     if not agents:
@@ -6296,8 +6309,9 @@ async def pr_summarizer_node(state: GraphState) -> dict:
         # because only the single latest message used to be checked, and resolve_pr_number
         # itself makes blocking HTTP calls, so the scan has to stay inside this thread.
         def _fetch_pr_data():
-            pr_num = state.get("pr_number") or resolve_recent_mention(
-                messages, lambda c: resolve_pr_number(c, repo, headers, api_base)
+            # Only the message just sent may name a pull request loosely ("the latest one", "review 5"). An earlier one must say which it means: any digit in an old list, or the word "first", picked pull request 1.
+            pr_num = state.get("pr_number") or (messages and resolve_pr_number(_content_of(messages[-1]), repo, headers, api_base)) or resolve_recent_mention(
+                messages[:-1], lambda c: pr_questions.named_pr_number(c)
             )
             if not pr_num:
                 return None, None
