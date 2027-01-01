@@ -663,7 +663,7 @@ REJECTION_PATTERN = re.compile(
 )
 # A reply that is only a refusal (the card's Reject button, "no thanks"), as opposed to "no, do it this other way".
 _PLAIN_REJECTION = re.compile(
-    r"^\W*(?:(?:no|nah|nope|please)\W+)*(?:(?:reject(?:ed)?|cancel(?:led|ed)?)(?:\s+(?:it|that|this|them|both))?|no|nah|nope|stop|don'?t|never ?mind|hold off)(?:\W+(?:thanks|thank you|please|sonic))*\W*$",
+    r"^\W*(?:(?:no|nah|nope|please)\W+)*(?:(?:reject(?:ed)?|cancel(?:led|ed)?|stop|never ?mind)(?:\s+(?:it|that|this|them|both))?|don'?t(?:\s+do\s+(?:it|that|this))?|hold off(?:\s+on\s+(?:it|that|this|them|both))?|no|nah|nope)(?:\W+(?:thanks|thank you|please|sonic))*\W*$",
     re.IGNORECASE,
 )
 
