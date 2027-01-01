@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from backend.services import follow_up_schedule
+from backend.services import follow_up_schedule, reminder_service
 from backend.utils import budget_guard, experience_capture, handback_check, initiation, llm_turns, runner_jobs, user_usage
 from backend.utils.time_utils import sent_at, stamp
 from backend.utils.user_settings_utils import get_user_timezone
@@ -156,6 +156,14 @@ def _set(db: Any, job_id: str, fields: Dict[str, Any]) -> None:
     db[runner_jobs.JOBS].update_one({"_id": job_id}, {"$set": fields})
 
 
+def _card_unanswered(transcript: List[Any]) -> bool:
+    """Whether the chat's last message, reminders aside, is an approval card."""
+    from backend.services.agent_workflow import _looks_like_approval_card          # imported here: agent_workflow imports this module
+
+    last = next((message for message in reversed(transcript) if not _marks(message).get(reminder_service.MARK)), None)
+    return last is not None and getattr(last, "type", "") == "ai" and _looks_like_approval_card(getattr(last, "content", ""))
+
+
 def _done(message: Any) -> Dict[str, Any]:
     return {"background_state": DONE, "background_sent_at": _marks(message).get("sent_at"), "background_message": message.content}
 
@@ -190,10 +198,10 @@ async def deliver(db: Any, job_id: str, chat_sessions: Dict[str, Any], *, load: 
     claimed = await asyncio.to_thread(jobs.update_one, {"_id": job_id, "background_state": WAITING}, {"$set": {"background_state": WRITING, "background_claimed_at": moment.isoformat()}})
     if not claimed.modified_count:
         return False
-    written = info.get("written") or ""
+    written = info.get("written")          # None: no write has been tried; "": one was and gave nothing, so the fixed words are used
 
-    async def wait_again() -> None:          # the words are kept, so that the next look posts them without paying to write them again
-        await asyncio.to_thread(_set, db, job_id, {"background_state": WAITING, "background": {**info, "written": written}})
+    async def wait_again() -> None:          # what was written is kept, so that the next look posts it without paying to write again
+        await asyncio.to_thread(_set, db, job_id, {"background_state": WAITING, "background": info if written is None else {**info, "written": written}})
 
     try:
         job = runner_jobs.public_job(doc)
@@ -201,7 +209,8 @@ async def deliver(db: Any, job_id: str, chat_sessions: Dict[str, Any], *, load: 
         state = await asyncio.to_thread(initiation.load_state, db, username)
         quiet = bool(state["quiet_until"] and moment < state["quiet_until"])          # a safety context: no model writes, as for a reminder
         if not quiet:
-            written = written or await _words(username, write_prompt(job, info.get("asked") or "", tz_name, moment), write)          # before the chat is read: it takes seconds
+            if written is None:
+                written = await _words(username, write_prompt(job, info.get("asked") or "", tz_name, moment), write)          # before the chat is read: it takes seconds
         words = "" if quiet else written
         text = words or fallback(job)
         if busy(key):          # a reply started meanwhile: the chat is not read or brought up to date under a running turn
@@ -225,6 +234,11 @@ async def deliver(db: Any, job_id: str, chat_sessions: Dict[str, Any], *, load: 
                 await wait_again()
             else:
                 await _drop(db, job_id)
+            return False
+        if _card_unanswered(transcript):
+            # A message after the card would take its buttons away, and "approve" would answer nothing. It cannot be looked past the way a reminder is: it can end in a question of its own,
+            # and a "yes" to that would approve the card. So it waits until they have answered.
+            await wait_again()
             return False
         # It was written from what a command printed, so no note is ever made from a signal about it (app.py marks an ordinary turn that ran one the same way).
         message = stamp(AIMessage(content=text, additional_kwargs={MARK: job_id, experience_capture.UNTRUSTED_MARK: True}), moment)

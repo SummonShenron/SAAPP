@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.services import agent_workflow as aw
 from backend.services import background_runs as br
+from backend.services import reminder_service
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.test_run_local_check_tool import call, connect_runner, drive, run
 from backend.utils import app_utils, claim_check, experience_capture, handback_check, initiation, llm_turns, self_counters
@@ -538,6 +539,72 @@ def test_nothing_printed_can_close_the_fence_however_it_is_nested(printed):
     sent = br.write_prompt(job, ASKED, "America/Chicago", datetime.now(timezone.utc))
     inside = sent.split("<<<RUN RESULT\n", 1)[1].rsplit("\nRUN RESULT>>>", 1)[0]
     assert ">>>" not in inside and sent.count("RUN RESULT>>>") == 1
+
+
+# ---- a reply never covers an approval card ---------------------------------------------------------------------------------------------------------------
+
+def _card(action="merge_pull_request"):
+    """A card in the shape propose_write_node and commit_flow save it."""
+    return AIMessage(content=f"**Approval Required**\n\n{aw.WRITE_ACTIONS[action]['card_marker']}: the details.\n\n*Please Approve or Reject.*")
+
+
+def _say(chats, *messages):
+    for message in messages:
+        chats.saved[CHAT].append(stamp(message, datetime.now(timezone.utc) - timedelta(minutes=1)))
+
+
+def _reminder():
+    return AIMessage(content="Time to stretch.", additional_kwargs={reminder_service.MARK: "r1"})
+
+
+@pytest.mark.parametrize("action", sorted(name for name, action in aw.WRITE_ACTIONS.items() if action.get("card_marker")))
+def test_a_reply_waits_while_a_card_is_unanswered_and_approve_still_answers_it(counted, action):
+    db, chats = FakeDB(), Chats()
+    _say(chats, _card(action))
+    job_id = waiting(db)
+    assert chats.look(db, job_id) is False and chats.look(db, job_id) is False
+    doc = db[rj.JOBS].find_one({})
+    assert doc["background_state"] == br.WAITING and doc["background"]["written"] == "Tests passed, all 12."
+    assert len(chats.prompts) == 1 and len(chats.texts()) == 3 and counted == []
+    assert chats.page(db) == {"running": True, "results": []}
+    state = {"messages": [*chats.load(USER, CHAT), HumanMessage(content="approve")]}
+    assert aw.classify_intent("approve", state) == "execute_write" and state["write_action"] == action
+
+
+def test_a_reminder_after_the_card_does_not_release_it():
+    db, chats = FakeDB(), Chats()
+    _say(chats, _card(), _reminder())
+    assert chats.look(db, waiting(db)) is False and len(chats.texts()) == 4
+
+
+@pytest.mark.parametrize("answer,outcome", [("Approve", "Merged."), ("Reject", "**Action Cancelled**: The draft was discarded.")])
+def test_once_they_have_answered_the_card_the_reply_is_posted_once(counted, answer, outcome):
+    db, chats = FakeDB(), Chats()
+    _say(chats, _card(), _reminder())
+    job_id = waiting(db)
+    assert chats.look(db, job_id) is False
+    _say(chats, HumanMessage(content=answer), AIMessage(content=outcome))
+    chats.sessions.clear()          # the turn that answered is what app.py holds now
+    assert chats.look(db, job_id) is True and chats.look(db, job_id) is False
+    assert chats.texts()[-2:] == [outcome, "Tests passed, all 12."] and chats.texts().count("Tests passed, all 12.") == 1
+    assert len(chats.prompts) == 1 and counted == ["background_delivered"]
+
+
+def test_a_write_that_gave_nothing_is_not_tried_again_while_a_card_holds_the_reply(counted):
+    db, chats = FakeDB(), Chats(said=RuntimeError("the model is down"))
+    _say(chats, _card())
+    job_id = waiting(db)
+    assert chats.look(db, job_id) is False and chats.look(db, job_id) is False and len(chats.prompts) == 1
+    _say(chats, HumanMessage(content="Reject"), AIMessage(content="Discarded."))
+    chats.sessions.clear()
+    assert chats.look(db, job_id) is True and len(chats.prompts) == 1 and counted == ["background_fallback"]
+    assert chats.texts()[-1] == "`tests` finished and passed (exit code 0). The output is on its card."
+
+
+def test_with_no_card_waiting_the_reply_is_posted_straight_away():
+    db, chats = FakeDB(), Chats()
+    _say(chats, _card(), HumanMessage(content="Approve"), AIMessage(content="Merged."))          # an older card, answered
+    assert chats.look(db, waiting(db)) is True and chats.texts()[-1] == "Tests passed, all 12."
 
 
 # ---- wiring --------------------------------------------------------------------------------------------------------------------------------------------
