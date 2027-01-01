@@ -398,11 +398,16 @@ def turn_line(db: Any, username: str, session_id: str, message: str, now: Option
 # ---- a request the router reworded ----------------------------------------------------------------------------------------------------------------------
 # The router's sentence is a model's, so before it is used the person's own words are checked: that they want something later, and that the sentence gives no time they did not.
 
-# "don't ping me at 7". "don't forget to ping me" asks for one.
-_DECLINES = re.compile(r"\b(?:don'?t|do not|no need to|never|stop|no more)\b(?!\s+(?:let me )?forget)[^.!?,]{0,30}?\b(?:ping|message|remind\w*|tell|nudge|wake|wish|text|shout|let me know|check in)\b", re.IGNORECASE)
-# "cancel that ping", "push that back to 8". Not "ping me at 7 to cancel that subscription".
-_CHANGES = re.compile(r"(?<!\bto )\b(?:cancel|delete|remove|drop|scrap|turn off|stop|move|reschedule|push|change|snooze|postpone)\b"
+# The declining or changing words have to be about the ping itself: "never" and "stop" often belong to the reason ("i never wake up on time, ping me at 7").
+_DECLINES = re.compile(
+    r"\b(?:don't|do not|no need(?: to| for)?|never|stop|no more)\b"
+    r"(?: (?:need|want|you|to|have to|bother|keep|send|sending|set|setting|give|giving|me|a|an|the|any|another|that|this|my|more|mind|please|even))*"
+    r" (?:(?:ping|message|remind|tell|nudge|wake|wish|text|pinging|messaging|reminding|telling|nudging|waking|texting) me|pings?|nudges?|reminders?|alarms?|shouts?|let me know|check(?:ing)? in (?:with|on) me)\b",
+    re.IGNORECASE)
+# "cancel that ping", "push that back to 8". After a plain request it is the reason for it ("ping me at 7 to cancel that subscription"), not a change.
+_CHANGES = re.compile(r"\b(?:cancel|delete|remove|drop|scrap|turn off|stop|move|reschedule|push|change|snooze|postpone)\b"
                       r"(?:[^.!?,]{0,30}?\b(?:pings?|nudges?|reminders?|alarms?|shouts?)\b| (?:that|it|this)(?: one)?(?: back| up| to \d| until| at \d|\s*$))", re.IGNORECASE)
+_PLAIN_ASK = re.compile(r"\b(?:(?:ping|message|tell|nudge|wake|wish|text) me|give me a (?:shout|ping|nudge|buzz|heads up)|(?:shoot|send|drop) me a (?:message|ping|nudge|note|line)|let me know|check in (?:with|on) me)\b", re.IGNORECASE)
 _HOURS = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
 # Something in their words that says when, or "later". Without it there is nothing to set and nothing to say: "thanks!", "let me know when you're done".
 _TIME_SAID = re.compile(r"\d|\b(?:noon|midnight|today|tonight|tomorrow|morning|afternoon|evening|later|soon|shortly|in a (?:bit|while|few)|seconds?|secs?|minutes?|mins?|hours?|hrs?|"
@@ -429,16 +434,20 @@ def _numbers_said(text: str) -> set:
 
 
 def _clashes(said: str, plain: str) -> bool:
-    """Whether the reworded sentence gives a time the person did not: a number, a half of the day, a day, or a unit that is not in their words. Only a clash refuses,
-    so a misspelled word ("90 mintues") still works."""
+    """Whether the reworded sentence changes their time: a number or unit that is not in their words, or a day or half of the day added or left out. Only a clash
+    refuses, so a misspelled word ("90 mintues") still works."""
     said, plain = _comparable(said), _comparable(plain)
     if not _numbers_said(plain) <= _numbers_said(said):
         return True
+    # "in 20 minutes" is the same whatever day it is said about, so only a clock time loses something when their day or "am" is left out.
+    relative = bool(re.search(r"\bin (?:\d|\w+(?: \w+)? (?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b)", plain))
     for pattern in (r"\d\s?am\b|\bmorning\b", r"\d\s?pm\b|\b(?:afternoon|evening|night|tonight)\b"):
-        if re.search(pattern, plain) and not re.search(pattern, said):
+        theirs, written = bool(re.search(pattern, said)), bool(re.search(pattern, plain))
+        if (written and not theirs) or (theirs and not written and not relative):
             return True
     days = r"\b(?:today|tonight|tomorrow|noon|midnight|" + "|".join(_WEEKDAYS) + r")\b"
-    if not set(re.findall(days, plain)) <= set(re.findall(days, said)):
+    theirs, written = set(re.findall(days, said)), set(re.findall(days, plain))
+    if written - theirs or (not relative and theirs - {"today", "tonight"} - written):
         return True
     units = [{word[0] for word in re.findall(r"\b(second|sec|minute|min|hour|hr)s?\b", text)} for text in (said, plain)]
     if units[0] and not units[1] <= units[0]:
@@ -446,6 +455,11 @@ def _clashes(said: str, plain: str) -> bool:
     # "at 5" is not "in 5 minutes", nor the other way round.
     forms = [(bool(re.search(r"(?:\bat|@) ?\d", text)), bool(re.search(r"\bin \d", text))) for text in (said, plain)]
     return (forms[1][1] and forms[0][0] and not forms[0][1]) or (forms[1][0] and forms[0][1] and not forms[0][0])
+
+
+def _changes(said: str) -> bool:
+    found, asked = _CHANGES.search(said), _PLAIN_ASK.search(said)
+    return bool(found) and (not asked or asked.start() > found.start())
 
 
 def drop_words(username: str, message: str, db: Any = None, now: Optional[datetime] = None) -> None:
@@ -474,7 +488,7 @@ def from_reading(username: str, session_id: str, message: str, asked: Any, db: A
             return ""
         if _DECLINES.search(said):
             return ""
-        if _CHANGES.search(said):
+        if _changes(said):
             return ("\n\nREMINDERS NOT CHANGED: this message did not set, move or remove one. If they want one removed or moved, ask which, and ask them to say "
                     "\"cancel my reminder\" and, for a new time, \"remind me at ...\".")
         if _REPEATS.search(said):

@@ -742,3 +742,39 @@ def test_the_router_is_told_what_is_not_a_reminder():
     rule = REASONER_PROMPT.split('12. "reminder":')[1].split("CONVERSATION HISTORY")[0]
     for words in ("tied to something happening", "look up, write or do", "on a repeat", "NOT a calendar action"):
         assert words in rule
+
+
+# Words like "never" and "stop" often belong to the reason for asking.
+@pytest.mark.parametrize("message, asked", [
+    ("i never wake up on time, ping me at 7", "remind me at 7"),
+    ("i'll never remember to text her, give me a shout at 6", "remind me at 6 to text her"),
+    ("i don't want to forget to text her, ping me at 6", "remind me at 6 to text her"),
+    ("ping me at 5 so i stop working and text mom", "remind me at 5 to stop working and text mom"),
+    ("ping me in 20 min so i can stop this", "remind me in 20 min to stop this"),
+    ("good morning! ping me in 20 min", "remind me in 20 min"),
+    ("ping me at 7 tonight", "remind me at 7pm"),
+])
+def test_the_reason_for_asking_does_not_refuse_it(db, message, asked):
+    assert "REMINDER SET" in reading(db, message, asked) and len(reminders.pending(db, USER)) == 1
+
+
+@pytest.mark.parametrize("message", ["stop pinging me at 7", "please don't send me a reminder at 7", "no need to wake me at 7", "never mind the ping at 7", "don’t ping me at 7"])
+def test_declining_the_ping_itself_still_sets_nothing(db, message):
+    assert reading(db, message, "remind me at 7") == "" and reminders.pending(db, USER) == []
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("i want to cancel that ping at 7", "remind me at 7"),
+    ("cancel that and ping me at 8", "remind me at 8"),
+])
+def test_a_change_asked_before_the_request_is_still_a_change(db, message, asked):
+    assert "REMINDERS NOT CHANGED" in reading(db, message, asked) and reminders.pending(db, USER) == []
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("ping me tomorrow at 7", "remind me at 7"),
+    ("ping me at 7am", "remind me at 7"),
+    ("ping me friday at 7", "remind me at 7"),
+])
+def test_a_day_or_half_of_the_day_left_out_is_noticed(db, message, asked):
+    assert "REMINDER NOT SET" in reading(db, message, asked) and reminders.pending(db, USER) == []
