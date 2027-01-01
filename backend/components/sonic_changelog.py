@@ -3105,7 +3105,7 @@ CHANGELOG = [
         "month": "2026-12",
         "title": "Posting my pull request review to GitHub",
         "line": (
-            "After I review a pull request, I can post my findings on GitHub as one review, with a comment on each line of code, on a card that shows every comment first. It goes out as you, comments only. I keep a review for 14 days."
+            'After I review a pull request, I can post my findings on GitHub as one review with a comment on each line of code. Ask up front or just say "post it" after. A card shows every comment first. It goes out as you, comments only. I keep a review 14 days.'
         ),
         "keywords": ["post the findings", "post the review to github", "comment the findings on the pr", "publish the review", "post my review on the pull request"],
         "volunteer": [],

@@ -66,7 +66,7 @@ def _text(message) -> str:
     return str(content or "").replace("’", "'")
 
 
-def _is_go_ahead(text: str) -> bool:
+def is_go_ahead(text: str) -> bool:
     words = re.findall(r"[a-z']+", text.lower())
     if not words or len(words) > GO_AHEAD_MAX_WORDS or set(words) <= _ONLY_ACKNOWLEDGES:
         return False
@@ -104,7 +104,7 @@ def accepted_look_offer(messages) -> bool:
     # The button under the reply sends the suggestion word for word, so it may be worded either way ("Should I open the page?", "Open the page for me").
     if suggestion and plain(last) == plain(suggestion):
         return _is_look_offer(suggestion, has_link, needs_offer=False)
-    if not _is_go_ahead(last):
+    if not is_go_ahead(last):
         return False
     sentences = [s.strip() for s in _SENTENCE_RE.split(_ANY_TAG_RE.sub("", reply)) if s.strip()]
     # A reply that ended on some other question: a bare "yes" answers that one, not the suggestion under it.

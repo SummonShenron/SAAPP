@@ -678,3 +678,64 @@ def test_no_more_than_the_cap_go_on_the_code_and_the_rest_are_listed_in_the_text
     many = [finding(line=i + 1) for i in range(cap + 5)]
     inline, loose = pr_review_post.split_findings(many, {"backend/a.py": set(range(1, cap + 6))})
     assert inline == many[:cap] and loose == many[cap:]
+
+
+# ---- asking for the card a second time (2026-12-30) --------------------------------------------------------------------------------------------------
+
+ASKED = "Review pull request #269 with Sonic: a full review, file by file."
+REVIEWED = "I reviewed PR #269: 3 findings, one worth fixing. The card has each one. Want me to post them on GitHub?"
+
+
+@pytest.mark.parametrize("text", ["post it", "yes post it", "yes please post the review", "post those findings", "post your review on 269", "can you post that to the PR", "go ahead and post it on the pr",
+                                  "post the comments", "put your comments up", "post the review card", "yes", "yes please", "go ahead", "sure, do it"])
+def test_a_short_follow_up_after_a_review_asks_for_it_to_be_posted(text):
+    from backend.utils import pr_questions
+
+    assert pr_questions.asks_post_review(text, [ASKED, REVIEWED])
+    assert not pr_questions.asks_post_review(text), "with no review before it, it names nothing to post"
+    assert not pr_questions.asks_post_review(text, ["what should I cook tonight?", "Soup. Want me to post the recipe?"])
+
+
+@pytest.mark.parametrize("text", ["don't post it", "not yet, do not post the review", "show me the findings before you post them", "did you post it?", "why was the review not there", "post it to linkedin",
+                                  "ask muse to post it", "what is the second finding?", "fix it", "thanks", "ok"])
+def test_not_every_message_after_a_review_asks_for_it(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review(text, [ASKED, REVIEWED])
+
+
+def test_a_yes_answers_only_an_offer_to_post_in_the_reply_just_before():
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review("yes please", [ASKED, "PR #269 review: 3 findings. Want me to fix the first one?"])
+    assert not pr_questions.asks_post_review("yes please", [REVIEWED, "what else is there?", "Your calendar is free. Want me to add it?"])
+    assert not pr_questions.asks_post_review("post it", [REVIEWED, "a", "b", "c"]), "the review is too far back"
+
+
+@pytest.mark.parametrize("text", ["don't post it to github", "review PR 5 but do not post it to github yet"])
+def test_a_request_not_to_post_is_not_one(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review(text)
+
+
+def test_the_routing_reads_the_talk_before_the_message(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    monkeypatch.setattr(aw, "_outside_repo", lambda s: False)
+    talk = [HumanMessage(content=ASKED), AIMessage(content=REVIEWED)]
+    assert aw._pr_post_wanted({"username": "jack", "messages": talk + [HumanMessage(content="post it")]}) is True
+    assert aw._pr_post_wanted({"username": "jack", "messages": [HumanMessage(content="post it")]}) is False
+
+
+@run_async
+@pytest.mark.parametrize("question, told_now", [("review PR 7 and post it to github", True), ("Review pull request #7 with Sonic: a full review, file by file.", False)])
+async def test_the_review_says_to_post_now_when_that_was_already_asked(monkeypatch, loop_writer, question, told_now):
+    from backend.tests import test_pr_review_service as rs
+
+    db = FakeDB()
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: db)
+    seen = await rs.drive(monkeypatch, review=rs.good_result(head_full=rs.HEAD), question=question)
+    result = seen["observations"][0]
+    assert ("ALREADY asked for them to be posted on GitHub: call post_pr_review with number 7 now" in result) is told_now
+    assert ("until they ask, do not offer it more than once" in result) is not told_now

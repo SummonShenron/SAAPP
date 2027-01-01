@@ -12,6 +12,8 @@ Decided in code with no model call, like the other route gates. A miss keeps the
 import re
 from typing import Any, Iterable, Optional
 
+from backend.utils.accepted_offers import is_go_ahead
+
 _PR = re.compile(r"\b(?:prs?|pull[- ]?requests?)\b|#\d+", re.IGNORECASE)
 _DETAIL = re.compile(
     r"\b(?:comments?|commented|feedback|discussions?|threads?|conversations?|repl(?:y|ies|ied)|reviewers?|approv(?:ed|al|als|e)|changes? requested|requested changes|request(?:ed)? changes|"
@@ -84,6 +86,20 @@ _OVERVIEW_HEADING = re.compile(r"\bPR Review Summary for \S+ #(\d+)\b")         
 _ISSUE_NUMBER = re.compile(r"\bissues?\s*(?:number\s*)?#\d+", re.IGNORECASE)          # GitHub numbers issues in the same run as pull requests
 
 
+# The follow-ups that only make sense after a review: "post it", "yes please post the review", "post those findings", "post your review on 269". They name no pull request or GitHub, so they count only when one of
+# the last few messages was about a review (2026-12-30: the card often had to be asked for twice).
+_SHORT_POST = re.compile(r"\b(?:post|publish|submit)\s+(?:it|that|this|them|those|these)\b|\b(?:post|publish|submit|put|add|leave|send|share|comment)\b[^.\n]{0,40}\b(?:review|findings?|comments?)\b", re.IGNORECASE)
+_NOT_POSTING = re.compile(r"\b(?:don'?t|do not|no need to|never|not|without|hold off(?: on)?|before you)\s+(?:\w+\s+)?(?:post|publish|submit)(?:ing)?\b", re.IGNORECASE)
+_ASKS_ABOUT = re.compile(r"^\W*(?:did|have|has|had|was|were|why|when|where|is|does|how)\b", re.IGNORECASE)          # "did you post it?" asks, it does not ask for it
+_ELSEWHERE = re.compile(r"\b(?:linkedin|instagram|slack|discord|muse|calendar|blog|feed)\b", re.IGNORECASE)
+_OFFERS_POST = re.compile(r"\b(?:want me to|would you like(?: me)? to|should i|shall i|i can|i could|say the word|if you(?:'d)? like|let me know if)\b[^.?!\n]{0,80}\bpost\b|\bpost\b[^.?!\n]{0,60}\?", re.IGNORECASE)
+_FINDINGS = re.compile(r"\bfindings?\b", re.IGNORECASE)
+
+
+def _about_a_review(text: str) -> bool:
+    return bool(re.search(r"\breview", text, re.IGNORECASE) and (_FINDINGS.search(text) or _PR.search(text) or _GITHUB.search(text)))
+
+
 def named_pr_number(text: Any) -> Optional[int]:
     """The pull request a message names outright ("PR 7", "pull request #7", "#7", a /pull/7 link), or None. A bare number, a word like "first", or "issue #7" names none. Pure."""
     sample = str(text or "")
@@ -91,11 +107,21 @@ def named_pr_number(text: Any) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-def asks_post_review(text: str) -> bool:
-    """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub. Pure; never raises."""
+def asks_post_review(text: str, recent: Iterable[Any] = ()) -> bool:
+    """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub: said in full, or, with a review in one of the last few messages (`recent`, newest last: texts),
+    as a short "post it", or a yes to the offer to post in the reply just before. Pure; never raises."""
     try:
         sample = _FOR_REVIEW.sub(" ", str(text or ""))
-        return bool(sample.strip() and (_PR.search(sample) or _GITHUB.search(sample)) and (_POST_REVIEW.search(sample) or _REVIEW_THEN_POST.search(sample)))
+        if not sample.strip() or _NOT_POSTING.search(sample):
+            return False
+        if (_PR.search(sample) or _GITHUB.search(sample)) and (_POST_REVIEW.search(sample) or _REVIEW_THEN_POST.search(sample)):
+            return True
+        earlier = [str(item or "") for item in list(recent)[-RECENT_MESSAGES:]]
+        if not any(_about_a_review(item) for item in earlier):
+            return False
+        if is_go_ahead(sample):
+            return bool(_about_a_review(earlier[-1]) and _OFFERS_POST.search(earlier[-1]))
+        return bool(_SHORT_POST.search(sample) and not _ASKS_ABOUT.search(sample) and not _ELSEWHERE.search(sample))
     except Exception:
         return False
 

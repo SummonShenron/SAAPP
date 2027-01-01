@@ -1292,7 +1292,8 @@ def _pr_post_wanted(state: Dict[str, Any]) -> bool:
         messages = state.get("messages") or []
         if not messages or _outside_repo(state):
             return False
-        return pr_questions.asks_post_review(str(getattr(messages[-1], "content", "") or ""))
+        earlier = [str(getattr(message, "content", "") or "") for message in messages[:-1]]
+        return pr_questions.asks_post_review(str(getattr(messages[-1], "content", "") or ""), earlier)
     except Exception:
         return False
 
@@ -4326,7 +4327,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     result["saved"] = True              # what result_text tells Sonic: the findings can be posted later only when they really were kept
             await asyncio.to_thread(record_turn_counts, counts)
             logger.info("[review_pull_request] reviewed %d files, %d findings kept, %d dropped, %d repeats, partial=%s.", len(result["reviewed"]), len(result["findings"]), result["dropped_unverified"], result["repeats"], result["partial"])
-            return pr_review.result_text(result)
+            return pr_review.result_text(result, post_asked=_pr_post_wanted(state))
 
         async def _show_file(args: dict) -> str:
             """Opens one file of the person's connected folder in their file pane (backend/utils/file_view.py). Changes nothing; counts only, never the path."""
