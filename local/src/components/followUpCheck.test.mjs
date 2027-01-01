@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { placeFollowUp, watchForFollowUp } from './followUpCheck.ts';
+import { placeFollowUp, unshown, watchForFollowUp } from './followUpCheck.ts';
 
 function setup(overrides = {}) {
   const seen = { asked: 0, arrived: [] };
@@ -92,4 +92,13 @@ test('one the server wrote a while ago goes above what was sent since', () => {
   assert.deepEqual(ids(placeFollowUp(chat, question, 'reply')), ['old', 'q', 'turn', 'reply']);
   assert.deepEqual(ids(placeFollowUp(chat, { id: 'q', sentAt: '2026-10-09T09:00:00+00:00' }, 'turn')), ['old', 'q', 'turn', 'reply']);
   assert.deepEqual(ids(placeFollowUp(chat, { id: 'q', sentAt: '2026-10-09T09:00:00+00:00' }, null)), ['old', 'turn', 'reply', 'q']);
+});
+
+test('a posted reminder sent again is given to the page once, oldest first', () => {
+  const seen = new Set();
+  const first = { sent_at: '2027-01-01T15:00:00+00:00' };
+  const second = { sent_at: '2027-01-01T15:05:00+00:00' };
+  assert.deepEqual(unshown(seen, second, [first, second]), [first, second]);
+  assert.deepEqual(unshown(seen, null, [first, second]), []);
+  assert.deepEqual(unshown(seen, undefined, undefined), []);
 });

@@ -40,6 +40,17 @@ export function watchForFollowUp<T>(watch: FollowUpWatch<T>) {
   };
 }
 
+/** The reminders this page has not been given yet, oldest first, noted as given: the server sends a posted one again for a while, so that every page on the chat gets it. */
+export function unshown<M extends { sent_at?: string }>(seen: Set<string>, ...answers: (M | M[] | null | undefined)[]): M[] {
+  const fresh: M[] = [];
+  for (const message of answers.flatMap((answer): M[] => (Array.isArray(answer) ? answer : answer ? [answer] : []))) {
+    if (seen.has(message.sent_at ?? '')) continue;
+    seen.add(message.sent_at ?? '');
+    fresh.push(message);
+  }
+  return fresh.sort((a, b) => (a.sent_at ?? '').localeCompare(b.sent_at ?? ''));
+}
+
 /** Where a follow-up goes in the chat: at the end, or, when a reply is being written, above the message that started it (the server saved the follow-up first, and the reply must stay last).
  * One the chat already shows is not added again: the server can write it, and the page can load it with the chat before it is handed over.
  * The server may also have written it a while ago, so it goes above anything sent since. */

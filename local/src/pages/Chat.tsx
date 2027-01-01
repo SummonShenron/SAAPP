@@ -286,6 +286,7 @@ const LOCAL_CACHE_MESSAGE_CAP = 100;
 const LOCAL_CACHE_WRITE_DEBOUNCE_MS = 400;
 
 interface ChatMessageListProps {
+  reminderWriting?: boolean;          // a reminder that is due now is being written
   messages: Message[];
   /** What other agents passed to Sonic, drawn between the messages (components/peerNotes.ts). */
   peerNotes: PeerNote[];
@@ -390,7 +391,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 const ChatMessageList = React.memo(function ChatMessageList({
   messages, earlierCount, loadingEarlier, loadEarlierRef, hasChatted, loading, agentStatus, latestStepTitle, liveSteps, theme, isEmbedded,
   chatWindowRef, messagesEndRef, attachmentsRef, handleSendMessageRef, editSentMessageRef, sendNowRef, branchFromRef, sendFromCardRef, handleFeedbackRef, getTokenRef,
-  canEditLocal, fileIndex, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer, peerNotes,
+  canEditLocal, fileIndex, localEditActionsRef, localGitMode, planCard, planAnchorId = null, putInComposer, peerNotes, reminderWriting = false,
 }: ChatMessageListProps) {
   // The reply whose "Source: Memory" citation was clicked: its viewer is open while this is set.
   const [memoryViewer, setMemoryViewer] = useState<Message | null>(null);
@@ -715,6 +716,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
           liveMessageId === null && <StepsDisclosure steps={liveSteps} running idPrefix="live" />
         )
       )}
+      {reminderWriting && <div className="reminder-writing" role="status">Sonic is writing your reminder…</div>}
       {planCard && !(planAnchorId && messages.some(m => m.id === planAnchorId)) && planCard}
       <div ref={messagesEndRef} />
       {memoryViewer &&<MemorySourceDialog sources={memoryViewer.memorySources} onClose={closeMemoryViewer} />}
@@ -1226,7 +1228,7 @@ useEffect(() => {
         if (serverMessages.length > 0) {
           setMessages(serverMessages);
           setHistoryStart(conversation.start ?? 0);
-          setHasChatted(serverMessages.some(m => m.sender === 'user'));
+          setHasChatted(serverMessages.some(m => m.sender === 'user' || m.reminder));          // a reminder alone is a chat to show
           // The last turn may still be running (the page was closed or suspended while Sonic was answering): say so and show the reply once it is saved.
           if (!abortControllerRef.current) {
             api.getTurnStatus(sessionId)
@@ -1336,8 +1338,24 @@ useEffect(() => {
   // What home Sonnet or Muse passed to Sonic that this chat shows (hooks/usePeerNotes.ts). A guest has neither.
   const peerNotes = usePeerNotes(sessionId, !isEmbedded && !isGuestPrincipal(principal), messages.length);
   // A plan's time can pass while the chat stays open: look again when the tab comes back and every few minutes (never while a reply is being written).
-  useFollowUpCheck(sessionId, !isEmbedded && !isGuestPrincipal(principal), () => !!abortControllerRef.current,
-    message => setMessages(prev => placeFollowUp(prev, mapServerMessage(message), abortControllerRef.current ? turnMessageIdRef.current : null)));
+  // A reminder writes itself out like a reply, so the person sees Sonic saying it and the page follows it down (a message put there whole landed below the screen).
+  const writeOutReminder = (message: any) => {
+    const arriving = mapServerMessage(message);
+    setHasChatted(true);          // a new chat shows the welcome screen instead of its messages
+    const replyingTo = abortControllerRef.current ? turnMessageIdRef.current : null;
+    setMessages(prev => placeFollowUp(prev, { ...arriving, text: '', streaming: true }, replyingTo));
+    const change = (to: (m: Message) => Message) => setMessages(prev => (prev.some(m => m.id === arriving.id) ? prev.map(m => (m.id === arriving.id ? to(m) : m)) : prev));
+    const pacer = new StreamPacer(words => change(m => ({ ...m, streaming: true, text: m.text + words })));
+    pacer.push(arriving.text);
+    pacer.drain(() => change(m => ({ ...m, streaming: false })));
+  };
+  const reminderWriting = useFollowUpCheck(sessionId, !isEmbedded && !isGuestPrincipal(principal), () => !!abortControllerRef.current,
+    message => setMessages(prev => placeFollowUp(prev, mapServerMessage(message), abortControllerRef.current ? turnMessageIdRef.current : null)),
+    writeOutReminder);
+  useEffect(() => {
+    const win = chatWindowRef.current;
+    if (reminderWriting && nearBottomRef.current && win) win.scrollTo({ top: win.scrollHeight });
+  }, [reminderWriting]);
 
   // A passed-on message that arrives while they are at the end of the chat is scrolled into view, as a new message would be.
   useEffect(() => {
@@ -1659,6 +1677,7 @@ useEffect(() => {
       ]);
       setHasChatted(restored.some(m => m.sender === 'user'));
       if (restored.some(m => m.sender === 'user')) setPatchyGreet(c => c + 1);
+      if (restored.some(m => m.reminder)) setHasChatted(true);          // a reminder alone is a chat to show
       // The carried feeling belongs to the conversation just left; the next message re-reads it.
       setPatchyEnergy('open');
       setAttachments([]); choosePage(null);
@@ -3186,6 +3205,7 @@ const handleSubmitNegativeFeedback = async (e: React.FormEvent) => {
           messages={messages}
           fileIndex={fileIndex}
           peerNotes={peerNotes}
+          reminderWriting={reminderWriting}
           putInComposer={putInComposer}
           earlierCount={historyStart}
           loadingEarlier={loadingEarlier}

@@ -246,8 +246,8 @@ CHECKIN_KEYS = CHECKIN_KEYS + tuple(f"muse_{key}" for key in CHECKIN_KEYS)
 _PLAIN_KEYS = _PLAIN_KEYS + CHECKIN_KEYS
 # Sonic's turns in check-ins and the shared channel that were shown its own recent chats (backend/utils/checkin_chats.py). A count only.
 _PLAIN_KEYS = _PLAIN_KEYS + ("checkin_chats_shown",)
-# Reminders at a named time (backend/utils/reminders.py): set, asked for but not settable, removed, posted, posted late, and read from the router's rewording (set or not). Counts only.
-REMINDER_KEYS = ("reminder_set", "reminder_not_set", "reminder_cancelled", "reminder_sent", "reminder_sent_late", "reminder_from_router")
+# Reminders at a named time (backend/utils/reminders.py): set, asked for but not settable, removed, posted, posted late, read from the router's rewording (set or not), and posted in words the model wrote. Counts only.
+REMINDER_KEYS = ("reminder_set", "reminder_not_set", "reminder_cancelled", "reminder_sent", "reminder_sent_late", "reminder_from_router", "reminder_sent_written")
 _PLAIN_KEYS = _PLAIN_KEYS + REMINDER_KEYS
 # The shared channel (backend/services/agent_channel_service.py): threads someone started, messages, turns passed, chances nobody took, turns that failed, and days skipped. Counts only.
 CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer", "channel_code_read", "channel_outside_read")

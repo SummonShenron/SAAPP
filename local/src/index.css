@@ -2147,3 +2147,8 @@ select:not(:-internal-list-box):not([multiple]) option {
 .chat-page .research-switch.is-on svg, .chat-page .research-switch.is-on svg * { stroke: var(--accent-primary) !important; }
 .chat-page .circle-icon-button.research-switch.is-on:not(.send-button):not(.trace-active) svg, .chat-page .circle-icon-button.research-switch.is-on:not(.send-button):not(.trace-active) svg * { stroke: var(--accent-primary) !important; }
 .chat-page .research-switch.is-on, .chat-page .research-switch.is-on svg { color: var(--accent-primary) !important; }
+
+/* While a due reminder is being written (pages/Chat.tsx): it takes a few seconds, and nothing else on the page moves. */
+.reminder-writing { align-self: flex-start; padding: 6px 4px; font-size: 0.85rem; opacity: 0.7; animation: reminder-writing 1.4s ease-in-out infinite; }
+@keyframes reminder-writing { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .reminder-writing { animation: none; } }

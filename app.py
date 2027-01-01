@@ -403,7 +403,8 @@ async def lifespan(app: FastAPI):
         get_llm=get_stream_llm, save=save_conversation_turn, busy=steering.is_running, embed=embed_text, now=now, from_schedule=True),
         write=lambda db, username, now: write_up_service.maybe_write(db, username, get_user_timezone, get_stream_llm, now=now)))
     # Reminders at a named time, posted when no chat page is open to ask for them (backend/services/reminder_service.py).
-    reminder_task = spawn_background_task(reminder_service.run_schedule(get_db, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn, busy=steering.is_running))
+    reminder_task = spawn_background_task(reminder_service.run_schedule(get_db, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn, busy=steering.is_running,
+                                                                        write=reminder_service.write_with_their_model))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -637,6 +638,7 @@ class OpeningRequest(BaseModel):
 
 class ReminderCheck(BaseModel):
     session_id: str
+    hidden: bool = False          # the tab is not the one being looked at
 
 class SaveConversationRequest(BaseModel):
     title: str
@@ -5754,9 +5756,11 @@ async def update_target_repo_setting(payload: TargetRepoUpdate, current_user = D
 
 @app.post("/api/reminders/due")
 async def reminder_due(payload: ReminderCheck, current_user = Depends(get_member_user)):
-    """The open chat page asking whether a reminder is due: usually {"message": null} (backend/services/reminder_service.py)."""
-    return {"message": await reminder_service.for_page(get_db(), current_user.get("sub"), payload.session_id.strip(), chat_sessions,
-                                                       load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn, busy=steering.is_running)}
+    """The open chat page asking whether a reminder is due: usually no message (backend/services/reminder_service.py)."""
+    username, session_id, db = current_user.get("sub"), payload.session_id.strip(), get_db()
+    message = await reminder_service.for_page(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn,
+                                              busy=steering.is_running, write=reminder_service.write_with_their_model, hidden=payload.hidden)
+    return {"message": message, **await reminder_service.page_extras(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages)}
 
 
 @app.get("/api/settings/target-doc")

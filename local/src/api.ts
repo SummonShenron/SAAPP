@@ -440,13 +440,20 @@ export async function requestConversationOpening(sessionId: string, returned = f
   return res.json();
 }
 
+/** What the server says about this chat's reminders: one that is due now, ones posted lately (another page may have been handed them), and the seconds until the next when that is soon. */
+export interface ReminderAnswer {
+  message: ReminderMessage | null;
+  recent?: ReminderMessage[];
+  next_in?: number | null;
+}
+
 /** Whether a reminder the person asked for is due in this chat (backend/services/reminder_service.py). */
-export async function requestDueReminder(sessionId: string, signal?: AbortSignal): Promise<{ message: ReminderMessage | null }> {
+export async function requestDueReminder(sessionId: string, hidden: boolean, signal?: AbortSignal): Promise<ReminderAnswer> {
   const authHeaders = await getAuthHeaders();
   const res = await fetch(`${BASE_URL}/api/reminders/due`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders },
-    body: JSON.stringify({ session_id: sessionId }),
+    body: JSON.stringify({ session_id: sessionId, hidden }),
     signal
   });
   if (!res.ok) throw new Error("Failed to check for a reminder.");
