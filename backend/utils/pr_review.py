@@ -374,7 +374,7 @@ def order(findings: Iterable[Dict[str, Any]], limit: int = MAX_FINDINGS) -> List
 
 # ---- the result -------------------------------------------------------------------------------
 
-def result_text(result: Dict[str, Any]) -> str:
+def result_text(result: Dict[str, Any], post_asked: bool = False) -> str:
     """What the tool hands back to Sonic: the findings, what was not reviewed or checked, and how to relay it. Written in plain lines; the claims came from a smaller reviewing model, so Sonic is told to
     report them as findings with their quotes (not as facts of its own) and to add nothing."""
     shown = result.get("findings") or []
@@ -397,7 +397,10 @@ def result_text(result: Dict[str, Any]) -> str:
         if item.get("also"):
             lines.append(f"   also reported at: {', '.join(item['also'][:3])}")
     if shown and not result.get("working") and result.get("saved"):
-        lines.append(f"These findings are saved. If the person asks you to post, comment or publish them on GitHub, call post_pr_review with number {result.get('number')} (it posts the saved findings, not what you type, and shows them a card first); until they ask, do not offer it more than once.")
+        if post_asked:
+            lines.append(f"These findings are saved, and the person ALREADY asked for them to be posted on GitHub: call post_pr_review with number {result.get('number')} now, before you write your answer (it posts the saved findings, not what you type, and shows them a card first). If they asked for only some of them, or to leave some out, pass the numbers of the ones they want as findings. Do not ask them whether to.")
+        else:
+            lines.append(f"These findings are saved. If the person asks you to post, comment or publish them on GitHub, call post_pr_review with number {result.get('number')} (it posts the saved findings, not what you type, and shows them a card first); until they ask, do not offer it more than once.")
     if not shown:
         lines.append("No finding passed the checks. That is not a clean bill of health: say what was and was not read.")
     if result.get("suppressed"):

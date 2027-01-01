@@ -1286,13 +1286,16 @@ def _pr_watch_wanted(state: Dict[str, Any]) -> bool:
         return False
 
 
-def _pr_post_wanted(state: Dict[str, Any]) -> bool:
-    """Whether this turn asks Sonic to post its review findings to GitHub, and the person has not said the talk is outside the repo. Decided in code. Never raises."""
+def _pr_post_wanted(state: Dict[str, Any], now: bool = False) -> bool:
+    """Whether this turn asks Sonic to post its review findings to GitHub, and the person has not said the talk is outside the repo. `now`: clearly enough to open the card without asking first
+    (pr_questions.asks_post_now), not only to choose the route. Decided in code. Never raises."""
     try:
         messages = state.get("messages") or []
         if not messages or _outside_repo(state):
             return False
-        return pr_questions.asks_post_review(str(getattr(messages[-1], "content", "") or ""))
+        earlier = [str(getattr(message, "content", "") or "") for message in messages[:-1]]
+        asks = pr_questions.asks_post_now if now else pr_questions.asks_post_review
+        return asks(str(getattr(messages[-1], "content", "") or ""), earlier)
     except Exception:
         return False
 
@@ -4326,7 +4329,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                     result["saved"] = True              # what result_text tells Sonic: the findings can be posted later only when they really were kept
             await asyncio.to_thread(record_turn_counts, counts)
             logger.info("[review_pull_request] reviewed %d files, %d findings kept, %d dropped, %d repeats, partial=%s.", len(result["reviewed"]), len(result["findings"]), result["dropped_unverified"], result["repeats"], result["partial"])
-            return pr_review.result_text(result)
+            return pr_review.result_text(result, post_asked=_pr_post_wanted(state, now=True))
 
         async def _show_file(args: dict) -> str:
             """Opens one file of the person's connected folder in their file pane (backend/utils/file_view.py). Changes nothing; counts only, never the path."""

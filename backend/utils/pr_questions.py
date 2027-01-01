@@ -12,6 +12,8 @@ Decided in code with no model call, like the other route gates. A miss keeps the
 import re
 from typing import Any, Iterable, Optional
 
+from backend.utils.accepted_offers import is_go_ahead, reply_parts
+
 _PR = re.compile(r"\b(?:prs?|pull[- ]?requests?)\b|#\d+", re.IGNORECASE)
 _DETAIL = re.compile(
     r"\b(?:comments?|commented|feedback|discussions?|threads?|conversations?|repl(?:y|ies|ied)|reviewers?|approv(?:ed|al|als|e)|changes? requested|requested changes|request(?:ed)? changes|"
@@ -84,6 +86,44 @@ _OVERVIEW_HEADING = re.compile(r"\bPR Review Summary for \S+ #(\d+)\b")         
 _ISSUE_NUMBER = re.compile(r"\bissues?\s*(?:number\s*)?#\d+", re.IGNORECASE)          # GitHub numbers issues in the same run as pull requests
 
 
+# The follow-ups that only make sense after a review: "post it", "yes please post the review", "post those findings", "post your review on 269". They name no pull request or GitHub, so they count only when one of
+# the last few messages was about a review (2026-12-30: the card often had to be asked for twice).
+_SHORT_POST = re.compile(r"\b(?:post|publish|submit)\s+(?:it|that|this|them|those|these)\b|\b(?:post|publish|submit)\b[^.\n]{0,40}\b(?:review|findings?|comments?)\b|"
+                         r"\bput\b[^.\n]{0,30}\b(?:review|findings?|comments?)\s+up\b", re.IGNORECASE)
+_NOT = r"\b(?:don'?t|do not|no need to|never|not|without|hold off(?: on)?|before you)\s+(?:\w+\s+)?"
+_POSTING = r"(?:post|publish|submit)(?:t?ing)?"
+_PUTTING = r"(?:leav|shar|writ|send|push|add|comment|putt?)(?:e|ing)?"
+# "don't post it" in any wording. The looser verbs count only with the findings, review or comments after them, so "don't add a summary, just post it" is still a request.
+_NOT_POSTING = re.compile(rf"{_NOT}{_POSTING}\b|{_NOT}{_PUTTING}\b(?:(?!\b(?:post|publish|submit)\b)[^.,;\n]){{0,40}}\b(?:review|findings?|comments?)\b", re.IGNORECASE)
+# "...but don't post the nits" and "don't add your own comments" leave out a part or an extra, not the whole: taken out of the message before the refusal is looked for.
+_LEAVE_OUT = re.compile(rf"{_NOT}(?:{_POSTING}|{_PUTTING})(?:\s+(?!(?:it|that|this|them)\b)[\w']+){{0,3}}?\s+(?:nits?|nitpicks?|notes?|minor|small|low|trivial|style|own|extra|additional|other|separate|long|first|second|third|last|number \d+|findings? #?\d+)\b[^.,;\n]*", re.IGNORECASE)
+_ASKS_ABOUT = re.compile(r"^\W*(?:did|have|has|had|was|were|why|when|where|is|does|how)\b", re.IGNORECASE)          # "did you post it?" asks, it does not ask for it
+# The same question with the pull request or GitHub named. Narrower, because a full request may start with "have a look at PR 7 and..." or "when you're done...".
+_ASKS_IF_POSTED = re.compile(r"^\W*(?:did|have|has|had|was|were)\s+(?:you|it|that|they|those|these|we|sonic)\b[^.?!\n]{0,60}\b(?:post|publish|submit|send|leave|put|push|share|add|write|comment)\b", re.IGNORECASE)
+# A place to post to, unless the word only says which pull request is meant ("your findings on the muse PR", "the slack notifier PR").
+_PLACES = (r"(?:linkedin|instagram|slack|discord|muse|calendar|blog|feed)"
+           r"(?![\w'-]*(?:\s+(?!(?:for|about|of|from|on|to|instead|not|before|after)\b)[\w-]+){0,2}\s+(?:prs?|pull[- ]?requests?)\b)")
+_ELSEWHERE = re.compile(rf"\b{_PLACES}\b", re.IGNORECASE)
+_TO_ELSEWHERE = re.compile(rf"\b(?:post|publish|submit|send|put|push|share|add|write|comment)\b[^.,;\n]{{0,80}}\b(?:to|on|onto|in|into)\s+(?:(?:my|our|the)\s+)?{_PLACES}\b", re.IGNORECASE)
+# "post it tomorrow", "post it after opus reviews": not now. "Post it when you're done" is now: Sonic's own review is what it waits for.
+_NOT_YET = re.compile(r"\b(?:post|publish|submit|send|leave|put|push|share|add|write|comment)\b(?:(?!\b(?:and|so|then|because)\b)[^.,;\n]){0,60}"
+                      r"(?:\b(?:tomorrow|later)\b|,?\s*\b(?:after|once|when|until)\s+(?:i|we|he|she|they|opus|sonnet|haiku|claude|muse)\b(?:'s|'ve|'re|'m)?\s+(?:(?:has|have|is|are|am|had)\s+)?"
+                      r"(?:review\w*|done|finish\w*|look\w*|approv\w*|read|check\w*))", re.IGNORECASE)
+_OFFERS_POST = re.compile(r"\b(?:want me to|would you like(?: me)? to|should i|shall i|i can(?!'?t\b|\s*not\b)|i could(?!n'?t\b|\s+not\b)|say the word|if you(?:'d)? like|let me know if)\b[^.?!\n]{0,80}\bpost\b|"
+                          r"\bpost\b[^.?!\n]{0,60}\?", re.IGNORECASE)
+_CANNOT_POST = re.compile(r"\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+(?:\w+\s+)?post\b", re.IGNORECASE)
+_PAGE_WORDS = re.compile(r"\b(?:open|read|check|search|look|try)\b", re.IGNORECASE)         # is_go_ahead takes "check it" for a yes to opening a page; it is not a yes to posting
+# Where the findings go, when the message does not say "post": on GitHub or on the pull request, not to the person in the chat.
+_ON_THE_PR = re.compile(r"\b(?:to|on|onto)\s+github\b|\b(?:leave|put|push|add|write(?!\s+up)|comment)\b[^.,;\n]{0,60}\b(?:to|on|onto)\s+(?:(?:the|this|that|my)\s+)?(?:prs?\b|pull[- ]?requests?\b|#\d)|"
+                        r"\b(?:send|share)\b[^.,;\n]{0,60}\b(?:to|onto)\s+(?:(?:the|this|that|my)\s+)?(?:prs?\b|pull[- ]?requests?\b|#\d)", re.IGNORECASE)
+_TO_THE_PERSON = re.compile(r"\b(?:here|in (?:the |this )?chat|(?:with|to|for) me|(?:send|show|give|tell) me|in a (?:table|list))\b", re.IGNORECASE)
+_FINDINGS = re.compile(r"\bfindings?\b", re.IGNORECASE)
+
+
+def _about_a_review(text: str) -> bool:
+    return bool(re.search(r"\breview", text, re.IGNORECASE) and (_FINDINGS.search(text) or _PR.search(text) or _GITHUB.search(text)))
+
+
 def named_pr_number(text: Any) -> Optional[int]:
     """The pull request a message names outright ("PR 7", "pull request #7", "#7", a /pull/7 link), or None. A bare number, a word like "first", or "issue #7" names none. Pure."""
     sample = str(text or "")
@@ -91,11 +131,48 @@ def named_pr_number(text: Any) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-def asks_post_review(text: str) -> bool:
-    """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub. Pure; never raises."""
+def _post_request_text(text: Any) -> str:
+    """The message as the posting rules read it: straight apostrophes (phones type curly ones), without "for review" and without "but don't post the nits"."""
+    return _LEAVE_OUT.sub(" ", _FOR_REVIEW.sub(" ", str(text or "").replace("’", "'")))
+
+
+def _offers_to_post(reply: str) -> bool:
+    """Whether a bare yes to this reply is a yes to posting the review on GitHub: the question it ends on is that offer or, when it ends on none, its last sentences or its follow-up suggestion."""
+    suggestion, sentences = reply_parts(reply.replace("’", "'"))
+    tail = sentences[-2:]
+    asked = [s for s in tail if s.rstrip("*_)\"' ").endswith("?")]
+    return any(_OFFERS_POST.search(s) and not _CANNOT_POST.search(s) and not _ELSEWHERE.search(s) for s in (asked[-1:] or [suggestion, *tail]))
+
+
+def asks_post_review(text: str, recent: Iterable[Any] = ()) -> bool:
+    """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub: said in full, or, with a review in one of the last few messages (`recent`, newest last: texts),
+    as a short "post it", or a yes to the offer to post in the reply just before. Pure; never raises."""
     try:
-        sample = _FOR_REVIEW.sub(" ", str(text or ""))
-        return bool(sample.strip() and (_PR.search(sample) or _GITHUB.search(sample)) and (_POST_REVIEW.search(sample) or _REVIEW_THEN_POST.search(sample)))
+        sample = _post_request_text(text)
+        if not sample.strip() or _NOT_POSTING.search(sample) or _NOT_YET.search(sample):
+            return False
+        if (_PR.search(sample) or _GITHUB.search(sample)) and (_POST_REVIEW.search(sample) or _REVIEW_THEN_POST.search(sample)):
+            return not _ASKS_IF_POSTED.search(sample) and not (_TO_ELSEWHERE.search(sample) and not _GITHUB.search(sample))
+        earlier = [str(item or "") for item in list(recent)[-RECENT_MESSAGES:]]
+        if not any(_about_a_review(item) for item in earlier):
+            return False
+        if is_go_ahead(sample):
+            return bool(not _PAGE_WORDS.search(sample) and _about_a_review(earlier[-1]) and _offers_to_post(earlier[-1]))
+        return bool(_SHORT_POST.search(sample) and not _ASKS_ABOUT.search(sample) and not _ELSEWHERE.search(sample))
+    except Exception:
+        return False
+
+
+def asks_post_now(text: str, recent: Iterable[Any] = ()) -> bool:
+    """True when asks_post_review is, AND the message really says where the findings go: it says post, publish or submit, or names GitHub or the pull request as the place. "Review PR 7 and share the findings
+    with me" goes to the tool agent like any of these, but must not make Sonic open the card by itself. Pure; never raises."""
+    try:
+        if not asks_post_review(text, recent):
+            return False
+        sample = _post_request_text(text)
+        if not (_PR.search(sample) or _GITHUB.search(sample)) or _SHORT_POST.search(sample) or _REVIEW_THEN_POST.search(sample):
+            return True
+        return bool(_ON_THE_PR.search(sample) and not _TO_THE_PERSON.search(sample))
     except Exception:
         return False
 
