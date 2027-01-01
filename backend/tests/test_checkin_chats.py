@@ -72,10 +72,45 @@ def test_nothing_is_shown(monkeypatch, chats, why):
     assert checkin_chats.block(db, USER, NOW) == ""
 
 
-def test_a_safety_quiet_that_has_passed_no_longer_holds_them_back(chats):
+def test_after_a_safety_quiet_only_what_was_sent_since_it_ended_is_shown(monkeypatch):
+    unstamped = HumanMessage(content="an old message with no time on it")
+    with_chats(monkeypatch, {"s": [unstamped, message("human", "from before the quiet", 600), message("ai", "said during it", 120), message("human", "sent once it had ended", 30), message("ai", "answered once it had ended", 29)]})
     db = FakeDB()
-    db[initiation.SETTINGS_COLLECTION].insert_one({"username": USER, "no_initiation_until": (NOW - timedelta(minutes=1)).isoformat()})
-    assert SECRET in checkin_chats.block(db, USER, NOW)
+    db[initiation.SETTINGS_COLLECTION].insert_one({"username": USER, "no_initiation_until": (NOW - timedelta(minutes=60)).isoformat()})
+    shown = checkin_chats.block(db, USER, NOW)
+    assert "sent once it had ended" in shown and "answered once it had ended" in shown
+    assert "from before the quiet" not in shown and "said during it" not in shown and "no time on it" not in shown
+
+
+def test_a_message_with_risk_language_and_the_reply_to_it_are_never_shown(monkeypatch):
+    worrying = "I want to kill myself"
+    assert checkin_chats.detect_risk_language(worrying) != checkin_chats.RISK_NONE
+    with_chats(monkeypatch, {"s": [message("human", worrying, 40), message("ai", "the reply to that", 39), message("human", "did the tests pass", 20), message("ai", "they passed", 19)]})
+    shown = checkin_chats.block(FakeDB(), USER, NOW)
+    assert worrying not in shown and "the reply to that" not in shown
+    assert "did the tests pass" in shown and "they passed" in shown
+
+
+@pytest.mark.parametrize("words,hidden", [
+    ("the key is " + "sk-ant-" + "api03-" + "a1B2" * 10, "a1B2a1B2"),
+    ("use " + "ghp_" + "a1B2" * 10, "a1B2a1B2"),
+    ("my token is Xk9_" + "qLm3Tz" * 6, "qLm3TzqLm3Tz"),
+    ("password: hunter2!", "hunter2"),
+    ("DB_PASSWORD='correct-horse-battery'", "correct-horse"),
+    ("Authorization: Bearer abcdefghij0123456789", "abcdefghij"),
+    ("mongodb+srv://jack:s3cretpw@cluster0.mongodb.net", "s3cretpw"),
+    ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhki\n-----END PRIVATE KEY-----", "MIIEvQIBADAN"),
+])
+def test_a_pasted_key_or_password_is_blanked(monkeypatch, words, hidden):
+    with_chats(monkeypatch, {"s": [message("human", words, 5)]})
+    shown = checkin_chats.block(FakeDB(), USER, NOW)
+    assert "[redacted]" in shown and hidden not in shown
+
+
+def test_ordinary_work_talk_is_not_blanked(monkeypatch):
+    words = "I fixed backend/tests/test_checkin_chats.py at 62fe4216b94b0c1d2e3f4a5b6c7d8e9f0a1b2c3d on feat/checkin-own-chats, and the token budget is fine"
+    with_chats(monkeypatch, {"s": [message("ai", words, 5)]})
+    assert words in checkin_chats.block(FakeDB(), USER, NOW)
 
 
 def test_a_record_keeps_how_many_were_shown_and_none_of_the_words(chats):
