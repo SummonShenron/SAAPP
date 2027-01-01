@@ -602,6 +602,8 @@ def test_a_message_about_one_is_given_what_it_found(question, found, not_found):
     "why is the write-ups list empty?", "the write-ups page loads slowly", "what did the write-up about quantum say?", "what does the write-up about quantum computing cover?",
     "your write-up about quantum, what was in it?", "fix the bug in mitigating retrieval latency in agentic rag", "please add a date to that write-up",
     "that write-up was for my boss", "why is your write-ups list empty?", "your write-ups page loads slowly", "we need to change the text in the latency write-up component",
+    "i'm doing a write-up on desktop apps for work", "the write-up i sent my boss about retrieval", "my coworker's write-up on latency was wrong", "Sarah's desktop write-up is late",
+    "proofread the write-up i pasted about retrieval latency", "the new write-up i wrote about desktop apps", "i am writing a write-up about retrieval", "fix your latest write up",
 ])
 def test_other_messages_are_given_nothing(question):
     db = FakeDB()
@@ -652,9 +654,18 @@ def test_common_words_do_not_pick_the_write_up(question):
     assert wu.for_turn(db, "u", question)["id"] == older["id"]
 
 
+@pytest.mark.parametrize("question", ["what did you say about retrieval in the write-up i got this morning?", "your write-up i sent my boss, the one on retrieval, what did it say?"])
+def test_their_words_about_sonics_own_still_count(question):
+    db = FakeDB()
+    older, _ = titled(db, "Cutting retrieval latency in agentic RAG", "Desktop apps around a web app")
+    assert wu.for_turn(db, "u", question)["id"] == older["id"]
+
+
 @pytest.mark.parametrize("question", [
     "tell me about your write-up", "what's in your latest write-up?", "what did the write-up say?", "you made a write-up, what did it say?", "can you update me on your write-up?",
     "did you do a write-up for me?", "the write-up you made, walk me through it",
+    "what did your latest write up say?", "what was in the new write up?", "any new write-ups?", "have you done any write-ups lately?", "what write-ups have you made?", "what write-ups have you done so far?",
+    "what's your write-up say", "what was today's write-up?",
 ])
 def test_words_that_point_at_sonics_own_get_the_newest(question):
     db = FakeDB()

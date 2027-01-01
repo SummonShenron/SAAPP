@@ -44,21 +44,32 @@ _LONG_NUMBER_RE = re.compile(r"\d[\d\s().-]{6,}\d")
 _LINK_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
 # Which messages are about one of Sonic's write-ups. A message wrongly taken for one gets an unrelated write-up, and that write-up is then never announced, so each rule leans to "no".
-_UP = r"write[- ]?ups?"
-# It names one: the thing, not the act ("can you write up the plan" is not), and not a part of the app ("the write-ups list").
-_NAMED = re.compile(r"(?:\bwrite-?ups?\b|\b(?:a|the|that|this|your|my|those|these|any) write ups?\b)(?![- ]?(?:branch|card|service|code|test|feature|section|page|tab|view|list|screen|panel|button)\b)", re.IGNORECASE)
-_THEIRS = re.compile(r"\b(?:my|our)(?: own)?(?: \w+){0,2}? " + _UP + r"\b", re.IGNORECASE)          # "proofread my write-up"
+_PARTS = r"(?:branch|card|service|code|test|feature|section|page|tab|view|list|screen|panel|button)"          # "the write-ups list" is a part of the app
+_UP = r"write[- ]?ups?\b(?![- ]?" + _PARTS + r"\b)"
+# It names one: the thing, not the act ("can you write up the plan" is not).
+_NAMED = re.compile(r"(?:\bwrite-?ups?\b|\b(?:a|the|that|this|your|my|those|these|any) write ups?\b)(?![- ]?" + _PARTS + r"\b)", re.IGNORECASE)
+# Someone else's: "my coworker's write-up", "Sarah's write-up", "the write-up i sent my boss", "i'm doing a write-up".
+_THEIRS = re.compile(
+    r"\b(?:my|our)(?: own)?(?: \w+){0,2}? " + _UP
+    + r"|\b(?!(?:what|that|it|here|there|how|where|when|who|let|today|yesterday|sonic)['’]s\b)\w+['’]s(?: (?!(?:your|the|a|an|this|that|in)\b)\w+){0,2}? " + _UP
+    + r"|\b" + _UP + r" (?:that )?i(?:'ve| have)? (?:sent|wrote|pasted|made|did|shared|uploaded|attached)\b"
+    + r"|\bi(?:'m| am)?(?: \w+)? (?:doing|writing|working on|drafting|finishing|starting) (?:a|an|the|this|that)(?: \w+){0,2}? " + _UP, re.IGNORECASE)
 # Asking for a new one, not about one already written.
-_WANTS_ONE = re.compile(r"(?<!\bdid you )(?<!\bhave you )\b(?:make|give|do|need|want|draft|write|create|prepare|get|send|put together)(?: me| us)?(?: a| an| another| one more)(?:[ -]\w+){0,2}?[ -]" + _UP + r"\b", re.IGNORECASE)
+_WANTS_ONE = re.compile(r"(?<!\bdid you )(?<!\bhave you )\b(?:make|give|do|need|want|draft|write|create|prepare|get|send|put together)(?: me| us)?(?: a| an| another| one more)(?:[ -]\w+){0,2}?[ -]" + _UP, re.IGNORECASE)
 # Opens by asking for a change. "update me on it" is not one.
 _WORK = re.compile(r"^\W*(?:(?:hey|ok|okay|so|also|and|sonic)\b[\s,]*)*(?:(?:can|could|would|will) you |let'?s )?(?:please )?(?:fix|change|update(?! me\b)|add|remove|implement|refactor|build|rename|move|debug)\b", re.IGNORECASE)
-# Words that point at Sonic's own.
+# Words that can only mean Sonic's: "your write-up", "the one you made". These stand even beside "i sent".
+_YOURS_FORMS = (
+    r"\byour(?: (?:new|latest|last|recent|newest|first|other|little|research))? " + _UP
+    + r"|\b" + _UP + r" (?:that )?(?:have )?you(?:'ve| have)? (?:made|wrote|did|done|written|put|left)\b"
+    + r"|\byou(?:'ve| have)? (?:made|wrote|did|done|written|put together|left)(?: me| us)?(?: a| the| that| this| another| any)(?: (?:new|little|research))? " + _UP
+    + r"|\bdid you (?:do|make|write|leave)\b[^.?!]{0,30}?\b" + _UP)
+_YOURS = re.compile(_YOURS_FORMS, re.IGNORECASE)
+# Words that point at Sonic's own, and so name one however "write up" is spelled.
 _SONICS = re.compile(
-    r"\byour(?: (?:new|latest|last|recent|newest|first|other|little|research))? " + _UP + r"\b"
-    r"|\b" + _UP + r" (?:that )?you(?:'ve| have)? (?:made|wrote|did|put|left)\b"
-    r"|\byou(?:'ve| have)? (?:made|wrote|did|put together|left)(?: me| us)?(?: a| the| that| this| another)(?: (?:new|little|research))? " + _UP + r"\b"
-    r"|\bdid you (?:do|make|write|leave)\b[^.?!]{0,30}?\b" + _UP + r"\b"
-    r"|\b(?:the|that) " + _UP + r" (?:say|said|find|found)\b", re.IGNORECASE)
+    _YOURS_FORMS
+    + r"|\b(?:the|that) " + _UP + r" (?:say|said|find|found)\b"
+    + r"|\b(?:the (?:new|latest|newest|last|recent)|today['’]s|any (?:new|more|recent)) " + _UP, re.IGNORECASE)
 _ABOUT = re.compile(r"\b" + _UP + r" (?:for me )?(?:about|on|regarding|for|of) (?!(?:it|that|this|them|me|my|the tasks|tasks)\b)\w", re.IGNORECASE)          # it says which topic
 # Words too common to say which write-up is meant.
 _COMMON = frozenset("about again also anything could does find found from give have here into just know last latest like look make more page please read recent research said says should "
@@ -268,6 +279,10 @@ def reply_block(db, username: str, write_up_id: str) -> str:
     return _found(doc, "YOUR LAST MESSAGE MENTIONED A WRITE-UP YOU MADE.")
 
 
+def _someone_elses(text: str) -> bool:
+    return bool(_THEIRS.search(text)) and not _YOURS.search(text)
+
+
 def _work(text: str) -> bool:
     """Whether the message asks for a new write-up or for a change to something, and so is not about reading one."""
     if _WANTS_ONE.search(text) or _WORK.search(text):
@@ -285,7 +300,7 @@ def asked_about(docs: List[Dict[str, Any]], question: str) -> Tuple[Optional[Dic
         if len(title.split()) >= TITLE_SAID_WORDS and f" {title} " in f" {said} ":
             # Judged without the title, which may itself read like work ("Fix flaky tests in a pytest suite").
             return (None, []) if _work(f" {said} ".replace(f" {title} ", " ").strip()) else (doc, [])
-    if not usable or not _NAMED.search(question) or _THEIRS.search(question) or _work(question):
+    if not usable or not (_NAMED.search(question) or _SONICS.search(question)) or _someone_elses(question) or _work(question):
         return None, []
     topic = {word for word in said.split() if len(word) > 3} - _COMMON
 
@@ -309,7 +324,7 @@ def for_turn(db, username: str, question: str, mentioned_id: Optional[str] = Non
             block = _found(doc, "THEY ARE ASKING ABOUT A WRITE-UP YOU MADE.")
             if others:
                 block += "\nOther write-ups of yours there: " + ", ".join(f"\u201c{title}\u201d" for title in others) + ". If they meant one of these, say so."
-        elif mentioned_id and not (_THEIRS.search(question) or _WANTS_ONE.search(question)):
+        elif mentioned_id and not (_someone_elses(question) or _WANTS_ONE.search(question)):
             doc = db[COLLECTION].find_one({"username": username, "id": str(mentioned_id)})
             block = reply_block(db, username, mentioned_id)
         else:
