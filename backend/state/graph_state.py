@@ -88,6 +88,7 @@ class GraphState(TypedDict):
     write_up_line: Optional[str]                # a write-up of Sonic's this message may be about: one line saying it exists and where (backend/utils/write_ups.py); empty otherwise
     reminder_session: Optional[str]             # the chat a reminder would be posted in, set only when they may have reminders (signed in, with a database): the router can then set one
     reminder_line: Optional[str]                # what code just did with "remind me ..." in this message, for the model writing the reply (backend/utils/reminders.py); empty otherwise
+    talk_only_route: Optional[bool]             # a mention of Muse, home Sonnet or a place was the only reason for the tool agent and the message asks for nothing (backend/utils/talk_only.py); set by the router every turn
     talks_asked: Optional[bool]                 # this message looks back at a check-in or the group chat (backend/utils/agent_talks.py), for an admin: answered in conversation from the record
     sonnet_away: Optional[str]                  # while their home Sonnet is set up but its worker is not checking in: one line saying so and when it last did (sonnet_consult.away_line); empty otherwise
     sonnet_line: Optional[str]                  # while an admin's home Sonnet worker has checked in lately: one line saying so (backend/services/sonnet_consult.py LINE); empty otherwise
