@@ -6,7 +6,7 @@ open the page. A bare yes names no page, so the classifier had nothing to flag. 
 - the message is a go-ahead ("yes please", "sure, go ahead", "open it"), or it is that reply's follow-up suggestion sent as it stands (the button under the reply);
 - the reply offered to open or read a page, with a link in the recent messages, or to search or look something up.
 
-Coding offers have their own rules (agent_utils.looks_like_edit_request); this is only about pages and the web. Pure: no I/O, and nothing here is logged.
+Coding offers have their own rules (agent_utils.looks_like_edit_request). `is_go_ahead` and `reply_parts` are also used for a yes to Sonic's offer to post a review (pr_questions.py). Pure: no I/O, and nothing here is logged.
 """
 import re
 
@@ -76,6 +76,12 @@ def is_go_ahead(text: str) -> bool:
     return not re.search(r"\bthank", text, re.IGNORECASE) or bool(_YES_WORD_RE.search(text))
 
 
+def reply_parts(reply: str) -> tuple:
+    """A reply's follow-up suggestion ("" when it has none) and the sentences of its text, hidden tags left out."""
+    tag = _FOLLOW_UP_RE.search(reply)
+    return (tag.group(1).strip() if tag else ""), [s.strip() for s in _SENTENCE_RE.split(_ANY_TAG_RE.sub("", reply)) if s.strip()]
+
+
 def _is_look_offer(sentence: str, has_link: bool, *, needs_offer: bool = True) -> bool:
     """Whether `sentence` offers to open or read a page (with a link to open) or to search the web."""
     if needs_offer:
@@ -95,8 +101,7 @@ def accepted_look_offer(messages) -> bool:
         return False
     last, reply = _text(items[-1]).strip(), _text(items[-2])
     has_link = any(_LINK_RE.search(_text(m)) for m in items[:-1][-LINK_LOOKBACK:])
-    tag = _FOLLOW_UP_RE.search(reply)
-    suggestion = tag.group(1).strip() if tag else ""
+    suggestion, sentences = reply_parts(reply)
 
     def plain(value: str) -> str:
         return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
@@ -106,7 +111,6 @@ def accepted_look_offer(messages) -> bool:
         return _is_look_offer(suggestion, has_link, needs_offer=False)
     if not is_go_ahead(last):
         return False
-    sentences = [s.strip() for s in _SENTENCE_RE.split(_ANY_TAG_RE.sub("", reply)) if s.strip()]
     # A reply that ended on some other question: a bare "yes" answers that one, not the suggestion under it.
     if sentences and sentences[-1].endswith("?") and not _is_look_offer(sentences[-1], has_link) and not _NAMES_THE_ACTION_RE.search(last):
         return False

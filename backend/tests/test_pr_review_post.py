@@ -729,7 +729,7 @@ def test_the_routing_reads_the_talk_before_the_message(monkeypatch):
 
 
 @run_async
-@pytest.mark.parametrize("question, told_now", [("review PR 7 and post it to github", True), ("Review pull request #7 with Sonic: a full review, file by file.", False)])
+@pytest.mark.parametrize("question, told_now", [("review PR 7 and post it to github", True), ("do a full review of PR 7 and share the findings with me", False), ("Review pull request #7 with Sonic: a full review, file by file.", False)])
 async def test_the_review_says_to_post_now_when_that_was_already_asked(monkeypatch, loop_writer, question, told_now):
     from backend.tests import test_pr_review_service as rs
 
@@ -739,3 +739,73 @@ async def test_the_review_says_to_post_now_when_that_was_already_asked(monkeypat
     result = seen["observations"][0]
     assert ("ALREADY asked for them to be posted on GitHub: call post_pr_review with number 7 now" in result) is told_now
     assert ("until they ask, do not offer it more than once" in result) is not told_now
+
+
+# What the review of this change found (2027-01-01): each phrase was read the wrong way before the fix.
+
+@pytest.mark.parametrize("text", ["review PR 7 but don’t post it to github", "review PR 7 but don't leave comments on it", "review PR 7, don't put the comments on GitHub", "don't add any comments to PR 7",
+                                  "review PR 7 without leaving comments on github", "review PR 7 and do not submit the review to github"])
+def test_a_refusal_in_any_wording_is_not_a_request(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review(text) and not pr_questions.asks_post_now(text)
+    assert not pr_questions.asks_post_review(text, [ASKED, REVIEWED])
+
+
+@pytest.mark.parametrize("text", ["don’t post it", "don't post the nits", "no, don't send the findings", "add a comment to that function explaining it", "put the findings in a table", "leave the review for now",
+                                  "send the findings to Sam by email", "share the review with my team", "check it", "open it", "read it", "try it", "post it tomorrow", "can you post it later?", "post it after opus reviews",
+                                  "post it once I've read it"])
+def test_after_a_review_these_do_not_ask_for_the_card(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review(text, [ASKED, REVIEWED])
+
+
+@pytest.mark.parametrize("text", ["review PR 7 and post it to github, but don't post the nits", "post the findings on PR 7 but don't post finding 2", "don't add a summary, just post the findings on PR 7",
+                                  "have a look at PR 7 and post the findings", "when you're done reviewing PR 7, post the findings on github", "review PR 7, then post it to github when you're done",
+                                  "review PR 7 like muse did and post it to github", "full review of PR 7 and leave your findings as comments on github", "review PR 7 and put your findings on the PR",
+                                  "review PR 7 and post the findings, I'll merge tomorrow", "post the findings on PR 7 so I can fix them later", "okay can you please review pr 270? and post your findings?"])
+def test_a_full_request_still_counts_and_opens_the_card(text):
+    from backend.utils import pr_questions
+
+    assert pr_questions.asks_post_review(text) and pr_questions.asks_post_now(text)
+
+
+@pytest.mark.parametrize("text", ["post your review of PR 7 to linkedin", "post the findings on PR 7 to slack", "did you post the review on github?", "have you left or will you leave the comments on PR 7?",
+                                  "post the review on github later, after opus"])
+def test_another_place_a_question_or_a_later_time_does_not_count_when_said_in_full(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review(text)
+
+
+@pytest.mark.parametrize("text", ["do a full review of PR 7 and share the findings with me", "do a full review of PR 7 and write up the findings here", "full review of PR 7, leave out comments about style",
+                                  "full review of PR 7 on github and share the findings with me", "do a careful review of PR 7 and put the findings in a table"])
+def test_findings_meant_for_the_chat_do_not_open_the_card(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_now(text)
+
+
+@pytest.mark.parametrize("text", ["Should I post it?", "Should I post these on GitHub?", "yes please", "post it, but don't post the nits"])
+def test_the_follow_up_button_and_a_yes_open_the_card(text):
+    from backend.utils import pr_questions
+
+    assert pr_questions.asks_post_now(text, [ASKED, REVIEWED])
+
+
+@pytest.mark.parametrize("reply, counts", [
+    ("I reviewed PR #269: 2 findings. I can post them on GitHub later. Want me to fix the first one?", False),
+    ("I reviewed PR #269: 2 findings. I can post them on GitHub later. **Want me to fix the first one?**", False),
+    ("I reviewed PR #269: 3 findings. Want me to post them on LinkedIn?", False),
+    ("I reviewed PR #269. I can't post it from here, sorry.", False),
+    ("I reviewed PR #269. I can’t post it from here, want me to copy it?", False),
+    ("I reviewed PR #269: 2 findings. Want me to fix the first one? <<<FOLLOW_UP: Should I post the findings on GitHub?>>>", False),
+    ("I reviewed PR #269: 2 findings. <<<FOLLOW_UP: Should I post the findings on GitHub?>>>", True),
+    ("I reviewed PR #269: 2 findings. **Want me to post them on GitHub?**", True),
+    ("I reviewed PR #269: 2 findings. Want me to post them on GitHub? Nothing goes out until you press the button.", True),
+    ("I reviewed PR #269: 2 findings. If you'd like, I can post them on GitHub.", True)])
+def test_a_yes_answers_the_question_the_reply_ended_on(reply, counts):
+    from backend.utils import pr_questions
+
+    assert pr_questions.asks_post_review("yes please", [ASKED, reply]) is counts
