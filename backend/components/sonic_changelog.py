@@ -2786,6 +2786,18 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "timed_reminders",
+        "requires": [
+            "backend/utils/reminders.py::def turn_line",
+            "backend/services/reminder_service.py::def for_page",
+        ],
+        "month": "2026-12",
+        "title": "Reminders at a time",
+        "line": 'Ask me to remind you at a time ("remind me at 7 to leave", or "in 20 minutes") and I\'ll post a message in our chat then. It shows in SAAPP only: no phone alarm or notification.',
+        "keywords": ["remind me at a time", "set a reminder", "timed reminder"],
+        "volunteer": [],
+    },
+    {
         "id": "consult_sonnet",
         "requires": [
             "backend/services/sonnet_consult.py::def consult",

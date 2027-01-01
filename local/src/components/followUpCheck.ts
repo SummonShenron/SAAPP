@@ -1,6 +1,8 @@
 /** Looking again, while the chat page is open, for something Sonic has to ask about a plan whose time has passed (backend/utils/follow_ups.py). */
 
 export const LOOK_EVERY_MS = 5 * 60_000;
+/** A reminder has a time, so it is asked after far more often. The question is one small read (backend/services/reminder_service.py). */
+export const REMINDER_EVERY_MS = 30_000;
 /** A look that stalls is given up on, so that it cannot stop the looks after it. */
 export const LOOK_TIMEOUT_MS = 60_000;
 

@@ -330,7 +330,7 @@ export const MemoryPage: React.FC = () => {
   };
 
   const handleClearAll = async () => {
-    if (!window.confirm("Forget everything Sonic remembers about you? This permanently deletes your saved memories, the notes from your past conversations, any archived copies of them, the tasks you set up for Sonic along with what they found, your meetings with Sonic and their notes, and your .sonic folder (memory.md and Sonic's scratch files). Your chats and the feedback you've rated aren't affected. This cannot be undone.")) return;
+    if (!window.confirm("Forget everything Sonic remembers about you? This permanently deletes your saved memories, the notes from your past conversations, any archived copies of them, the tasks you set up for Sonic along with what they found, the reminders you asked for, your meetings with Sonic and their notes, and your .sonic folder (memory.md and Sonic's scratch files). Your chats and the feedback you've rated aren't affected. This cannot be undone.")) return;
     setClearing(true);
     try {
       await api.clearMemoryFacts();

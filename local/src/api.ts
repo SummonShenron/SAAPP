@@ -411,6 +411,12 @@ export async function updateOpsDigest(enabled: boolean): Promise<{ enabled: bool
   return res.json();
 }
 
+export interface ReminderMessage {
+  type: 'ai';
+  content: string;
+  sent_at?: string;
+}
+
 export interface OpeningMessage {
   type: 'ai';
   content: string;
@@ -430,6 +436,19 @@ export async function requestConversationOpening(sessionId: string, returned = f
     signal
   });
   if (!res.ok) throw new Error("Failed to check for an opening message.");
+  return res.json();
+}
+
+/** Whether a reminder the person asked for is due in this chat (backend/services/reminder_service.py). */
+export async function requestDueReminder(sessionId: string, signal?: AbortSignal): Promise<{ message: ReminderMessage | null }> {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${BASE_URL}/api/reminders/due`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders },
+    body: JSON.stringify({ session_id: sessionId }),
+    signal
+  });
+  if (!res.ok) throw new Error("Failed to check for a reminder.");
   return res.json();
 }
 

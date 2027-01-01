@@ -180,6 +180,8 @@ from backend.utils import compaction_meter
 from backend.utils import open_loops as open_loops_utils
 from backend.services import follow_up_schedule, write_up_service
 from backend.utils import follow_ups
+from backend.services import reminder_service
+from backend.utils import reminders
 from backend.utils import write_ups as write_ups_utils
 from backend.utils import plan_changes as plan_changes_utils
 from backend.utils import claim_check
@@ -400,6 +402,8 @@ async def lifespan(app: FastAPI):
         username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, get_timezone=get_user_timezone,
         get_llm=get_stream_llm, save=save_conversation_turn, busy=steering.is_running, embed=embed_text, now=now, from_schedule=True),
         write=lambda db, username, now: write_up_service.maybe_write(db, username, get_user_timezone, get_stream_llm, now=now)))
+    # Reminders at a named time, posted when no chat page is open to ask for them (backend/services/reminder_service.py).
+    reminder_task = spawn_background_task(reminder_service.run_schedule(get_db, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn, busy=steering.is_running))
     watchdog_task = loop_watchdog.start()  # logs when the event loop is blocked, and what was waiting (backend/utils/loop_watchdog.py)
     memory_watch.start()                   # logs when the container's memory runs high, and which steps were running (backend/utils/memory_watch.py)
     single_process_notice = process_info.single_process_warning()    # a deployment that asks for more than one worker breaks the wait for Apply (backend/utils/process_info.py)
@@ -433,6 +437,7 @@ async def lifespan(app: FastAPI):
     muse_checkin_task.cancel()
     channel_task.cancel()
     follow_up_task.cancel()
+    reminder_task.cancel()
     for pane_owner in list(browser_pane.panes._panes):
         await browser_pane.panes.close(pane_owner, "server_stopped")
     watchdog_task.cancel()
@@ -629,6 +634,9 @@ class ProactiveOpeningUpdate(BaseModel):
 class OpeningRequest(BaseModel):
     session_id: str
     returned: bool = False      # the open page looking again, not a conversation being opened (backend/utils/follow_ups.py)
+
+class ReminderCheck(BaseModel):
+    session_id: str
 
 class SaveConversationRequest(BaseModel):
     title: str
@@ -1128,6 +1136,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):
         initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
+    # "Remind me at 7 ..." is set by code here, before anything answers, and the line says what was done (backend/utils/reminders.py).
+    initial_state["reminder_line"] = ""
+    if not is_guest_username(username) and get_db() is not None:
+        initial_state["reminder_line"] = await asyncio.to_thread(reminders.turn_line, get_db(), username, session_id, question)
     # A look back at a check-in or the group chat (backend/utils/agent_talks.py), by the admins who have them: the turn goes to plain conversation, where the saved record is put in the prompt.
     initial_state["talks_asked"] = bool(not is_guest_username(username) and get_db() is not None and agent_talks.wanted(messages_state) and await asyncio.to_thread(sonnet_gate.allowed, username))
     if not is_guest_username(username) and cloud_tasks.can_start(username) and await asyncio.to_thread(sonnet_gate.allowed, username):      # an admin: who sees the report
@@ -1809,7 +1821,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 people_notes_context=people_notes_utils.build_block(people_note_entries),
                 voice_examples_context=voice_examples_utils.build_block(voice_example_entries),
                 encouragement_context=build_encouragement_block(encouragement_entry),
-                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context,
+                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + initial_state["reminder_line"],
                 headsup_context=headsups_utils.build_headsup_block(headsup_entry, bool(headsup_entry and headsup_entry.get("discreet"))),
                 working_notes_context=working_notes_for_reply,
                 conversation_summary_context=conversation_summary,
@@ -5728,6 +5740,13 @@ async def update_target_repo_setting(payload: TargetRepoUpdate, current_user = D
     username = current_user.get("sub")
     saved = set_user_target_repo(username, payload.target_repo)
     return {"target_repo": saved}
+
+
+@app.post("/api/reminders/due")
+async def reminder_due(payload: ReminderCheck, current_user = Depends(get_member_user)):
+    """The open chat page asking whether a reminder is due: usually {"message": null} (backend/services/reminder_service.py)."""
+    return {"message": await reminder_service.for_page(get_db(), current_user.get("sub"), payload.session_id.strip(), chat_sessions,
+                                                       load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn, busy=steering.is_running)}
 
 
 @app.get("/api/settings/target-doc")
