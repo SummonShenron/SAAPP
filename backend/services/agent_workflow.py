@@ -4560,11 +4560,11 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
                 finished = await runner_jobs.wait_for_result(db, username, job["id"], timeout=300, on_tick=_still_waiting)
             return None, finished
 
-        async def _run_local_command(args: dict) -> str:
+        async def _run_local_command(args: dict, may_background: bool = True) -> str:
             """Asks the person to run one command line on their machine, waits for their answer and the run, and returns the real result (backend/utils/runner_jobs.py). The line is checked here with the
             same rules their runner has, so a refused line is told to the model at once and never becomes a card; the runner decides again on their computer."""
             # A line that has a pull request behind it stays in the turn, which is what carries on to it.
-            background = bool(state.get("session_id")) and not args.get("follow_up_text") and background_runs.asked_for_background(latest_message_content)
+            background = may_background and bool(state.get("session_id")) and not args.get("follow_up_text") and background_runs.asked_for_background(latest_message_content)
             problem_text, finished = await _run_command_card(args, background)
             if problem_text:
                 return problem_text
@@ -4748,7 +4748,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             except (git_terminal.GitTerminalError, pr_followup.PrFollowupError, gc.GitCommitError) as problem:
                 return f"ERROR: {problem}"
             if follow is None:
-                return await _run_local_command({"line": line})
+                return await _run_local_command({"line": line}, may_background=False)          # a commit or push card stays in the turn, whatever the message says
             await asyncio.to_thread(record_turn_counts, {"commit_pr_one_card_shown": 1})
             problem_text, finished = await _run_command_card({"line": line, "follow_up_text": pr_followup.card_text(follow)})
             if problem_text:

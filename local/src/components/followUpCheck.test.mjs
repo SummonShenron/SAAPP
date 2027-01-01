@@ -270,3 +270,19 @@ test('the look for reminders also brings runs and comes round sooner for them', 
   assert.match(hook, /const posted = postedIn\(answer\);/);
   assert.match(hook, /soon\.end\(\);/);
 });
+
+test('two replies for runs written in the same pass are both shown, and neither twice', () => {
+  const at = '2026-01-01T10:00:00Z';
+  const first = { id: 'a', sentAt: at, taskJobId: 'job-1' };
+  const second = { id: 'b', sentAt: at, taskJobId: 'job-2' };
+  const one = placeFollowUp([], first, null);
+  const both = placeFollowUp(one, second, null);
+  assert.deepEqual(both.map(m => m.taskJobId), ['job-1', 'job-2']);
+  assert.equal(isShown(both, { ...second, id: 'c' }), true);
+  assert.deepEqual(placeFollowUp(both, { ...first, id: 'd' }, null), both);
+});
+
+test('the chat page reads the id of a run\'s reply from the server', () => {
+  const page = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
+  assert.match(page, /taskJobId: typeof m\.task_job_id === 'string' \? m\.task_job_id : undefined,/);
+});

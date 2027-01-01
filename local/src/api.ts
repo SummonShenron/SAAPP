@@ -416,6 +416,8 @@ export interface ReminderMessage {
   content: string;
   sent_at?: string;
   reminder_id?: string;
+  /** On the reply for a run they asked to have in the background (backend/services/background_runs.py). */
+  task_job_id?: string;
 }
 
 export interface OpeningMessage {

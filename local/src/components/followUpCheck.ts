@@ -99,11 +99,12 @@ export function dueClock(look: () => void) {
   };
 }
 
-type Placed = { id: string; sentAt?: string; reminderId?: string };
+type Placed = { id: string; sentAt?: string; reminderId?: string; taskJobId?: string };
 
-/** Whether the chat already shows it: a reminder by its own id (two posted in one pass share a time), anything else by when it was written. */
+/** Whether the chat already shows it: a reminder or a run's reply by its own id (two posted in one pass share a time), anything else by when it was written. */
 export function isShown<M extends Placed>(messages: M[], arriving: M): boolean {
   if (arriving.reminderId) return messages.some(m => m.reminderId === arriving.reminderId);
+  if (arriving.taskJobId) return messages.some(m => m.taskJobId === arriving.taskJobId);
   return !!arriving.sentAt && messages.some(m => m.sentAt === arriving.sentAt);
 }
 

@@ -171,6 +171,8 @@ interface Message {
   // A reminder posted at its time: it does not take the buttons off an approval card above it.
   reminder?: boolean;
   reminderId?: string;
+  // The reply for a run they asked to have in the background.
+  taskJobId?: string;
   // The opener delivered a letter to later (backend/utils/letters.py): its id, so a guess can be answered with Held up / Didn't / Not sure under it.
   letterId?: string;
   // Set on a reply that is really a failure notice (see chatErrors.ts): the technical line for the "Details" disclosure, whether sending again is
@@ -274,6 +276,7 @@ function mapServerMessage(m: any): Message {
     initiated: m.initiated === true ? true : undefined,
     reminder: typeof m.reminder_id === 'string' ? true : undefined,
     reminderId: typeof m.reminder_id === 'string' ? m.reminder_id : undefined,
+    taskJobId: typeof m.task_job_id === 'string' ? m.task_job_id : undefined,
     letterId: typeof m.letter_id === 'string' && m.letter_id && m.letter_kind === 'prediction' ? m.letter_id : undefined,
     memorySources: m.memory_sources && (m.memory_sources.notes?.length || m.memory_sources.facts?.length) ? m.memory_sources : undefined,
   };

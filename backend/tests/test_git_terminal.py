@@ -129,7 +129,7 @@ def test_it_is_only_offered_with_a_runner_that_can_run_commands_and_runs_through
     source = (ROOT / "backend" / "services" / "agent_workflow.py").read_text(encoding="utf-8")
     menu = source.index('"- propose_git_commit — args:')
     assert source.index("runner_jobs.commands_supported(runner_for_checks) and runner_commands.AVAILABLE") < menu < source.index('"- propose_merge — args:')      # inside the runner block
-    assert 'return await _run_local_command({"line": line})' in source                                                          # the same card, checks and wait
+    assert 'return await _run_local_command({"line": line}, may_background=False)' in source                                    # the same card and checks, and it always waits
     assert 'if tool_action == "propose_git_commit":' in source and "A commit can be made once the plan is approved." in source
 
 

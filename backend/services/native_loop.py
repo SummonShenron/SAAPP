@@ -727,7 +727,7 @@ async def run(
             outcome = await run_checkpoint(step - 1)
             if outcome == "answered" and handback_in_scope() and (handed_back := handback_check.kind(
                     final_text or "", coding_turn=claim_checking, edited=edited_this_turn(), offered=offered, steps_left=budget - step + 1,
-                    checked=handback_check.check_ran(attempts), check_failed=handback_check.last_check_failed(attempts)))                     and handback_check.may_send_back(answer_sent_back, handed_back):
+                    checked=handback_check.check_ran(attempts), check_failed=handback_check.last_check_failed(attempts), waiting=handback_check.waiting_on_run(attempts)))                     and handback_check.may_send_back(answer_sent_back, handed_back):
                 # An answer at the checkpoint used to end the turn with no check at all (2026-11-27: after an applied edit, "The morph still isn't wired ... it needs a new request", 13 steps left). It is held to the
                 # same hand-back rule as any answer.
                 messages.append(HumanMessage(content=send_back_handback(handed_back, budget - step + 1)))
@@ -810,7 +810,7 @@ async def run(
                     notice = answer_checks.NO_READ_NOTICE
                 elif handback_in_scope() and (handed_back := handback_check.kind(
                         answer, coding_turn=claim_checking, edited=edited_this_turn(), offered=offered, steps_left=budget - step,
-                        checked=handback_check.check_ran(attempts), check_failed=handback_check.last_check_failed(attempts)))                         and handback_check.may_send_back(answer_sent_back, handed_back):
+                        checked=handback_check.check_ran(attempts), check_failed=handback_check.last_check_failed(attempts), waiting=handback_check.waiting_on_run(attempts)))                         and handback_check.may_send_back(answer_sent_back, handed_back):
                     # The answer ends by offering to carry on, saying the work is not finished, or telling the person to run it themselves, with steps left and the tools to do it (backend/utils/handback_check.py):
                     # sent back, and an "unfinished" or "offer" one again while it keeps saying so (up to handback_check.MAX_REPEATS: 2026-11-27, one send-back was not enough).
                     notice = send_back_handback(handed_back, budget - step)
@@ -820,7 +820,7 @@ async def run(
                     continue
                 if handback_in_scope() and advisor is not None and advisor.available("handback") and any(answer_sent_back.get(f"handback_{k}", 0) for k in handback_check.KINDS) and handback_check.kind(
                         answer, coding_turn=claim_checking, edited=edited_this_turn(), offered=offered, steps_left=budget - step, checked=True,
-                        check_failed=handback_check.last_check_failed(attempts)):
+                        check_failed=handback_check.last_check_failed(attempts), waiting=handback_check.waiting_on_run(attempts)):
                     # It handed the work back AGAIN after the free send-back: one small brief to the stronger model (backend/utils/advisor.py), whose advice goes back in as one message.
                     advice = await consult_advisor("handback", advisor_module.build_brief("handback", question, None, attempts, model_answer=answer), "it handed the work back again with steps left")
                     if advice and not advisor_module.is_blocked(advice):
@@ -990,7 +990,7 @@ async def run(
     # How the turn ended, in words the trace shows (only through the step announcer, which can carry the marker the page styles): it chose to answer, or the limit stopped it and either the last steps were still finding things or they were going in circles.
     ended = loop_progress.verdict(progress, stop_reason, forced)
     if ended == "answered" and handback_in_scope() and handback_check.kind(
-            final_text or "", coding_turn=True, edited=edited_this_turn(), offered=offered, steps_left=max(budget - step + 1, 0), checked=True, check_failed=handback_check.last_check_failed(attempts)):
+            final_text or "", coding_turn=True, edited=edited_this_turn(), offered=offered, steps_left=max(budget - step + 1, 0), checked=True, check_failed=handback_check.last_check_failed(attempts), waiting=handback_check.waiting_on_run(attempts)):
         ended = "stopped_early"          # it answered on its own, but the answer hands the work back or says what is left: not a finished turn
     if ended:
         said = loop_progress.explain(ended, steps_left=max(budget - step + (0 if forced else 1), 0), budget=budget, stalled=progress.stalled_for())      # an answer is given on a step of its own, which used no tool
