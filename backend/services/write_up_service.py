@@ -74,14 +74,16 @@ def said_lately(username: str, chats: List[Dict[str, Any]], now: datetime, load:
     return [text for _, text in own_messages(username, chats, now, load)]
 
 
-def noted(db, username: str, today: str) -> List[str]:
-    """Their plans and tasks still ahead, and their active goals. Blocking."""
+def noted(db, username: str, today: str, strict: bool = False) -> List[str]:
+    """Their plans and tasks still ahead, and their active goals. With `strict`, goals that cannot be read raise instead of being left out. Blocking."""
     from backend.utils.shelf_question import _goal_texts
 
     held = [loop.get("text", "") for loop in open_loops.list_loops(db, username) if loop.get("due_date", "") >= today]
     try:
         held += _goal_texts(username)
     except Exception:
+        if strict:
+            raise
         logger.warning("[write ups] could not read the goals.", exc_info=True)
     return [text for text in held if text]
 
@@ -91,7 +93,8 @@ def still_current(db, username: str, doc: Dict[str, Any], today: str, now: datet
     after it was made. Blocking."""
     found = (chats or list_user_conversation_summaries)(username)
     said = [text for _, text in own_messages(username, found, now, load or load_session_messages, read=CHATS_RECHECKED)]
-    return write_ups.quoted(doc.get("quote", ""), noted(db, username, today) + said)
+    # Goals that cannot be read raise: "no longer current" drops it for good, and a failed read is no reason for that.
+    return write_ups.quoted(doc.get("quote", ""), write_ups.cut(noted(db, username, today, strict=True) + said))
 
 
 def pick_prompt(lines: List[str], done_titles: List[str]) -> str:
@@ -139,7 +142,7 @@ def support_prompt(points: List[Dict[str, Any]], pages: List[Dict[str, Any]]) ->
 # ---------------------------------------------------------------------------------------------------------------
 
 def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Callable[[str], List[Dict[str, Any]]]) -> Union[Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]], str, None]:
-    """(their chats, the last look) when a look is due; why not (write_ups.SKIP_REASONS) when one is passed over; None when there is nothing to say about it (too early,
+    """(their chats, the last look) when a look is due; why not (a write_up_skipped reason in self_counters) when one is passed over; None when there is nothing to say about it (too early,
     switched off, or today's is taken). Everything here is a database read and a rule: nothing is spent. Blocking."""
     local = local_now(tz_name, now)
     if local.hour < FROM_HOUR or not write_ups.per_week() or not initiation.proactive_opening_enabled():

@@ -1940,10 +1940,11 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 yield f"data: {json.dumps({'event': 'node_progress', 'node': 'agent_talks', 'title': 'Reading back my check-ins and group chats', 'detail': 'Answering from the saved record.'})}\n\n"
             # What a write-up found, when this message is about one (looked up above).
             write_up_block = ""
-            if write_up_turn["block"] and risk_level == RISK_NONE and not meeting_context:
+            # In a meeting only when they asked: one merely mentioned before waits.
+            if write_up_turn["block"] and risk_level == RISK_NONE and (write_up_turn["asked"] or not meeting_context):
                 write_up_block = write_up_turn["block"]
                 prompt = prompt + write_up_block
-                await asyncio.to_thread(write_ups_utils.heard_of, get_db(), username, write_up_turn["id"])
+                await asyncio.to_thread(write_ups_utils.heard_of, get_db(), username, write_up_turn["id"], bool(write_up_turn["asked"]))
             finding_offer = None
             if source_type == "conversational" and not is_guest_username(username) and risk_level == RISK_NONE and not meeting_context and not talks_block and not write_up_block and not shelf_utils.asks_what_reading(question):
                 finding_offer = await asyncio.to_thread(

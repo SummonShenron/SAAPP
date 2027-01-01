@@ -43,11 +43,29 @@ _EMAIL_RE = re.compile(r"\S+@\S+")
 _LONG_NUMBER_RE = re.compile(r"\d[\d\s().-]{6,}\d")
 _LINK_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
-# A message that names one: the thing, not the act ("can you write up the plan" is not), and not a part of the app ("the write-ups branch").
-_NAMED = re.compile(r"(?:\bwrite-?ups?\b|\b(?:a|the|that|this|your|my|those|these|any) write ups?\b)(?![- ]?(?:branch|card|service|code|test|feature|section)\b)", re.IGNORECASE)
+# Which messages are about one of Sonic's write-ups. A message wrongly taken for one gets an unrelated write-up, and that write-up is then never announced, so each rule leans to "no".
+_UP = r"write[- ]?ups?"
+# It names one: the thing, not the act ("can you write up the plan" is not), and not a part of the app ("the write-ups list").
+_NAMED = re.compile(r"(?:\bwrite-?ups?\b|\b(?:a|the|that|this|your|my|those|these|any) write ups?\b)(?![- ]?(?:branch|card|service|code|test|feature|section|page|tab|view|list|screen|panel|button)\b)", re.IGNORECASE)
+_THEIRS = re.compile(r"\b(?:my|our)(?: own)?(?: \w+){0,2}? " + _UP + r"\b", re.IGNORECASE)          # "proofread my write-up"
+# Asking for a new one, not about one already written.
+_WANTS_ONE = re.compile(r"(?<!\bdid you )(?<!\bhave you )\b(?:make|give|do|need|want|draft|write|create|prepare|get|send|put together)(?: me| us)?(?: a| an| another| one more)(?:[ -]\w+){0,2}?[ -]" + _UP + r"\b", re.IGNORECASE)
+# Opens by asking for a change. "update me on it" is not one.
+_WORK = re.compile(r"^\W*(?:(?:hey|ok|okay|so|also|and|sonic)\b[\s,]*)*(?:(?:can|could|would|will) you |let'?s )?(?:please )?(?:fix|change|update(?! me\b)|add|remove|implement|refactor|build|rename|move|debug)\b", re.IGNORECASE)
+# Words that point at Sonic's own.
+_SONICS = re.compile(
+    r"\byour(?: (?:new|latest|last|recent|newest|first|other|little|research))? " + _UP + r"\b"
+    r"|\b" + _UP + r" (?:that )?you(?:'ve| have)? (?:made|wrote|did|put|left)\b"
+    r"|\byou(?:'ve| have)? (?:made|wrote|did|put together|left)(?: me| us)?(?: a| the| that| this| another)(?: (?:new|little|research))? " + _UP + r"\b"
+    r"|\bdid you (?:do|make|write|leave)\b[^.?!]{0,30}?\b" + _UP + r"\b"
+    r"|\b(?:the|that) " + _UP + r" (?:say|said|find|found)\b", re.IGNORECASE)
+_ABOUT = re.compile(r"\b" + _UP + r" (?:for me )?(?:about|on|regarding|for|of) (?!(?:it|that|this|them|me|my|the tasks|tasks)\b)\w", re.IGNORECASE)          # it says which topic
+# Words too common to say which write-up is meant.
+_COMMON = frozenset("about again also anything could does find found from give have here into just know last latest like look make more page please read recent research said says should "
+                    "show some something sonic task tasks tell thanks that their them then there they this were what what's when where which will with would write writeup writeups your".split())
 TITLE_SAID_WORDS = 3                   # a shorter title is said too easily by chance
 OTHERS_NAMED = 4
-NO_WRITE_UP = {"block": "", "line": "", "id": ""}
+NO_WRITE_UP = {"block": "", "line": "", "id": "", "asked": ""}
 _FENCE_RE = re.compile(r"<{3,}|>{3,}")          # the marks the prompts put around material and page text, which neither may write
 
 
@@ -86,6 +104,11 @@ def material(held: List[str], said: List[str], profile: Optional[Dict[str, Any]]
 
 def _words(text: Any) -> str:
     return " ".join(re.findall(r"[a-z0-9']+", str(text or "").lower().replace("’", "'")))
+
+
+def cut(lines: List[str]) -> List[str]:
+    """Lines cut as the pick was shown them, so a quote that ends where a long one was cut is still found."""
+    return [unfenced(_flat(line, LINE_CHARS)) for line in lines]
 
 
 def quoted(quote: str, lines: List[str]) -> bool:
@@ -245,6 +268,14 @@ def reply_block(db, username: str, write_up_id: str) -> str:
     return _found(doc, "YOUR LAST MESSAGE MENTIONED A WRITE-UP YOU MADE.")
 
 
+def _work(text: str) -> bool:
+    """Whether the message asks for a new write-up or for a change to something, and so is not about reading one."""
+    if _WANTS_ONE.search(text) or _WORK.search(text):
+        return True
+    # The edit detector reads "you made a write up for me in the tasks page" as a change to a page, so it is not asked about words that point at Sonic's own.
+    return not _SONICS.search(text) and looks_like_edit_request([HumanMessage(content=text)])
+
+
 def asked_about(docs: List[Dict[str, Any]], question: str) -> Tuple[Optional[Dict[str, Any]], List[str]]:
     """(the write-up their message is about, the titles of some others), from `docs`, newest first. (None, []) when it is about none."""
     usable = [doc for doc in docs if doc.get("points")]          # a removed one has none
@@ -252,42 +283,53 @@ def asked_about(docs: List[Dict[str, Any]], question: str) -> Tuple[Optional[Dic
     for doc in usable:
         title = _words(doc.get("title"))
         if len(title.split()) >= TITLE_SAID_WORDS and f" {title} " in f" {said} ":
-            return doc, []
-    if not usable or not _NAMED.search(question) or looks_like_edit_request([HumanMessage(content=question)]):          # "fix the write-up card" is about the app
+            # Judged without the title, which may itself read like work ("Fix flaky tests in a pytest suite").
+            return (None, []) if _work(f" {said} ".replace(f" {title} ", " ").strip()) else (doc, [])
+    if not usable or not _NAMED.search(question) or _THEIRS.search(question) or _work(question):
         return None, []
-    heard = {word for word in said.split() if len(word) > 3}
-    best = max(usable, key=lambda doc: len(heard & set(_words(doc.get("title")).split())))          # the newest, unless their words pick another
+    topic = {word for word in said.split() if len(word) > 3} - _COMMON
+
+    def shared(doc: Dict[str, Any]) -> int:
+        return len(topic & set(_words(doc.get("title")).split()))
+
+    best = max(usable, key=shared)          # the newest, unless their words pick another
+    # With no topic word of a title, only words that point at Sonic's own will do, and not when they name a topic it never wrote up.
+    if not shared(best) and (not _SONICS.search(question) or _ABOUT.search(question)):
+        return None, []
     return best, [doc["title"] for doc in usable if doc is not best][:OTHERS_NAMED]
 
 
 def for_turn(db, username: str, question: str, mentioned_id: Optional[str] = None) -> Dict[str, str]:
     """What a chat turn is given about a write-up: the one their message asks about, else the one Sonic's last message mentioned. "block" (what it found) is for the reply,
-    "line" (no web text) for the tool loop so it does not go searching their folder for it, "id" says which. All "" when there is none, and on any failure. Blocking."""
+    "line" (no web text) for the tool loop so it does not go searching their folder for it, "id" says which, "asked" is set when their message was about it. All "" when there is none, and on any failure. Blocking."""
     try:
         doc, others = asked_about(of(db, username), question)
+        asked = bool(doc)
         if doc:
             block = _found(doc, "THEY ARE ASKING ABOUT A WRITE-UP YOU MADE.")
             if others:
                 block += "\nOther write-ups of yours there: " + ", ".join(f"\u201c{title}\u201d" for title in others) + ". If they meant one of these, say so."
-        elif mentioned_id:
+        elif mentioned_id and not (_THEIRS.search(question) or _WANTS_ONE.search(question)):
             doc = db[COLLECTION].find_one({"username": username, "id": str(mentioned_id)})
             block = reply_block(db, username, mentioned_id)
         else:
             return dict(NO_WRITE_UP)
         if not block:
             return dict(NO_WRITE_UP)
-        line = (f"\nYour write-up \u201c{doc['title']}\u201d is on their Tasks page, and what it found is attached to your reply. If their message is about it, answer from that: "
-                "it is not in their folder, files or knowledge base, so do not search for it.")
-        return {"block": block, "line": line, "id": doc["id"]}
+        line = (f"\nYour write-up \u201c{doc['title']}\u201d is on their Tasks page, and what it found is attached to the reply, not shown to you here. It is not in their folder, files or knowledge base, "
+                "so do not look for it there. A web search is fine if they ask for more or newer. You cannot see what it found, so never write what it found into a file or message from memory.")
+        return {"block": block, "line": line, "id": doc["id"], "asked": "yes" if asked else ""}
     except Exception as problem:
         logger.warning("[write ups] could not look one up (%s).", type(problem).__name__)
         return dict(NO_WRITE_UP)
 
 
-def heard_of(db, username: str, write_up_id: str) -> None:
-    """A reply was given this one: Sonic does not announce it afterwards. Never raises. Blocking."""
+def heard_of(db, username: str, write_up_id: str, asked: bool = False) -> None:
+    """A reply was given this one: Sonic does not announce it afterwards. Asked about, it also counts as read, so reading in chat is not taken for ignoring them. Never raises. Blocking."""
     try:
         mark_told(db, username, write_up_id)
+        if asked:
+            mark_opened(db, username, write_up_id)
     except Exception as problem:
         logger.warning("[write ups] could not mark one as told (%s).", type(problem).__name__)
 
@@ -310,19 +352,21 @@ def last_look(db, username: str) -> Optional[Dict[str, Any]]:
 
 
 def note_skip(db, username: str, reason: str, day: str, now: datetime) -> bool:
-    """Keeps why no look was taken: one row a person, holding the latest. True when the reason is new for the day, so it is written and counted once and not at every pass.
+    """Keeps why no look was taken: one row a person, holding the latest. True when the reason is new for the day, so it is counted once and not again when it comes back.
     It has no "day" field, so it never takes the day a look is claimed by."""
     key = f"{username}:skipped"
     row = db[LOOKS_COLLECTION].find_one({"_id": key})
-    if row and row.get("reason") == reason and row.get("skipped_day") == day:
+    today = bool(row) and row.get("skipped_day") == day
+    if today and row.get("reason") == reason:
         return False
+    counted = list(row.get("counted") or []) if today else []
     _ensure_indexes(db)
     db[LOOKS_COLLECTION].update_one(
         {"_id": key},
-        {"$set": {"username": username, "skipped": True, "reason": reason, "skipped_day": day, "at": now.astimezone(timezone.utc).isoformat(), "expires_at": now + timedelta(days=KEEP_DAYS)}},
+        {"$set": {"username": username, "skipped": True, "reason": reason, "skipped_day": day, "counted": sorted({*counted, reason}), "at": now.astimezone(timezone.utc).isoformat(), "expires_at": now + timedelta(days=KEEP_DAYS)}},
         upsert=True,
     )
-    return True
+    return reason not in counted
 
 
 def claim_look(db, username: str, day: str, now: datetime, reason: str) -> bool:
