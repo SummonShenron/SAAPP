@@ -2774,6 +2774,18 @@ CHANGELOG = [
         "volunteer": [],
     },
     {
+        "id": "checkin_own_chats",
+        "requires": [
+            "backend/utils/checkin_chats.py::def block",
+            "backend/services/checkin_service.py::def chats_for",
+        ],
+        "month": "2026-12",
+        "title": "Knowing our chats in check-ins",
+        "line": "For admins: in check-ins and the group chat I'm now shown our latest chats, so I know what you asked and what I did. Muse and home Sonnet aren't sent them, but what I write to them may draw on them.",
+        "keywords": ["see our chats in check-ins", "remember our chats in check-ins"],
+        "volunteer": [],
+    },
+    {
         "id": "consult_sonnet",
         "requires": [
             "backend/services/sonnet_consult.py::def consult",

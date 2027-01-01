@@ -218,7 +218,7 @@ async def _sonic_turn(db: Any, record: Dict[str, Any], earlier: str, now: dateti
         sonnet_too = await asyncio.to_thread(sonnet_link.outside_ready, db, record["username"], now)
         code += peer_outside.about(record.get("code_repo") or "", "Muse and Home Sonnet" if sonnet_too else "Muse")
     system = channel.system_prompt(bool(record.get("peer_history")), own, code)
-    prompt = channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now), await shared.notes_for(db, record, channel.WITH_CURIOSITY, now))
+    prompt = channel.prompt_for(channel.SONIC, earlier, messages, await _ledger(db, record, now), await shared.notes_for(db, record, channel.WITH_CURIOSITY, now), await shared.chats_for(db, record, channel.WITH_CHATS, now))
     call = {"who": channel.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}
     lookup = checkin_tools.Lookup(lambda query: channel.look_up(db, record["username"], record["_id"], query), channel.SONIC_DECLARATION, code=peer_code.reader(record["username"], record),
                                   outside=peer_outside.reader(record["username"], record))

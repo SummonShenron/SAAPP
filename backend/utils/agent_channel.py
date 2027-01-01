@@ -11,14 +11,14 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
+from backend.utils import checkin_chats, checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 
 COLLECTION = "agent_channel"
-PROTOCOL_VERSION = "channel-0.7"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger. 0.6: Muse's instruction says it may write in it. 0.7: Sonic has curiosity.md
-RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", "channel-0.3", "channel-0.4", "channel-0.5", "channel-0.6", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "channel-0.8"                       # 0.3: Sonic is shown its own jobs and reading. 0.4: public code can be read. 0.5: the shared ledger. 0.6: Muse's instruction says it may write in it. 0.7: Sonic has curiosity.md. 0.8: Sonic is shown its own recent chats
+RECORD_PROTOCOLS = ("channel-0.1", "channel-0.2", "channel-0.3", "channel-0.4", "channel-0.5", "channel-0.6", "channel-0.7", PROTOCOL_VERSION)   # whose threads may be shown and searched: what was said before is still remembered
 # The versions with Sonic's own jobs and reading, the shared ledger and curiosity.md, from the one that brought each. An exchange goes on with what it began with: asking for today's version instead would
 # switch them off in one left open across a change of version, and a curiosity line would then be sent to the other side as part of the message.
-WITH_OWN, WITH_LEDGER, WITH_CURIOSITY = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("channel-0.3", "channel-0.5", "channel-0.7"))
+WITH_OWN, WITH_LEDGER, WITH_CURIOSITY, WITH_CHATS = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("channel-0.3", "channel-0.5", "channel-0.7", "channel-0.8"))
 SONIC, MUSE, SONNET = "sonic", "muse", "sonnet"
 PARTICIPANTS = (SONIC, MUSE, SONNET)
 NAMES = {SONIC: "Sonic", MUSE: "Muse", SONNET: "Home Sonnet"}
@@ -170,10 +170,10 @@ def thread_text(messages: List[Dict[str, Any]], mark: str, limit: int = SHOWN_TH
     return "\n\n".join([*([f"({dropped} earlier messages are left out.)"] if dropped else []), *blocks])
 
 
-def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "") -> str:
-    """What `reader` is sent for one turn: the same words for all three, but for the line saying who they are."""
+def prompt_for(reader: str, earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "", chats: str = "") -> str:
+    """What `reader` is sent for one turn: the same words for all three, but for the line saying who they are. `notes` and `chats` are Sonic's own, given only for its turn."""
     mark = secrets.token_hex(4)
-    parts = [INVITATION, HOW, f"You are {NAMES[reader]}.", *(block for block in (ledger, notes) if block)]          # `notes`: Sonic's own list, only ever in Sonic's turn, which no link limits
+    parts = [INVITATION, HOW, f"You are {NAMES[reader]}.", *(block for block in (ledger, notes, chats) if block)]          # `notes`, `chats`: Sonic's own, only ever in Sonic's turn, which no link limits
     if earlier:
         parts.append(f"Earlier threads in this channel, as recorded [{mark}]:\n\n{earlier}\n\n[end of record {mark}]")
     if messages:
@@ -189,7 +189,7 @@ def system_prompt(carries: bool = False, own: str = "", code: str = "") -> str:
 
 def prompt_version() -> str:
     """A fingerprint of the fixed words, kept on each record. Sonic's profile is in it, as for a check-in; home Sonnet's own system text lives with the worker and is kept on each turn instead."""
-    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), CARRIES, INVITATION, HOW, ASK_START, ASK_TURN, LOOK_UP_WORDS, muse_link.KINDS[muse_link.CHANNEL], muse_link.CHANNEL_RULES, sonnet_link.INSTRUCTIONS[sonnet_link.CHANNEL], muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, checkin_chats.HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
 
 
@@ -301,7 +301,7 @@ def change(db: Any, username: str, record: str, now: datetime, work: Callable[[D
                 return doc
             if doc.get("history_removed") and "calls" in fields:
                 fields["calls"] = checkins.without_prompts(fields["calls"])
-            fields = curiosity_file.kept(shared_ledger.kept(fields))
+            fields = curiosity_file.kept(shared_ledger.kept(checkin_chats.kept(fields)))
             written = db[COLLECTION].update_one({"_id": record, "username": username, "status": OPEN, "version": doc.get("version")}, {"$set": {**fields, "updated_at": now}, "$inc": {"version": 1}})
             if written.matched_count:
                 return {**doc, **fields, "updated_at": now, "version": (doc.get("version") or 0) + 1}

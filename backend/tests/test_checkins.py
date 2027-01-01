@@ -16,7 +16,7 @@ from backend.auth import isolation_auth as ia
 from backend.services import checkin_service as service
 from backend.tests.fake_runner_db import FakeDB
 from backend.tests.import_app import import_app
-from backend.utils import checkin_tools
+from backend.utils import checkin_chats, checkin_tools
 from backend.utils import checkins as ck
 from backend.utils import memory_erase
 from backend.utils import own_things
@@ -599,7 +599,7 @@ def test_the_study_page_shows_every_instruction_as_the_code_has_it():
     page = (root / "docs" / "check-ins-study.md").read_text(encoding="utf-8")
     for words in (ck.ABOUT_PEER, ck.ABOUT_PEER_SHARED, ck.INVITATION, ck.ASK_FIRST, ck.ASK_NEXT, worker.CHECKIN_SYSTEM_LOOK_UP, worker.CHECKIN_SYSTEM_SHARED_LOOK_UP, worker.CHECKIN_REPLY, sl.INSTRUCTIONS["checkin"],
                   sl.CHECKIN_OFFER, sl.CHECKIN_OPENED, checkin_tools.DESCRIPTION, own_things.HEADER.strip(), own_things.JOBS, own_things.SHELF, own_things.RULES,
-                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip(), curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW,
+                  worker.CODE_SYSTEM.strip(), peer_code.DESCRIPTION, peer_code.about("OWNER/REPOSITORY", "Home Sonnet").strip(), curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, checkin_chats.HOW,
                   peer_outside.DESCRIPTION, peer_outside.words(), peer_outside.about("OWNER/REPOSITORY", "Home Sonnet").strip(), worker.OUTSIDE_WORDS, worker.OUTSIDE_SYSTEM.strip()):
         assert words in page, words[:60]
     muse_page = (root / "docs" / "check-ins-muse-plan.md").read_text(encoding="utf-8")

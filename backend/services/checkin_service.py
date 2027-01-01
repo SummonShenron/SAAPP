@@ -15,7 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.utils import budget_guard, checkin_tools, checkins, curiosity_file, llm_usage, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
+from backend.utils import budget_guard, checkin_chats, checkin_tools, checkins, curiosity_file, llm_usage, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 from backend.utils.self_counters import record_turn_counts
 from backend.utils.time_utils import local_now
 
@@ -153,6 +153,16 @@ async def notes_for(db: Any, record: Dict[str, Any], versions: Tuple[str, ...], 
     shown = await asyncio.to_thread(curiosity_file.block, db, record["username"], now)
     if curiosity_file.listed(shown):
         await asyncio.to_thread(_count, "curiosity_file_shown")
+    return shown
+
+
+async def chats_for(db: Any, record: Dict[str, Any], versions: Tuple[str, ...], now: datetime) -> str:
+    """Sonic's own recent chats as this turn is shown them (backend/utils/checkin_chats.py); "" for an exchange begun before it was shown any. Never for the other side."""
+    if record.get("protocol_version") not in versions:
+        return ""
+    shown = await asyncio.to_thread(checkin_chats.block, db, record["username"], now)
+    if shown:
+        await asyncio.to_thread(_count, "checkin_chats_shown")
     return shown
 
 
@@ -299,7 +309,7 @@ async def _ask(db: Any, record: Dict[str, Any], messages: List[Dict[str, Any]], 
     if record.get("outside"):
         code += peer_outside.about(record.get("code_repo") or "", "Home Sonnet" if record.get("peer_outside") else "")
     system = checkins.system_prompt(bool(earlier), bool(record.get("peer_history")), own, code)
-    prompt = checkins.build_prompt(earlier, messages, await ledger_for(db, record, checkins.WITH_LEDGER, now), await notes_for(db, record, checkins.WITH_CURIOSITY, now))
+    prompt = checkins.build_prompt(earlier, messages, await ledger_for(db, record, checkins.WITH_LEDGER, now), await notes_for(db, record, checkins.WITH_CURIOSITY, now), await chats_for(db, record, checkins.WITH_CHATS, now))
     calls = [*(record.get("sonic_calls") or []), {"who": sonnet_link.SONIC, "model": record["sonic_model"], "system": system, "prompt": prompt, "at": now.isoformat()}]
     lookup = None
     if record.get("tools"):                            # an exchange begun before there was a tool has none

@@ -13,15 +13,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, curiosity_file, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
+from backend.utils import checkin_chats, checkin_tools, curiosity_file, own_things, peer_code, peer_outside, shared_ledger, sonnet_link
 
 COLLECTION = "assistant_interactions"
 PROVIDER = "sonnet"
-PROTOCOL_VERSION = "0.14"
-RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", "0.10", "0.11", "0.12", "0.13", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading. 0.11: public code can be read. 0.12: the shared ledger. 0.13: two profile lines. 0.14: curiosity.md
+PROTOCOL_VERSION = "0.15"
+RECORD_PROTOCOLS = ("0.7", "0.8", "0.9", "0.10", "0.11", "0.12", "0.13", "0.14", PROTOCOL_VERSION)           # whose exchanges may be shown and searched: what was said before is still remembered. 0.8: the record is always shown. 0.9: home Sonnet may start. 0.10: Sonic is shown its own jobs and reading. 0.11: public code can be read. 0.12: the shared ledger. 0.13: two profile lines. 0.14: curiosity.md. 0.15: Sonic is shown its own recent chats
 # The versions with Sonic's own jobs and reading, the shared ledger and curiosity.md, from the one that brought each. An exchange goes on with what it began with: asking for today's version instead would
 # switch them off in one left open across a change of version, and a curiosity line would then be sent to the other side as part of the message.
-WITH_OWN, WITH_LEDGER, WITH_CURIOSITY = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("0.10", "0.12", "0.14"))
+WITH_OWN, WITH_LEDGER, WITH_CURIOSITY, WITH_CHATS = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("0.10", "0.12", "0.14", "0.15"))
 PILOT_OPPORTUNITIES = 4                                # the first four chances of this protocol: they show it runs, and no conclusion is drawn from them
 ARMS = ("haiku",)                                      # which model speaks as Sonic (`sonic_arm`). Flash spoke too until protocol 0.6; a model is shown only its own earlier exchanges
 CELLS = tuple(("B", arm) for arm in ARMS)               # every chance is shown the earlier exchanges ("B"). Until 0.7 half were not ("A"): with the other two always remembering, only Sonic was without
@@ -219,7 +219,7 @@ def open_record(db: Any, username: str) -> Optional[Dict[str, Any]]:
 
 def update(db: Any, username: str, record: str, now: datetime, **fields: Any) -> bool:
     """Only a record still open is written to: one stopped or deleted meanwhile stays as it is. Says whether it was written. Blocking."""
-    found = db[COLLECTION].update_one({"_id": record, "username": username, "status": {"$in": list(OPEN_STATES)}}, {"$set": {**curiosity_file.kept(shared_ledger.kept(fields)), "updated_at": now}})
+    found = db[COLLECTION].update_one({"_id": record, "username": username, "status": {"$in": list(OPEN_STATES)}}, {"$set": {**curiosity_file.kept(shared_ledger.kept(checkin_chats.kept(fields))), "updated_at": now}})
     return bool(found.matched_count)
 
 
@@ -355,10 +355,10 @@ def system_prompt(shared: bool = False, carries: bool = False, own: str = "", co
     return f"{profile_prompt_block(chat=False).strip()}\n\n{about}{shared_ledger.SEARCH_WORDS}{code}{own}"
 
 
-def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "") -> str:
+def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "", chats: str = "") -> str:
     """The turn's prompt. Without `messages` it is the opening chance. Other words sit between markers with a code made up now, so nothing written inside can pass for the end of them."""
     mark = secrets.token_hex(4)
-    parts = [INVITATION, *(block for block in (ledger, notes) if block)]
+    parts = [INVITATION, *(block for block in (ledger, notes, chats) if block)]
     if earlier:
         parts.append(f"Earlier exchanges you had with them, as recorded [{mark}]:\n\n{earlier}\n\n[end of record {mark}]")
     if messages:
@@ -434,4 +434,4 @@ def read_said(words: Any, opening: bool) -> Tuple[str, str, Optional[str]]:
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word Sonic is given, and of those home Sonnet is given when it starts, kept on each record."""
-    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256("\n".join([system_prompt(), ABOUT_PEER_SHARED, CARRIES, INVITATION, ASK_FIRST, ASK_NEXT, sonnet_link.CHECKIN_OFFER, sonnet_link.CHECKIN_OPENED, checkin_tools.DESCRIPTION, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, checkin_chats.HOW, *own_things.FIXED]).encode("utf-8")).hexdigest()[:16]
