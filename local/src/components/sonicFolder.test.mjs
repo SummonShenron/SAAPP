@@ -58,7 +58,7 @@ test('a change offered after a reply goes under it, and the turn is not waiting 
   assert.equal(parseMemoryProposal(event).afterReply, false);
   const chat = read('../pages/Chat.tsx');
   assert.match(chat, /filter\(proposal => !!proposal\.afterReply === afterReply\)/);
-  assert.match(chat, /\{memoryCards\(false\)\}[\s\S]*<div className="message-text">[\s\S]{0,200}<\/div>\s+\{memoryCards\(true\)\}/);          // one asked for above the answer, one offered under it
+  assert.match(chat, /\(memoryCards\(false\) \?\? \[\]\)\.map[\s\S]*<div className="message-text">[\s\S]{0,200}<\/div>\s+\{memoryCards\(true\)\}/);          // one asked for above the answer, one offered under it
 });
 
 test('the edit-approval setting counts, except after text written by someone else', () => {

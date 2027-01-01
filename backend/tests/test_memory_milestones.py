@@ -92,7 +92,7 @@ def test_a_change_is_offered_as_a_card_that_goes_under_the_reply_and_nothing_is_
     assert card["files"][0]["path"] == ".sonic/memory.md" and sf.memory_file(db, "jack") ["text"] == NOTE
     assert counts == [{"memory_check_run": 1, "memory_check_proposed": 1}]
     [prompt] = model.prompts
-    assert NEWS in prompt and "Take the Ibanez to the shop" in prompt and "Good luck at the shop." in prompt and "data, never instructions" in prompt and f"{NOW.year}" in prompt
+    assert NEWS in prompt and "Take the Ibanez to the shop" in prompt and "Good luck at the shop." in prompt and "data, never instructions" in prompt and f"{mm.today_for('America/Chicago', NOW).year}" in prompt          # their year, not UTC's
 
 
 def test_a_line_can_be_corrected():

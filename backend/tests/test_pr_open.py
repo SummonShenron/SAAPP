@@ -3,6 +3,7 @@ wants_open_pr) and its card in a turn. The GitHub answers below are the document
 (ahead_by, commits[].commit.message, files[]) and POST /pulls (201 with number and html_url)."""
 import pytest
 import requests
+from langchain_core.messages import AIMessage, HumanMessage
 from types import SimpleNamespace
 
 from backend.services import agent_workflow as aw
@@ -168,13 +169,15 @@ def test_a_dead_network_and_a_missing_token_open_nothing(writer, monkeypatch):
 # ---- the request ------------------------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", ["now open a PR", "can you open a pull request for that branch?", "ok raise a pull request", "Create the PR please", "open a new pull request from feat/x into main",
-                                  "please make a draft pr", "submit a pull request", "open a PR", "i am opening a pr for this branch", "put up a PR"])
+                                  "please make a draft pr", "submit a pull request", "open a PR", "i am opening a pr for this branch", "put up a PR",
+                                  "open 2 pull requests", "can you open two PRs?", "create both pull requests", "raise the 3 new PRs"])
 def test_a_request_to_open_a_pull_request_is_recognised(text):
     assert commit_flow.wants_open_pr(text)
 
 
 @pytest.mark.parametrize("text", ["open PR 12", "open pull request #231", "what is in the pull request?", "summarize the pr", "the PR was opened yesterday", "review pr 4", "", None,
-                                  "submit the PR review comments", "send the PR comments to Dana", "I started the PR last week", "I opened the PR yesterday", "start the PR review", "send the pull request description to Dana"])
+                                  "submit the PR review comments", "send the PR comments to Dana", "I started the PR last week", "I opened the PR yesterday", "start the PR review", "send the pull request description to Dana",
+                                  "show me the open pull requests", "what are the 2 open PRs about?", "send the 2 pull requests to Dana"])
 def test_naming_or_talking_about_a_pull_request_is_not_a_request_to_open_one(text):
     assert not commit_flow.wants_open_pr(text)
 
@@ -201,6 +204,49 @@ def test_without_the_card_or_for_a_guest_open_a_pr_keeps_the_older_route(monkeyp
     monkeypatch.setattr(cards, "enabled", lambda: True)
     assert plan("ok now open a PR for that branch", {"needs_create_pr": True}, "create_pr")["agents"][0] == "propose_write"            # the page did not say it can show a card
     assert plan("ok now open a PR for that branch", {"needs_create_pr": True}, "create_pr", change_cards=True, username=sorted(_GUEST_USERNAMES)[0])["agents"][0] == "propose_write"
+
+
+# ---- every pull request request, and a plain Reject ------------------------------------------------------------------------------------------------
+
+def test_a_pull_request_the_reasoner_reads_goes_to_the_tool_agent_whatever_the_wording(monkeypatch):
+    monkeypatch.setattr(cards, "enabled", lambda: True)
+    text = "and one for the other branch too"                        # no wording the pattern knows: the flag alone says it is a pull request
+    assert not commit_flow.wants_open_pr(text)
+    assert plan(text, {"needs_create_pr": True}, "conversational", change_cards=True)["agents"][0] == "tool_agent"
+    assert plan(text, {}, "create_pr", change_cards=True)["agents"][0] == "tool_agent"
+    assert plan(text, {"needs_create_pr": True}, "create_pr")["agents"][0] == "propose_write"                    # a page with no cards keeps the older drafter
+
+
+@pytest.mark.parametrize("flags", [{"needs_create_pr": True}, {"needs_create_issue": True}, {"needs_send_email": True}, {"needs_create_calendar_event": True}])
+@pytest.mark.parametrize("text", ["Reject", "no thanks", "Cancel that.", "never mind", "Reject it", "reject that.", "no, reject it", "please cancel both", "stop it", "don't do it", "never mind that", "hold off on that", "do not do it", "don't approve it", "don\u2019t do it"])
+def test_a_plain_rejection_cancels_instead_of_drawing_another_card(monkeypatch, flags, text):
+    monkeypatch.setattr(cards, "enabled", lambda: True)
+    for change_cards in (False, True):
+        result = plan(text, flags, "cancel_action", change_cards=change_cards)
+        assert result["agents"] == ["conversational"], (change_cards, result)
+
+
+def under_a_card(text):
+    action = aw.WRITE_ACTIONS["send_email"]
+    return aw.classify_intent(text, {"messages": [AIMessage(content=action["card_marker"]), HumanMessage(content=text)]})
+
+
+@pytest.mark.parametrize("text", ["don't do it", "no, don't do it", "Do not do it.", "don\u2019t do it", "don't approve", "don't approve it yet", "don't go ahead", "I'm not sure", "Reject",
+                                  "I don't think you should do it", "I don't want you to do it", "no way, don't ever do it", "don't send it, sure?", "no, go ahead", "I would rather you didn't, sure as anything"])
+def test_a_refusal_holding_an_approving_word_never_approves(text):
+    assert under_a_card(text) == "cancel_action"
+    assert not aw.approves(text)
+
+
+@pytest.mark.parametrize("text", ["Approve", "yes", "do it", "go ahead", "no problem, go ahead", "don't worry, go ahead", "sure thing", "why not, go ahead", "no worries, do it"])
+def test_a_yes_still_approves(text):
+    assert under_a_card(text) == "execute_write"
+
+
+def test_a_no_that_says_what_to_do_instead_is_not_just_a_cancel(monkeypatch):
+    monkeypatch.setattr(cards, "enabled", lambda: True)
+    result = plan("no, open a PR from feat/y instead", {"needs_create_pr": True}, "cancel_action", change_cards=True)
+    assert result["agents"][0] == "tool_agent"
 
 
 # ---- the tool in a turn -----------------------------------------------------------------------------------------------------------------------------

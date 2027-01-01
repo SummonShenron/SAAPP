@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +41,21 @@ def test_a_slow_request_is_logged_when_it_finishes_and_a_quick_one_is_not(caplog
         lw.request_finished(slow, now=lw._inflight[slow][2] + 74.2)
     messages = [r.getMessage() for r in caplog.records]
     assert any("[slow-request] POST /api/chat took 74.2s" in m for m in messages) and not any("/api/me" in m for m in messages)
+
+
+def test_the_endpoints_that_wait_for_work_on_purpose_are_not_logged_as_slow(caplog):
+    with caplog.at_level(logging.WARNING, logger="SASS Logger"):
+        for path in ("/api/muse/next", "/api/sonnet/next", "/api/runner/next", "/api/runner/nextish"):
+            key = lw.request_started("GET", path)
+            lw.request_finished(key, now=lw._inflight[key][2] + 25.0)
+    logged = [r.getMessage() for r in caplog.records]
+    assert len(logged) == 1 and "/api/runner/nextish" in logged[0], logged
+
+
+def test_the_waiting_paths_are_real_endpoints():
+    app_source = (Path(__file__).resolve().parents[2] / "app.py").read_text(encoding="utf-8")
+    for path in lw.WAITING_PATHS:
+        assert f'@app.get("{path}")' in app_source, path
 
 
 def test_finishing_a_request_twice_or_an_unknown_one_does_nothing():

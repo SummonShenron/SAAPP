@@ -93,3 +93,8 @@ function requestOutcomeLine(status: ChangeStatus, message: string): string {
   if (status === 'expired') return 'This card is no longer waiting. If you had already pressed it, the request may have been sent: check before asking again.';
   return 'That could not be sent.';
 }
+
+/** A reply's change cards with `card` among them. A second change is another card: the turn may still be waiting on the first. */
+export function withChangeCard(cards: ChangeCardData[] | undefined, card: ChangeCardData): ChangeCardData[] {
+  return [...(cards ?? []).filter(existing => existing.proposal_id !== card.proposal_id), card];
+}
