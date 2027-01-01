@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lastLookLine, quoteLabel, writeUpMarkdown } from './writeUpText.ts';
+import { lastLookLine, quoteLabel, skippedLine, writeUpMarkdown } from './writeUpText.ts';
 
 const day = () => 'today';
 
@@ -29,4 +29,12 @@ test('a download numbers each page once, in the order first named', () => {
   assert.match(text, /^# T\n\nFrom your saved plans and goals: "q"\n\n- One\. \[1\]\n- Two\. \[2\]\[1\]\n/);
   assert.match(text, /1\. \[B\]\(https:\/\/b\.example\)\n2\. \[A beta\]\(https:\/\/a\.example\)/);
   assert.match(text, /Next step, if you want one: try it/);
+});
+
+test('why no look was taken is said in words, and an unknown reason says nothing', () => {
+  assert.equal(skippedLine(null, day), '');
+  assert.equal(skippedLine(undefined, day), '');
+  assert.equal(skippedLine({ at: 'x', reason: 'nothing_new' }, day), 'Did not look today: you have not written anything new.');
+  assert.match(skippedLine({ at: 'x', reason: 'resting' }, day), /have not been opened/);
+  assert.equal(skippedLine({ at: 'x', reason: 'something_else' }, day), '');
 });

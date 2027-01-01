@@ -120,6 +120,7 @@ const INITIATION_REFUSAL_ROWS: Array<[string, string]> = [
 const FOLLOW_UP_SKIP_ROWS: Array<[string, string]> = [
   ['already_mentioned', 'you had already brought it up'],
   ['no_shelf_match', 'nothing on the reading shelf was close'],
+  ['stale', 'a write-up’s topic was no longer current'],
   ['already_waiting', 'already waiting for a reply'],
   ['recent_activity', 'you were still active a moment ago'],
   ['turn_running', 'a reply was being written'],

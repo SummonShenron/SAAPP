@@ -84,7 +84,9 @@ _GROUPS: Dict[str, tuple] = {
     "code_first_edit_at": ("very_early", "early", "late", "very_late"),
     "code_ctx_peak": ("small", "medium", "large", "huge"),
     # Why a plan whose time had passed was not asked about (backend/utils/follow_ups.py): once per plan and reason.
-    "follow_up_skipped": ("reach_none", "low_power", "recent_risk", "cap", "turn_running", "new_thread", "already_waiting", "recent_activity", "unknown_gap", "already_mentioned", "no_shelf_match"),
+    "follow_up_skipped": ("reach_none", "low_power", "recent_risk", "cap", "turn_running", "new_thread", "already_waiting", "recent_activity", "unknown_gap", "already_mentioned", "no_shelf_match", "stale"),
+    # Why no research write-up was looked for (backend/services/write_up_service.py): once per day and reason.
+    "write_up_skipped": ("resting", "week_full", "quiet", "nothing_new", "no_budget", "offers_off"),
     "initiation_refused": ("guest", "disabled", "recent_risk", "ignored", "too_soon", "new_thread", "already_waiting", "recent_activity", "unknown_gap", "no_anchor", "opener_off", "reach_none", "low_power"),
     # Why a turn brought nothing up on Sonic's own (backend/utils/proactive_gates.py): the first thing that held it back, or "nothing_matched" when every gate was open and nothing overlapped.
     # The account card the shared guest was shown under a reply (backend/utils/guest_nudge.py): which feature their message asked for. Counts only.
