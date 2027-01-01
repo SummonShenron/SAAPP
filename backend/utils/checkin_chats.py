@@ -30,6 +30,7 @@ MESSAGES_READ = 60              # the last of each
 DEFAULT_CHARS = 40_000          # of all of them together (CHECKIN_CHAT_CHARS; 0 shows none)
 LONG_HEAD, LONG_TAIL = 1000, 500          # a long message keeps its start and its end, where what was done is usually said
 LEFT_OUT = " (...) "
+CHECKED = 10_000                # of a very long message, this much of its start and of its end is read for secrets: far more than is shown
 ANOTHER_CHAT = "(another chat)"
 OWNER, SONIC = "Your owner", "You"
 
@@ -39,12 +40,14 @@ HOW = ("These are the latest messages of your own chats with your owner, oldest 
        "something not in it may still have happened.")
 
 _BLOCK = re.compile(r"YOUR CHATS WITH YOUR OWNER \[([0-9a-f]{8})\].*?\[end of chats \1\]", re.DOTALL)
-# Beyond `redact`'s known formats: a whole private key, a password or token written after its name, a bearer or signed token, and any long run of mixed-case letters and digits (this app's own keys are that).
+# Beyond `redact`'s known formats: a whole private key (or the end of one whose start was cut off), a password or token written after its name, a bearer or signed token, and any long run of mixed-case letters
+# and digits (this app's own keys are that). Each run is tried from its first character only, so a long one is read once.
 _MORE_SECRETS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*-----|\Z)"
-    r"|(?i:\w*(?:password|passwd|secret|token|api[_-]?key|credential)\w*\s*[:=]\s*\S+)"
+    r"|\A[A-Za-z0-9+/=\s]*-----END [A-Z ]*PRIVATE KEY-----"
+    r"|(?i:(?<![\w-])(?=[\w-]*?(?:password|passwd|secret|token|api[_-]?key|credential))[\w-]+[\"']?\s*[:=]\s*(?:\"[^\"\n]*\"|'[^'\n]*'|\S+))"
     r"|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}"
-    r"|\beyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]+)?"
+    r"|(?<![\w-])eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]+)?"
     r"|(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{32,}",
     re.DOTALL,
 )
@@ -64,6 +67,14 @@ def _cut(text: str) -> str:
 
 def _hidden(text: str) -> str:
     return redact(_MORE_SECRETS.sub("[redacted]", text))          # the wider patterns first: `redact` takes a key's first line and would leave its body
+
+
+def _read(text: str) -> str:
+    """A message with its secrets blanked. Of a very long one only the start and the end, each cut between words, so that no key is left in half for the patterns to miss."""
+    if len(text) <= 2 * CHECKED:
+        return _hidden(text)
+    head, tail = text[:CHECKED].rsplit(None, 1), text[-CHECKED:].split(None, 1)
+    return _hidden(head[0] if len(head) > 1 else "") + LEFT_OUT + _hidden(tail[1] if len(tail) > 1 else "")
 
 
 def _messages(username: str, after: Optional[datetime]) -> List[Tuple[str, str, Any]]:
@@ -94,7 +105,7 @@ def _messages(username: str, after: Optional[datetime]) -> List[Tuple[str, str, 
 def _line(message: Any, tz_name: Optional[str]) -> str:
     at = sent_at(message)
     when = local_now(tz_name, at).strftime("%m-%d %H:%M") if at else "earlier"
-    text = _cut(_hidden(page_requests.without_pages(message.content).strip()))          # blanked before it is cut, so no part of a key is left over
+    text = _cut(_read(page_requests.without_pages(message.content).strip()))          # blanked before it is cut, so no part of a key is left over
     return f"[{when}] {SONIC if message.type == 'ai' else OWNER}: " + "\n    ".join(text.splitlines())          # indented, so words inside cannot pass for a message of their own
 
 

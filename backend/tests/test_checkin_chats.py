@@ -1,4 +1,5 @@
 """Sonic's own recent chats in check-ins and the shared channel (backend/utils/checkin_chats.py): what is shown, that only Sonic is sent it, and that a record keeps a count and no words."""
+import time
 from datetime import timedelta
 
 import pytest
@@ -8,6 +9,7 @@ from backend.tests import test_agent_channel as channel_tests
 from backend.tests import test_checkins as sonnet_tests
 from backend.tests import test_muse_checkins as muse_tests
 from backend.tests.fake_runner_db import FakeDB
+from backend.services import repo_tasks
 from backend.utils import checkin_chats, initiation, self_counters, shared_ledger
 
 USER = "jack"
@@ -99,12 +101,58 @@ def test_a_message_with_risk_language_and_the_reply_to_it_are_never_shown(monkey
     ("DB_PASSWORD='correct-horse-battery'", "correct-horse"),
     ("Authorization: Bearer abcdefghij0123456789", "abcdefghij"),
     ("mongodb+srv://jack:s3cretpw@cluster0.mongodb.net", "s3cretpw"),
+    ('{"password": "hunter2"}', "hunter2"),
+    ("{'api_key': 'abc123xyz'}", "abc123xyz"),
+    ("password = 'correct horse battery'", "horse battery"),
     ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhki\n-----END PRIVATE KEY-----", "MIIEvQIBADAN"),
 ])
 def test_a_pasted_key_or_password_is_blanked(monkeypatch, words, hidden):
     with_chats(monkeypatch, {"s": [message("human", words, 5)]})
     shown = checkin_chats.block(FakeDB(), USER, NOW)
     assert "[redacted]" in shown and hidden not in shown
+
+
+@pytest.mark.parametrize("text", ["a" * 50_000, "token" * 10_000, "a-" * 25_000, "eyJ-" * 12_500, "token" + " " * 50_000, "-----BEGIN " * 4_500, "sk-ant-" * 7_000, "mongodb://" * 5_000, '"password":' * 4_500],
+                         ids=["letters", "the word token", "hyphens", "token starts", "spaces after a name", "key headers", "key prefixes", "addresses", "json names"])
+def test_a_long_unbroken_run_is_checked_quickly(text):
+    for check in (checkin_chats._hidden, repo_tasks.redact):
+        began = time.perf_counter()
+        check(text)
+        assert time.perf_counter() - began < 1.0
+
+
+def test_a_json_secret_is_blanked_where_the_code_audit_uses_the_same_pattern():
+    assert repo_tasks.redact('{"client_secret": "q9Zk4Lm2Xw8Rt5Yu7Io1"}') == '{"client_secret": "[redacted]"}'
+
+
+@pytest.mark.parametrize("place", ["start", "end"])
+def test_a_key_across_the_cut_of_a_very_long_message_leaves_no_part_behind(monkeypatch, place):
+    key = "ghp_" + "a1B2" * 10
+    checked = checkin_chats.CHECKED
+    blank = "-----BEGIN PRIVATE KEY-----\n" + "Ab1c" * 2300 + "\n-----END PRIVATE KEY-----"          # blanked to one word, which brings the cut's edge into what is shown
+    if place == "start":
+        text = blank + " " + "x" * (checked - len(blank) - 11) + " " + key + " " + "word " * 5000
+    else:
+        frame = "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----"
+        text = "word " * 5000 + key + " " + frame.format("A" * (checked - 20 - len(frame.format(""))))          # the cut falls inside the key, and what follows is blanked to almost nothing
+    with_chats(monkeypatch, {"s": [message("human", text, 5)]})
+    shown = checkin_chats.block(FakeDB(), USER, NOW)
+    assert "a1B2a1B2" not in shown and "ghp_" not in shown and "Ab1cAb1c" not in shown and len(shown) < 4000
+
+
+def test_the_end_of_a_key_whose_start_was_cut_off_is_blanked(monkeypatch):
+    body = "\n".join(["MIIEvQIBADANBgkq+hki/G9w0BAQEF"] * 500)
+    with_chats(monkeypatch, {"s": [message("human", "here " * 5000 + "\n-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----\nthanks", 5)]})
+    shown = checkin_chats.block(FakeDB(), USER, NOW)
+    assert "MIIEvQIBADAN" not in shown and "thanks" in shown
+
+
+def test_only_the_ends_of_a_very_long_message_are_read(monkeypatch):
+    real, read = checkin_chats._hidden, []
+    monkeypatch.setattr(checkin_chats, "_hidden", lambda text: read.append(len(text)) or real(text))
+    with_chats(monkeypatch, {"s": [message("ai", "the start " + "word " * 40_000 + "the end", 5)]})
+    shown = checkin_chats.block(FakeDB(), USER, NOW)
+    assert "the start" in shown and "the end" in shown and read and max(read) <= checkin_chats.CHECKED
 
 
 def test_ordinary_work_talk_is_not_blanked(monkeypatch):
