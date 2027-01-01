@@ -83,7 +83,8 @@ _SECRET_PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("API key", re.compile(r"\bsk_live_[0-9A-Za-z]{16,}\b|\bAIza[0-9A-Za-z_\-]{35}\b|\bxox[baprs]-[0-9A-Za-z\-]{10,}\b|\bsk-[A-Za-z0-9]{32,}\b|\bsk-ant-[A-Za-z0-9_\-]{20,}\b")),
     ("password in a connection string", re.compile(r"(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqps?)://[^/\s:@'\"]+:([^/\s:@'\"]{3,})@")),
 ]
-_ASSIGNED_SECRET_RE = re.compile(r"""(?i)\w*(?:api[_-]?key|secret|passwd|password|token|auth)\w*\s*[:=]\s*['"]([^'"\s]{12,})['"]""")   # also client_secret, DB_PASSWORD, auth_token
+# A name is read from its first character only, once: starting inside it too made a long unbroken run take seconds. The quote after the name is JSON's.
+_ASSIGNED_SECRET_RE = re.compile(r"""(?i)(?<![\w-])(?=[\w-]*?(?:api[_-]?key|secret|passwd|password|token|auth))[\w-]+["']?\s*[:=]\s*['"]([^'"\s]{12,})['"]""")   # also client_secret, DB_PASSWORD, auth_token
 
 
 def _is_placeholder(value: str) -> bool:

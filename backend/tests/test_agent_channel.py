@@ -1014,7 +1014,7 @@ def test_a_day_skipped_for_budget_notes_it_too(db):
 def test_threads_from_the_protocol_before_are_still_remembered(db):
     old = old_thread(db, "old", "the lighthouse keeper")
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.1"}})
-    assert ch.PROTOCOL_VERSION == "channel-0.7" and ch.history(db, USER, "none")[1] == [old]
+    assert ch.PROTOCOL_VERSION == "channel-0.8" and ch.history(db, USER, "none")[1] == [old]
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.2"}})
     assert ch.history(db, USER, "none")[1] == [old]
     db[ch.COLLECTION].update_one({"_id": old}, {"$set": {"protocol_version": "channel-0.3"}})

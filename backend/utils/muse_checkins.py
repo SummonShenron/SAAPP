@@ -13,15 +13,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.components.sonic_profile import profile_prompt_block
-from backend.utils import checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger
+from backend.utils import checkin_chats, checkin_tools, checkins, curiosity_file, muse_link, own_things, peer_code, peer_outside, shared_ledger
 
 COLLECTION = "muse_checkin_interactions"
 PROVIDER = "muse"
-PROTOCOL_VERSION = "muse-0.8"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read. 0.6: the shared ledger. 0.7: Muse's instruction says it may write in it. 0.8: Sonic has curiosity.md
-RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", "muse-0.5", "muse-0.6", "muse-0.7", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
+PROTOCOL_VERSION = "muse-0.9"                              # 0.3: Muse may start. 0.4: Sonic is shown its own jobs and reading. 0.5: public code can be read. 0.6: the shared ledger. 0.7: Muse's instruction says it may write in it. 0.8: Sonic has curiosity.md. 0.9: Sonic is shown its own recent chats
+RECORD_PROTOCOLS = ("muse-0.1", "muse-0.2", "muse-0.3", "muse-0.4", "muse-0.5", "muse-0.6", "muse-0.7", "muse-0.8", PROTOCOL_VERSION)      # whose exchanges may be shown and searched: what was said before is still remembered
 # The versions with Sonic's own jobs and reading, the shared ledger and curiosity.md, from the one that brought each. An exchange goes on with what it began with: asking for today's version instead would
 # switch them off in one left open across a change of version, and a curiosity line would then be sent to the other side as part of the message.
-WITH_OWN, WITH_LEDGER, WITH_CURIOSITY = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("muse-0.4", "muse-0.6", "muse-0.8"))
+WITH_OWN, WITH_LEDGER, WITH_CURIOSITY, WITH_CHATS = (RECORD_PROTOCOLS[RECORD_PROTOCOLS.index(first):] for first in ("muse-0.4", "muse-0.6", "muse-0.8", "muse-0.9"))
 PILOT_OPPORTUNITIES = 2                                # the first two: they show the route works, and no conclusion is drawn from them
 MANUAL_PER_DAY = 10                                    # runs started by hand in 24 hours: each can take four messages of their Muse's allowance, the offer of the start and three more
 MESSAGES_EACH = 3
@@ -152,7 +152,7 @@ def open_record(db: Any, username: str) -> Optional[Dict[str, Any]]:
 
 def update(db: Any, username: str, record: str, now: datetime, **fields: Any) -> bool:
     """Only a record still open is written to: one stopped or deleted meanwhile stays as it is. Says whether it was written. Blocking."""
-    found = db[COLLECTION].update_one({"_id": record, "username": username, "status": {"$in": list(checkins.OPEN_STATES)}}, {"$set": {**curiosity_file.kept(shared_ledger.kept(fields)), "updated_at": now}})
+    found = db[COLLECTION].update_one({"_id": record, "username": username, "status": {"$in": list(checkins.OPEN_STATES)}}, {"$set": {**curiosity_file.kept(shared_ledger.kept(checkin_chats.kept(fields))), "updated_at": now}})
     return bool(found.matched_count)
 
 
@@ -297,9 +297,9 @@ def _parts(reader: str, earlier: str, messages: List[Dict[str, Any]], mark: str)
     return parts
 
 
-def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "") -> str:
+def build_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "", notes: str = "", chats: str = "") -> str:
     """Sonic's turn. Without `messages` it is the opening chance."""
-    parts = [checkins.INVITATION, *(block for block in (ledger, notes) if block), *_parts(SONIC, earlier, messages, secrets.token_hex(4)), checkins.ASK_NEXT if messages else checkins.ASK_FIRST]
+    parts = [checkins.INVITATION, *(block for block in (ledger, notes, chats) if block), *_parts(SONIC, earlier, messages, secrets.token_hex(4)), checkins.ASK_NEXT if messages else checkins.ASK_FIRST]
     return "\n\n".join(parts)
 
 
@@ -313,5 +313,5 @@ def peer_prompt(earlier: str, messages: List[Dict[str, Any]], ledger: str = "") 
 
 def prompt_version() -> str:
     """A fingerprint of every fixed word either side is given, kept on each record."""
-    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, *own_things.FIXED]
+    words = [system_prompt(), SHARED, checkins.INVITATION, checkins.ASK_FIRST, checkins.ASK_NEXT, muse_link.KINDS[muse_link.CHECKIN], muse_link.CHECKIN_RULES, muse_link.CHECKIN_OFFERED, muse_link.CHECKIN_OPENED, NOTHING_YET, checkin_tools.DESCRIPTION, muse_link.CODE_WORDS, peer_code.about(""), peer_code.DESCRIPTION, peer_outside.about(""), peer_outside.words(), muse_link.OUTSIDE_WORDS, shared_ledger.HOW, shared_ledger.CLAIMS, *shared_ledger.NOT_SHOWN_WORDS, curiosity_file.HOW, curiosity_file.CLAIMS, curiosity_file.LEARNED_HOW, checkin_chats.HOW, *own_things.FIXED]
     return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()[:16]
