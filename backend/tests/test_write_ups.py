@@ -604,6 +604,8 @@ def test_a_message_about_one_is_given_what_it_found(question, found, not_found):
     "that write-up was for my boss", "why is your write-ups list empty?", "your write-ups page loads slowly", "we need to change the text in the latency write-up component",
     "i'm doing a write-up on desktop apps for work", "the write-up i sent my boss about retrieval", "my coworker's write-up on latency was wrong", "Sarah's desktop write-up is late",
     "proofread the write-up i pasted about retrieval latency", "the new write-up i wrote about desktop apps", "i am writing a write-up about retrieval", "fix your latest write up",
+    "i’m doing a write-up on desktop apps for work", "i wrote a write-up on latency yesterday", "i just finished a write-up about desktop apps", "i’ve written a write-up on retrieval",
+    "the new write up is due friday", "the last write-up my boss sent me was harsh", "my manager gave me the latest write-up at work",
 ])
 def test_other_messages_are_given_nothing(question):
     db = FakeDB()
@@ -665,7 +667,7 @@ def test_their_words_about_sonics_own_still_count(question):
     "tell me about your write-up", "what's in your latest write-up?", "what did the write-up say?", "you made a write-up, what did it say?", "can you update me on your write-up?",
     "did you do a write-up for me?", "the write-up you made, walk me through it",
     "what did your latest write up say?", "what was in the new write up?", "any new write-ups?", "have you done any write-ups lately?", "what write-ups have you made?", "what write-ups have you done so far?",
-    "what's your write-up say", "what was today's write-up?",
+    "what's your write-up say", "what was today's write-up?", "what was in the new write up", "show me the latest write-up", "give me your latest write-up", "is the new write up ready?",
 ])
 def test_words_that_point_at_sonics_own_get_the_newest(question):
     db = FakeDB()

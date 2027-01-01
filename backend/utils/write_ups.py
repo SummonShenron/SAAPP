@@ -53,7 +53,8 @@ _THEIRS = re.compile(
     r"\b(?:my|our)(?: own)?(?: \w+){0,2}? " + _UP
     + r"|\b(?!(?:what|that|it|here|there|how|where|when|who|let|today|yesterday|sonic)['’]s\b)\w+['’]s(?: (?!(?:your|the|a|an|this|that|in)\b)\w+){0,2}? " + _UP
     + r"|\b" + _UP + r" (?:that )?i(?:'ve| have)? (?:sent|wrote|pasted|made|did|shared|uploaded|attached)\b"
-    + r"|\bi(?:'m| am)?(?: \w+)? (?:doing|writing|working on|drafting|finishing|starting) (?:a|an|the|this|that)(?: \w+){0,2}? " + _UP, re.IGNORECASE)
+    + r"|\bi(?:'m| am)?(?: \w+)? (?:doing|writing|working on|drafting|finishing|starting) (?:a|an|the|this|that)(?: \w+){0,2}? " + _UP
+    + r"|\bi(?:'ve| have)?(?: (?:just|already|finally|also))? (?:wrote|written|made|did|done|finished|started|sent|submitted|drafted|posted) (?:a|an)(?: \w+){0,2}? " + _UP, re.IGNORECASE)
 # Asking for a new one, not about one already written.
 _WANTS_ONE = re.compile(r"(?<!\bdid you )(?<!\bhave you )\b(?:make|give|do|need|want|draft|write|create|prepare|get|send|put together)(?: me| us)?(?: a| an| another| one more)(?:[ -]\w+){0,2}?[ -]" + _UP, re.IGNORECASE)
 # Opens by asking for a change. "update me on it" is not one.
@@ -68,8 +69,10 @@ _YOURS = re.compile(_YOURS_FORMS, re.IGNORECASE)
 # Words that point at Sonic's own, and so name one however "write up" is spelled.
 _SONICS = re.compile(
     _YOURS_FORMS
-    + r"|\b(?:the|that) " + _UP + r" (?:say|said|find|found)\b"
-    + r"|\b(?:the (?:new|latest|newest|last|recent)|today['’]s|any (?:new|more|recent)) " + _UP, re.IGNORECASE)
+    + r"|\b(?:the|that) " + _UP + r" (?:say|said|find|found)\b", re.IGNORECASE)
+# "the new write-up" is Sonic's only in a question: "the new write up is due friday" is about their own work.
+_NEWEST = re.compile(r"\b(?:the (?:new|latest|newest|last|recent)|today's|any (?:new|more|recent)) " + _UP, re.IGNORECASE)
+_ASKING = re.compile(r"\?|^\W*(?:(?:hey|ok|okay|so|also|and|sonic)\b[\s,]*)*(?:what'?s?|any|show|tell|how'?s?)\b", re.IGNORECASE)
 _ABOUT = re.compile(r"\b" + _UP + r" (?:for me )?(?:about|on|regarding|for|of) (?!(?:it|that|this|them|me|my|the tasks|tasks)\b)\w", re.IGNORECASE)          # it says which topic
 # Words too common to say which write-up is meant.
 _COMMON = frozenset("about again also anything could does find found from give have here into just know last latest like look make more page please read recent research said says should "
@@ -283,12 +286,16 @@ def _someone_elses(text: str) -> bool:
     return bool(_THEIRS.search(text)) and not _YOURS.search(text)
 
 
+def _sonics(text: str) -> bool:
+    return bool(_SONICS.search(text) or (_NEWEST.search(text) and _ASKING.search(text)))
+
+
 def _work(text: str) -> bool:
     """Whether the message asks for a new write-up or for a change to something, and so is not about reading one."""
     if _WANTS_ONE.search(text) or _WORK.search(text):
         return True
     # The edit detector reads "you made a write up for me in the tasks page" as a change to a page, so it is not asked about words that point at Sonic's own.
-    return not _SONICS.search(text) and looks_like_edit_request([HumanMessage(content=text)])
+    return not _sonics(text) and looks_like_edit_request([HumanMessage(content=text)])
 
 
 def asked_about(docs: List[Dict[str, Any]], question: str) -> Tuple[Optional[Dict[str, Any]], List[str]]:
@@ -300,7 +307,7 @@ def asked_about(docs: List[Dict[str, Any]], question: str) -> Tuple[Optional[Dic
         if len(title.split()) >= TITLE_SAID_WORDS and f" {title} " in f" {said} ":
             # Judged without the title, which may itself read like work ("Fix flaky tests in a pytest suite").
             return (None, []) if _work(f" {said} ".replace(f" {title} ", " ").strip()) else (doc, [])
-    if not usable or not (_NAMED.search(question) or _SONICS.search(question)) or _someone_elses(question) or _work(question):
+    if not usable or not (_NAMED.search(question) or _sonics(question)) or _someone_elses(question) or _work(question):
         return None, []
     topic = {word for word in said.split() if len(word) > 3} - _COMMON
 
@@ -309,7 +316,7 @@ def asked_about(docs: List[Dict[str, Any]], question: str) -> Tuple[Optional[Dic
 
     best = max(usable, key=shared)          # the newest, unless their words pick another
     # With no topic word of a title, only words that point at Sonic's own will do, and not when they name a topic it never wrote up.
-    if not shared(best) and (not _SONICS.search(question) or _ABOUT.search(question)):
+    if not shared(best) and (not _sonics(question) or _ABOUT.search(question)):
         return None, []
     return best, [doc["title"] for doc in usable if doc is not best][:OTHERS_NAMED]
 
@@ -318,6 +325,7 @@ def for_turn(db, username: str, question: str, mentioned_id: Optional[str] = Non
     """What a chat turn is given about a write-up: the one their message asks about, else the one Sonic's last message mentioned. "block" (what it found) is for the reply,
     "line" (no web text) for the tool loop so it does not go searching their folder for it, "id" says which, "asked" is set when their message was about it. All "" when there is none, and on any failure. Blocking."""
     try:
+        question = str(question or "").replace("\u2019", "'")          # phones type a curly apostrophe
         doc, others = asked_about(of(db, username), question)
         asked = bool(doc)
         if doc:
