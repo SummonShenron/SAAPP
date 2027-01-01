@@ -1,12 +1,18 @@
 """Reminders at a named time: reading the request (backend/utils/reminders.py) and posting it in the chat (backend/services/reminder_service.py)."""
 import asyncio
+import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.services import reminder_service as service
 from backend.tests.fake_runner_db import FakeDB
+from backend.tests.test_follow_ups import run
+from backend.tests.test_shared_page_turn import CalmGraph
+from backend.tests.test_support_card_turn import app_module, turn
+from backend.tests.test_support_card_turn import world as chat_world  # noqa: F401  (a fixture)
 from backend.utils import app_utils, initiation, memory_erase, reminders, self_counters
 from backend.utils.time_utils import local_now
 
@@ -246,7 +252,7 @@ def test_they_are_erased_with_clear_all_and_counted():
 def test_the_turn_sets_it_and_both_the_reply_and_the_tools_are_told():
     app = open("app.py", encoding="utf-8").read()
     assert 'reminders.turn_line, get_db(), username, session_id, question' in app
-    assert 'events_context + (initial_state["reminder_line"] if risk_level == RISK_NONE else "")' in app          # never under a crisis reply
+    assert 'events_context + ((final_state.get("reminder_line") or initial_state["reminder_line"]) if risk_level == RISK_NONE else "")' in app          # never under a crisis reply
     assert '"/api/reminders/due"' in app and "reminder_service.run_schedule(" in app
     assert 'str(state.get("reminder_line") or "") if effective_risk(state.get("safety_state"), datetime.now(timezone.utc)) == RISK_NONE else ""' in open("backend/services/agent_workflow.py", encoding="utf-8").read()
     assert "reminder_line: Optional[str]" in open("backend/state/graph_state.py", encoding="utf-8").read()
@@ -526,3 +532,103 @@ def test_an_alarms_own_time_is_not_taken_as_the_reminders():
     assert "why" in read("remind me to set an alarm for 6am", monday(14))
     found = read("remind me to set an alarm at 9pm", monday(14))
     assert local_now(TZ, found["at"]) == monday(21)
+
+
+# ---- asked in other words: the router rewrites it, code reads it ---------------------------------------------------------------------------------------
+
+def reading(db, message, asked, now=None):
+    return reminders.from_reading(USER, CHAT, message, asked, db=db, now=now or monday(10))
+
+
+@pytest.mark.parametrize("message, asked, due, words", [
+    ("speaking of, could you wish me a happy new year in 90 min?", "remind me in 90 min to wish me a happy new year", (11, 30), "wish me a happy new year"),
+    ("yes you do, set a reinder in 90 minutes to wish me a happy new year", "remind me in 90 minutes to wish me a happy new year", (11, 30), "wish me a happy new year"),
+    ("give me a shout at 7pm so i leave", "remind me at 7pm to leave", (19, 0), "leave"),
+    ("wish me a happy new year at midnight", "remind me at midnight to wish me a happy new year", (24, 0), "wish me a happy new year"),
+])
+def test_a_request_the_patterns_miss_is_set_from_the_routers_sentence(db, counted, message, asked, due, words):
+    assert reminders.turn_line(db, USER, CHAT, message, monday(10)) == ""          # the patterns do not see it
+    line = reading(db, message, asked)
+    waiting = reminders.pending(db, USER)
+    assert "REMINDER SET" in line and [doc["text"] for doc in waiting] == [words] and "reminder_from_router" in counted
+    assert local_now(TZ, reminders.moment(waiting[0])) == monday(0) + timedelta(hours=due[0], minutes=due[1])
+
+
+def test_a_time_they_did_not_give_is_never_used(db):
+    line = reading(db, "ping me later about the oven", "remind me at 9 to check the oven")
+    assert "REMINDER NOT SET" in line and "ask for one time" in line and reminders.pending(db, USER) == []
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("remind me what i said at 7", "remind me at 7"),
+    ("put a ping on my calendar at 7", "remind me at 7"),
+    ("ping me at 7 with a calendar reminder", "remind me at 7"),
+    ("at 7 i want a ping on my calendar", "remind me at 7"),
+    ("schedule a call with Sam at 3 and ping me at 2", "remind me at 2"),
+    ("how was your day?", ""),
+    ("how was your day?", "you asked nothing at 7"),
+    ("how was your day?", None),
+    ("ping me at 7", {"at": 7}),
+])
+def test_the_routers_sentence_is_not_used_where_it_should_not_be(db, message, asked):
+    assert reading(db, message, asked) == "" and reminders.pending(db, USER) == []
+
+
+def test_asked_in_other_words_with_risk_words_keeps_none_of_them(db):
+    reading(db, "i want to kill myself, ping me at 7pm about it", "remind me at 7pm about it")
+    assert [doc["text"] for doc in reminders.pending(db, USER)] == [""]
+
+
+def test_a_failure_there_is_quiet():
+    class Broken:
+        def __getitem__(self, name):
+            raise RuntimeError("down")
+
+    assert reminders.from_reading(USER, CHAT, "ping me at 7", "remind me at 7", db=Broken(), now=monday(10)) == ""
+
+
+class Reads:
+    """The router's model, answering with what it read."""
+
+    def __init__(self, **flags):
+        self.flags = {"needs_conversation": True, **flags}
+
+    async def ainvoke(self, prompt):
+        assert '"reminder": ""' in prompt
+        return SimpleNamespace(content=json.dumps(self.flags))
+
+
+def routed(db, monkeypatch, asked, **state):
+    from backend.services import agent_workflow as aw
+
+    monkeypatch.setattr(aw, "reasoner_llm_for", lambda model: (Reads(reminder=asked), "claude"))
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: db)
+    base = {"messages": [HumanMessage(content="ping me in 90 min")], "username": USER, **state}
+    return asyncio.run(aw.reasoner_node(base))
+
+
+def test_the_router_sets_it_once_and_only_where_reminders_are_on(db, monkeypatch):
+    out = routed(db, monkeypatch, "remind me in 90 min", reminder_session=CHAT, reminder_line="")
+    assert "REMINDER SET" in out["reminder_line"] and len(reminders.pending(db, USER)) == 1 and "reminder" not in out["reasoner_flags"]
+    other = FakeDB()
+    assert not routed(other, monkeypatch, "remind me in 90 min").get("reminder_line") and reminders.pending(other, USER) == []          # a guest: no chat for it
+    held = routed(other, monkeypatch, "remind me in 90 min", reminder_session=CHAT, reminder_line="already done")
+    assert held["reminder_line"] == "already done" and reminders.pending(other, USER) == []
+
+
+class SetsOne(CalmGraph):
+    async def astream_events(self, state, version, config):
+        async for event in super().astream_events(state, version, config):
+            event["data"]["output"]["reminder_line"] = "\n\nREMINDER SET (by the router)"
+            yield event
+
+
+def test_a_real_turn_hands_the_router_the_chat_and_tells_the_reply_what_it_set(chat_world, monkeypatch):
+    graph = chat_world.graph = SetsOne()
+    monkeypatch.setitem(app_module.services, "compiled_workflow", graph)
+    monkeypatch.setattr(app_module, "get_db", lambda: FakeDB())
+    run(turn("give me a shout in a bit"))
+    assert graph.states[0]["reminder_session"] and "REMINDER SET (by the router)" in chat_world.voice.prompts[0]
+    monkeypatch.setattr(app_module, "is_guest_username", lambda username: True)
+    run(turn("give me a shout in a bit"))
+    assert graph.states[1]["reminder_session"] is None

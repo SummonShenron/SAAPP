@@ -21,6 +21,7 @@ from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
 from backend.utils import research as research_utils, tabs, web_failures, web_first
 from backend.utils import practice_tab_questions
+from backend.utils import reminders
 from backend.services import practice_tab_service, tabs_service
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
@@ -1434,6 +1435,10 @@ async def reasoner_node(state: GraphState) -> GraphState:
         # carried, decayed prior — a classification failure or missing key reads as neutral, which
         # leaves a still-significant prior in place rather than erasing it.
         emotion_reading = flags.pop("emotional_state", None) if isinstance(flags, dict) else None
+        # A reminder asked for in words the code did not read when the message arrived (backend/utils/reminders.py from_reading): set here, so the tools and the reply are told.
+        asked_reminder = flags.pop("reminder", "") if isinstance(flags, dict) else ""
+        if asked_reminder and state.get("reminder_session") and not state.get("reminder_line"):
+            state["reminder_line"] = await asyncio.to_thread(reminders.from_reading, state.get("username"), state["reminder_session"], msg, asked_reminder)
         state["message_mood"] = message_mood(emotion_reading)       # this message's own word, saved with it (app.py); None when it was not read
         state["emotional_state"] = merge_emotional_state(
             state.get("emotional_state"), emotion_reading, datetime.now(timezone.utc)

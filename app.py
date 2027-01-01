@@ -1138,7 +1138,9 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
         initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
     # "Remind me at 7 ..." is set by code here, before anything answers, and the line says what was done (backend/utils/reminders.py).
     initial_state["reminder_line"] = ""
+    initial_state["reminder_session"] = None
     if not is_guest_username(username) and get_db() is not None:
+        initial_state["reminder_session"] = session_id          # lets the router set one asked for in other words
         initial_state["reminder_line"] = await asyncio.to_thread(reminders.turn_line, get_db(), username, session_id, question)
     # A look back at a check-in or the group chat (backend/utils/agent_talks.py), by the admins who have them: the turn goes to plain conversation, where the saved record is put in the prompt.
     initial_state["talks_asked"] = bool(not is_guest_username(username) and get_db() is not None and agent_talks.wanted(messages_state) and await asyncio.to_thread(sonnet_gate.allowed, username))
@@ -1821,7 +1823,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 people_notes_context=people_notes_utils.build_block(people_note_entries),
                 voice_examples_context=voice_examples_utils.build_block(voice_example_entries),
                 encouragement_context=build_encouragement_block(encouragement_entry),
-                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + (initial_state["reminder_line"] if risk_level == RISK_NONE else ""),
+                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + ((final_state.get("reminder_line") or initial_state["reminder_line"]) if risk_level == RISK_NONE else ""),
                 headsup_context=headsups_utils.build_headsup_block(headsup_entry, bool(headsup_entry and headsup_entry.get("discreet"))),
                 working_notes_context=working_notes_for_reply,
                 conversation_summary_context=conversation_summary,

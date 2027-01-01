@@ -355,6 +355,23 @@ def _cancelled(db: Any, username: str, found: "re.Match[str]", text: str, now: d
     return f"\n\nREMINDERS (done by code, just now): removed: {_listed(gone, now, tz_name)}." + (f" Still waiting: {_listed(left, now, tz_name)}." if left else " None are left waiting.") + " Say so."
 
 
+def _set(db: Any, username: str, session_id: str, found: Dict[str, Any], tz_name: Optional[str], moment_now: datetime, worried: bool) -> str:
+    """Sets what was read, or not, and says which, for the model writing the reply. Blocking."""
+    if "why" not in found and worried:
+        found["text"] = ""
+    if "why" not in found and not add(db, username, session_id, found["at"], found["text"], moment_now):
+        found = {**found, "why": TOO_MANY}
+    others = " Only the first reminder in their message was handled: say so, and ask them to send each other one on its own." if found.get("more") else ""
+    if "why" in found:
+        _count(["reminder_not_set"])
+        return (f"\n\nREMINDER NOT SET: they asked to be reminded, but {found['why']}. Nothing will be posted for this message, so do not say it will. "
+                "Say so and ask for one time, such as 7:30 pm or in 20 minutes." + others)
+    _count(["reminder_set"])
+    about = f" saying “{found['text']}”" if found["text"] else ""
+    return (f"\n\nREMINDER SET (done by code, just now): a message will be posted in this chat at {said_when(found['at'], moment_now, tz_name)}{about}. Tell them that time in your reply, "
+            "so they can correct it. It shows in SAAPP only: no phone alarm or notification. Do not make a calendar event or a task for it unless they ask for one." + others)
+
+
 def turn_line(db: Any, username: str, session_id: str, message: str, now: Optional[datetime] = None) -> str:
     """Sets, removes or lists what this message asks, and says what was done, for the model writing the reply. "" for every other message, and when anything fails. Blocking."""
     try:
@@ -372,19 +389,35 @@ def turn_line(db: Any, username: str, session_id: str, message: str, now: Option
                 return done
             waiting = pending(db, username)
             return f"\n\nREMINDERS WAITING: {_listed(waiting, moment_now, tz_name) if waiting else 'none'}. Answer from this."
-        if "why" not in found and worried:
-            found["text"] = ""
-        if "why" not in found and not add(db, username, session_id, found["at"], found["text"], moment_now):
-            found = {**found, "why": TOO_MANY}
-        others = " Only the first reminder in their message was handled: say so, and ask them to send each other one on its own." if found.get("more") else ""
-        if "why" in found:
-            _count(["reminder_not_set"])
-            return done + (f"\n\nREMINDER NOT SET: they asked to be reminded, but {found['why']}. Nothing will be posted for this message, so do not say it will. "
-                           "Say so and ask for one time, such as 7:30 pm or in 20 minutes." + others)
-        _count(["reminder_set"])
-        about = f" saying “{found['text']}”" if found["text"] else ""
-        return done + (f"\n\nREMINDER SET (done by code, just now): a message will be posted in this chat at {said_when(found['at'], moment_now, tz_name)}{about}. Tell them that time in your reply, "
-                       "so they can correct it. It shows in SAAPP only: no phone alarm or notification. Do not make a calendar event or a task for it unless they ask for one." + others)
+        return done + _set(db, username, session_id, found, tz_name, moment_now, worried)
     except Exception as problem:
         logger.warning("[reminders] a request could not be handled (%s).", type(problem).__name__)
+        return ""
+
+
+def from_reading(username: str, session_id: str, message: str, asked: Any, db: Any = None, now: Optional[datetime] = None) -> str:
+    """For a request the patterns did not see ("wish me a happy new year in 90 min", a typo): the router writes it again as "remind me ...", keeping their time words, and
+    that sentence is read like any other, so code still works out the time. Their numbers are the only ones it may use. "" when it is not used, and on any failure. Blocking."""
+    try:
+        said, plain = _plain(message), _plain(asked if isinstance(asked, str) else "").strip()[:500]
+        # Words the patterns did read were left alone on purpose ("remind me what I said"), and anything for the calendar is the calendar tools' to do.
+        if not _ASK.match(plain) or _ASK.search(said) or _CALENDAR_NAMED.search(said) or any(_EVENT.match(part) for part in _CLAUSE.split(said)):
+            return ""
+        if not set(re.findall(r"\d+", plain)) <= set(re.findall(r"\d+", said)):
+            plain = "remind me"          # a time they did not give: ask for one
+        if db is None:
+            from backend.utils.db_utils import get_db
+
+            db = get_db()
+        if db is None:
+            return ""
+        moment_now = now or datetime.now(timezone.utc)
+        tz_name = get_user_timezone(username)
+        found = read(plain, moment_now, tz_name)
+        if found is None:
+            return ""
+        _count(["reminder_from_router"])
+        return _set(db, username, session_id, found, tz_name, moment_now, detect_risk_language(message) != RISK_NONE)
+    except Exception as problem:
+        logger.warning("[reminders] a reworded request could not be handled (%s).", type(problem).__name__)
         return ""
