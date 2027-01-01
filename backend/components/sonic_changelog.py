@@ -1790,10 +1790,11 @@ CHANGELOG = [
         "id": "memory_while_working",
         "requires": [
             "backend/services/tool_agent_memory.py::async def search_for_agent",
+            "backend/services/memory_search.py::async def recall_as_background",
         ],
-        "month": "2026-10",
+        "month": "2027-01",
         "title": "Remembering while I work",
-        "line": "When you ask me something that depends on what you told me before, I can now look it up in my memory in the middle of working on it, instead of only at the start.",
+        "line": "When you ask me something that depends on what you told me before, I can look it up in my memory while I work. When I use tools, my reply also gets the relevant past conversations as background, so it stays in step with what we said.",
         "keywords": ["memory", "remember", "earlier conversations", "tool agent"],
         "volunteer": [],
     },

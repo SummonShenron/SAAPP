@@ -11,6 +11,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, AIMessage
 
 from backend.services import agent_workflow as aw
+from backend.utils import self_counters
 from backend.services import repo_checkout as rc
 from backend.tests import legacy_loop
 from backend.tests.legacy_loop import react_style
@@ -3584,3 +3585,102 @@ async def test_menu_frames_read_url_as_the_default_for_reading_and_the_browser_f
     # The capability watchlist's menu-line proof for the browser must still match.
     assert "- browser_navigate —" in prompt
 
+
+# ---- a tool turn that used no tool is talk (2027-01-01) ----------------------------------------------------------------------------------------------
+# Chat only when a mention of Muse, home Sonnet or a place was the only reason for the tool agent and the message asks for nothing (backend/utils/talk_only.py). The router sets that; the tool node reads it.
+
+async def _ended_as(monkeypatch, question, attempts=(), answer="Muse is a fun one to talk about.", flags=None, muse=True, place=False, **extra):
+    """Routes `question` with the real build_agent_plan, then runs tool_agent_node with a loop that answers `answer` after the calls in `attempts`; gives back (the label the reply is written under, the counters)."""
+    monkeypatch.setenv("TOOL_AGENT_ENGINE", "native")
+    _setup_github_repo(monkeypatch)
+    monkeypatch.setattr(aw, "safe_emit_event", AsyncMock())
+    monkeypatch.setattr(aw, "_muse_open", lambda state: muse)
+    monkeypatch.setattr(aw, "_place_tools_wanted", lambda state: place)
+    counted = {}
+    monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, *a, **k: counted.update(counts))
+
+    async def fake_run(**kwargs):
+        return {"final_answer": answer, "attempts": list(attempts), "show_work": False}
+
+    monkeypatch.setattr(aw.native_loop, "run", fake_run)
+    state = {**_state(question), "reasoner_flags": flags or {}, **extra}
+    aw.build_agent_plan("conversation", state)
+    out = await aw.tool_agent_node(state)
+    return out["relevance_grade"], counted
+
+
+_ONE_CALL = [{"purpose": "Run ask_muse", "action_desc": "ask_muse(kind='my_latest_posts')", "observation": "Muse found 2 posts."}]
+
+
+@run_async
+@pytest.mark.parametrize("question, place", [("muse was being funny today", False), ("honestly, Muse kept making me laugh last night.", False), ("the coffee shop near the office was packed today", True)])
+async def test_a_passing_mention_with_nothing_asked_and_nothing_called_is_replied_to_as_chat_and_counted(monkeypatch, question, place):
+    label, counted = await _ended_as(monkeypatch, question, muse=not place, place=place)
+    assert label == "conversational" and counted.get("tool_turn_as_chat") == 1
+    assert "tool_turn_as_chat" in self_counters._PLAIN_KEYS
+
+
+@run_async
+async def test_a_mention_that_called_a_tool_stays_a_tool_turn(monkeypatch):
+    label, counted = await _ended_as(monkeypatch, "muse was being funny today", attempts=_ONE_CALL)
+    assert label == "tool_agent" and "tool_turn_as_chat" not in counted
+
+
+# The messages the review of this change ran through the first rule, each with no tool called and a made-up answer (PR 271).
+_ASKED_FOR = [("keep an eye on PR 12 for me", {}), ("full review of PR 12 with sonic, file by file", {}), ("start a cloud task to fix the tests", {}), ("save a note that the demo is friday", {}),
+              ("ask muse what I posted yesterday", {}), ("find me a coffee shop near the office", {}), ("yes, do it", {}), ("what's on my calendar today?", {"needs_calendar_lookup": True}),
+              ("send an email to Sam saying I'm running late", {"needs_gmail_lookup": True}), ("how many users signed up this week?", {"needs_code_interpreter": True}),
+              ("did the last test run pass?", {"needs_github_search": True})]
+
+
+@run_async
+@pytest.mark.parametrize("question, flags", _ASKED_FOR)
+async def test_something_asked_for_stays_a_tool_turn_when_nothing_ran(monkeypatch, question, flags):
+    label, counted = await _ended_as(monkeypatch, question, flags=flags, place="coffee" in question, answer="Done, I did that.")
+    assert label == "tool_agent" and "tool_turn_as_chat" not in counted
+
+
+@pytest.mark.parametrize("question", [q for q, _ in _ASKED_FOR] + [
+    "Muse, check my latest posts", "muse is great, ask her what she saw", "the bar was fun so find me another", "i want a coffee place near me", "i could use a bar nearby", "muse posted something about me, tell me",
+    "did muse say anything", "wonder what muse saw", "my latest instagram posts", "my muse posts need a caption", "it is time to check my muse posts", "muse show me the post i liked", "muse check the post i liked", "coffee shop near the office", "muse can you look", "yes please", "ok go ahead", "muse was funny. check again.", "",
+    "muse was funny today " * 10])
+def test_a_request_a_question_or_a_yes_is_never_talk(question):
+    from backend.utils import talk_only
+
+    assert not talk_only.asks_for_nothing(question)
+
+
+@pytest.mark.parametrize("question", ["muse was being funny today", "Muse’s been chatty lately.", "i had a nice time at the park downtown", "lol sonnet said the funniest thing", "my muse posts got a lot of likes today!"])
+def test_plain_telling_is_talk(question):
+    from backend.utils import talk_only
+
+    assert talk_only.asks_for_nothing(question)
+
+
+@pytest.mark.parametrize("reasons, talk", [(["muse"], True), (["sonnet"], True), (["place_lookup"], True), (["muse", "place_lookup"], True), ([], False), (["muse", "cloud_task"], False),
+                                           (["muse", "repo_question"], False), (["follow_up"], False)])
+def test_only_a_name_alone_can_be_talk(reasons, talk):
+    from backend.utils import talk_only
+
+    assert talk_only.only_talk(reasons, "muse was being funny today") is talk
+
+
+@run_async
+async def test_a_mention_beside_another_reason_stays_a_tool_turn(monkeypatch):
+    label, _ = await _ended_as(monkeypatch, "muse was being funny about the tests today", flags={"needs_github_search": True})
+    assert label == "tool_agent"
+
+
+@run_async
+async def test_a_made_up_approval_card_stays_a_tool_turn(monkeypatch):
+    label, _ = await _ended_as(monkeypatch, "muse was being funny today", answer="Approval Required. Reply Approve or Reject.")
+    assert label == "tool_agent"
+
+
+def test_the_router_clears_the_last_turns_answer_and_the_state_keeps_the_key(monkeypatch):
+    from backend.state.graph_state import GraphState
+
+    monkeypatch.setattr(aw, "_muse_open", lambda state: False)
+    state = {**_state("commit these changes"), "reasoner_flags": {}, "talk_only_route": True}          # a commit returns from the router early, before the answer is worked out
+    aw.build_agent_plan("conversation", state)
+    assert state["talk_only_route"] is False and "talk_only_route" in GraphState.__annotations__

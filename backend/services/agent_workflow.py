@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
+from backend.utils import talk_only
 from backend.utils import research as research_utils, tabs, web_failures, web_first
 from backend.utils import practice_tab_questions
 from backend.utils import reminders
@@ -840,6 +841,7 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     logger.debug(f"State.last_intent: {state.get('last_intent')}")
     logger.debug(f"Reasoner flags: {state.get('reasoner_flags')}")
     agents = []
+    state["talk_only_route"] = False          # set below only when a name alone sends the message to the tool agent; cleared first, so no earlier turn's answer is carried over
 
     # 1. Approval execution takes absolute precedence — one generic destination for every
     # registered write action (PR, issue, Mongo write, ...).
@@ -1052,6 +1054,9 @@ def build_agent_plan(intent: str, state: dict) -> dict:
         # "What did Dana say on PR 4?", "is it approved?", "did its checks pass?": the one-shot overview never reads comments, reviews or checks and cannot take a follow-up; the tool agent has the tools (backend/utils/pr_questions.py).
         route_reasons.append("pr_details")
         is_pr_request = False
+    # A mention of Muse, home Sonnet or a place and nothing asked (backend/utils/talk_only.py): if the tool agent then calls nothing, the reply is a chat one. From this list, not the counted route
+    # reasons, which leave names out (cloud_task).
+    state["talk_only_route"] = talk_only.only_talk(route_reasons, _last)
     if route_reasons:
         llm_turns.note_route(route_reasons)  # counted per turn: why the dear path was taken (backend/utils/llm_turns.py)
         agents.append("tool_agent")
@@ -6205,6 +6210,14 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         steps_text = _format_attempts_steps(attempts) if loop_result.get("show_work", True) else ""
         output_msg = f"{final_answer}\n\n{steps_text}" if steps_text else final_answer
 
+        # Only a passing mention of Muse, home Sonnet or a place brought the message here, it asks for nothing, and no tool ran: this was talk, so the reply is written as a chat one (it recalls past
+        # conversations and the rest) and not as the report of an action (2027-01-01). Anything less sure stays a tool turn.
+        just_talk = bool(state.get("talk_only_route")) and not (attempts or edit_turn or plan_phase or final_answer == FORGED_CARD_NOTICE)
+        if just_talk:
+            from backend.utils.self_counters import record_turn_counts
+
+            await asyncio.to_thread(record_turn_counts, {"tool_turn_as_chat": 1})
+
         node_output = state.copy()
         logger.info(
             "node executed",
@@ -6218,7 +6231,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             "drafted_code": None,
             "code_approval_status": "completed",
             "content_to_format": output_msg,
-            "relevance_grade": "tool_agent"
+            "relevance_grade": "conversational" if just_talk else "tool_agent"
         }
 
 FORGED_CARD_NOTICE = (
