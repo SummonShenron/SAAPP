@@ -147,8 +147,8 @@ def test_a_guests_feedback_is_not_kept_and_no_one_elses_is_shown_to_a_guest_whil
 def test_a_guest_is_shown_no_notes_and_no_counts_whatever_is_stored_under_the_shared_name():
     db = Recorder()
     assert memory_notes.list_notes(db, GUEST) == {"notes": [], "total": 0}
-    assert memory_erase.stored_counts(db, BTY) == {"notes": 0, "archived": 0}
-    assert db.calls == [] and memory_erase.stored_counts(db, MEMBER) == {"notes": 0, "archived": 0} and db.calls, "a signed-in person's counts still read the database (and fail soft)"
+    assert memory_erase.stored_counts(db, BTY) == {"notes": 0, "archived": 0, "reminders": 0}
+    assert db.calls == [] and memory_erase.stored_counts(db, MEMBER) == {"notes": 0, "archived": 0, "reminders": 0} and db.calls, "a signed-in person's counts still read the database (and fail soft)"
 
 
 def test_the_real_endpoints_return_nothing_to_a_guest_even_when_the_database_holds_the_previous_visitors_notes(monkeypatch):
@@ -170,7 +170,7 @@ def test_the_real_endpoints_return_nothing_to_a_guest_even_when_the_database_hol
     monkeypatch.setattr(app_module, "get_db", lambda: Db({"user_memory_chunks": Notes(), "memory_chunk_archive": Notes()}))
     monkeypatch.setattr(memory_notes, "USER_MEMORY_COLLECTION", "user_memory_chunks")
     assert asyncio.run(app_module.list_memory_notes("", 0, {"sub": GUEST})) == {"notes": [], "total": 0}
-    assert asyncio.run(app_module.memory_stored({"sub": GUEST})) == {"notes": 0, "archived": 0}
+    assert asyncio.run(app_module.memory_stored({"sub": GUEST})) == {"notes": 0, "archived": 0, "reminders": 0}
     monkeypatch.setattr(memory_utils, "get_db", lambda: Untouchable())
     listed = asyncio.run(app_module.list_memory({"sub": GUEST}))
     assert listed == [], "the facts list on the Memory page is empty for a guest"

@@ -1821,7 +1821,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 people_notes_context=people_notes_utils.build_block(people_note_entries),
                 voice_examples_context=voice_examples_utils.build_block(voice_example_entries),
                 encouragement_context=build_encouragement_block(encouragement_entry),
-                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + initial_state["reminder_line"],
+                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + (initial_state["reminder_line"] if risk_level == RISK_NONE else ""),
                 headsup_context=headsups_utils.build_headsup_block(headsup_entry, bool(headsup_entry and headsup_entry.get("discreet"))),
                 working_notes_context=working_notes_for_reply,
                 conversation_summary_context=conversation_summary,

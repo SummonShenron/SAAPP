@@ -3,11 +3,11 @@ import asyncio
 from datetime import timedelta
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.services import reminder_service as service
 from backend.tests.fake_runner_db import FakeDB
-from backend.utils import initiation, memory_erase, reminders, self_counters
+from backend.utils import app_utils, initiation, memory_erase, reminders, self_counters
 from backend.utils.time_utils import local_now
 
 USER, TZ, CHAT = "jack", "America/Chicago", "chat-1"
@@ -166,8 +166,8 @@ class Chats:
         self.saved, self.sessions, self.busy, self.fails = {}, {}, False, False
         monkeypatch.setattr(service, "list_user_conversation_summaries", lambda username: [{"session_id": session} for session in known])
 
-    def load(self, username, session_id):
-        return list(self.saved.get(session_id, [HumanMessage(content="hi")]))
+    def load(self, username, session_id):          # through the real saved shape, so a mark that is not kept is missing here too
+        return app_utils._deserialize_messages(app_utils._serialize_messages(self.saved.get(session_id, [HumanMessage(content="hi")])))
 
     def save(self, username, session_id, messages):
         if self.fails:
@@ -246,9 +246,9 @@ def test_they_are_erased_with_clear_all_and_counted():
 def test_the_turn_sets_it_and_both_the_reply_and_the_tools_are_told():
     app = open("app.py", encoding="utf-8").read()
     assert 'reminders.turn_line, get_db(), username, session_id, question' in app
-    assert 'events_context + initial_state["reminder_line"]' in app
+    assert 'events_context + (initial_state["reminder_line"] if risk_level == RISK_NONE else "")' in app          # never under a crisis reply
     assert '"/api/reminders/due"' in app and "reminder_service.run_schedule(" in app
-    assert 'str(state.get("reminder_line") or "")' in open("backend/services/agent_workflow.py", encoding="utf-8").read()
+    assert 'str(state.get("reminder_line") or "") if effective_risk(state.get("safety_state"), datetime.now(timezone.utc)) == RISK_NONE else ""' in open("backend/services/agent_workflow.py", encoding="utf-8").read()
     assert "reminder_line: Optional[str]" in open("backend/state/graph_state.py", encoding="utf-8").read()
 
 
@@ -256,3 +256,201 @@ def test_the_page_asks_for_it():
     hook = open("local/src/hooks/useFollowUpCheck.ts", encoding="utf-8").read()
     assert "requestDueReminder(sessionId, signal)" in hook and "REMINDER_EVERY_MS" in hook
     assert "/api/reminders/due" in open("local/src/api.ts", encoding="utf-8").read()
+
+
+# ---- from the reviews of pull request 266 ------------------------------------------------------------------------------------------------------------
+
+def monday(hour, minute=0, days=0):
+    """That time on Monday 4 January 2027 (or `days` after it), their clock."""
+    return at(hour, minute).replace(year=2027, month=1, day=4) + timedelta(days=days)
+
+
+def two_waiting(db, now):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to go to the gym", now)
+    reminders.turn_line(db, USER, CHAT, "remind me at 7pm to call mom", now)
+
+
+def words_left(db):
+    return sorted(doc["text"] for doc in reminders.pending(db, USER))
+
+
+@pytest.mark.parametrize("message, left", [
+    ("cancel the gym reminder", ["call mom"]),
+    ("cancel my 7pm reminder and keep the other", ["go to the gym"]),
+    ("hey sonic, can you delete the reminder to call mom?", ["go to the gym"]),
+    ("cancel my reminders", []),
+    ("delete all reminders please", []),
+    ("can you remove the reminder banner from the chat page?", ["call mom", "go to the gym"]),
+    ("delete the reminders test file", ["call mom", "go to the gym"]),
+    ("add a button to cancel the reminder", ["call mom", "go to the gym"]),
+    ("remove the reminder from my dentist appointment", ["call mom", "go to the gym"]),
+    ("don't cancel my reminders", ["call mom", "go to the gym"]),
+    ("cancel the reminder", ["call mom", "go to the gym"]),
+    ("cancel reminder", ["call mom", "go to the gym"]),
+    ("cancel my reminders, i want to die", ["call mom", "go to the gym"]),
+    ("cancel all reminders except the gym one", ["call mom", "go to the gym"]),
+    ("cancel the dentist reminder", ["call mom", "go to the gym"]),
+])
+def test_only_the_reminder_named_is_removed(db, message, left):
+    two_waiting(db, monday(10))
+    reminders.turn_line(db, USER, CHAT, message, monday(10))
+    assert words_left(db) == left
+
+
+def test_a_lone_cancel_reminder_removes_the_only_one(db):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to leave", monday(10))
+    assert "removed" in reminders.turn_line(db, USER, CHAT, "cancel reminder", monday(10)) and words_left(db) == []
+
+
+def test_nothing_is_read_back_on_a_message_with_risk_words(db):
+    two_waiting(db, monday(10))
+    assert reminders.turn_line(db, USER, CHAT, "what reminders do i have? i want to kill myself", monday(10)) == ""
+
+
+def test_an_unclear_cancel_asks_which(db):
+    two_waiting(db, monday(10))
+    line = reminders.turn_line(db, USER, CHAT, "cancel the reminder", monday(10))
+    assert "nothing was removed" in line and "call mom" in line and "go to the gym" in line
+
+
+def test_a_reminder_about_cancelling_sets_it_and_removes_nothing(db):
+    two_waiting(db, monday(10))
+    line = reminders.turn_line(db, USER, CHAT, "remind me at 9pm to cancel the gym reminder", monday(10))
+    assert "REMINDER SET" in line and "removed" not in line and words_left(db) == ["call mom", "cancel the gym reminder", "go to the gym"]
+
+
+@pytest.mark.parametrize("message, hour, days, words", [
+    ("remind me at 8 to pack for tomorrow", 20, 0, "pack for tomorrow"),
+    ("remind me tonight at 9 to prep for tomorrow's meeting", 21, 0, "prep for tomorrow's meeting"),
+    ("remind me at 5 to email Sam about Friday", 17, 0, "email Sam about Friday"),
+    ("remind me tomorrow at 9 to call", 9, 1, "call"),
+    ("remind me at 9 tomorrow morning to call", 9, 1, "call"),
+    ("remind me tomorrow evening at 8 to call", 20, 1, "call"),
+    ("tomorrow remind me at 9 to call", 9, 1, "call"),
+    ("remind me to meet Sam at 5th street at 3", 15, 0, "meet Sam at 5th street"),
+    ("remind me at 5ish to stretch", 17, 0, "stretch"),
+    ("remind me tonight at 9, tomorrow is the interview", 21, 0, "tomorrow is the interview"),
+])
+def test_only_a_day_beside_the_time_changes_the_date(message, hour, days, words):
+    found = read(message, monday(14))
+    assert (local_now(TZ, found["at"]), found["text"]) == (monday(hour, days=days), words)
+
+
+@pytest.mark.parametrize("message, now, hour, days", [
+    ("remind me tonight at 12 to post it", 10, 0, 1),
+    ("remind me at midnight tonight to post it", 21, 0, 1),
+    ("remind me tonight at 12 to post it", 21, 0, 1),
+    ("remind me tonight at 1am to post it", 21, 1, 1),
+    ("remind me tonight at 2 to post it", 1, 2, 0),
+    ("remind me tonight at 9 to post it", 10, 21, 0),
+])
+def test_tonight_at_twelve_or_after_is_the_coming_night(message, now, hour, days):
+    assert local_now(TZ, read(message, monday(now))["at"]) == monday(hour, days=days)
+
+
+@pytest.mark.parametrize("message, minutes", [
+    ("remind me in 1 hour and 30 minutes to leave", 90),
+    ("remind me in an hour and 15 minutes to leave", 75),
+    ("remind me in 2 hours 30 minutes to leave", 150),
+    ("remind me in 2 hours, and 5 mins to leave", 125),
+])
+def test_hours_and_minutes_are_one_length(message, minutes):
+    found = read(message, monday(14))
+    assert (found["at"] - monday(14), found["text"]) == (timedelta(minutes=minutes), "leave")
+
+
+@pytest.mark.parametrize("message", [
+    "add my dentist appointment friday at 3 and remind me an hour before",
+    "remind me 10 minutes before my 3pm meeting",
+    "remind me 30 minutes before my 3pm",
+    "schedule a call with Sam tomorrow at 2pm and remind me about it 10 minutes before",
+    "cancel my Thursday dentist appointment",
+    "add lunch with Sam to my calendar and remind me at 11",
+    "set a reminder on my calendar for 5pm",
+    "delete the standup series",
+])
+def test_a_calendar_events_reminder_is_left_to_the_calendar(db, message):
+    assert reminders.turn_line(db, USER, CHAT, message, monday(10)) == "" and reminders.pending(db, USER) == []
+
+
+def test_a_meeting_mentioned_in_an_earlier_sentence_does_not_drop_the_reminder(db):
+    assert "REMINDER SET" in reminders.turn_line(db, USER, CHAT, "I need to book a meeting with Sam. remind me at 5pm to leave", monday(10))
+
+
+def test_a_second_reminder_is_said_to_be_left_out(db):
+    line = reminders.turn_line(db, USER, CHAT, "remind me at 3pm to call mom and also remind me at 5pm to leave", monday(10))
+    assert "Only the first reminder" in line and words_left(db) == ["call mom"]
+    assert "Only the first" not in reminders.turn_line(db, USER, CHAT, "remind me at 6pm to eat", monday(10))
+
+
+def test_a_time_more_than_a_day_off_is_said_with_its_date(db):
+    line = reminders.turn_line(db, USER, CHAT, "remind me monday at 7 to call", monday(19, 30))
+    assert "on Monday, January 11" in line
+
+
+def test_it_is_counted_for_clear_all(db):
+    set_for_seven(db)
+    assert memory_erase.stored_counts(db, USER)["reminders"] == 1
+
+
+# ---- an interrupted post ----
+
+def cut_off(db, chats, monkeypatch, where):
+    """The server stops part way through posting: before the chat is saved, or before the record is finished."""
+    def stop(*args, **kwargs):
+        raise asyncio.CancelledError()
+
+    with monkeypatch.context() as patched:
+        if where == "saving":
+            patched.setattr(chats, "save", stop)
+        else:
+            patched.setattr(service, "_finish", stop)
+        with pytest.raises(asyncio.CancelledError):
+            chats.server(db, at(7, 2))
+    chats.sessions.clear()          # a restart: nothing is held in memory
+
+
+def test_a_restart_before_the_chat_was_saved_posts_it_later_once(db, chats, monkeypatch):
+    set_for_seven(db)
+    cut_off(db, chats, monkeypatch, "saving")
+    assert chats.saved == {} and chats.server(db, at(7, 3)) == 0          # still claimed: it may be being posted right now
+    assert chats.server(db, at(7, 8)) == 1 and len(chats.saved[CHAT]) == 2
+    assert chats.server(db, at(7, 20)) == 0
+
+
+def test_a_restart_after_the_chat_was_saved_does_not_post_it_twice(db, chats, monkeypatch):
+    set_for_seven(db)
+    cut_off(db, chats, monkeypatch, "finishing")
+    message = chats.page(db, at(7, 8))
+    assert "“leave”" in message["content"] and message["reminder_id"] and len(chats.saved[CHAT]) == 2
+    assert chats.page(db, at(7, 9)) is None and chats.server(db, at(7, 20)) == 0 and len(chats.saved[CHAT]) == 2
+
+
+def test_a_record_that_could_not_be_finished_still_reaches_the_page(db, chats, monkeypatch):
+    set_for_seven(db)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no database")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(service, "_finish", broken)
+        first = chats.page(db, at(7))
+    assert "“leave”" in first["content"]
+    again = chats.page(db, at(7, 10))          # recorded now, from what the chat holds; the page drops the repeat by its time
+    assert again["sent_at"] == first["sent_at"] and chats.page(db, at(7, 11)) is None and len(chats.saved[CHAT]) == 2
+
+
+# ---- under an approval card ----
+
+CARD = "**Approval Required**\n\nReady to create a Pull Request\n\n*Please Approve, Modify parameters, or Reject this action.*"
+
+
+@pytest.mark.parametrize("reply, intent", [("approve", "execute_write"), ("reject", "cancel_action")])
+def test_a_reminder_under_a_card_leaves_the_reply_answering_the_card(db, chats, reply, intent):
+    from backend.services import agent_workflow
+    set_for_seven(db)
+    chats.saved[CHAT] = [HumanMessage(content="open a pull request"), AIMessage(content=CARD)]
+    chats.page(db, at(7))
+    messages = app_utils._deserialize_messages(app_utils._serialize_messages(chats.saved[CHAT])) + [HumanMessage(content=reply)]          # as read back after a restart
+    assert messages[-2].content.startswith("Hey, it's 7:00 AM")
+    assert agent_workflow.classify_intent(reply, state={"messages": messages}) == intent

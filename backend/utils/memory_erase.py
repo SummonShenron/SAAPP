@@ -71,16 +71,16 @@ ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARC
 
 def stored_counts(db: Any, username: str) -> Dict[str, int]:
     """What exists besides the facts the page lists: {"notes": notes from past conversations, "archived": archived copies of notes and
-    facts}. Zeros when there is no database. Never raises."""
+    facts, "reminders": reminders set, waiting or posted}. Zeros when there is no database. Never raises."""
     if db is None or is_guest(username):
-        return {"notes": 0, "archived": 0}
+        return {"notes": 0, "archived": 0, "reminders": 0}
     try:
         notes = db[USER_MEMORY_COLLECTION].count_documents({"username": username})
         archived = sum(db[name].count_documents({"username": username}) for name in (CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, DOMAIN_BACKUP_COLLECTION))
-        return {"notes": int(notes), "archived": int(archived)}
+        return {"notes": int(notes), "archived": int(archived), "reminders": int(db["user_reminders"].count_documents({"username": username}))}
     except Exception:
         logger.exception("[MemoryErase] Could not count stored memory for %s", username)
-        return {"notes": 0, "archived": 0}
+        return {"notes": 0, "archived": 0, "reminders": 0}
 
 
 def erase_user_memory(db: Any, username: str) -> Dict[str, Any]:

@@ -100,9 +100,9 @@ def test_with_no_database_only_the_facts_are_cleared_and_nothing_fails(facts):
 def test_the_counts_the_page_shows_are_the_notes_and_the_archived_copies_of_notes_and_facts():
     db = seeded_db()
     # three copies kept (notes archived by compaction, facts archived by pruning, facts backed up by the sorting cleanup), three rows each: what the page says is what Clear All removes
-    assert me.stored_counts(db, "jack") == {"notes": 3, "archived": 9}
-    assert me.stored_counts(db, "nobody") == {"notes": 0, "archived": 0}
-    assert me.stored_counts(None, "jack") == {"notes": 0, "archived": 0}
+    assert me.stored_counts(db, "jack") == {"notes": 3, "archived": 9, "reminders": db["user_reminders"].count_documents({"username": "jack"})}
+    assert me.stored_counts(db, "nobody") == {"notes": 0, "archived": 0, "reminders": 0}
+    assert me.stored_counts(None, "jack") == {"notes": 0, "archived": 0, "reminders": 0}
 
 
 def test_counting_never_raises_even_if_the_database_does():
@@ -110,13 +110,13 @@ def test_counting_never_raises_even_if_the_database_does():
         def __getitem__(self, name):
             raise RuntimeError("down")
 
-    assert me.stored_counts(Broken(), "jack") == {"notes": 0, "archived": 0}
+    assert me.stored_counts(Broken(), "jack") == {"notes": 0, "archived": 0, "reminders": 0}
 
 
 def test_after_clearing_nothing_is_left_to_count():
     db = seeded_db()
     me.erase_user_memory(db, "jack")
-    assert me.stored_counts(db, "jack") == {"notes": 0, "archived": 0}
+    assert me.stored_counts(db, "jack") == {"notes": 0, "archived": 0, "reminders": 0}
 
 
 # ---- the endpoints ----------------------------------------------------------------------------------------------------------------

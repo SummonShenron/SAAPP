@@ -30,7 +30,7 @@ import { MEMORY_SAVED_EVENT, asEditProposal, decideMemoryAuto, memoryCardActions
 import CommandStepsCard from '../components/CommandStepsCard';
 import type { CommandStep } from '../stepsLogic';
 import ApprovalButtons from '../components/ApprovalButtons';
-import { showsApprovalButtons } from '../approvalCard';
+import { answerableId, showsApprovalButtons } from '../approvalCard';
 import LocalGitUpdate from '../components/LocalGitUpdate';
 import { loadLocalGitMode, localGitModeLabel, nextLocalGitMode, parseGitReply, saveLocalGitMode, type LocalGitMode } from '../localGit/commitResult';
 import { folderGitFs } from '../localGit/gitFs';
@@ -168,6 +168,8 @@ interface Message {
   steer?: 'queued' | 'applied' | 'deferred' | 'dropped';
   // Sonic wrote this on its own when the conversation was opened (the "message first" setting), not in reply to anything.
   initiated?: boolean;
+  // A reminder posted at its time: it does not take the buttons off an approval card above it.
+  reminder?: boolean;
   // The opener delivered a letter to later (backend/utils/letters.py): its id, so a guess can be answered with Held up / Didn't / Not sure under it.
   letterId?: string;
   // Set on a reply that is really a failure notice (see chatErrors.ts): the technical line for the "Details" disclosure, whether sending again is
@@ -269,6 +271,7 @@ function mapServerMessage(m: any): Message {
     images: images.length > 0 ? images : undefined,
     hadFiles: (Array.isArray(m.attachments) && m.attachments.length > 0) || (Array.isArray(m.attachment_names) && m.attachment_names.length > 0) ? true : undefined,
     initiated: m.initiated === true ? true : undefined,
+    reminder: typeof m.reminder_id === 'string' ? true : undefined,
     letterId: typeof m.letter_id === 'string' && m.letter_id && m.letter_kind === 'prediction' ? m.letter_id : undefined,
     memorySources: m.memory_sources && (m.memory_sources.notes?.length || m.memory_sources.facts?.length) ? m.memory_sources : undefined,
   };
@@ -543,7 +546,7 @@ const ChatMessageList = React.memo(function ChatMessageList({
                 <span className="feedback-time" title={fullMessageTime(msg.sentAt)}>{formatMessageTime(msg.sentAt)}</span>
               )}
 
-              {msg.sender === 'ai' && showsApprovalButtons(msg.text, messages[messages.length - 1]?.id === msg.id, loading) && (
+              {msg.sender === 'ai' && showsApprovalButtons(msg.text, answerableId(messages) === msg.id, loading) && (
                 <ApprovalButtons onAnswer={text => handleSendMessageRef.current(text, attachmentsRef.current)} />
               )}
 

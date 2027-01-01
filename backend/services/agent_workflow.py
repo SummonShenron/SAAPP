@@ -727,8 +727,10 @@ def classify_intent(message: str, state: dict = None) -> str:
     # survives between chat turns in this app (every turn rebuilds state fresh from stored
     # messages — see app.py's initial_state), so this is the only reliable way to know what a
     # bare "approve" two turns later is actually approving.
-    if len(messages) >= 2:
-        prev_content = _content_of(messages[-2])
+    # The message their reply answers: a reminder posted since the card (backend/services/reminder_service.py MARK) is not it.
+    answered = next((m for m in reversed(messages[:-1]) if not (getattr(m, "additional_kwargs", None) or {}).get("reminder_id")), None)
+    if answered is not None:
+        prev_content = _content_of(answered)
         matched_action = next(
             (name for name, action in WRITE_ACTIONS.items() if action.get("card_marker") and action["card_marker"] in prev_content),
             None,
@@ -5898,7 +5900,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             return await native_loop.run(
                 advisor=advisor, plan_progress=_plan_next_step if plan_phase == code_plan.EXECUTE_PHASE else None,
                 llm=kwargs["llm"], tools=native_tools, act=kwargs["act"], question=kwargs["question"], history=formatted_history,
-                time_line=build_agent_time_line(get_user_timezone(username)) + str(state.get("reminder_line") or ""), coding_preferences=coding_preferences,
+                time_line=build_agent_time_line(get_user_timezone(username)) + (str(state.get("reminder_line") or "") if effective_risk(state.get("safety_state"), datetime.now(timezone.utc)) == RISK_NONE else ""), coding_preferences=coding_preferences,
                 architecture_map=architecture_map, user_memory=user_memory, max_steps=kwargs["max_iterations"], emit=_announce,
                 emit_step=_announce_step, emit_facts=emit_trace_facts, emit_excerpt=emit_trace_excerpt,
                 after_apply_hint=loop_rhythm.check_hint([t.get("name") for t in native_tools], [c.get("name") for c in runner_jobs.runnable_checks(runner_for_checks)] if runner_for_checks else []),

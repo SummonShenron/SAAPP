@@ -415,6 +415,7 @@ export interface ReminderMessage {
   type: 'ai';
   content: string;
   sent_at?: string;
+  reminder_id?: string;
 }
 
 export interface OpeningMessage {
@@ -2572,7 +2573,7 @@ export const putCalendarHeadsUps = (changes: Partial<HeadsUpSettings>): Promise<
   taskRequest('/api/calendar-headsups', { method: 'PUT', body: JSON.stringify(changes) }, 'Failed to save that.');
 export const previewCalendarHeadsUps = (): Promise<{ items: HeadsUpItem[] }> => taskRequest('/api/calendar-headsups/preview', {}, 'Failed to look at your calendar.');
 
-/** What Sonic keeps besides the facts the Memory page lists: notes from past conversations, and archived copies of notes and facts. */
+/** What Sonic keeps besides the facts the Memory page lists: notes from past conversations, archived copies of notes and facts, and reminders set. */
 export interface MemoryNote {
   id: string;
   text: string;
@@ -2613,6 +2614,7 @@ export async function deleteMemoryNote(noteId: string): Promise<void> {
 export interface MemoryStored {
   notes: number;
   archived: number;
+  reminders?: number;
 }
 
 /** What Sonic is wondering about the person (backend/utils/wonder_list.py). `on` is false for a guest or where the feature is off; `asking` is false when their setting is on Less. */

@@ -1,7 +1,8 @@
 """Posting a reminder in the chat when its time comes (backend/utils/reminders.py).
 
 An open chat page asks every half minute and the message is written into the chat it has open. With no page asking, the server writes it into the chat the reminder was set in, after a short wait,
-and the page is handed it the next time it asks. A reminder is claimed before it is written, so it is posted once. No words are logged.
+and the page is handed it the next time it asks. A reminder is claimed before it is written, so it is posted once; one left claimed by a restart or a failed write is finished if the chat already holds it,
+and put back to waiting if not. The posted message carries the reminder's id (MARK), saved with the chat. No words are logged.
 """
 import asyncio
 import logging
@@ -20,6 +21,8 @@ EVERY_SECONDS = 30
 FIRST_DELAY_SECONDS = 60
 PAGE_FIRST = timedelta(seconds=90)          # how long an open page has to ask before the server writes it unasked
 KIND = "reminder"
+MARK = "reminder_id"                        # on the posted message (app_utils.SAVED_MARKS): it is not what the person's next reply answers
+STUCK_AFTER = timedelta(minutes=5)          # claimed this long without being finished: the post was interrupted
 
 _index_ready = False
 
@@ -36,8 +39,8 @@ def message_for(doc: Dict[str, Any], now: datetime, tz_name: Optional[str], quie
     return f"Hey, it's {clock}. {about}"
 
 
-def _claim(db: Any, doc: Dict[str, Any]) -> bool:
-    return bool(db[reminders.COLLECTION].update_one({"_id": doc["_id"], "state": reminders.PENDING}, {"$set": {"state": reminders.SENDING}}).modified_count)
+def _claim(db: Any, doc: Dict[str, Any], now: datetime) -> bool:
+    return bool(db[reminders.COLLECTION].update_one({"_id": doc["_id"], "state": reminders.PENDING}, {"$set": {"state": reminders.SENDING, "claimed_at": now.isoformat()}}).modified_count)
 
 
 def _finish(db: Any, doc: Dict[str, Any], session_id: str, sent_at: str, text: str, seen: bool, now: datetime) -> None:
@@ -49,8 +52,31 @@ def _finish(db: Any, doc: Dict[str, Any], session_id: str, sent_at: str, text: s
                                                                        "expires_at": now + reminders.KEPT_AFTER_SENT}})
 
 
-def _as_page(text: str, sent_at: str) -> Dict[str, Any]:
-    return {"type": "ai", "content": text, "sent_at": sent_at}
+def _as_page(text: str, sent_at: str, reminder_id: str) -> Dict[str, Any]:
+    return {"type": "ai", "content": text, "sent_at": sent_at, MARK: reminder_id}
+
+
+def _marks(message: Any) -> Dict[str, Any]:
+    return getattr(message, "additional_kwargs", None) or {}
+
+
+async def _recover(db: Any, query: Dict[str, Any], *, load: Callable, now: datetime) -> None:
+    """Deals with what was claimed and never finished. The chat is looked at first, so a reminder already written there is not written again."""
+    for doc in await asyncio.to_thread(lambda: list(db[reminders.COLLECTION].find({**query, "state": reminders.SENDING}))):
+        try:
+            claimed = doc.get("claimed_at")
+            if claimed and now - datetime.fromisoformat(claimed) < STUCK_AFTER:
+                continue
+            held = None
+            if doc.get("sent_session"):
+                transcript = await asyncio.to_thread(load, doc["username"], doc["sent_session"])
+                held = next((message for message in transcript if _marks(message).get(MARK) == doc["_id"]), None)
+            if held is None:
+                await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"state": reminders.PENDING}})
+            else:
+                await asyncio.to_thread(_finish, db, doc, doc["sent_session"], _marks(held).get("sent_at"), held.content, False, now)
+        except Exception as problem:
+            logger.warning("[reminders] an interrupted one could not be dealt with (%s).", type(problem).__name__)
 
 
 async def _post(db: Any, username: str, session_id: str, doc: Dict[str, Any], chat_sessions: Dict[str, Any], *, load: Callable, sync: Callable, save: Callable, busy: Callable,
@@ -59,7 +85,7 @@ async def _post(db: Any, username: str, session_id: str, doc: Dict[str, Any], ch
     from langchain_core.messages import AIMessage
 
     key = f"{username}::{session_id}"
-    if busy(key) or not await asyncio.to_thread(_claim, db, doc):
+    if busy(key) or not await asyncio.to_thread(_claim, db, doc, now):
         return None
     try:
         tz_name = await asyncio.to_thread(get_user_timezone, username)
@@ -73,7 +99,8 @@ async def _post(db: Any, username: str, session_id: str, doc: Dict[str, Any], ch
         if busy(key):
             await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"state": reminders.PENDING}})
             return None
-        message = stamp(AIMessage(content=text, additional_kwargs={initiation.KIND_KEY: KIND}), now)
+        message = stamp(AIMessage(content=text, additional_kwargs={initiation.KIND_KEY: KIND, MARK: doc["_id"]}), now)
+        await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"sent_session": session_id}})          # where to look if the rest is interrupted
         transcript.append(message)
         try:
             await asyncio.to_thread(save, username, session_id, transcript)
@@ -84,9 +111,12 @@ async def _post(db: Any, username: str, session_id: str, doc: Dict[str, Any], ch
         await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"state": reminders.PENDING}})
         raise
     sent_at = message.additional_kwargs["sent_at"]
-    await asyncio.to_thread(_finish, db, doc, session_id, sent_at, text, seen, now)
+    try:
+        await asyncio.to_thread(_finish, db, doc, session_id, sent_at, text, seen, now)
+    except Exception as problem:          # it is in the chat: the page is still given it, and `_recover` finishes the record
+        logger.warning("[reminders] one was posted and not marked so (%s).", type(problem).__name__)
     await asyncio.to_thread(reminders._count, ["reminder_sent"] + (["reminder_sent_late"] if now - reminders.moment(doc) > reminders.LATE_AFTER else []))
-    return _as_page(text, sent_at)
+    return _as_page(text, sent_at, doc["_id"])
 
 
 async def for_page(db: Any, username: str, session_id: str, chat_sessions: Dict[str, Any], *, load: Callable, sync: Callable, save: Callable, busy: Callable,
@@ -96,9 +126,10 @@ async def for_page(db: Any, username: str, session_id: str, chat_sessions: Dict[
         moment = now or datetime.now(timezone.utc)
         if db is None or not session_id:
             return None
+        await _recover(db, {"username": username}, load=load, now=moment)
         for doc in await asyncio.to_thread(lambda: list(db[reminders.COLLECTION].find({"username": username, "state": reminders.SENT, "sent_session": session_id, "seen": False}))):
             await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"seen": True}})
-            return _as_page(doc["message"], doc["sent_at"])
+            return _as_page(doc["message"], doc["sent_at"], doc["_id"])
         for doc in await asyncio.to_thread(reminders.pending, db, username):
             if reminders.moment(doc) <= moment:
                 return await _post(db, username, session_id, doc, chat_sessions, load=load, sync=sync, save=save, busy=busy, now=moment, seen=True)
@@ -118,6 +149,7 @@ async def pass_once(db: Any, chat_sessions: Dict[str, Any], *, load: Callable, s
     """Writes what is due and no page has asked for. How many were posted."""
     moment = now or datetime.now(timezone.utc)
     posted = 0
+    await _recover(db, {}, load=load, now=moment)
     for doc in await asyncio.to_thread(lambda: list(db[reminders.COLLECTION].find({"state": reminders.PENDING}))):
         if reminders.moment(doc) + PAGE_FIRST > moment:
             continue

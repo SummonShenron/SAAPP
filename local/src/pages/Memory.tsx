@@ -99,7 +99,7 @@ export const MemoryPage: React.FC = () => {
   const [momentBusyId, setMomentBusyId] = useState<string | null>(null);
   const [letters, setLetters] = useState<Letter[]>([]);               // letters to later (backend/utils/letters.py)
   const [letterBusyId, setLetterBusyId] = useState<string | null>(null);
-  const [stored, setStored] = useState<MemoryStored>({ notes: 0, archived: 0 });
+  const [stored, setStored] = useState<MemoryStored>({ notes: 0, archived: 0, reminders: 0 });
   const [cleared, setCleared] = useState(0);          // Clear All empties the wonder list too: it is read again
   const [loading, setLoading] = useState<boolean>(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -563,6 +563,11 @@ export const MemoryPage: React.FC = () => {
               You can read and delete them one at a time below, or remove everything with Clear All.
             </p>
           )}
+          {(stored.reminders ?? 0) > 0 && (
+            <p className="card-description">
+              It also keeps {stored.reminders} reminder{stored.reminders === 1 ? '' : 's'} you asked for, with their words. Clear All removes them.
+            </p>
+          )}
           {stored.notes > 0 && (
             <MemoryNotes onDeleted={() => setStored(prev => ({ ...prev, notes: Math.max(0, prev.notes - 1) }))} />
           )}
@@ -591,7 +596,7 @@ export const MemoryPage: React.FC = () => {
               type="button"
               className="delete-row-btn memory-clear-all-btn" data-help="memory.clearAll"
               onClick={handleClearAll}
-              disabled={clearing || (facts.length === 0 && loops.length === 0 && stored.notes === 0 && stored.archived === 0 && !hasFolderFiles)}
+              disabled={clearing || (facts.length === 0 && loops.length === 0 && stored.notes === 0 && stored.archived === 0 && !stored.reminders && !hasFolderFiles)}
             >
               {clearing ? 'Clearing...' : 'Clear All'}
             </button>
