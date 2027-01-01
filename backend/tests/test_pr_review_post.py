@@ -809,3 +809,27 @@ def test_a_yes_answers_the_question_the_reply_ended_on(reply, counts):
     from backend.utils import pr_questions
 
     assert pr_questions.asks_post_review("yes please", [ASKED, reply]) is counts
+
+
+@pytest.mark.parametrize("text", ["post your findings on the muse PR", "review the muse PR and post your findings on the calendar PR", "post the review on the slack notifier PR", "post your findings on the muse-connections pull request",
+                                  "post the review on Muse's PR", "review PR 7 and post the findings without adding any extra comments", "post the review on PR 7, don't add your own comments",
+                                  "review PR 7, no need to write a long review, just post the findings", "post the findings on PR 7 but don't add other comments"])
+def test_which_pull_request_is_meant_and_no_extras_are_not_another_place_or_a_refusal(text):
+    from backend.utils import pr_questions
+
+    assert pr_questions.asks_post_review(text) and pr_questions.asks_post_now(text)
+
+
+@pytest.mark.parametrize("text", ["post your review of PR 7 to linkedin", "post the review of PR 7 to muse instead of the PR", "post the findings on PR 7 to slack for the PR authors", "post the review of PR 7 to discord about the PR", "post the findings of PR 7 to muse",
+                                  "don't post it on the muse PR", "review PR 7 but don't add your own comments"])
+def test_another_place_and_a_plain_refusal_still_do_not_count(text):
+    from backend.utils import pr_questions
+
+    assert not pr_questions.asks_post_review(text)
+
+
+def test_a_yes_to_posting_on_a_pull_request_named_after_a_place_counts():
+    from backend.utils import pr_questions
+
+    assert pr_questions.asks_post_review("yes please", [ASKED, "I reviewed PR #269: 2 findings. Want me to post them on the muse PR?"])
+    assert not pr_questions.asks_post_review("yes please", [ASKED, "I reviewed PR #269: 2 findings. Want me to post them to Muse?"])

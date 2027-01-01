@@ -95,12 +95,14 @@ _POSTING = r"(?:post|publish|submit)(?:t?ing)?"
 _PUTTING = r"(?:leav|shar|writ|send|push|add|comment|putt?)(?:e|ing)?"
 # "don't post it" in any wording. The looser verbs count only with the findings, review or comments after them, so "don't add a summary, just post it" is still a request.
 _NOT_POSTING = re.compile(rf"{_NOT}{_POSTING}\b|{_NOT}{_PUTTING}\b(?:(?!\b(?:post|publish|submit)\b)[^.,;\n]){{0,40}}\b(?:review|findings?|comments?)\b", re.IGNORECASE)
-# "...but don't post the nits" leaves out a part, not the whole: it is taken out of the message before the refusal is looked for.
-_LEAVE_OUT = re.compile(rf"{_NOT}(?:{_POSTING}|{_PUTTING})(?:\s+(?!(?:it|that|this|them)\b)[\w']+){{0,3}}?\s+(?:nits?|nitpicks?|notes?|minor|small|low|trivial|style|first|second|third|last|number \d+|findings? #?\d+)\b[^.,;\n]*", re.IGNORECASE)
+# "...but don't post the nits" and "don't add your own comments" leave out a part or an extra, not the whole: taken out of the message before the refusal is looked for.
+_LEAVE_OUT = re.compile(rf"{_NOT}(?:{_POSTING}|{_PUTTING})(?:\s+(?!(?:it|that|this|them)\b)[\w']+){{0,3}}?\s+(?:nits?|nitpicks?|notes?|minor|small|low|trivial|style|own|extra|additional|other|separate|long|first|second|third|last|number \d+|findings? #?\d+)\b[^.,;\n]*", re.IGNORECASE)
 _ASKS_ABOUT = re.compile(r"^\W*(?:did|have|has|had|was|were|why|when|where|is|does|how)\b", re.IGNORECASE)          # "did you post it?" asks, it does not ask for it
 # The same question with the pull request or GitHub named. Narrower, because a full request may start with "have a look at PR 7 and..." or "when you're done...".
 _ASKS_IF_POSTED = re.compile(r"^\W*(?:did|have|has|had|was|were)\s+(?:you|it|that|they|those|these|we|sonic)\b[^.?!\n]{0,60}\b(?:post|publish|submit|send|leave|put|push|share|add|write|comment)\b", re.IGNORECASE)
-_PLACES = r"(?:linkedin|instagram|slack|discord|muse|calendar|blog|feed)"
+# A place to post to, unless the word only says which pull request is meant ("your findings on the muse PR", "the slack notifier PR").
+_PLACES = (r"(?:linkedin|instagram|slack|discord|muse|calendar|blog|feed)"
+           r"(?![\w'-]*(?:\s+(?!(?:for|about|of|from|on|to|instead|not|before|after)\b)[\w-]+){0,2}\s+(?:prs?|pull[- ]?requests?)\b)")
 _ELSEWHERE = re.compile(rf"\b{_PLACES}\b", re.IGNORECASE)
 _TO_ELSEWHERE = re.compile(rf"\b(?:post|publish|submit|send|put|push|share|add|write|comment)\b[^.,;\n]{{0,80}}\b(?:to|on|onto|in|into)\s+(?:(?:my|our|the)\s+)?{_PLACES}\b", re.IGNORECASE)
 # "post it tomorrow", "post it after opus reviews": not now. "Post it when you're done" is now: Sonic's own review is what it waits for.
