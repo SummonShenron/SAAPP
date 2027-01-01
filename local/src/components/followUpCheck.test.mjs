@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { placeFollowUp, unshown, watchForFollowUp } from './followUpCheck.ts';
+import { readFileSync } from 'node:fs';
+import { DUE_RETRY_MS, dueClock, isShown, placeFollowUp, watchForFollowUp, writeOut } from './followUpCheck.ts';
 
 function setup(overrides = {}) {
   const seen = { asked: 0, arrived: [] };
@@ -94,11 +95,137 @@ test('one the server wrote a while ago goes above what was sent since', () => {
   assert.deepEqual(ids(placeFollowUp(chat, { id: 'q', sentAt: '2026-10-09T09:00:00+00:00' }, null)), ['old', 'turn', 'reply', 'q']);
 });
 
-test('a posted reminder sent again is given to the page once, oldest first', () => {
-  const seen = new Set();
-  const first = { sent_at: '2027-01-01T15:00:00+00:00' };
-  const second = { sent_at: '2027-01-01T15:05:00+00:00' };
-  assert.deepEqual(unshown(seen, second, [first, second]), [first, second]);
-  assert.deepEqual(unshown(seen, null, [first, second]), []);
-  assert.deepEqual(unshown(seen, undefined, undefined), []);
+const held = (start = []) => {
+  const chat = { messages: start };
+  chat.update = change => { chat.messages = change(chat.messages); };
+  return chat;
+};
+// The words are let out when the test says, as the real pacer does over a moment.
+const typist = () => {
+  const made = [];
+  const pacer = release => {
+    const one = { push: text => { one.words = text; }, drain: done => { one.done = done; } };
+    one.type = () => { release(one.words); one.done(); };
+    made.push(one);
+    return one;
+  };
+  return { made, pacer };
+};
+const reminder = (id, reminderId, text = 'call mom', sentAt = '2027-01-01T15:00:00+00:00') => ({ id, reminderId, text, sentAt });
+
+test('two reminders posted in one pass share a time and are both shown', () => {
+  const chat = held();
+  const { made, pacer } = typist();
+  writeOut(reminder('a', 'r1', 'one'), null, chat.update, pacer);
+  writeOut(reminder('b', 'r2', 'two'), null, chat.update, pacer);
+  made.forEach(one => one.type());
+  assert.deepEqual(chat.messages.map(m => m.text), ['one', 'two']);
+});
+
+test('a reminder arrives empty, writes its words and stops streaming', () => {
+  const chat = held();
+  const { made, pacer } = typist();
+  writeOut(reminder('a', 'r1'), null, chat.update, pacer);
+  assert.deepEqual([chat.messages[0].text, chat.messages[0].streaming], ['', true]);
+  made[0].type();
+  assert.deepEqual([chat.messages[0].text, chat.messages[0].streaming], ['call mom', false]);
+});
+
+test('one the chat shows is not written again, and one the chat lost is', () => {
+  const chat = held();
+  const { made, pacer } = typist();
+  writeOut(reminder('a', 'r1'), null, chat.update, pacer);
+  made[0].type();
+  const before = chat.messages;
+  writeOut(reminder('b', 'r1'), null, chat.update, pacer);          // the server sends it again
+  made[1].type();
+  assert.equal(chat.messages, before);
+  assert.equal(isShown(chat.messages, reminder('c', 'r1')), true);
+
+  chat.messages = [{ id: 'history', text: 'read before the reminder was saved' }];          // the history arrives late and replaces the list
+  assert.equal(isShown(chat.messages, reminder('c', 'r1')), false);
+  writeOut(reminder('c', 'r1'), null, chat.update, pacer);
+  made[2].type();
+  assert.deepEqual(chat.messages.map(m => m.text), ['read before the reminder was saved', 'call mom']);
+});
+
+test('a list replaced while it is writing is left alone', () => {
+  const chat = held();
+  const { made, pacer } = typist();
+  writeOut(reminder('a', 'r1'), null, chat.update, pacer);
+  const replaced = [{ id: 'other', text: 'another chat' }];
+  chat.messages = replaced;
+  made[0].type();
+  assert.equal(chat.messages, replaced);
+});
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+// The clock with the real look loop, as the hook wires them.
+function timed(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const state = { busy: false, told: [], answer: null };
+  const clock = dueClock(() => { void watch.look(); });
+  const watch = watchForFollowUp({
+    ask: async () => {
+      state.told.push(clock.take());
+      await new Promise(resolve => { state.answer = resolve; });
+      return { message: null };
+    },
+    hidden: () => false,
+    busy: () => state.busy,
+    arrived: () => {},
+  });
+  return { state, clock, watch };
+}
+
+test('the look at the due time is told it is due, and one before it is not', async t => {
+  const { state, clock, watch } = timed(t);
+  clock.expect(5);
+  void watch.look();
+  state.answer(); await flush();
+  t.mock.timers.tick(5500);
+  assert.deepEqual(state.told, [false, true]);
+  state.answer(); await flush();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(state.told, [false, true]);
+});
+
+test('a look still waiting at the due time does not use it up: the next one is told', async t => {
+  const { state, clock, watch } = timed(t);
+  clock.expect(5);
+  void watch.look();
+  t.mock.timers.tick(5500);
+  assert.deepEqual(state.told, [false]);
+  state.answer(); await flush();
+  t.mock.timers.tick(DUE_RETRY_MS);
+  assert.deepEqual(state.told, [false, true]);
+});
+
+test('while a reply is being written the due look is tried again, and asks once it is done', t => {
+  const { state, clock } = timed(t);
+  state.busy = true;
+  clock.expect(2);
+  t.mock.timers.tick(2500);
+  t.mock.timers.tick(DUE_RETRY_MS);
+  assert.deepEqual(state.told, []);
+  state.busy = false;
+  t.mock.timers.tick(DUE_RETRY_MS);
+  assert.deepEqual(state.told, [true]);
+});
+
+test('an ended clock asks nothing, even when an answer comes in late', t => {
+  const { state, clock } = timed(t);
+  clock.expect(2);
+  clock.end();
+  clock.expect(2);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(state.told, []);
+});
+
+test('the chat page writes a reminder out through these', () => {
+  const page = readFileSync(new URL('../pages/Chat.tsx', import.meta.url), 'utf8');
+  assert.match(page, /if \(isShown\(shownMessagesRef\.current, arriving\)\) return;/);
+  assert.match(page, /writeOut\(arriving, abortControllerRef\.current \? turnMessageIdRef\.current : null, setMessages, release => new StreamPacer\(release\)\);/);
+  assert.match(page, /reminderId: typeof m\.reminder_id === 'string' \? m\.reminder_id : undefined,/);
 });

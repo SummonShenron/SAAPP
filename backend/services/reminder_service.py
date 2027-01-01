@@ -149,19 +149,27 @@ async def _post(db: Any, username: str, session_id: str, doc: Dict[str, Any], ch
     key = f"{username}::{session_id}"
     if busy(key) or not await asyncio.to_thread(_claim, db, doc, now):
         return None
+    written = ""
+
+    async def wait_again() -> None:          # the words are kept on it, so that the next look posts them without paying to write them again
+        await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"state": reminders.PENDING, **({"written": written} if written else {})}})
+
     try:
         tz_name = await asyncio.to_thread(get_user_timezone, username)
         state = await asyncio.to_thread(initiation.load_state, db, username)
         quiet = bool(state["quiet_until"] and now < state["quiet_until"])
-        written = "" if quiet else await _words(username, doc, now, tz_name, write)          # before the chat is read: it takes seconds
+        written = "" if quiet else doc.get("written") or await _words(username, doc, now, tz_name, write)          # before the chat is read: it takes seconds
         text = written or message_for(doc, now, tz_name, quiet)
+        if busy(key):          # a reply started while it was being written: the chat is not read or brought up to date under a running turn
+            await wait_again()
+            return None
         if key not in chat_sessions:
             chat_sessions[key] = await asyncio.to_thread(load, username, session_id)
         else:
             await asyncio.to_thread(sync, username, session_id, chat_sessions[key])
         transcript: List[Any] = chat_sessions[key]
         if busy(key):
-            await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"state": reminders.PENDING}})
+            await wait_again()
             return None
         message = stamp(AIMessage(content=text, additional_kwargs={initiation.KIND_KEY: KIND, MARK: doc["_id"]}), now)
         await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"sent_session": session_id}})          # where to look if the rest is interrupted
@@ -172,7 +180,7 @@ async def _post(db: Any, username: str, session_id: str, doc: Dict[str, Any], ch
             transcript.remove(message)
             raise
     except Exception:
-        await asyncio.to_thread(db[reminders.COLLECTION].update_one, {"_id": doc["_id"]}, {"$set": {"state": reminders.PENDING}})
+        await wait_again()
         raise
     sent_at = message.additional_kwargs["sent_at"]
     try:
@@ -203,7 +211,7 @@ async def for_page(db: Any, username: str, session_id: str, chat_sessions: Dict[
         return None
 
 
-async def page_extras(db: Any, username: str, session_id: str, chat_sessions: Dict[str, Any], *, load: Callable, sync: Callable, now: Optional[datetime] = None) -> Dict[str, Any]:
+async def page_extras(db: Any, username: str, session_id: str, chat_sessions: Dict[str, Any], *, load: Callable, sync: Callable, busy: Callable, now: Optional[datetime] = None) -> Dict[str, Any]:
     """Beside the one message: "recent", what was posted in this chat lately, so that a second tab or device shows it too (one page is handed it first, and the page skips what it has);
     and "next_in", the seconds until the next reminder when that is before the page would ask again, so it asks at the time. Never raises."""
     found: Dict[str, Any] = {"recent": [], "next_in": None}
@@ -213,8 +221,9 @@ async def page_extras(db: Any, username: str, session_id: str, chat_sessions: Di
             return found
         sent = await asyncio.to_thread(lambda: list(db[reminders.COLLECTION].find({"username": username, "state": reminders.SENT, "sent_session": session_id})))
         lately = [doc for doc in sent if isinstance(doc.get("sent_at"), str) and moment - datetime.fromisoformat(doc["sent_at"]) < SHOWN_FOR]
-        if lately:
-            key = f"{username}::{session_id}"
+        key = f"{username}::{session_id}"
+        # Not under a running reply: bringing the shared transcript up to date while a turn saves to it can add the turn's messages twice. The page asks again within half a minute.
+        if lately and not busy(key):
             if key not in chat_sessions:
                 chat_sessions[key] = await asyncio.to_thread(load, username, session_id)
             else:

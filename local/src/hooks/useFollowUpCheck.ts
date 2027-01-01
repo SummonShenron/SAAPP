@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestConversationOpening, requestDueReminder, type OpeningMessage, type ReminderMessage } from '../api';
-import { LOOK_EVERY_MS, REMINDER_EVERY_MS, unshown, watchForFollowUp } from '../components/followUpCheck';
+import { LOOK_EVERY_MS, REMINDER_EVERY_MS, dueClock, watchForFollowUp } from '../components/followUpCheck';
 
 /** Asks again when the tab comes back and every few minutes while it shows. Opening the conversation asks too (Chat.tsx).
  * A reminder is asked after every half minute, hidden tab or not, and at its own time when the server says one is about due.
@@ -18,20 +18,16 @@ export function useFollowUpCheck(sessionId: string, enabled: boolean, busy: () =
       busy: () => latest.current.busy(),
       arrived: message => latest.current.arrived(message),
     });
-    const seen = new Set<string>();
-    let soon: number | undefined;
-    let dueNow = false;          // this look was set for a reminder's own time, so what is being waited on is Sonic writing it
+    const clock = dueClock(() => remind());
     const reminders = watchForFollowUp<ReminderMessage[]>({
       ask: async signal => {
-        const due = dueNow;
-        dueNow = false;
+        const due = clock.take() && document.visibilityState !== 'hidden';          // what is then waited on is Sonic writing it
         if (due) setWriting(true);
         try {
           const answer = await requestDueReminder(sessionId, document.visibilityState === 'hidden', signal);
-          window.clearTimeout(soon);
-          if (typeof answer.next_in === 'number') soon = window.setTimeout(() => { dueNow = document.visibilityState !== 'hidden'; remind(); }, answer.next_in * 1000 + 500);
-          const fresh = unshown(seen, answer.message, answer.recent);
-          return { message: fresh.length ? fresh : null };
+          clock.expect(answer.next_in);
+          const posted = [...(answer.recent ?? []), ...(answer.message ? [answer.message] : [])];          // the page skips what its chat already shows
+          return { message: posted.length ? posted : null };
         } finally {
           if (due) setWriting(false);
         }
@@ -52,7 +48,7 @@ export function useFollowUpCheck(sessionId: string, enabled: boolean, busy: () =
       setWriting(false);
       window.clearInterval(timer);
       window.clearInterval(reminderTimer);
-      window.clearTimeout(soon);
+      clock.end();
       document.removeEventListener('visibilitychange', look);
     };
   }, [sessionId, enabled]);

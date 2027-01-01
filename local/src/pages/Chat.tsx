@@ -111,7 +111,7 @@ import PeerNoteCard from '../components/PeerNoteCard';
 import { placePeerNotes, type PeerNote } from '../components/peerNotes';
 import { usePeerNotes } from '../hooks/usePeerNotes';
 import { useFollowUpCheck } from '../hooks/useFollowUpCheck';
-import { placeFollowUp } from '../components/followUpCheck';
+import { placeFollowUp, isShown, writeOut } from '../components/followUpCheck';
 import { StreamPacer } from '../components/streamPacer';
 import { startInitialPin } from './initialPin';
 import { StreamFollower } from './streamFollow';
@@ -170,6 +170,7 @@ interface Message {
   initiated?: boolean;
   // A reminder posted at its time: it does not take the buttons off an approval card above it.
   reminder?: boolean;
+  reminderId?: string;
   // The opener delivered a letter to later (backend/utils/letters.py): its id, so a guess can be answered with Held up / Didn't / Not sure under it.
   letterId?: string;
   // Set on a reply that is really a failure notice (see chatErrors.ts): the technical line for the "Details" disclosure, whether sending again is
@@ -272,6 +273,7 @@ function mapServerMessage(m: any): Message {
     hadFiles: (Array.isArray(m.attachments) && m.attachments.length > 0) || (Array.isArray(m.attachment_names) && m.attachment_names.length > 0) ? true : undefined,
     initiated: m.initiated === true ? true : undefined,
     reminder: typeof m.reminder_id === 'string' ? true : undefined,
+    reminderId: typeof m.reminder_id === 'string' ? m.reminder_id : undefined,
     letterId: typeof m.letter_id === 'string' && m.letter_id && m.letter_kind === 'prediction' ? m.letter_id : undefined,
     memorySources: m.memory_sources && (m.memory_sources.notes?.length || m.memory_sources.facts?.length) ? m.memory_sources : undefined,
   };
@@ -1338,16 +1340,14 @@ useEffect(() => {
   // What home Sonnet or Muse passed to Sonic that this chat shows (hooks/usePeerNotes.ts). A guest has neither.
   const peerNotes = usePeerNotes(sessionId, !isEmbedded && !isGuestPrincipal(principal), messages.length);
   // A plan's time can pass while the chat stays open: look again when the tab comes back and every few minutes (never while a reply is being written).
-  // A reminder writes itself out like a reply, so the person sees Sonic saying it and the page follows it down (a message put there whole landed below the screen).
+  // A reminder writes itself out like a reply (components/followUpCheck.ts writeOut). The server sends a posted one again for a while, so what this chat shows decides what is new.
+  const shownMessagesRef = useRef(messages);
+  useEffect(() => { shownMessagesRef.current = messages; });
   const writeOutReminder = (message: any) => {
     const arriving = mapServerMessage(message);
+    if (isShown(shownMessagesRef.current, arriving)) return;
     setHasChatted(true);          // a new chat shows the welcome screen instead of its messages
-    const replyingTo = abortControllerRef.current ? turnMessageIdRef.current : null;
-    setMessages(prev => placeFollowUp(prev, { ...arriving, text: '', streaming: true }, replyingTo));
-    const change = (to: (m: Message) => Message) => setMessages(prev => (prev.some(m => m.id === arriving.id) ? prev.map(m => (m.id === arriving.id ? to(m) : m)) : prev));
-    const pacer = new StreamPacer(words => change(m => ({ ...m, streaming: true, text: m.text + words })));
-    pacer.push(arriving.text);
-    pacer.drain(() => change(m => ({ ...m, streaming: false })));
+    writeOut(arriving, abortControllerRef.current ? turnMessageIdRef.current : null, setMessages, release => new StreamPacer(release));
   };
   const reminderWriting = useFollowUpCheck(sessionId, !isEmbedded && !isGuestPrincipal(principal), () => !!abortControllerRef.current,
     message => setMessages(prev => placeFollowUp(prev, mapServerMessage(message), abortControllerRef.current ? turnMessageIdRef.current : null)),

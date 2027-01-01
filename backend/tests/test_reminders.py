@@ -870,7 +870,7 @@ def test_a_hidden_tab_leaves_it_for_a_moment(db, chats, spend):
 
 
 def extras(chats, db, now, session=CHAT):
-    return asyncio.run(service.page_extras(db, USER, session, chats.sessions, load=chats.load, sync=chats.kw(now)["sync"], now=now))
+    return asyncio.run(service.page_extras(db, USER, session, chats.sessions, load=chats.load, sync=chats.kw(now)["sync"], busy=lambda key: chats.busy, now=now))
 
 
 def test_a_second_page_is_shown_what_the_first_was_handed(db, chats, spend):
@@ -905,6 +905,7 @@ def test_the_endpoint_gives_the_writer_and_the_extras(monkeypatch):
         return None
 
     async def page_extras(db, username, session, sessions, **kw):
+        assert kw["busy"] is app.steering.is_running
         return {"recent": ["one"], "next_in": 5}
 
     async def writer(username, prompt):
@@ -947,3 +948,56 @@ def test_only_a_reminder_the_model_wrote_is_counted_as_written(db, chats, spend,
     set_for_seven(db)
     asked_for_it(chats, db, write)
     assert counted.count("reminder_sent") == 1 and counted.count("reminder_sent_written") == counted_as_written
+
+
+# ---- a reply that starts while it is being written --------------------------------------------------------------------------------------------------
+
+class Interrupting(Writer):
+    """The person sends a message while the reminder is being written."""
+
+    def __init__(self, chats):
+        super().__init__()
+        self.chats = chats
+
+    async def __call__(self, username, prompt):
+        self.chats.busy = True
+        return await super().__call__(username, prompt)
+
+
+def test_it_is_written_once_however_long_the_reply_takes(db, chats, spend):
+    set_for_seven(db)
+    write, synced = Interrupting(chats), []
+    chats.sessions[f"{USER}::{CHAT}"] = chats.load(USER, CHAT)          # a chat that is already open, which a post brings up to date first
+    keep = chats.kw
+    chats.kw = lambda now: {**keep(now), "sync": lambda *a: synced.append(a)}
+    assert asked_for_it(chats, db, write) is None and synced == [] and CHAT not in chats.saved
+    chats.busy = False
+    later = Writer(says="something else")
+    assert asked_for_it(chats, db, later, now=at(7, 2))["content"] == "Time to head out!" and later.prompts == [] and len(spend) == 1
+
+
+def test_a_save_that_fails_does_not_pay_to_write_it_again(db, chats, spend):
+    set_for_seven(db)
+    chats.fails = True
+    write = Writer()
+    assert asked_for_it(chats, db, write) is None
+    chats.fails = False
+    assert asked_for_it(chats, db, write, now=at(7, 1))["content"] == "Time to head out!" and len(write.prompts) == 1
+
+
+def test_kept_words_are_not_posted_in_a_safety_context(db, chats, spend, monkeypatch):
+    set_for_seven(db)
+    write = Interrupting(chats)
+    asked_for_it(chats, db, write)
+    chats.busy = False
+    monkeypatch.setattr(service.initiation, "load_state", lambda db, username: {"quiet_until": at(23)})
+    assert asked_for_it(chats, db, write, now=at(7, 2))["content"] == "Hey, it's 7:00 AM. This is the reminder you asked for."
+
+
+def test_a_page_is_not_handed_older_ones_under_a_running_reply(db, chats, spend):
+    set_for_seven(db)
+    asked_for_it(chats, db, Writer())
+    chats.busy = True
+    reached = []
+    found = asyncio.run(service.page_extras(db, USER, CHAT, chats.sessions, load=lambda *a: reached.append(a), sync=lambda *a: reached.append(a), busy=lambda key: True, now=at(7, 1)))
+    assert found == {"recent": [], "next_in": None} and reached == []

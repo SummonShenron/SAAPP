@@ -5760,7 +5760,7 @@ async def reminder_due(payload: ReminderCheck, current_user = Depends(get_member
     username, session_id, db = current_user.get("sub"), payload.session_id.strip(), get_db()
     message = await reminder_service.for_page(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, save=save_conversation_turn,
                                               busy=steering.is_running, write=reminder_service.write_with_their_model, hidden=payload.hidden)
-    return {"message": message, **await reminder_service.page_extras(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages)}
+    return {"message": message, **await reminder_service.page_extras(db, username, session_id, chat_sessions, load=load_session_messages, sync=sync_session_messages, busy=steering.is_running)}
 
 
 @app.get("/api/settings/target-doc")
