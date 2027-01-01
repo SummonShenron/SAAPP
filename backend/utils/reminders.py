@@ -400,7 +400,7 @@ def turn_line(db: Any, username: str, session_id: str, message: str, now: Option
 
 # The declining or changing words have to be about the ping itself: "never" and "stop" often belong to the reason ("i never wake up on time, ping me at 7").
 _DECLINES = re.compile(
-    r"\b(?:don't|do not|no need(?: to| for)?|never|stop|no more)\b"
+    r"\b(?:don'?t|do not|no need(?: to| for)?|never|stop|no more)\b"
     r"(?: (?:need|want|you|to|have to|bother|keep|send|sending|set|setting|give|giving|me|a|an|the|any|another|that|this|my|more|mind|please|even))*"
     r" (?:(?:ping|message|remind|tell|nudge|wake|wish|text|pinging|messaging|reminding|telling|nudging|waking|texting) me|pings?|nudges?|reminders?|alarms?|shouts?|let me know|check(?:ing)? in (?:with|on) me)\b",
     re.IGNORECASE)
@@ -440,14 +440,18 @@ def _clashes(said: str, plain: str) -> bool:
     if not _numbers_said(plain) <= _numbers_said(said):
         return True
     # "in 20 minutes" is the same whatever day it is said about, so only a clock time loses something when their day or "am" is left out.
+    # Left out is judged from the start of the request's own clause: "tomorrow ping me at 7" names a day, "i have a meeting tomorrow, ping me at 8pm" and "good morning" do not.
+    asked = _PLAIN_ASK.search(said)
+    request = said[max(said.rfind(mark, 0, asked.start()) for mark in (".", "!", "?", ",", ";", " so ")) + 1:] if asked else said
+    request = re.sub(r"\bgood (?:morning|afternoon|evening|night)\b", "", request)
     relative = bool(re.search(r"\bin (?:\d|\w+(?: \w+)? (?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b)", plain))
     for pattern in (r"\d\s?am\b|\bmorning\b", r"\d\s?pm\b|\b(?:afternoon|evening|night|tonight)\b"):
-        theirs, written = bool(re.search(pattern, said)), bool(re.search(pattern, plain))
-        if (written and not theirs) or (theirs and not written and not relative):
+        written = bool(re.search(pattern, plain))
+        if (written and not re.search(pattern, said)) or (not written and not relative and re.search(pattern, request)):
             return True
     days = r"\b(?:today|tonight|tomorrow|noon|midnight|" + "|".join(_WEEKDAYS) + r")\b"
-    theirs, written = set(re.findall(days, said)), set(re.findall(days, plain))
-    if written - theirs or (not relative and theirs - {"today", "tonight"} - written):
+    written = set(re.findall(days, plain))
+    if written - set(re.findall(days, said)) or (not relative and set(re.findall(days, request)) - {"today", "tonight"} - written):
         return True
     units = [{word[0] for word in re.findall(r"\b(second|sec|minute|min|hour|hr)s?\b", text)} for text in (said, plain)]
     if units[0] and not units[1] <= units[0]:

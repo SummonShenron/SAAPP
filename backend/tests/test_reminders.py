@@ -753,12 +753,17 @@ def test_the_router_is_told_what_is_not_a_reminder():
     ("ping me in 20 min so i can stop this", "remind me in 20 min to stop this"),
     ("good morning! ping me in 20 min", "remind me in 20 min"),
     ("ping me at 7 tonight", "remind me at 7pm"),
+    ("good morning! ping me at 3", "remind me at 3"),
+    ("i was up all night, give me a shout at 3 to nap", "remind me at 3 to nap"),
+    ("i have a meeting tomorrow, ping me at 8pm to prep", "remind me at 8pm to prep"),
+    ("good morning can you ping me at 3", "remind me at 3"),
+    ("i work monday so ping me at 9pm to sleep", "remind me at 9pm to sleep"),
 ])
 def test_the_reason_for_asking_does_not_refuse_it(db, message, asked):
     assert "REMINDER SET" in reading(db, message, asked) and len(reminders.pending(db, USER)) == 1
 
 
-@pytest.mark.parametrize("message", ["stop pinging me at 7", "please don't send me a reminder at 7", "no need to wake me at 7", "never mind the ping at 7", "don’t ping me at 7"])
+@pytest.mark.parametrize("message", ["stop pinging me at 7", "please don't send me a reminder at 7", "no need to wake me at 7", "never mind the ping at 7", "don’t ping me at 7", "dont ping me at 7"])
 def test_declining_the_ping_itself_still_sets_nothing(db, message):
     assert reading(db, message, "remind me at 7") == "" and reminders.pending(db, USER) == []
 
@@ -775,6 +780,9 @@ def test_a_change_asked_before_the_request_is_still_a_change(db, message, asked)
     ("ping me tomorrow at 7", "remind me at 7"),
     ("ping me at 7am", "remind me at 7"),
     ("ping me friday at 7", "remind me at 7"),
+    ("tomorrow ping me at 7", "remind me at 7"),
+    ("tomorrow morning can you give me a shout at 9", "remind me at 9"),
+    ("on friday can you ping me at 7", "remind me at 7"),
 ])
 def test_a_day_or_half_of_the_day_left_out_is_noticed(db, message, asked):
     assert "REMINDER NOT SET" in reading(db, message, asked) and reminders.pending(db, USER) == []
