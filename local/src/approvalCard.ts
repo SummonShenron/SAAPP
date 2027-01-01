@@ -11,7 +11,13 @@ export function isApprovalCard(text: string | undefined | null): boolean {
   return content.includes('Approval Required') && /Please Approve\b/.test(content);
 }
 
-/** Only the newest message can be answered: the server reads the card two messages back, so an older card's buttons would approve nothing. */
+/** The message whose card can still be answered: the newest one, not counting reminders posted since (the server looks past them too). */
+export function answerableId(messages: ReadonlyArray<{ id: string; reminder?: boolean }>): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) if (!messages[i].reminder) return messages[i].id;
+  return undefined;
+}
+
+/** Only that message can be answered: the server reads the card their reply answers, so an older card's buttons would approve nothing. */
 export function showsApprovalButtons(text: string | undefined | null, isLatest: boolean, loading: boolean): boolean {
   return isLatest && !loading && isApprovalCard(text);
 }

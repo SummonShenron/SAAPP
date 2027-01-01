@@ -11,6 +11,7 @@ this is the one place that knows all of them, and a test pins the list:
 - the backups of facts that sorting them by part of life (memory_domains.py) kept so it can be undone (`user_memory_domain_backups`)
 - the dates of the times they came to Sonic upset about one of their people (`user_recurring_struggles`, backend/utils/recurring_struggles.py)
 - the moments from their history with Sonic it may bring up (`shared_moments`, backend/utils/shared_moments.py)
+- the reminders they asked for (`user_reminders`, backend/utils/reminders.py)
 - the letters to later written for them, sealed or opened (`letters`, backend/utils/letters.py)
 - the views Sonic told them it holds (`sonic_said_views`, backend/utils/own_views.py) and the numbers on what tends to land with them (`what_lands`, backend/utils/what_lands.py)
 - their memory.md and Sonic's scratch files (`sonic_folder`, backend/utils/sonic_folder.py)
@@ -52,6 +53,7 @@ from backend.utils.pr_review_store import COLLECTION as PR_REVIEWS_COLLECTION
 from backend.utils.muse_link import REQUESTS as MUSE_REQUESTS_COLLECTION
 from backend.utils.sonnet_link import THREADS as SONNET_THREADS_COLLECTION
 from backend.utils.checkins import COLLECTION as CHECKINS_COLLECTION
+from backend.utils.reminders import COLLECTION as REMINDERS_COLLECTION
 from backend.utils.muse_checkins import COLLECTION as MUSE_CHECKINS_COLLECTION
 from backend.utils.agent_channel import COLLECTION as CHANNEL_COLLECTION
 from backend.utils.shared_ledger import COLLECTION as LEDGER_COLLECTION
@@ -64,21 +66,21 @@ COMPACTION_EVENTS_COLLECTION = "memory_compaction_events"
 # Every collection erased by username, in the order they are emptied: the live notes first, then the copies kept of them.
 ERASED_COLLECTIONS = (USER_MEMORY_COLLECTION, CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, COMPACTION_EVENTS_COLLECTION, DOMAIN_BACKUP_COLLECTION, STRUGGLES_COLLECTION, MOMENTS_COLLECTION, LETTERS_COLLECTION, OWN_VIEWS_COLLECTION, WHAT_LANDS_COLLECTION,
                       SONIC_FOLDER_COLLECTION, ANSWER_LENGTHS_COLLECTION, EDIT_LANDING_COLLECTION, TRAINING_PAIRS_COLLECTION,
-                      GITHUB_NOTICES_COLLECTION, GITHUB_WATCHES_COLLECTION, GITHUB_INVESTIGATIONS_COLLECTION, PR_REVIEWS_COLLECTION, MUSE_REQUESTS_COLLECTION, SONNET_THREADS_COLLECTION, CHECKINS_COLLECTION, MUSE_CHECKINS_COLLECTION, CHANNEL_COLLECTION, LEDGER_COLLECTION, CURIOSITY_COLLECTION, PEER_ASKS_COLLECTION, AB_PICK_USAGE_COLLECTION, TRAINING_SNAPSHOTS_COLLECTION, TRAINING_RATINGS_COLLECTION)
+                      GITHUB_NOTICES_COLLECTION, GITHUB_WATCHES_COLLECTION, GITHUB_INVESTIGATIONS_COLLECTION, PR_REVIEWS_COLLECTION, MUSE_REQUESTS_COLLECTION, SONNET_THREADS_COLLECTION, CHECKINS_COLLECTION, MUSE_CHECKINS_COLLECTION, CHANNEL_COLLECTION, LEDGER_COLLECTION, CURIOSITY_COLLECTION, PEER_ASKS_COLLECTION, AB_PICK_USAGE_COLLECTION, TRAINING_SNAPSHOTS_COLLECTION, TRAINING_RATINGS_COLLECTION, REMINDERS_COLLECTION)
 
 
 def stored_counts(db: Any, username: str) -> Dict[str, int]:
     """What exists besides the facts the page lists: {"notes": notes from past conversations, "archived": archived copies of notes and
-    facts}. Zeros when there is no database. Never raises."""
+    facts, "reminders": reminders set, waiting or posted}. Zeros when there is no database. Never raises."""
     if db is None or is_guest(username):
-        return {"notes": 0, "archived": 0}
+        return {"notes": 0, "archived": 0, "reminders": 0}
     try:
         notes = db[USER_MEMORY_COLLECTION].count_documents({"username": username})
         archived = sum(db[name].count_documents({"username": username}) for name in (CHUNK_ARCHIVE_COLLECTION, FACT_ARCHIVE_COLLECTION, DOMAIN_BACKUP_COLLECTION))
-        return {"notes": int(notes), "archived": int(archived)}
+        return {"notes": int(notes), "archived": int(archived), "reminders": int(db["user_reminders"].count_documents({"username": username}))}
     except Exception:
         logger.exception("[MemoryErase] Could not count stored memory for %s", username)
-        return {"notes": 0, "archived": 0}
+        return {"notes": 0, "archived": 0, "reminders": 0}
 
 
 def erase_user_memory(db: Any, username: str) -> Dict[str, Any]:

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { APPROVE_TEXT, REJECT_TEXT, isApprovalCard, showsApprovalButtons } from './approvalCard.ts';
+import { APPROVE_TEXT, REJECT_TEXT, answerableId, isApprovalCard, showsApprovalButtons } from './approvalCard.ts';
 
 const CARD = '**Approval Required**\n\nReady to create a Pull Request\n\n*Please Approve, Modify parameters, or Reject this action.*';
 const COMMIT_CARD = '**Approval Required**\n\nA commit of 3 files.\n\n*Nothing is committed until you approve. Please Approve or Reject.*';
@@ -23,6 +23,15 @@ test('buttons show on the newest card only, and not while a reply is on its way'
   assert.equal(showsApprovalButtons('hello', true, false), false);
 });
 
+test('a reminder posted under a card leaves the card the one to answer', () => {
+  const card = { id: 'card' }, reminder = { id: 'later', reminder: true };
+  assert.equal(answerableId([{ id: 'ask' }, card, reminder, { id: 'again', reminder: true }]), 'card');
+  assert.equal(answerableId([card, { id: 'reply' }]), 'reply');
+  assert.equal(answerableId([]), undefined);
+  const chat = readFileSync(new URL('./pages/Chat.tsx', import.meta.url), 'utf8');
+  assert.match(chat, /reminder: typeof m\.reminder_id === 'string'/);
+});
+
 test('the words they send are ones the server reads as approving and rejecting', () => {
   // the same patterns as APPROVAL_PATTERN and REJECTION_PATTERN in backend/services/agent_workflow.py
   const source = readFileSync(new URL('../../backend/services/agent_workflow.py', import.meta.url), 'utf8');
@@ -35,6 +44,6 @@ test('the words they send are ones the server reads as approving and rejecting',
 
 test('the chat shows the buttons under the latest approval card and answers by sending the word', () => {
   const chat = readFileSync(new URL('./pages/Chat.tsx', import.meta.url), 'utf8');
-  assert.match(chat, /showsApprovalButtons\(msg\.text, messages\[messages\.length - 1\]\?\.id === msg\.id, loading\)/);
+  assert.match(chat, /showsApprovalButtons\(msg\.text, answerableId\(messages\) === msg\.id, loading\)/);
   assert.match(chat, /<ApprovalButtons onAnswer=\{text => handleSendMessageRef\.current\(text, attachmentsRef\.current\)\} \/>/);
 });

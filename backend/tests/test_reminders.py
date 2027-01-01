@@ -1,0 +1,528 @@
+"""Reminders at a named time: reading the request (backend/utils/reminders.py) and posting it in the chat (backend/services/reminder_service.py)."""
+import asyncio
+from datetime import timedelta
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+
+from backend.services import reminder_service as service
+from backend.tests.fake_runner_db import FakeDB
+from backend.utils import app_utils, initiation, memory_erase, reminders, self_counters
+from backend.utils.time_utils import local_now
+
+USER, TZ, CHAT = "jack", "America/Chicago", "chat-1"
+WEEKDAYS = reminders._WEEKDAYS
+
+
+def at(hour, minute=0, days=0):
+    """That time on their clock, today or `days` from now."""
+    day = local_now(TZ) + timedelta(days=days)
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+@pytest.fixture(autouse=True)
+def counted(monkeypatch):
+    counts = []
+    monkeypatch.setattr(reminders, "_count", lambda wanted: counts.extend(wanted))
+    monkeypatch.setattr(reminders, "get_user_timezone", lambda username: TZ)
+    monkeypatch.setattr(service, "get_user_timezone", lambda username: TZ)
+    return counts
+
+
+@pytest.fixture()
+def db():
+    return FakeDB()
+
+
+def read(message, now):
+    return reminders.read(message, now, TZ)
+
+
+# ---- reading the request -----------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message, now, hour, minute, days, words", [
+    ("hey remind me at 7 that i need to leave, or need to get up, etc", at(6, 25), 7, 0, 0, "i need to leave, or need to get up, etc"),
+    ("remind me at 7 to leave", at(14), 19, 0, 0, "leave"),
+    ("remind me at 7 to leave", at(20), 7, 0, 1, "leave"),
+    ("Can you remind me to call the dentist at 3:30pm please", at(10), 15, 30, 0, "call the dentist"),
+    ("remind me to stretch at 9 p.m.", at(10), 21, 0, 0, "stretch"),
+    ("remind me at 6 tomorrow to water the plants", at(10), 18, 0, 1, "water the plants"),
+    ("remind me tomorrow at 9 to email them", at(10), 9, 0, 1, "email them"),
+    ("remind me tonight at 8 to take the bins out", at(10), 20, 0, 0, "take the bins out"),
+    ("remind me at noon to eat", at(9), 12, 0, 0, "eat"),
+    ("remind me at 17:15 to head out", at(9), 17, 15, 0, "head out"),
+    ("wake me up at 7", at(22), 7, 0, 1, "wake up"),
+    ("remind me to get up at 7", at(14), 7, 0, 1, "get up"),
+    ("set an alarm for 7:45am", at(6), 7, 45, 0, ""),
+    ("remind me in 20 minutes to check the oven", at(10), 10, 20, 0, "check the oven"),
+    ("remind me to check the oven in an hour and a half", at(10), 11, 30, 0, "check the oven"),
+    ("remind me in half an hour", at(10), 10, 30, 0, ""),
+    ("remind me to book a table for 2 at 6", at(10), 18, 0, 0, "book a table for 2"),
+    ("don't forget to remind me at 5 to stretch", at(10), 17, 0, 0, "stretch"),
+    ("remind me at 4 to open example.com", at(10), 16, 0, 0, "open example.com"),
+    ("at 7 remind me to leave", at(14), 19, 0, 0, "leave"),
+    ("tomorrow at 9, can you remind me to email them", at(10), 9, 0, 1, "email them"),
+    ("in 20 minutes remind me to check the oven", at(10), 10, 20, 0, "check the oven"),
+    ("thanks. also remind me at 4 to stretch. and how was your day?", at(10), 16, 0, 0, "stretch"),
+])
+def test_the_time_and_the_words_are_read(message, now, hour, minute, days, words):
+    found = read(message, now)
+    local = local_now(TZ, found["at"])
+    assert (local.hour, local.minute, (local.date() - now.date()).days, found["text"]) == (hour, minute, days, words)
+
+
+def test_a_weekday_means_the_next_one():
+    now = at(10)
+    for ahead in range(1, 7):
+        name = WEEKDAYS[(now.weekday() + ahead) % 7]
+        local = local_now(TZ, read(f"remind me on {name} at 3 to call", now)["at"])
+        assert ((local.date() - now.date()).days, local.hour) == (ahead, 15)
+    today = WEEKDAYS[now.weekday()]
+    assert (local_now(TZ, read(f"remind me {today} at 8am to call", now)["at"]).date() - now.date()).days == 7
+
+
+@pytest.mark.parametrize("message", [
+    "can you remind me what we said at 7",
+    "remind me how this works",
+    "you didn't remind me at 7",
+    "did you remind me at 7?",
+    "please don't remind me at 7",
+    "the button says \"remind me at 7\"",
+    "i have a date at 7",
+    "set a timer on the page for 7 seconds",
+    "my alarm went off at 7",
+])
+def test_other_talk_sets_nothing(message):
+    assert read(message, at(10)) is None
+
+
+@pytest.mark.parametrize("message, why", [
+    ("remind me to leave", reminders.NO_TIME),
+    ("i have a date at 7, remind me to call them", reminders.NO_TIME),
+    ("remind me tomorrow to leave", reminders.NO_TIME),
+    ("remind me at 25 to leave", reminders.NO_TIME),
+    ("remind me every day at 7 to stretch", reminders.REPEATING),
+    ("remind me on march 3 at 7", reminders.A_DATE),
+    ("remind me in 3 days to check", reminders.A_DATE),
+    ("remind me next week at 2", reminders.A_DATE),
+    ("remind me today at 9am", reminders.PASSED),
+])
+def test_what_cannot_be_one_time_is_refused(message, why):
+    assert read(message, at(14)) == {"why": why}
+
+
+# ---- what the turn does and says ---------------------------------------------------------------------------------------------------------------------
+
+def test_a_reminder_is_kept_and_the_reply_is_told_when(db, counted):
+    now = at(6, 25)
+    line = reminders.turn_line(db, USER, CHAT, "remind me at 7 to leave", now)
+    assert "REMINDER SET" in line and "7:00 AM today" in line and "“leave”" in line and "no phone alarm" in line
+    (kept,) = reminders.pending(db, USER)
+    assert kept["session_id"] == CHAT and reminders.moment(kept) == at(7) and counted == ["reminder_set"]
+    reminders.turn_line(db, USER, CHAT, "remind me at 7 to leave", now)
+    assert len(reminders.pending(db, USER)) == 1
+
+
+def test_one_that_cannot_be_set_says_so_and_keeps_nothing(db, counted):
+    line = reminders.turn_line(db, USER, CHAT, "remind me to leave", at(10))
+    assert "REMINDER NOT SET" in line and "do not say it will" in line and reminders.pending(db, USER) == [] and counted == ["reminder_not_set"]
+
+
+def test_there_is_a_most_that_can_wait(db):
+    for n in range(reminders.MAX_PENDING):
+        reminders.turn_line(db, USER, CHAT, f"remind me in {n + 5} minutes to do {n}", at(10))
+    assert "REMINDER NOT SET" in reminders.turn_line(db, USER, CHAT, "remind me in 90 minutes", at(10))
+    assert len(reminders.pending(db, USER)) == reminders.MAX_PENDING
+
+
+def test_a_worrying_message_keeps_its_reminder_and_none_of_its_words(db):
+    message = "I want to kill myself, remind me at 7 to do the thing"
+    assert reminders.detect_risk_language(message) != reminders.RISK_NONE
+    line = reminders.turn_line(db, USER, CHAT, message, at(6))
+    assert "REMINDER SET" in line and "do the thing" not in line
+    assert [doc["text"] for doc in reminders.pending(db, USER)] == [""]
+
+
+def test_they_can_be_listed_and_removed_and_only_their_own(db, counted):
+    reminders.turn_line(db, USER, CHAT, "remind me at 7 to leave", at(6))
+    reminders.turn_line(db, "other", CHAT, "remind me at 8 to hide", at(6))
+    assert "“leave”" in reminders.turn_line(db, USER, CHAT, "what reminders do i have?", at(6))
+    assert "“leave”" in reminders.turn_line(db, USER, CHAT, "cancel that reminder", at(6))
+    assert reminders.pending(db, USER) == [] and len(reminders.pending(db, "other")) == 1 and "reminder_cancelled" in counted
+    assert "none waiting" in reminders.turn_line(db, USER, CHAT, "cancel my reminders", at(6))
+
+
+def test_every_other_message_adds_nothing_and_a_failure_is_quiet(db):
+    assert reminders.turn_line(db, USER, CHAT, "how was your day?", at(10)) == ""
+    assert reminders.turn_line(None, USER, CHAT, "remind me at 7 to leave", at(6)) == ""
+
+
+# ---- posting it ----------------------------------------------------------------------------------------------------------------------------------------
+
+class Chats:
+    """The conversations as app.py reads and saves them."""
+
+    def __init__(self, monkeypatch, known=(CHAT,)):
+        self.saved, self.sessions, self.busy, self.fails = {}, {}, False, False
+        monkeypatch.setattr(service, "list_user_conversation_summaries", lambda username: [{"session_id": session} for session in known])
+
+    def load(self, username, session_id):          # through the real saved shape, so a mark that is not kept is missing here too
+        return app_utils._deserialize_messages(app_utils._serialize_messages(self.saved.get(session_id, [HumanMessage(content="hi")])))
+
+    def save(self, username, session_id, messages):
+        if self.fails:
+            raise RuntimeError("no database")
+        self.saved[session_id] = list(messages)
+
+    def kw(self, now):
+        return {"load": self.load, "sync": lambda *a: None, "save": self.save, "busy": lambda key: self.busy, "now": now}
+
+    def page(self, db, now, session=CHAT):
+        return asyncio.run(service.for_page(db, USER, session, self.sessions, **self.kw(now)))
+
+    def server(self, db, now):
+        return asyncio.run(service.pass_once(db, self.sessions, **self.kw(now)))
+
+
+@pytest.fixture()
+def chats(monkeypatch):
+    return Chats(monkeypatch)
+
+
+def set_for_seven(db, session=CHAT):
+    reminders.turn_line(db, USER, session, "remind me at 7 to leave", at(6))
+
+
+def test_an_open_page_is_given_it_at_its_time_once(db, chats, counted):
+    set_for_seven(db)
+    assert chats.page(db, at(6, 59)) is None
+    message = chats.page(db, at(7), session="another-open-chat")
+    assert message["content"] == "Hey, it's 7:00 AM. Here's your reminder: “leave”"
+    posted = chats.saved["another-open-chat"][-1]
+    assert posted.content == message["content"] and posted.additional_kwargs["sent_at"] == message["sent_at"] and initiation.INITIATED_KEY not in posted.additional_kwargs
+    assert chats.page(db, at(7, 1), session="another-open-chat") is None and counted.count("reminder_sent") == 1 and "reminder_sent_late" not in counted
+
+
+def test_the_server_waits_for_a_page_then_writes_it_and_the_page_is_handed_it(db, chats):
+    set_for_seven(db)
+    assert chats.server(db, at(7, 1)) == 0 and chats.saved == {}
+    assert chats.server(db, at(7, 2)) == 1
+    assert "“leave”" in chats.saved[CHAT][-1].content
+    assert chats.page(db, at(7, 3), session="somewhere-else") is None
+    assert "“leave”" in chats.page(db, at(7, 3))["content"]
+    assert chats.page(db, at(7, 4)) is None and chats.server(db, at(7, 5)) == 0 and len(chats.saved[CHAT]) == 2
+
+
+def test_a_deleted_chat_is_not_brought_back(db, monkeypatch):
+    chats = Chats(monkeypatch, known=("newest", "older"))
+    set_for_seven(db, session="deleted")
+    assert chats.server(db, at(8)) == 1 and list(chats.saved) == ["newest"]
+    assert chats.saved["newest"][-1].content.startswith("This is late, it was for 7:00 AM.")
+
+
+def test_it_waits_while_a_reply_is_being_written_and_after_a_failed_save(db, chats):
+    set_for_seven(db)
+    chats.busy = True
+    assert chats.page(db, at(7)) is None and len(reminders.pending(db, USER)) == 1 and chats.sessions == {}       # the chat is not even read
+    chats.busy, chats.fails = False, True
+    assert chats.page(db, at(7)) is None and len(reminders.pending(db, USER)) == 1 and [m.content for m in chats.sessions[f"{USER}::{CHAT}"]] == ["hi"]
+    chats.fails = False
+    assert chats.page(db, at(7, 1)) is not None and reminders.pending(db, USER) == []
+
+
+def test_their_words_are_not_said_back_in_a_safety_context(db, chats):
+    set_for_seven(db)
+    db[initiation.SETTINGS_COLLECTION].insert_one({"username": USER, "no_initiation_until": (at(7) + timedelta(hours=1)).isoformat()})
+    assert chats.page(db, at(7))["content"] == "Hey, it's 7:00 AM. This is the reminder you asked for."
+
+
+# ---- the two ends ------------------------------------------------------------------------------------------------------------------------------------
+
+def test_they_are_erased_with_clear_all_and_counted():
+    assert reminders.COLLECTION in memory_erase.ERASED_COLLECTIONS
+    assert set(self_counters.REMINDER_KEYS) <= set(self_counters._PLAIN_KEYS)
+
+
+def test_the_turn_sets_it_and_both_the_reply_and_the_tools_are_told():
+    app = open("app.py", encoding="utf-8").read()
+    assert 'reminders.turn_line, get_db(), username, session_id, question' in app
+    assert 'events_context + (initial_state["reminder_line"] if risk_level == RISK_NONE else "")' in app          # never under a crisis reply
+    assert '"/api/reminders/due"' in app and "reminder_service.run_schedule(" in app
+    assert 'str(state.get("reminder_line") or "") if effective_risk(state.get("safety_state"), datetime.now(timezone.utc)) == RISK_NONE else ""' in open("backend/services/agent_workflow.py", encoding="utf-8").read()
+    assert "reminder_line: Optional[str]" in open("backend/state/graph_state.py", encoding="utf-8").read()
+
+
+def test_the_page_asks_for_it():
+    hook = open("local/src/hooks/useFollowUpCheck.ts", encoding="utf-8").read()
+    assert "requestDueReminder(sessionId, signal)" in hook and "REMINDER_EVERY_MS" in hook
+    assert "/api/reminders/due" in open("local/src/api.ts", encoding="utf-8").read()
+
+
+# ---- from the reviews of pull request 266 ------------------------------------------------------------------------------------------------------------
+
+def monday(hour, minute=0, days=0):
+    """That time on Monday 4 January 2027 (or `days` after it), their clock."""
+    return at(hour, minute).replace(year=2027, month=1, day=4) + timedelta(days=days)
+
+
+def two_waiting(db, now):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to go to the gym", now)
+    reminders.turn_line(db, USER, CHAT, "remind me at 7pm to call mom", now)
+
+
+def words_left(db):
+    return sorted(doc["text"] for doc in reminders.pending(db, USER))
+
+
+@pytest.mark.parametrize("message, left", [
+    ("cancel the gym reminder", ["call mom"]),
+    ("cancel my 7pm reminder and keep the other", ["go to the gym"]),
+    ("hey sonic, can you delete the reminder to call mom?", ["go to the gym"]),
+    ("cancel my reminders", []),
+    ("delete all reminders please", []),
+    ("can you remove the reminder banner from the chat page?", ["call mom", "go to the gym"]),
+    ("delete the reminders test file", ["call mom", "go to the gym"]),
+    ("add a button to cancel the reminder", ["call mom", "go to the gym"]),
+    ("remove the reminder from my dentist appointment", ["call mom", "go to the gym"]),
+    ("don't cancel my reminders", ["call mom", "go to the gym"]),
+    ("cancel the reminder", ["call mom", "go to the gym"]),
+    ("cancel reminder", ["call mom", "go to the gym"]),
+    ("cancel my reminders, i want to die", ["call mom", "go to the gym"]),
+    ("cancel all reminders except the gym one", ["call mom", "go to the gym"]),
+    ("cancel the dentist reminder", ["call mom", "go to the gym"]),
+])
+def test_only_the_reminder_named_is_removed(db, message, left):
+    two_waiting(db, monday(10))
+    reminders.turn_line(db, USER, CHAT, message, monday(10))
+    assert words_left(db) == left
+
+
+def test_a_lone_cancel_reminder_removes_the_only_one(db):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to leave", monday(10))
+    assert "removed" in reminders.turn_line(db, USER, CHAT, "cancel reminder", monday(10)) and words_left(db) == []
+
+
+def test_nothing_is_read_back_on_a_message_with_risk_words(db):
+    two_waiting(db, monday(10))
+    assert reminders.turn_line(db, USER, CHAT, "what reminders do i have? i want to kill myself", monday(10)) == ""
+
+
+def test_an_unclear_cancel_asks_which(db):
+    two_waiting(db, monday(10))
+    line = reminders.turn_line(db, USER, CHAT, "cancel the reminder", monday(10))
+    assert "nothing was removed" in line and "call mom" in line and "go to the gym" in line
+
+
+def test_a_reminder_about_cancelling_sets_it_and_removes_nothing(db):
+    two_waiting(db, monday(10))
+    line = reminders.turn_line(db, USER, CHAT, "remind me at 9pm to cancel the gym reminder", monday(10))
+    assert "REMINDER SET" in line and "removed" not in line and words_left(db) == ["call mom", "cancel the gym reminder", "go to the gym"]
+
+
+@pytest.mark.parametrize("message, hour, days, words", [
+    ("remind me at 8 to pack for tomorrow", 20, 0, "pack for tomorrow"),
+    ("remind me tonight at 9 to prep for tomorrow's meeting", 21, 0, "prep for tomorrow's meeting"),
+    ("remind me at 5 to email Sam about Friday", 17, 0, "email Sam about Friday"),
+    ("remind me tomorrow at 9 to call", 9, 1, "call"),
+    ("remind me at 9 tomorrow morning to call", 9, 1, "call"),
+    ("remind me tomorrow evening at 8 to call", 20, 1, "call"),
+    ("tomorrow remind me at 9 to call", 9, 1, "call"),
+    ("remind me to meet Sam at 5th street at 3", 15, 0, "meet Sam at 5th street"),
+    ("remind me at 5ish to stretch", 17, 0, "stretch"),
+    ("remind me tonight at 9, tomorrow is the interview", 21, 0, "tomorrow is the interview"),
+])
+def test_only_a_day_beside_the_time_changes_the_date(message, hour, days, words):
+    found = read(message, monday(14))
+    assert (local_now(TZ, found["at"]), found["text"]) == (monday(hour, days=days), words)
+
+
+@pytest.mark.parametrize("message, now, hour, days", [
+    ("remind me tonight at 12 to post it", 10, 0, 1),
+    ("remind me at midnight tonight to post it", 21, 0, 1),
+    ("remind me tonight at 12 to post it", 21, 0, 1),
+    ("remind me tonight at 1am to post it", 21, 1, 1),
+    ("remind me tonight at 2 to post it", 1, 2, 0),
+    ("remind me tonight at 9 to post it", 10, 21, 0),
+])
+def test_tonight_at_twelve_or_after_is_the_coming_night(message, now, hour, days):
+    assert local_now(TZ, read(message, monday(now))["at"]) == monday(hour, days=days)
+
+
+@pytest.mark.parametrize("message, minutes", [
+    ("remind me in 1 hour and 30 minutes to leave", 90),
+    ("remind me in an hour and 15 minutes to leave", 75),
+    ("remind me in 2 hours 30 minutes to leave", 150),
+    ("remind me in 2 hours, and 5 mins to leave", 125),
+])
+def test_hours_and_minutes_are_one_length(message, minutes):
+    found = read(message, monday(14))
+    assert (found["at"] - monday(14), found["text"]) == (timedelta(minutes=minutes), "leave")
+
+
+@pytest.mark.parametrize("message", [
+    "add my dentist appointment friday at 3 and remind me an hour before",
+    "remind me 10 minutes before my 3pm meeting",
+    "remind me 30 minutes before my 3pm",
+    "schedule a call with Sam tomorrow at 2pm and remind me about it 10 minutes before",
+    "cancel my Thursday dentist appointment",
+    "add lunch with Sam to my calendar and remind me at 11",
+    "set a reminder on my calendar for 5pm",
+    "lunch with Sam goes on my calendar, remind me at 11",
+    "schedule a call with Sam tomorrow at 2pm and remind me",
+    "i'm busy, can you add a meeting friday at 3 and set a reminder",
+    "delete the standup series",
+])
+def test_a_calendar_events_reminder_is_left_to_the_calendar(db, message):
+    assert reminders.turn_line(db, USER, CHAT, message, monday(10)) == "" and reminders.pending(db, USER) == []
+
+
+def test_a_meeting_mentioned_in_an_earlier_sentence_does_not_drop_the_reminder(db):
+    assert "REMINDER SET" in reminders.turn_line(db, USER, CHAT, "I need to book a meeting with Sam. remind me at 5pm to leave", monday(10))
+
+
+def test_a_second_reminder_is_said_to_be_left_out(db):
+    line = reminders.turn_line(db, USER, CHAT, "remind me at 3pm to call mom and also remind me at 5pm to leave", monday(10))
+    assert "Only the first reminder" in line and words_left(db) == ["call mom"]
+    assert "Only the first" not in reminders.turn_line(db, USER, CHAT, "remind me at 6pm to eat", monday(10))
+
+
+def test_a_time_more_than_a_day_off_is_said_with_its_date(db):
+    line = reminders.turn_line(db, USER, CHAT, "remind me monday at 7 to call", monday(19, 30))
+    assert "on Monday, January 11" in line
+
+
+def test_it_is_counted_for_clear_all(db):
+    set_for_seven(db)
+    assert memory_erase.stored_counts(db, USER)["reminders"] == 1
+
+
+# ---- an interrupted post ----
+
+def cut_off(db, chats, monkeypatch, where):
+    """The server stops part way through posting: before the chat is saved, or before the record is finished."""
+    def stop(*args, **kwargs):
+        raise asyncio.CancelledError()
+
+    with monkeypatch.context() as patched:
+        if where == "saving":
+            patched.setattr(chats, "save", stop)
+        else:
+            patched.setattr(service, "_finish", stop)
+        with pytest.raises(asyncio.CancelledError):
+            chats.server(db, at(7, 2))
+    chats.sessions.clear()          # a restart: nothing is held in memory
+
+
+def test_a_restart_before_the_chat_was_saved_posts_it_later_once(db, chats, monkeypatch):
+    set_for_seven(db)
+    cut_off(db, chats, monkeypatch, "saving")
+    assert chats.saved == {} and chats.server(db, at(7, 3)) == 0          # still claimed: it may be being posted right now
+    assert chats.server(db, at(7, 8)) == 1 and len(chats.saved[CHAT]) == 2
+    assert chats.server(db, at(7, 20)) == 0
+
+
+def test_a_restart_after_the_chat_was_saved_does_not_post_it_twice(db, chats, monkeypatch):
+    set_for_seven(db)
+    cut_off(db, chats, monkeypatch, "finishing")
+    message = chats.page(db, at(7, 8))
+    assert "“leave”" in message["content"] and message["reminder_id"] and len(chats.saved[CHAT]) == 2
+    assert chats.page(db, at(7, 9)) is None and chats.server(db, at(7, 20)) == 0 and len(chats.saved[CHAT]) == 2
+
+
+def test_a_record_that_could_not_be_finished_still_reaches_the_page(db, chats, monkeypatch):
+    set_for_seven(db)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no database")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(service, "_finish", broken)
+        first = chats.page(db, at(7))
+    assert "“leave”" in first["content"]
+    again = chats.page(db, at(7, 10))          # recorded now, from what the chat holds; the page drops the repeat by its time
+    assert again["sent_at"] == first["sent_at"] and chats.page(db, at(7, 11)) is None and len(chats.saved[CHAT]) == 2
+
+
+# ---- under an approval card ----
+
+CARD = "**Approval Required**\n\nReady to create a Pull Request\n\n*Please Approve, Modify parameters, or Reject this action.*"
+
+
+@pytest.mark.parametrize("reply, intent", [("approve", "execute_write"), ("reject", "cancel_action")])
+def test_a_reminder_under_a_card_leaves_the_reply_answering_the_card(db, chats, reply, intent):
+    from backend.services import agent_workflow
+    set_for_seven(db)
+    chats.saved[CHAT] = [HumanMessage(content="open a pull request"), AIMessage(content=CARD)]
+    chats.page(db, at(7))
+    messages = app_utils._deserialize_messages(app_utils._serialize_messages(chats.saved[CHAT])) + [HumanMessage(content=reply)]          # as read back after a restart
+    assert messages[-2].content.startswith("Hey, it's 7:00 AM")
+    assert agent_workflow.classify_intent(reply, state={"messages": messages}) == intent
+
+
+# ---- from the recheck of pull request 266 ------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message", [
+    "i need to book a dentist appointment, remind me at 5",
+    "i have to schedule a call with Sam so remind me at 5pm",
+])
+def test_mentioning_something_to_book_still_sets_the_reminder(db, message):
+    assert "REMINDER SET" in reminders.turn_line(db, USER, CHAT, message, monday(10))
+    assert local_now(TZ, reminders.moment(reminders.pending(db, USER)[0])) == monday(17)
+
+
+@pytest.mark.parametrize("message", [
+    "i already left, cancel the reminder",
+    "i'm home now so cancel my reminder",
+    "nevermind, cancel that reminder",
+    "yes cancel the reminder",
+    "no, cancel the reminder",
+    "you can cancel the reminder",
+    "i'm home so you can cancel the reminder",
+    "if you can, cancel the reminder",
+])
+def test_a_cancel_said_after_something_else_still_removes(db, message):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to leave", monday(10))
+    assert "removed" in reminders.turn_line(db, USER, CHAT, message, monday(10)) and words_left(db) == []
+
+
+@pytest.mark.parametrize("message", [
+    "if it rains, cancel the reminder",
+    "fix the card so you can cancel the reminder",
+    "on the memory page, remove the reminders",
+    "make it so that cancel reminder works",
+    "add a button, cancel the reminder",
+    "no, don't cancel the reminder",
+])
+def test_a_condition_or_work_on_the_app_removes_nothing(db, message):
+    reminders.turn_line(db, USER, CHAT, "remind me at 5pm to leave", monday(10))
+    reminders.turn_line(db, USER, CHAT, message, monday(10))
+    assert words_left(db) == ["leave"]
+
+
+@pytest.mark.parametrize("message, words, more", [
+    ("remind me at 9pm to set an alarm for 6am", "set an alarm for 6am", False),
+    ("remind me at 9pm to lock up and set the alarm", "lock up and set the alarm", False),
+    ("remind me at 9pm to lock up and also to set an alarm", "lock up and also to set an alarm", False),
+    ("remind me at 9pm to lock up and set an alarm for 6am", "lock up", True),
+    ("remind me at 9pm to lock up and remind me to eat", "lock up", True),
+])
+def test_a_second_request_counts_only_when_it_stands_on_its_own(message, words, more):
+    found = read(message, monday(14))
+    assert (local_now(TZ, found["at"]), found["text"], bool(found.get("more"))) == (monday(21), words, more)
+
+
+@pytest.mark.parametrize("message, now, hour, days", [
+    ("remind me tomorrow night at 12 to post", 10, 0, 2),
+    ("remind me at 12 tomorrow night to post", 10, 0, 2),
+    ("remind me friday night at 12 to post", 10, 0, 5),
+    ("remind me tomorrow night at 9 to post", 10, 21, 1),
+    ("remind me monday night at 1 to post", 10, 1, 1),
+])
+def test_night_with_any_day_is_the_night_that_follows_it(message, now, hour, days):
+    assert local_now(TZ, read(message, monday(now))["at"]) == monday(hour, days=days)
+
+
+def test_an_alarms_own_time_is_not_taken_as_the_reminders():
+    assert "why" in read("remind me to set an alarm for 6am", monday(14))
+    found = read("remind me to set an alarm at 9pm", monday(14))
+    assert local_now(TZ, found["at"]) == monday(21)

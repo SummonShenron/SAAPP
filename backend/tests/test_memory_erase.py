@@ -52,7 +52,7 @@ def facts(monkeypatch):
 
 
 def test_every_place_memory_is_kept_is_on_the_list_and_the_names_match_the_ones_the_app_writes_to():
-    assert set(me.ERASED_COLLECTIONS) == {"agent_curiosity", "saapp_peer_asks", "user_memory_chunks", "user_memory_chunk_archive", "user_memory_fact_archive", "memory_compaction_events", "user_memory_domain_backups", "user_recurring_struggles", "shared_moments", "letters", "sonic_said_views", "what_lands", "sonic_folder", "answer_lengths", "sonic_edit_landings", "training_pairs", "github_notices", "github_watches", "github_investigations", "pr_review_results", "saapp_muse_requests", "saapp_sonnet_threads", "assistant_interactions", "muse_checkin_interactions", "agent_channel", "agent_ledger", "ab_pick_usage", "training_snapshots", "training_ratings"}
+    assert set(me.ERASED_COLLECTIONS) == {"agent_curiosity", "saapp_peer_asks", "user_memory_chunks", "user_memory_chunk_archive", "user_memory_fact_archive", "memory_compaction_events", "user_memory_domain_backups", "user_recurring_struggles", "shared_moments", "letters", "sonic_said_views", "what_lands", "sonic_folder", "answer_lengths", "sonic_edit_landings", "training_pairs", "github_notices", "github_watches", "github_investigations", "pr_review_results", "saapp_muse_requests", "saapp_sonnet_threads", "assistant_interactions", "muse_checkin_interactions", "agent_channel", "agent_ledger", "ab_pick_usage", "training_snapshots", "training_ratings", "user_reminders"}
     assert ms.USER_MEMORY_COLLECTION in me.ERASED_COLLECTIONS
     assert mc.ARCHIVE_COLLECTION == ms.CHUNK_ARCHIVE_COLLECTION == mm.ARCHIVE_COLLECTION
     assert memory_utils.FACT_ARCHIVE_COLLECTION in me.ERASED_COLLECTIONS
@@ -100,9 +100,9 @@ def test_with_no_database_only_the_facts_are_cleared_and_nothing_fails(facts):
 def test_the_counts_the_page_shows_are_the_notes_and_the_archived_copies_of_notes_and_facts():
     db = seeded_db()
     # three copies kept (notes archived by compaction, facts archived by pruning, facts backed up by the sorting cleanup), three rows each: what the page says is what Clear All removes
-    assert me.stored_counts(db, "jack") == {"notes": 3, "archived": 9}
-    assert me.stored_counts(db, "nobody") == {"notes": 0, "archived": 0}
-    assert me.stored_counts(None, "jack") == {"notes": 0, "archived": 0}
+    assert me.stored_counts(db, "jack") == {"notes": 3, "archived": 9, "reminders": db["user_reminders"].count_documents({"username": "jack"})}
+    assert me.stored_counts(db, "nobody") == {"notes": 0, "archived": 0, "reminders": 0}
+    assert me.stored_counts(None, "jack") == {"notes": 0, "archived": 0, "reminders": 0}
 
 
 def test_counting_never_raises_even_if_the_database_does():
@@ -110,13 +110,13 @@ def test_counting_never_raises_even_if_the_database_does():
         def __getitem__(self, name):
             raise RuntimeError("down")
 
-    assert me.stored_counts(Broken(), "jack") == {"notes": 0, "archived": 0}
+    assert me.stored_counts(Broken(), "jack") == {"notes": 0, "archived": 0, "reminders": 0}
 
 
 def test_after_clearing_nothing_is_left_to_count():
     db = seeded_db()
     me.erase_user_memory(db, "jack")
-    assert me.stored_counts(db, "jack") == {"notes": 0, "archived": 0}
+    assert me.stored_counts(db, "jack") == {"notes": 0, "archived": 0, "reminders": 0}
 
 
 # ---- the endpoints ----------------------------------------------------------------------------------------------------------------
