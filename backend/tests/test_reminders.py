@@ -911,12 +911,17 @@ def test_the_endpoint_gives_the_writer_and_the_extras(monkeypatch):
     async def writer(username, prompt):
         return f"wrote from {prompt}"
 
+    async def runs(db, username, session, sessions, **kw):          # the same look brings runs asked for in the background
+        assert (username, session) == (USER, "chat-1") and kw["busy"] is app.steering.is_running
+        return {"running": True, "results": ["ran"]}
+
+    monkeypatch.setattr(app.background_runs, "page_extras", runs)
     monkeypatch.setattr(app, "get_db", lambda: object())
     monkeypatch.setattr(app.reminder_service, "write_with_their_model", writer)
     monkeypatch.setattr(app.reminder_service, "for_page", for_page)
     monkeypatch.setattr(app.reminder_service, "page_extras", page_extras)
     answer = asyncio.run(app.reminder_due(app.ReminderCheck(session_id=" chat-1 ", hidden=True), current_user={"sub": USER}))
-    assert answer == {"message": None, "recent": ["one"], "next_in": 5}
+    assert answer == {"message": None, "recent": ["one"], "next_in": 5, "running": True, "results": ["ran"]}
     assert seen == {"username": USER, "session": CHAT, "hidden": True, "said": "wrote from the prompt"}
 
 

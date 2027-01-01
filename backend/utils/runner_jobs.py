@@ -1256,10 +1256,11 @@ def _cancel_unseen(db: Any, username: str, job_id: str) -> None:
         logger.warning("[runner] could not cancel a check after its turn was stopped.")
 
 
-async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional[float] = None, on_tick: Any = None, poll: float = 1.5) -> Optional[Dict[str, Any]]:
+async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional[float] = None, on_tick: Any = None, poll: float = 1.5, until_running: bool = False) -> Optional[Dict[str, Any]]:
     """Waits, at no model cost, for the person to run the check and for it to finish, then returns the job (None if it vanished). Gives up after `timeout` (WAIT_SECONDS) and returns the job as it is,
     still open, so the caller can say it is not finished. If the turn is stopped while waiting (the person pressed Stop, or left), a check nobody is waiting for is cancelled, so it cannot run later unseen.
-    `on_tick(seconds, status)` is awaited about every TICK_SECONDS so the stream stays alive and the person sees Sonic is waiting."""
+    `on_tick(seconds, status)` is awaited about every TICK_SECONDS so the stream stays alive and the person sees Sonic is waiting.
+    `until_running`: return as soon as it has started, for a run they asked to have in the background (backend/services/background_runs.py)."""
     import asyncio
     import time
 
@@ -1272,7 +1273,7 @@ async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional
         with steering.person_wait():
             while True:
                 job = await asyncio.to_thread(get_job, db, username, job_id)
-                if job is None or job["status"] not in OPEN_STATES:
+                if job is None or job["status"] not in OPEN_STATES or (until_running and job["status"] == RUNNING):
                     return job
                 if job["status"] == AWAITING and steering.typed_since(mark) and not steering.wait_stopped():
                     # They typed instead of pressing Run. Only a check still waiting for that press: one they have already started runs on.
