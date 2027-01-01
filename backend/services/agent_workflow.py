@@ -21,6 +21,7 @@ from backend.models.attachment import Attachment
 from backend.services.web_search import search_async as run_web_search, AGENT_RESULTS as WEB_SEARCH_RESULTS, SearchUnavailable, UNAVAILABLE_MESSAGE as WEB_SEARCH_UNAVAILABLE
 from backend.utils import research as research_utils, tabs, web_failures, web_first
 from backend.utils import practice_tab_questions
+from backend.utils import reminders
 from backend.services import practice_tab_service, tabs_service
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langchain_core.documents import Document
@@ -1434,6 +1435,7 @@ async def reasoner_node(state: GraphState) -> GraphState:
         # carried, decayed prior — a classification failure or missing key reads as neutral, which
         # leaves a still-significant prior in place rather than erasing it.
         emotion_reading = flags.pop("emotional_state", None) if isinstance(flags, dict) else None
+        asked_reminder = flags.pop("reminder", "") if isinstance(flags, dict) else ""          # used below, once the safety level is known
         state["message_mood"] = message_mood(emotion_reading)       # this message's own word, saved with it (app.py); None when it was not read
         state["emotional_state"] = merge_emotional_state(
             state.get("emotional_state"), emotion_reading, datetime.now(timezone.utc)
@@ -1476,6 +1478,15 @@ async def reasoner_node(state: GraphState) -> GraphState:
                     ))
                     _background_tasks.add(_task)
                     _task.add_done_callback(_background_tasks.discard)
+        # A reminder asked for in words the code did not read when the message arrived (backend/utils/reminders.py from_reading): set here, so the tools and the reply are told.
+        # After the safety reading, so nothing from a worrying message is kept to be posted back, by this path or the one that ran before.
+        if state.get("reminder_session"):
+            worried = _level != RISK_NONE          # the patterns' level or the router's, whichever is higher
+            if worried:
+                await asyncio.to_thread(reminders.drop_words, state.get("username"), msg)
+            if asked_reminder and not state.get("reminder_line"):
+                state["reminder_line"] = await asyncio.to_thread(reminders.from_reading, state.get("username"), state["reminder_session"], msg, asked_reminder,
+                                                                 worried=worried or effective_risk(state["safety_state"], _now) != RISK_NONE)
         # Which energy ceiling is now in force, so the UI's mascot can follow it.
         await safe_emit_event("emotion", {"tier": energy_tier(state["emotional_state"], datetime.now(timezone.utc))})
 

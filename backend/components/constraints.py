@@ -580,6 +580,12 @@ CLASSIFICATION RULES:
    - "support": ONLY when the conversation is about suicidal thoughts or self-harm and THIS message tells you something about the people in their life. For each of "immediate_family" (a parent, a partner, a sibling, someone they live with), "friends", "extended_family" (aunts, uncles, cousins, grandparents) and "professional" (a therapist, a doctor, a counselor, a faith leader): "available" if they have someone they could reach, EVEN IF they hesitate, don't want to burden them, or aren't sure they will (a person they could reach but are reluctant to is still available), "unavailable" only if they say they have no one in that group, the person has died, they are estranged, or the person is out of reach, and "unknown" if this message does not address it. If they say they have no one at all right now ("it's just me", "just you and me", "I'm alone", "I have no one"), every group is "unavailable". "contact": when they have someone available, a short description of that person ("older sister Kayla, lives nearby"), else "". Report only what they actually said; never invent people.
    - Use "neutral" with intensity 0.0 and need "none" when there is no real emotional signal — do not guess. Never infer emotion from topic alone (asking about a layoff, a bug, or a diagnosis is not itself distress).
 
+12. "reminder":
+   - Fill this when the user is asking YOU, in any wording and despite typos, to say something to them at a later time: to remind, ping, nudge, message, tell, wake or wish them, check in with them, let them know or give them a heads up (e.g. "could you wish me a happy new year in 90 min?", "give me a shout at 7 so i leave", "check in with me in an hour", "let me know when it's 5", "set a reinder for noon"). Write it as ONE sentence that starts "remind me" and keeps their own time words and numbers exactly ("remind me in 90 min to wish me a happy new year"). Never work out or invent a time: when they asked for "later" and gave none, write the sentence without one.
+   - "" for everything else: asking to be told something now, questions about reminders, work on a reminder feature, or something they only mention.
+   - Also "" when what they want is tied to something happening rather than a time ("let me know when you're done", "ping me when the tests finish"), is something to look up, write or do at that time ("message me the weather at 8", "send me a summary tonight"), or is on a repeat; and for declining, cancelling or moving one.
+   - A request like this is NOT a calendar action (leave needs_create_calendar_event and needs_update_calendar_event false) unless they name their calendar, a meeting, an event or an appointment.
+
 CONVERSATION HISTORY:
 {history}
 
@@ -608,6 +614,7 @@ Return ONLY a JSON object matching this schema:
   "needs_gmail_lookup": false,
   "needs_drive_lookup": false,
   "needs_send_email": false,
+  "reminder": "",
   "emotional_state": {{"valence": "neutral", "intensity": 0.0, "need": "none", "gist": "", "risk": "none", "support": {{"immediate_family": "unknown", "friends": "unknown", "extended_family": "unknown", "professional": "unknown"}}, "contact": ""}}
 }}
 """

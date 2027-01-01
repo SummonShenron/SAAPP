@@ -2790,12 +2790,13 @@ CHANGELOG = [
         "id": "timed_reminders",
         "requires": [
             "backend/utils/reminders.py::def turn_line",
+            "backend/utils/reminders.py::def from_reading",
             "backend/services/reminder_service.py::def for_page",
         ],
         "month": "2026-12",
         "title": "Reminders at a time",
-        "line": 'Ask me to remind you at a time ("remind me at 7 to leave", or "in 20 minutes") and I\'ll post a message in our chat then. It shows in SAAPP only: no phone alarm or notification.',
-        "keywords": ["remind me at a time", "set a reminder", "timed reminder"],
+        "line": 'Ask me for something at a time, in your own words ("give me a shout at 7", "wish me a happy new year in 90 min"), and I\'ll post in our chat then. It shows in SAAPP only: no phone alarm or notification.',
+        "keywords": ["remind me at a time", "set a reminder", "timed reminder", "give me a shout", "ping me at"],
         "volunteer": [],
     },
     {
