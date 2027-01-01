@@ -2795,7 +2795,7 @@ CHANGELOG = [
         ],
         "month": "2026-12",
         "title": "Reminders at a time",
-        "line": 'Ask me for something at a time, in your own words ("give me a shout at 7", "wish me a happy new year in 90 min"), and I\'ll post in our chat then. It shows in SAAPP only: no phone alarm or notification.',
+        "line": 'Ask me for something at a time, in your own words ("give me a shout at 7", "wish me a happy new year in 90 min"), and I\'ll write it in our chat then, on your reply model (it counts as usage). SAAPP only: no phone alarm or notification.',
         "keywords": ["remind me at a time", "set a reminder", "timed reminder", "give me a shout", "ping me at"],
         "volunteer": [],
     },

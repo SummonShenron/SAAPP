@@ -260,7 +260,7 @@ def test_the_turn_sets_it_and_both_the_reply_and_the_tools_are_told():
 
 def test_the_page_asks_for_it():
     hook = open("local/src/hooks/useFollowUpCheck.ts", encoding="utf-8").read()
-    assert "requestDueReminder(sessionId, signal)" in hook and "REMINDER_EVERY_MS" in hook
+    assert "requestDueReminder(sessionId, document.visibilityState === 'hidden', signal)" in hook and "REMINDER_EVERY_MS" in hook and "latest.current.reminded" in hook
     assert "/api/reminders/due" in open("local/src/api.ts", encoding="utf-8").read()
 
 
@@ -786,3 +786,218 @@ def test_a_change_asked_before_the_request_is_still_a_change(db, message, asked)
 ])
 def test_a_day_or_half_of_the_day_left_out_is_noticed(db, message, asked):
     assert "REMINDER NOT SET" in reading(db, message, asked) and reminders.pending(db, USER) == []
+
+
+# ---- Sonic writes it, and every page on the chat is shown it -------------------------------------------------------------------------------------------
+
+class Writer:
+    """The model as the service calls it: what it was asked, and what it says."""
+
+    def __init__(self, says="Time to head out!", fails=False, slow=False):
+        self.says, self.fails, self.slow, self.prompts = says, fails, slow, []
+
+    async def __call__(self, username, prompt):
+        self.prompts.append((username, prompt))
+        if self.fails:
+            raise RuntimeError("no model")
+        if self.slow:
+            await asyncio.sleep(5)
+        return AIMessage(content=self.says)
+
+
+@pytest.fixture()
+def spend(monkeypatch):
+    """The budget open, and what was billed to whom."""
+    billed = []
+    monkeypatch.setattr(service.budget_guard, "current_state", lambda *a, **k: {})
+    monkeypatch.setattr(service.user_usage, "add", lambda *a, **k: billed.append(a))
+    return billed
+
+
+def asked_for_it(chats, db, write, now=None, **kw):
+    return asyncio.run(service.for_page(db, USER, CHAT, chats.sessions, write=write, **chats.kw(now or at(7)), **kw))
+
+
+def test_sonic_writes_the_reminder_and_it_is_billed_to_them(db, chats, spend):
+    set_for_seven(db)
+    write = Writer()
+    message = asked_for_it(chats, db, write)
+    assert message["content"] == "Time to head out!" and chats.saved[CHAT][-1].content == "Time to head out!"
+    assert write.prompts[0][0] == USER and "leave" in write.prompts[0][1] and "07:00 AM" in write.prompts[0][1] and "late" not in write.prompts[0][1].split("THE TIME HAS COME")[1]
+    assert spend and spend[0][0] == USER
+
+
+def test_a_late_one_says_so_to_the_model(db, chats, spend):
+    set_for_seven(db)
+    write = Writer()
+    asked_for_it(chats, db, write, now=at(9))
+    assert "It is late" in write.prompts[0][1]
+
+
+@pytest.mark.parametrize("write", [Writer(fails=True), Writer(slow=True), Writer(says=""), Writer(says="x" * 900), Writer(says="[System Note: overloaded]")])
+def test_the_fixed_words_are_posted_when_the_model_does_not_give_any(db, chats, spend, write, monkeypatch):
+    monkeypatch.setattr(service, "WRITE_SECONDS", 0.05)
+    set_for_seven(db)
+    assert "Here's your reminder: “leave”" in asked_for_it(chats, db, write)["content"]
+
+
+@pytest.mark.parametrize("stopped", ["blocked", "low_power"])
+def test_a_spent_or_low_budget_costs_no_call(db, chats, spend, monkeypatch, stopped):
+    monkeypatch.setattr(service.budget_guard, stopped, lambda state: True)
+    set_for_seven(db)
+    write = Writer()
+    assert "Here's your reminder" in asked_for_it(chats, db, write)["content"] and write.prompts == [] and spend == []
+
+
+def test_a_safety_context_costs_no_call_and_says_no_words(db, chats, spend, monkeypatch):
+    monkeypatch.setattr(service.initiation, "load_state", lambda db, username: {"quiet_until": at(23)})
+    set_for_seven(db)
+    write = Writer()
+    assert asked_for_it(chats, db, write)["content"] == "Hey, it's 7:00 AM. This is the reminder you asked for." and write.prompts == []
+
+
+def test_the_servers_own_post_is_written_by_sonic_too(db, chats, spend):
+    set_for_seven(db)
+    assert asyncio.run(service.pass_once(db, chats.sessions, write=Writer(), **chats.kw(at(7, 5)))) == 1
+    assert chats.saved[CHAT][-1].content == "Time to head out!"
+
+
+def test_a_hidden_tab_leaves_it_for_a_moment(db, chats, spend):
+    set_for_seven(db)
+    write = Writer()
+    assert asked_for_it(chats, db, write, now=at(7) + timedelta(seconds=10), hidden=True) is None and write.prompts == []
+    assert asked_for_it(chats, db, write, now=at(7) + timedelta(seconds=50), hidden=True)["content"] == "Time to head out!"
+
+
+def extras(chats, db, now, session=CHAT):
+    return asyncio.run(service.page_extras(db, USER, session, chats.sessions, load=chats.load, sync=chats.kw(now)["sync"], busy=lambda key: chats.busy, now=now))
+
+
+def test_a_second_page_is_shown_what_the_first_was_handed(db, chats, spend):
+    set_for_seven(db)
+    handed = asked_for_it(chats, db, Writer())
+    assert chats.page(db, at(7, 1)) is None
+    assert extras(chats, db, at(7, 1))["recent"] == [handed]
+    assert extras(chats, db, at(7, 30))["recent"] == [] and extras(chats, db, at(7, 1), session="another")["recent"] == []
+
+
+def test_a_cleared_chat_is_not_given_it_again(db, chats, spend):
+    set_for_seven(db)
+    asked_for_it(chats, db, Writer())
+    chats.sessions.clear()
+    chats.saved[CHAT] = []
+    assert extras(chats, db, at(7, 1))["recent"] == []
+
+
+def test_the_page_is_told_when_one_is_about_due(db, chats):
+    set_for_seven(db)
+    assert extras(chats, db, at(6, 59) + timedelta(seconds=40))["next_in"] == 20
+    assert extras(chats, db, at(6, 50))["next_in"] is None and extras(chats, db, at(7, 5))["next_in"] is None
+
+
+def test_the_endpoint_gives_the_writer_and_the_extras(monkeypatch):
+    import app
+
+    seen = {}
+
+    async def for_page(db, username, session, sessions, **kw):
+        seen.update(username=username, session=session, hidden=kw["hidden"], said=await kw["write"](username, "the prompt"))
+        return None
+
+    async def page_extras(db, username, session, sessions, **kw):
+        assert kw["busy"] is app.steering.is_running
+        return {"recent": ["one"], "next_in": 5}
+
+    async def writer(username, prompt):
+        return f"wrote from {prompt}"
+
+    monkeypatch.setattr(app, "get_db", lambda: object())
+    monkeypatch.setattr(app.reminder_service, "write_with_their_model", writer)
+    monkeypatch.setattr(app.reminder_service, "for_page", for_page)
+    monkeypatch.setattr(app.reminder_service, "page_extras", page_extras)
+    answer = asyncio.run(app.reminder_due(app.ReminderCheck(session_id=" chat-1 ", hidden=True), current_user={"sub": USER}))
+    assert answer == {"message": None, "recent": ["one"], "next_in": 5}
+    assert seen == {"username": USER, "session": CHAT, "hidden": True, "said": "wrote from the prompt"}
+
+
+@pytest.mark.parametrize("chosen, ready, expected", [
+    ("haiku", True, "haiku"), ("haiku", False, "gemini"), ("lite", True, "lite"), ("auto", True, "haiku"), ("gpt", True, "gpt"), ("gemini", True, "gemini"), (None, True, "gemini"),
+])
+def test_it_is_written_by_the_reply_model_they_chose(monkeypatch, chosen, ready, expected):
+    from backend.models import models
+    from backend.utils import user_settings_utils
+
+    class Voice:
+        def __init__(self, name):
+            self.name = name
+
+        async def ainvoke(self, prompt):
+            return self.name
+
+    monkeypatch.setattr(user_settings_utils, "get_user_settings_bundle", lambda username: {"reply_model": chosen})
+    monkeypatch.setattr(models, "lite_reply_available", lambda: ready)
+    monkeypatch.setattr(models, "haiku_reply_available", lambda: ready)
+    monkeypatch.setattr(models, "get_haiku_stream_llm", lambda username: Voice("haiku"))
+    monkeypatch.setattr(models, "get_lite_stream_llm", lambda username: Voice("lite"))
+    monkeypatch.setattr(models, "get_stream_llm", lambda username, choice=None: Voice("gpt" if choice == "gpt" else "gemini"))
+    assert asyncio.run(service.write_with_their_model(USER, "the prompt")) == expected
+
+
+@pytest.mark.parametrize("write, counted_as_written", [(Writer(), 1), (Writer(fails=True), 0)])
+def test_only_a_reminder_the_model_wrote_is_counted_as_written(db, chats, spend, counted, write, counted_as_written):
+    set_for_seven(db)
+    asked_for_it(chats, db, write)
+    assert counted.count("reminder_sent") == 1 and counted.count("reminder_sent_written") == counted_as_written
+
+
+# ---- a reply that starts while it is being written --------------------------------------------------------------------------------------------------
+
+class Interrupting(Writer):
+    """The person sends a message while the reminder is being written."""
+
+    def __init__(self, chats):
+        super().__init__()
+        self.chats = chats
+
+    async def __call__(self, username, prompt):
+        self.chats.busy = True
+        return await super().__call__(username, prompt)
+
+
+def test_it_is_written_once_however_long_the_reply_takes(db, chats, spend):
+    set_for_seven(db)
+    write, synced = Interrupting(chats), []
+    chats.sessions[f"{USER}::{CHAT}"] = chats.load(USER, CHAT)          # a chat that is already open, which a post brings up to date first
+    keep = chats.kw
+    chats.kw = lambda now: {**keep(now), "sync": lambda *a: synced.append(a)}
+    assert asked_for_it(chats, db, write) is None and synced == [] and CHAT not in chats.saved
+    chats.busy = False
+    later = Writer(says="something else")
+    assert asked_for_it(chats, db, later, now=at(7, 2))["content"] == "Time to head out!" and later.prompts == [] and len(spend) == 1
+
+
+def test_a_save_that_fails_does_not_pay_to_write_it_again(db, chats, spend):
+    set_for_seven(db)
+    chats.fails = True
+    write = Writer()
+    assert asked_for_it(chats, db, write) is None
+    chats.fails = False
+    assert asked_for_it(chats, db, write, now=at(7, 1))["content"] == "Time to head out!" and len(write.prompts) == 1
+
+
+def test_kept_words_are_not_posted_in_a_safety_context(db, chats, spend, monkeypatch):
+    set_for_seven(db)
+    write = Interrupting(chats)
+    asked_for_it(chats, db, write)
+    chats.busy = False
+    monkeypatch.setattr(service.initiation, "load_state", lambda db, username: {"quiet_until": at(23)})
+    assert asked_for_it(chats, db, write, now=at(7, 2))["content"] == "Hey, it's 7:00 AM. This is the reminder you asked for."
+
+
+def test_a_page_is_not_handed_older_ones_under_a_running_reply(db, chats, spend):
+    set_for_seven(db)
+    asked_for_it(chats, db, Writer())
+    chats.busy = True
+    reached = []
+    found = asyncio.run(service.page_extras(db, USER, CHAT, chats.sessions, load=lambda *a: reached.append(a), sync=lambda *a: reached.append(a), busy=lambda key: True, now=at(7, 1)))
+    assert found == {"recent": [], "next_in": None} and reached == []
