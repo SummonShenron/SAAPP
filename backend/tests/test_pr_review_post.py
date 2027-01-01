@@ -625,7 +625,8 @@ def test_the_new_modules_and_service_calls_log_nothing_from_the_pull_request():
 # ---- the request reaches the tool agent -------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", ["post those findings on PR 231 on GitHub as a review", "Can you publish your review to GitHub?", "leave the review comments on pull request 12", "comment the findings on the pr",
-                                  "post your findings to #231", "Post the findings of your review of pull request #227 in SummonShenron/SAAPP (commit 5aeadf39) to GitHub as a review."])
+                                  "post your findings to #231", "Post the findings of your review of pull request #227 in SummonShenron/SAAPP (commit 5aeadf39) to GitHub as a review.",
+                                  "review it and post to github", "can you conduct your review and post it to github?", "now do your review and submit it to GitHub", "review PR 260 and post it"])
 def test_a_request_to_post_the_review_is_recognised(text):
     from backend.utils import pr_questions
 
@@ -650,6 +651,16 @@ def test_posting_the_review_goes_to_the_tool_agent_not_the_one_shot_overview_and
     result = plan("post those findings on PR 231 on GitHub as a review", flags, intent)
     assert "tool_agent" in result["agents"] and "pr_summary" not in result["agents"] and "pr_review_post" in seen[0]
     assert "pr_review_post" in llm_turns.ROUTE_REASONS and "route_alone_pr_review_post_turns" in llm_turns.FIELDS
+
+
+@pytest.mark.parametrize("flags,intent", [({"needs_pr_summary": True, "needs_github_search": True}, "pr_summary"), ({"needs_pr_summary": True, "needs_web_search": True}, "conversational")])
+@pytest.mark.parametrize("text", ["review it and post to github", "review the pr and post it to github", "look at PR 4 and search the web for the error"])
+def test_the_one_shot_overview_never_runs_beside_the_tool_agent_and_replaces_its_reply(monkeypatch, text, flags, intent):
+    from backend.tests.test_pr_review_service import plan
+
+    monkeypatch.setattr(aw.llm_turns, "note_route", lambda reasons: None)
+    agents = plan(text, flags, intent)["agents"]
+    assert "tool_agent" in agents and "pr_summary" not in agents, agents
 
 
 def test_a_person_who_said_the_talk_is_outside_the_repo_is_not_routed_to_post_a_review(monkeypatch):

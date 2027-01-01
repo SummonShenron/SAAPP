@@ -199,7 +199,7 @@ test('the same proposal arriving twice is one card, and keeps its place at the e
 test('each proposal is its own card: the chat page lists them and keys every card by its proposal id', async () => {
   const { readFileSync } = await import('node:fs');
   const chat = readFileSync(new URL('./pages/Chat.tsx', import.meta.url), 'utf8');
-  assert.match(chat, /msg\.editProposals\?\.map\(proposal => \(/);
+  assert.match(chat, /\(msg\.editProposals \?\? \[\]\)\.map\(proposal => \(\{\s+key: `edit:\$\{proposal\.proposal_id\}`/);
   assert.match(chat, /<LocalEditCard\s+key=\{proposal\.proposal_id\}/);   // without a key one mounted card keeps its "applied" state when a second proposal replaces the first
   assert.match(chat, /editProposals: withProposal\(updated\[lastIndex\]\.editProposals, proposal\)/);
   assert.doesNotMatch(chat, /\beditProposal\b/);   // the single-proposal field is gone

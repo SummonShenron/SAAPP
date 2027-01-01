@@ -9,7 +9,7 @@ it looks like an authentication problem.
   blocked for that long, and it logs how long and which requests were in flight at the time (their method, path and age: never a query string,
   a body, a header or a user).
 - The request middleware (app.py) reports each request's start and finish here, and a request whose first byte took longer than
-  SLOW_REQUEST_SECONDS is logged once it finishes. (A streamed reply is counted up to its first byte, not to the end of the stream.)
+  SLOW_REQUEST_SECONDS is logged once it finishes. (A streamed reply is counted up to its first byte, not to the end of the stream.) Not for WAITING_PATHS, which wait on purpose.
 - Everything is swallowed on failure: this must never be the reason a request fails.
 """
 import asyncio
@@ -25,6 +25,8 @@ TICK_SECONDS = 0.5
 STALL_SECONDS = float(os.getenv("LOOP_STALL_SECONDS", "2.0"))
 SLOW_REQUEST_SECONDS = float(os.getenv("SLOW_REQUEST_SECONDS", "10.0"))
 MAX_LISTED = 8
+# These hold the request open until there is work to hand out (a helper on the person's computer, or Muse, waiting for its next job), so taking long to answer is them working.
+WAITING_PATHS = frozenset({"/api/muse/next", "/api/sonnet/next", "/api/runner/next"})
 
 _counter = itertools.count(1)
 _inflight: Dict[int, Tuple[str, str, float]] = {}  # id -> (method, path, started on the monotonic clock)
@@ -47,7 +49,7 @@ def request_finished(key: int, now: Optional[float] = None) -> None:
         if entry is None:
             return
         elapsed = (time.monotonic() if now is None else now) - entry[2]
-        if elapsed >= SLOW_REQUEST_SECONDS:
+        if elapsed >= SLOW_REQUEST_SECONDS and entry[1] not in WAITING_PATHS:
             logger.warning("[slow-request] %s %s took %.1fs to start answering.", entry[0], entry[1], elapsed)
     except Exception:
         pass

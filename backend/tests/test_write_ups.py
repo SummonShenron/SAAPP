@@ -479,7 +479,8 @@ def test_after_memory_is_cleared_it_waits_for_something_new(monkeypatch, counted
     assert look.write(NOW + timedelta(minutes=5)) is None and look.write(NOW + timedelta(days=1)) is None and len(look.prompts) == spent
     look.messages.append(SimpleNamespace(type="human", content=SAID, additional_kwargs={"sent_at": (cleared + timedelta(seconds=1)).isoformat()}))
     look.updated = (cleared + timedelta(seconds=1)).isoformat()
-    assert look.write(max(cleared, NOW) + timedelta(days=1))
+    # The next day, at an hour that is past FROM_HOUR on their clock: `cleared` is the real time, and in their morning no look is due yet.
+    assert look.write((max(cleared, NOW) + timedelta(days=1)).replace(hour=18))
 
 
 def test_only_their_own_words_are_called_something_they_said(monkeypatch, counted):

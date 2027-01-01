@@ -10,7 +10,7 @@ track, watch or follow a pull request is the tool agent's too, because only it h
 
 Decided in code with no model call, like the other route gates. A miss keeps the old one-shot answer; a false hit costs one tool-agent turn. Pure, never raises."""
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 _PR = re.compile(r"\b(?:prs?|pull[- ]?requests?)\b|#\d+", re.IGNORECASE)
 _DETAIL = re.compile(
@@ -76,11 +76,26 @@ _GITHUB = re.compile(r"\bgithub\b", re.IGNORECASE)
 _FOR_REVIEW = re.compile(r"\b(?:for|up for|to be|awaiting|pending)\s+(?:a\s+|the\s+|my\s+|another\s+|an\s+)?(?:(?:code|peer|final|second|human|proper)\s+)?review\b", re.IGNORECASE)
 
 
+# "review it and post it to github": the review comes first and the posting verb points back at it.
+_REVIEW_THEN_POST = re.compile(r"\breview\b[^.\n]{0,80}?\b(?:post|publish|submit)\s+(?:(?:it|that|this|them)\b|(?:to|on|onto)\b)", re.IGNORECASE)
+_NAMED_PR = re.compile(r"(?:\bprs?|\bpull[- ]?requests?|/pull/)\s*#?(\d+)\b", re.IGNORECASE)
+_HASH_NUMBER = re.compile(r"(?<![\w&/])#(\d+)\b")
+_OVERVIEW_HEADING = re.compile(r"\bPR Review Summary for \S+ #(\d+)\b")                      # what Sonic's own overview is about, whatever else its notes mention
+_ISSUE_NUMBER = re.compile(r"\bissues?\s*(?:number\s*)?#\d+", re.IGNORECASE)          # GitHub numbers issues in the same run as pull requests
+
+
+def named_pr_number(text: Any) -> Optional[int]:
+    """The pull request a message names outright ("PR 7", "pull request #7", "#7", a /pull/7 link), or None. A bare number, a word like "first", or "issue #7" names none. Pure."""
+    sample = str(text or "")
+    match = _OVERVIEW_HEADING.search(sample) or _NAMED_PR.search(sample) or _HASH_NUMBER.search(_ISSUE_NUMBER.sub(" ", sample))
+    return int(match.group(1)) if match else None
+
+
 def asks_post_review(text: str) -> bool:
     """True when the message asks Sonic to post its review findings (or a review) to a pull request or GitHub. Pure; never raises."""
     try:
         sample = _FOR_REVIEW.sub(" ", str(text or ""))
-        return bool(sample.strip() and (_PR.search(sample) or _GITHUB.search(sample)) and _POST_REVIEW.search(sample))
+        return bool(sample.strip() and (_PR.search(sample) or _GITHUB.search(sample)) and (_POST_REVIEW.search(sample) or _REVIEW_THEN_POST.search(sample)))
     except Exception:
         return False
 
