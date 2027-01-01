@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 
 from backend.services import user_task_runner
 from backend.services.shelf_refresh import default_fetch, default_search
@@ -22,6 +22,7 @@ logger = logging.getLogger("SASS Logger")
 
 CHATS_READ = 2                       # their newest chats, for what they have been saying
 DAYS_BACK = 7
+CHATS_RECHECKED = 6                  # more when checking a topic is still there, since newer chats push the one it came from down
 FROM_HOUR = 10                       # not before this on their clock, so a day's talk is not half missed
 TIMEOUT_SECONDS = 180
 
@@ -56,11 +57,11 @@ def _json(raw: Any) -> Dict[str, Any]:
 # What there is to go on
 # ---------------------------------------------------------------------------------------------------------------
 
-def own_messages(username: str, chats: List[Dict[str, Any]], now: datetime, load: Callable[..., List[Any]]) -> List[Tuple[str, str]]:
+def own_messages(username: str, chats: List[Dict[str, Any]], now: datetime, load: Callable[..., List[Any]], read: int = CHATS_READ) -> List[Tuple[str, str]]:
     """(when, what) for what they typed in their newest chats over the last week. Blocking."""
     since = (now - timedelta(days=DAYS_BACK)).astimezone(timezone.utc).isoformat()
     heard: List[Tuple[str, str]] = []
-    for chat in reversed(chats[:CHATS_READ]):
+    for chat in reversed(chats[:read]):
         for message in load(username, chat["session_id"]):
             stamp = str((getattr(message, "additional_kwargs", None) or {}).get("sent_at") or "")
             if getattr(message, "type", "") == "human" and isinstance(message.content, str) and stamp >= since:
@@ -83,6 +84,14 @@ def noted(db, username: str, today: str) -> List[str]:
     except Exception:
         logger.warning("[write ups] could not read the goals.", exc_info=True)
     return [text for text in held if text]
+
+
+def still_current(db, username: str, doc: Dict[str, Any], today: str, now: datetime, chats: Optional[Callable] = None, load: Optional[Callable] = None) -> bool:
+    """Whether what a write-up was made from is still there: said in the last week, or a plan or goal still open. Asked when it is about to be mentioned, which can be days
+    after it was made. Blocking."""
+    found = (chats or list_user_conversation_summaries)(username)
+    said = [text for _, text in own_messages(username, found, now, load or load_session_messages, read=CHATS_RECHECKED)]
+    return write_ups.quoted(doc.get("quote", ""), noted(db, username, today) + said)
 
 
 def pick_prompt(lines: List[str], done_titles: List[str]) -> str:
@@ -129,8 +138,9 @@ def support_prompt(points: List[Dict[str, Any]], pages: List[Dict[str, Any]]) ->
 # One look
 # ---------------------------------------------------------------------------------------------------------------
 
-def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Callable[[str], List[Dict[str, Any]]]) -> Optional[Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]]:
-    """(their chats, the last look) when a look is due, else None. Everything here is a database read and a rule: nothing is spent. Blocking."""
+def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Callable[[str], List[Dict[str, Any]]]) -> Union[Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]], str, None]:
+    """(their chats, the last look) when a look is due; why not (write_ups.SKIP_REASONS) when one is passed over; None when there is nothing to say about it (too early,
+    switched off, or today's is taken). Everything here is a database read and a rule: nothing is spent. Blocking."""
     local = local_now(tz_name, now)
     if local.hour < FROM_HOUR or not write_ups.per_week() or not initiation.proactive_opening_enabled():
         return None
@@ -138,17 +148,29 @@ def _ready(db, username: str, tz_name: Optional[str], now: datetime, chats: Call
     if look and look.get("day") == local.date().isoformat():
         return None
     held = write_ups.of(db, username)
-    if write_ups.resting(held, now) or write_ups.this_week(held, now) >= write_ups.per_week():
-        return None
+    if write_ups.resting(held, now):
+        return "resting"
+    if write_ups.this_week(held, now) >= write_ups.per_week():
+        return "week_full"
     quiet = initiation.load_state(db, username)["quiet_until"]
     if quiet and now < quiet:
-        return None
+        return "quiet"
     found = chats(username)
-    if not found:
-        return None
-    if look and str(found[0].get("updated_at") or "") <= str(look.get("at", "")):
-        return None                                       # no chat has changed since the last look
-    return (found, look) if may_spend(username) else None
+    if not found or (look and str(found[0].get("updated_at") or "") <= str(look.get("at", ""))):
+        return "nothing_new"                              # no chat, or none changed since the last look
+    return (found, look) if may_spend(username) else "no_budget"
+
+
+def _passed_over(db, username: str, reason: str, today: str, now: datetime) -> None:
+    """Keeps why there was no look, and counts it once a day for each reason. Blocking."""
+    if write_ups.note_skip(db, username, reason, today, now):
+        from backend.utils.self_counters import tally
+
+        counts: Dict[str, int] = {}
+        tally(counts, "write_up_skipped", reason)
+        from backend.utils.self_counters import record_turn_counts
+
+        record_turn_counts(counts)
 
 
 def _still_wanted(db, username: str, today: str, now: datetime, quote: str, profile, chats, load) -> bool:
@@ -179,18 +201,23 @@ async def maybe_write(
         ready = await asyncio.to_thread(_ready, db, username, tz_name, moment, chats)
         if ready is None:
             return None
+        today = local_now(tz_name, moment).date().isoformat()
+        if isinstance(ready, str):
+            await asyncio.to_thread(_passed_over, db, username, ready, today, moment)
+            return None
         found, look = ready
         from backend.utils.user_settings_utils import get_user_profile
 
         profile = await asyncio.to_thread(get_user_profile, username)
         if not write_ups.profile_utils.offers_allowed(profile):
+            await asyncio.to_thread(_passed_over, db, username, "offers_off", today, moment)
             return None
-        today = local_now(tz_name, moment).date().isoformat()
         heard = await asyncio.to_thread(own_messages, username, found, moment, load)
         if look:
             since = max(str(look.get("at", "")), str(look.get("cleared", "")))
             if not any(stamp > since for stamp, _ in heard):
-                return None                                   # a chat changed, but only Sonic had written in it
+                await asyncio.to_thread(_passed_over, db, username, "nothing_new", today, moment)          # a chat changed, but only Sonic had written in it
+                return None
         said = [text for _, text in heard]
         lines = write_ups.material(await asyncio.to_thread(noted, db, username, today), said, profile)
         # Claimed before anything is spent, so a failure is not tried again until tomorrow.

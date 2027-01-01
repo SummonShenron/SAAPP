@@ -337,8 +337,14 @@ async def maybe_follow_up(
             sent = await _ask(db, username, session_id, key, load_transcript, transcript, loop, check_in, today, tz_name, invoke, save, busy, moment)
             return await _written(db, username, session_id, sent, moment, from_schedule)
         if write_up:
-            sent = await _about_write_up(db, username, session_id, key, load_transcript, transcript, write_up, today, save, busy, moment)
-            return await _written(db, username, session_id, sent, moment, from_schedule)
+            from backend.services import write_up_service
+
+            if await asyncio.to_thread(write_up_service.still_current, db, username, write_up, today, moment):
+                sent = await _about_write_up(db, username, session_id, key, load_transcript, transcript, write_up, today, save, busy, moment)
+                return await _written(db, username, session_id, sent, moment, from_schedule)
+            # The topic has gone quiet or been settled since it was written: it stays on the Tasks page and is not brought up.
+            await _record((write_ups.mark_told, db, username, write_up["id"]))
+            await _skip(db, username, f"writeup:{write_up['id']}", "stale", moment, today)
         if look_at_shelf:
             sent = await _from_the_shelf(db, username, session_id, key, load_transcript, transcript, today, profile, embed, save, busy, moment)
             return await _written(db, username, session_id, sent, moment, from_schedule)
@@ -414,6 +420,7 @@ _WHY = {
     "low_power": "Sonic was in low-power mode",
     "reach_none": "reaching out is turned off",
     "already_mentioned": "you had already brought it up",
+    "stale": "its topic was no longer current",
     "new_thread": "the chat was empty",
     "unknown_gap": "the chat's last message had no time on it",
 }

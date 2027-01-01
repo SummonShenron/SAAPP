@@ -18,6 +18,21 @@ export function lastLookLine(look: WriteUpsResponse['last_look'], day: (iso: str
   return `Last looked ${day(look.at)}: ${look.title ? `considered "${look.title}", but ${why}` : why}.`;
 }
 
+const SKIPPED: Record<string, string> = {
+  resting: 'the last two write-ups have not been opened, so it is resting for a week',
+  week_full: 'it has written as many as it may this week',
+  quiet: 'it is holding back for now',
+  nothing_new: 'you have not written anything new',
+  no_budget: 'there is not enough budget left for it',
+  offers_off: 'offers are switched off in your profile',
+};
+
+/** Why no look has been taken since the last one; '' when there is nothing to say. */
+export function skippedLine(skipped: WriteUpsResponse['skipped'], day: (iso: string) => string): string {
+  const why = skipped ? SKIPPED[skipped.reason] : undefined;
+  return why && skipped ? `Did not look ${day(skipped.at)}: ${why}.` : '';
+}
+
 /** What goes before the quote: only words they typed are called something they said. */
 export const quoteLabel = (doc: Pick<WriteUp, 'source'>): string => doc.source === 'said' ? 'You said' : 'From your saved plans and goals';
 
