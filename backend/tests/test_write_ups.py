@@ -1,6 +1,7 @@
 """The write-ups Sonic makes on its own (backend/utils/write_ups.py, backend/services/write_up_service.py): what may be looked into, what may be claimed, when it
 looks at all, and how the person hears of it. The model, the search and the pages are stand-ins; nothing here reaches a network or a real database."""
 import json
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -41,6 +42,8 @@ def _env(monkeypatch):
     monkeypatch.setattr(ol, "_index_ready", False)
     monkeypatch.setattr(fu, "_index_ready", False)
     monkeypatch.setattr(service, "may_spend", lambda username: True)
+    monkeypatch.setattr(service, "list_user_conversation_summaries", lambda username: [{"session_id": "s1"}])          # what the check before a mention reads
+    monkeypatch.setattr(service, "load_session_messages", lambda username, session_id: [said()])
     monkeypatch.setattr(service.budget_guard, "current_state", lambda *a, **k: {"level": "off"})
     monkeypatch.setattr("backend.utils.shelf_question._goal_texts", lambda username: [])
     monkeypatch.setattr("backend.utils.user_settings_utils.get_user_profile", lambda username: {})
@@ -101,7 +104,10 @@ class Look:
         self.messages.append(said(text, minutes_ago=-60 * hours))
 
     def looked(self):
-        return [(r["outcome"], r["reason"]) for r in self.db[wu.LOOKS_COLLECTION].find({})]
+        return [(r["outcome"], r["reason"]) for r in self.db[wu.LOOKS_COLLECTION].find({}) if not r.get("skipped")]
+
+    def skips(self):
+        return [r["reason"] for r in self.db[wu.LOOKS_COLLECTION].find({}) if r.get("skipped")]
 
 
 def test_a_write_up_is_made_from_what_they_said_and_the_pages_found(counted):
@@ -442,7 +448,7 @@ def test_clearing_memory_takes_the_write_ups_with_it(monkeypatch, counted):
     assert look.write()
     monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
     wu.forget_all("u")
-    assert wu.of(look.db, "u") == [] and wu.page(look.db, "u") == {"write_ups": [], "last_look": None}
+    assert wu.of(look.db, "u") == [] and wu.page(look.db, "u") == {"write_ups": [], "last_look": None, "skipped": None}
     rows = list(look.db[wu.LOOKS_COLLECTION].find({}))
     assert [(r["title"], r["reason"], bool(r["cleared"])) for r in rows] == [("", "", True)]          # the day stays, with no words in it
     source = open("app.py", encoding="utf-8").read()
@@ -564,3 +570,269 @@ def test_the_endpoints_are_the_signed_in_persons_own():
                          ('@app.delete("/api/write-ups/{write_up_id}")', "Depends(get_member_user)")):
         body = source[source.index(route):][:600]
         assert guard in body and "_tasks_user(current_user)" in body
+
+
+# ---- asking about one at any time --------------------------------------------------------------------------------------------------------------------
+
+def two_write_ups(db):
+    pages = [{"url": "https://example.org/a", "title": "a", "domain": "example.org"}]
+    older = wu.save(db, "u", {**PICK, "title": "Mitigating retrieval latency in agentic RAG"}, [{"text": "Cache the retrieval step.", "sources": [1]}], pages, "", NOW - timedelta(days=2))
+    newer = wu.save(db, "u", PICK, [{"text": "Tauri makes small installers.", "sources": [1]}], pages, "", NOW)
+    return older, newer
+
+
+@pytest.mark.parametrize("question, found, not_found", [
+    ("oh you made a write up for me in the tasks page about Mitigating retrieval latency in agentic RAG", "Cache the retrieval step.", "Tauri makes"),
+    ("what did the latency write-up say?", "Cache the retrieval step.", "Tauri makes"),
+    ("tell me about your writeup", "Tauri makes small installers.", "Cache the retrieval"),
+    ("I read desktop apps around a web app, thoughts?", "Tauri makes small installers.", "Cache the retrieval"),
+])
+def test_a_message_about_one_is_given_what_it_found(question, found, not_found):
+    db = FakeDB()
+    two_write_ups(db)
+    turn_ = wu.for_turn(db, "u", question)
+    assert found in turn_["block"] and not_found not in turn_["block"] and "UNTRUSTED DATA" in turn_["block"] and "THEY ARE ASKING" in turn_["block"]
+    assert "do not look for it there" in turn_["line"] and "example.org" not in turn_["line"] and found not in turn_["line"] and turn_["id"]          # the tool loop gets no web text
+
+
+@pytest.mark.parametrize("question", [
+    "can you write up the plan for me?", "how was your day?", "start on the write-ups branch", "fix the write-up card on the tasks page", "what is agentic RAG?",
+    "i finally finished my write-up for the Acme client, it ships friday", "can you proofread my write-up?", "find my onboarding write-up in google drive", "here is my own write-up on retrieval",
+    "can you make me a write-up about heat pumps?", "give me a write-up on the best hiking boots", "do a quick write-up of what we changed today", "i need a write-up on desktop apps",
+    "why is the write-ups list empty?", "the write-ups page loads slowly", "what did the write-up about quantum say?", "what does the write-up about quantum computing cover?",
+    "your write-up about quantum, what was in it?", "fix the bug in mitigating retrieval latency in agentic rag", "please add a date to that write-up",
+    "that write-up was for my boss", "why is your write-ups list empty?", "your write-ups page loads slowly", "we need to change the text in the latency write-up component",
+    "i'm doing a write-up on desktop apps for work", "the write-up i sent my boss about retrieval", "my coworker's write-up on latency was wrong", "Sarah's desktop write-up is late",
+    "proofread the write-up i pasted about retrieval latency", "the new write-up i wrote about desktop apps", "i am writing a write-up about retrieval", "fix your latest write up",
+    "i’m doing a write-up on desktop apps for work", "i wrote a write-up on latency yesterday", "i just finished a write-up about desktop apps", "i’ve written a write-up on retrieval",
+    "the new write up is due friday", "the last write-up my boss sent me was harsh", "my manager gave me the latest write-up at work",
+])
+def test_other_messages_are_given_nothing(question):
+    db = FakeDB()
+    two_write_ups(db)
+    assert wu.for_turn(db, "u", question) == wu.NO_WRITE_UP
+
+
+def test_it_names_the_others_and_never_reads_anothers_or_a_deleted_one():
+    db = FakeDB()
+    older, newer = two_write_ups(db)
+    assert "\u201cMitigating retrieval latency in agentic RAG\u201d" in wu.for_turn(db, "u", "what is in your write-up?")["block"]
+    assert wu.for_turn(db, "someone else", "what is in your write-up?") == wu.NO_WRITE_UP
+    wu.delete(db, "u", newer["id"])
+    assert wu.for_turn(db, "u", "what is in your write-up?")["id"] == older["id"]
+
+
+def test_without_a_name_the_one_just_mentioned_is_given_and_asking_for_another_wins():
+    db = FakeDB()
+    older, newer = two_write_ups(db)
+    assert wu.for_turn(db, "u", "tell me more", mentioned_id=older["id"])["id"] == older["id"]
+    assert "YOUR LAST MESSAGE" in wu.for_turn(db, "u", "tell me more", mentioned_id=older["id"])["block"]
+    assert wu.for_turn(db, "u", "what about your writeup on desktop apps?", mentioned_id=older["id"])["id"] == newer["id"]
+
+@pytest.mark.parametrize("question", ["fix the layout of the write-up list on the tasks page", "change the text in that write-up component"])
+def test_work_on_the_app_that_names_a_write_up_is_given_none(question):
+    db = FakeDB()
+    two_write_ups(db)
+    assert wu.for_turn(db, "u", question) == wu.NO_WRITE_UP
+
+
+def test_a_short_title_said_in_passing_is_not_a_question_about_it():
+    db = FakeDB()
+    wu.save(db, "u", {**PICK, "title": "Desktop apps"}, [{"text": "Tauri makes small installers.", "sources": [1]}], [{"url": "https://example.org/a", "title": "a", "domain": "example.org"}], "", NOW)
+    assert wu.for_turn(db, "u", "i keep running into desktop apps that hang") == wu.NO_WRITE_UP
+
+
+def titled(db, *titles):
+    """One write-up per title, the last one the newest."""
+    pages = [{"url": "https://example.org/a", "title": "a", "domain": "example.org"}]
+    return [wu.save(db, "u", {**PICK, "title": title}, [{"text": f"Found for {title}.", "sources": [1]}], pages, "", NOW - timedelta(days=len(titles) - n)) for n, title in enumerate(titles)]
+
+
+@pytest.mark.parametrize("question", ["what did the latency write-up say?", "tell me about the write-up on retrieval", "what did your write-up say about retrieval?",
+                                      "oh you made a write up for me in the tasks page about latency"])
+def test_common_words_do_not_pick_the_write_up(question):
+    db = FakeDB()
+    older, _ = titled(db, "Cutting retrieval latency in agentic RAG", "What to know about small app installers")
+    assert wu.for_turn(db, "u", question)["id"] == older["id"]
+
+
+@pytest.mark.parametrize("question", ["what did you say about retrieval in the write-up i got this morning?", "your write-up i sent my boss, the one on retrieval, what did it say?"])
+def test_their_words_about_sonics_own_still_count(question):
+    db = FakeDB()
+    older, _ = titled(db, "Cutting retrieval latency in agentic RAG", "Desktop apps around a web app")
+    assert wu.for_turn(db, "u", question)["id"] == older["id"]
+
+
+@pytest.mark.parametrize("question", [
+    "tell me about your write-up", "what's in your latest write-up?", "what did the write-up say?", "you made a write-up, what did it say?", "can you update me on your write-up?",
+    "did you do a write-up for me?", "the write-up you made, walk me through it",
+    "what did your latest write up say?", "what was in the new write up?", "any new write-ups?", "have you done any write-ups lately?", "what write-ups have you made?", "what write-ups have you done so far?",
+    "what's your write-up say", "what was today's write-up?", "what was in the new write up", "show me the latest write-up", "give me your latest write-up", "is the new write up ready?",
+])
+def test_words_that_point_at_sonics_own_get_the_newest(question):
+    db = FakeDB()
+    _, newer = two_write_ups(db)
+    got = wu.for_turn(db, "u", question)
+    assert got["id"] == newer["id"] and got["asked"]
+
+
+def test_a_title_that_reads_like_work_can_still_be_asked_about():
+    db = FakeDB()
+    only, = titled(db, "Fix flaky tests in a pytest suite")
+    assert wu.for_turn(db, "u", "what did Fix flaky tests in a pytest suite say?")["id"] == only["id"]
+    assert wu.for_turn(db, "u", "fix the flaky tests in a pytest suite") == wu.NO_WRITE_UP
+
+
+def test_after_a_mention_a_new_one_or_their_own_is_not_answered_with_it():
+    db = FakeDB()
+    older, _ = two_write_ups(db)
+    for question in ("give me a write-up on hiking boots", "can you proofread my write-up?"):
+        assert wu.for_turn(db, "u", question, mentioned_id=older["id"]) == wu.NO_WRITE_UP
+    assert not wu.for_turn(db, "u", "tell me more", mentioned_id=older["id"])["asked"]
+
+
+def test_the_tool_loop_may_search_for_more_but_not_write_it_from_memory():
+    db = FakeDB()
+    two_write_ups(db)
+    line = wu.for_turn(db, "u", "what did your write-up say?")["line"]
+    assert "A web search is fine" in line and "never write what it found into a file" in line and "do not search for it" not in line
+
+
+def test_one_asked_about_counts_as_read_and_one_only_mentioned_does_not(counted):
+    db = FakeDB()
+    older, newer = two_write_ups(db)
+    wu.heard_of(db, "u", older["id"])
+    wu.heard_of(db, "u", newer["id"], asked=True)
+    rows = {row["id"]: row for row in wu.of(db, "u")}
+    assert rows[older["id"]]["told"] and not rows[older["id"]].get("opened_at")
+    assert rows[newer["id"]]["told"] and rows[newer["id"]]["opened_at"]
+
+
+def test_a_reason_that_comes_back_the_same_day_is_not_counted_twice():
+    db, day = FakeDB(), "2026-12-31"
+    assert [wu.note_skip(db, "u", reason, day, NOW) for reason in ("resting", "quiet", "resting", "quiet")] == [True, True, False, False]
+    assert wu.page(db, "u")["skipped"]["reason"] == "quiet"          # the latest is still the one shown
+    assert wu.note_skip(db, "u", "resting", "2027-01-01", NOW + timedelta(days=1))
+
+
+def test_a_failure_gives_nothing_and_breaks_nothing():
+    class Broken:
+        def __getitem__(self, name):
+            raise RuntimeError("down")
+
+    assert wu.for_turn(Broken(), "u", "your write-up?") == wu.NO_WRITE_UP
+    wu.heard_of(Broken(), "u", "w1")
+
+
+def test_asked_out_of_the_blue_the_reply_gets_it_and_it_is_not_announced_later(chat, monkeypatch):
+    db = app_module.get_db()
+    monkeypatch.setattr(app_module, "load_session_messages", lambda username, session_id: [HumanMessage(content="hi")])
+    assert wu.untold(db, USER) is not None
+    run(turn("you made a write-up about desktop apps, what did it say?"))
+    assert "Tauri makes small installers." in chat.voice.prompts[0]
+    assert "do not look for it there" in chat.graph.states[0]["write_up_line"] and "Tauri makes" not in chat.graph.states[0]["write_up_line"]
+    assert wu.untold(db, USER) is None
+
+
+# ---- checked again before it is mentioned ------------------------------------------------------------------------------------------------------------
+
+def saved_one(world, source=wu.SAID):
+    return wu.save(world.db, "u", {**PICK, "source": source}, POINTS, [{"url": "u1", "title": "t", "domain": "d"}, {"url": "u2", "title": "t", "domain": "d"}], "", NOW)
+
+
+@pytest.mark.parametrize("messages", [[], [said("something else entirely")], [said(minutes_ago=60 * 24 * 8)]], ids=["no chats", "moved on", "a week old"])
+def test_a_topic_no_longer_there_is_dropped_quietly_and_noted(monkeypatch, counted, messages):
+    monkeypatch.setattr(service, "load_session_messages", lambda username, session_id: messages)
+    world = World()
+    saved_one(world)
+    assert world.ask() is None and world.saved == [] and wu.untold(world.db, "u") is None
+    assert wu.page(world.db, "u")["write_ups"]                                                    # still on the Tasks page
+    assert [row["reason"] for row in world.db[fu.COLLECTION].find({})] == ["stale"] and {"follow_up_skipped_stale": 1} in counted
+
+
+def test_a_plan_still_ahead_keeps_it_current_and_a_settled_one_does_not(monkeypatch, counted):
+    monkeypatch.setattr(service, "load_session_messages", lambda username, session_id: [])
+    world = World()
+    add_plan(world.db, text=QUOTE, due="2030-01-01")
+    doc = saved_one(world, wu.NOTED)
+    assert service.still_current(world.db, "u", doc, TODAY, NOW)
+    loop = ol.list_loops(world.db, "u")[0]
+    ol.set_status(world.db, "u", loop["id"], "done", NOW)
+    assert not service.still_current(world.db, "u", doc, TODAY, NOW)
+
+
+def test_the_chat_it_came_from_is_looked_for_past_the_two_newest(monkeypatch, counted):
+    monkeypatch.setattr(service, "list_user_conversation_summaries", lambda username: [{"session_id": f"s{i}"} for i in range(1, 8)])
+    monkeypatch.setattr(service, "load_session_messages", lambda username, session_id: [said()] if session_id == "s6" else [])
+    world = World()
+    assert service.still_current(world.db, "u", saved_one(world), TODAY, NOW)
+
+
+# ---- why it did not look -----------------------------------------------------------------------------------------------------------------------------
+
+def test_a_passed_over_day_says_why_once_and_does_not_take_the_days_look(monkeypatch, counted):
+    look = Look()
+    monkeypatch.setattr(service, "may_spend", lambda username: False)
+    assert look.write() is None and look.write() is None
+    assert look.skips() == ["no_budget"] and counted.count({"write_up_skipped_no_budget": 1}) == 1
+    assert wu.page(look.db, "u")["skipped"]["reason"] == "no_budget" and wu.page(look.db, "u")["last_look"] is None
+    monkeypatch.setattr(service, "may_spend", lambda username: True)
+    assert look.write(NOW + timedelta(minutes=5))                                                  # the same day: the skip did not use it up
+    assert wu.page(look.db, "u")["skipped"] is None and wu.last_look(look.db, "u")["outcome"] == "written"          # an older reason is not shown under a newer look
+
+
+def test_the_day_after_a_look_with_nothing_new_says_so(counted):
+    look = Look(pick=None)
+    look.write()
+    assert look.write(NOW + timedelta(days=1)) is None
+    shown = wu.page(look.db, "u")
+    assert shown["skipped"]["reason"] == "nothing_new" and shown["last_look"]["reason"] == "nothing_worth_it"
+
+
+def test_clearing_memory_forgets_why_too(monkeypatch, counted):
+    look = Look()
+    monkeypatch.setattr(service, "may_spend", lambda username: False)
+    look.write()
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: look.db)
+    wu.forget_all("u")
+    assert wu.page(look.db, "u")["skipped"] is None and look.skips() == []
+
+
+def test_every_reason_is_counted_and_worded():
+    from backend.utils import self_counters
+
+    page_words = open("local/src/components/writeUpText.ts", encoding="utf-8").read()
+    reasons = set(re.findall(r'return "([a-z_]+)"|_passed_over, db, username, "([a-z_]+)"|else "(no_budget)"', open("backend/services/write_up_service.py", encoding="utf-8").read()))
+    said_by_code = {word for found in reasons for word in found if word}
+    assert said_by_code == {"resting", "week_full", "quiet", "nothing_new", "no_budget", "offers_off"}
+    for reason in said_by_code:
+        assert f"write_up_skipped_{reason}" in self_counters.KEYS and f"{reason}:" in page_words
+
+
+def test_a_failed_goals_read_does_not_drop_a_write_up_for_good(monkeypatch):
+    db = FakeDB()
+
+    def broken(username):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr("backend.utils.shelf_question._goal_texts", broken)
+    with pytest.raises(RuntimeError):
+        service.still_current(db, "u", {"quote": QUOTE}, "2026-12-31", NOW, chats=lambda u: [], load=lambda u, s: [])
+    assert service.noted(db, "u", "2026-12-31") == []          # the look for something new still goes on without them
+
+
+def test_a_quote_from_a_long_message_cut_for_the_pick_is_still_current():
+    long = "word " * 58 + "and then the team is moving the app off that old framework"
+    cut = wu.material([], [long])[0]
+    quote = " ".join(cut.split()[-4:])
+    assert wu.quoted(quote, [cut]) and not wu.quoted(quote, [long])
+    said = HumanMessage(content=long, additional_kwargs={"sent_at": NOW.isoformat()})
+    assert service.still_current(FakeDB(), "u", {"quote": quote}, "2026-12-31", NOW, chats=lambda u: [{"session_id": "s"}], load=lambda u, s: [said])
+
+
+def test_asked_about_in_a_meeting_the_reply_still_gets_it(chat, monkeypatch):
+    monkeypatch.setattr(app_module.meetings_utils, "build_context_for_session", lambda *a, **k: "\nA MEETING IS RUNNING")
+    monkeypatch.setattr(app_module, "load_session_messages", lambda username, session_id: [HumanMessage(content="hi")])
+    run(turn("what did your write-up about desktop apps say?"))
+    assert "A MEETING IS RUNNING" in chat.voice.prompts[0] and "Tauri makes small installers." in chat.voice.prompts[0]
+    assert wu.of(app_module.get_db(), USER)[0]["opened_at"]

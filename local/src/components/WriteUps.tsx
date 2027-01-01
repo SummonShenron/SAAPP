@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, type WriteUp, type WriteUpsResponse } from '../api';
-import { lastLookLine, quoteLabel, writeUpMarkdown } from './writeUpText';
+import { lastLookLine, quoteLabel, skippedLine, writeUpMarkdown } from './writeUpText';
 
 const day = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
@@ -27,7 +27,7 @@ export const WriteUps: React.FC = () => {
     return () => { cancelled = true; };
   }, []);
 
-  if (!data || (data.write_ups.length === 0 && !data.last_look)) return null;
+  if (!data || (data.write_ups.length === 0 && !data.last_look && !data.skipped)) return null;
 
   const markOpened = async (doc: WriteUp) => {
     if (doc.opened_at) return;
@@ -63,7 +63,7 @@ export const WriteUps: React.FC = () => {
       <div className="card-badge">{data.write_ups.length}</div>
       <h2>Sonic Looked Into</h2>
       <p className="card-description">
-        Things Sonic picked up from what you said and read about on its own. Check the sources before relying on a point. {lastLookLine(data.last_look, day)}
+        Things Sonic picked up from what you said and read about on its own. Check the sources before relying on a point. {lastLookLine(data.last_look, day)} {skippedLine(data.skipped, day)}
       </p>
       {error && <div className="memory-edit-error" role="alert">{error}</div>}
       <div className="memory-list tasks-list">

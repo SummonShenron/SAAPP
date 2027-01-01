@@ -2251,6 +2251,7 @@ export interface WriteUp {
 export interface WriteUpsResponse {
   write_ups: WriteUp[];
   last_look: { at: string; outcome: string; title: string; reason: string } | null;
+  skipped?: { at: string; reason: string } | null;
 }
 export const listWriteUps = (): Promise<WriteUpsResponse> => taskRequest('/api/write-ups', {}, 'Failed to load what Sonic looked into.');
 export const markWriteUpOpened = (id: string): Promise<{ status: string }> =>
