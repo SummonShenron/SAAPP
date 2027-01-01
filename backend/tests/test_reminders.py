@@ -544,6 +544,7 @@ def reading(db, message, asked, now=None):
     ("speaking of, could you wish me a happy new year in 90 min?", "remind me in 90 min to wish me a happy new year", (11, 30), "wish me a happy new year"),
     ("yes you do, set a reinder in 90 minutes to wish me a happy new year", "remind me in 90 minutes to wish me a happy new year", (11, 30), "wish me a happy new year"),
     ("give me a shout at 7pm so i leave", "remind me at 7pm to leave", (19, 0), "leave"),
+    ("let me know when it's 5", "remind me when it's 5", (17, 0), ""),
     ("wish me a happy new year at midnight", "remind me at midnight to wish me a happy new year", (24, 0), "wish me a happy new year"),
 ])
 def test_a_request_the_patterns_miss_is_set_from_the_routers_sentence(db, counted, message, asked, due, words):

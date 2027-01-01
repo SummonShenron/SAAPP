@@ -400,6 +400,7 @@ def from_reading(username: str, session_id: str, message: str, asked: Any, db: A
     that sentence is read like any other, so code still works out the time. Their numbers are the only ones it may use. "" when it is not used, and on any failure. Blocking."""
     try:
         said, plain = _plain(message), _plain(asked if isinstance(asked, str) else "").strip()[:500]
+        plain = re.sub(r"\bwhen (?:it'?s|it is) (?=\d)", "at ", plain, flags=re.IGNORECASE)          # "let me know when it's 5" comes back as "remind me when it's 5"
         # Words the patterns did read were left alone on purpose ("remind me what I said"), and anything for the calendar is the calendar tools' to do.
         if not _ASK.match(plain) or _ASK.search(said) or _CALENDAR_NAMED.search(said) or any(_EVENT.match(part) for part in _CLAUSE.split(said)):
             return ""
