@@ -1,7 +1,7 @@
 """Reminders at a named time: reading the request (backend/utils/reminders.py) and posting it in the chat (backend/services/reminder_service.py)."""
 import asyncio
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -633,3 +633,112 @@ def test_a_real_turn_hands_the_router_the_chat_and_tells_the_reply_what_it_set(c
     monkeypatch.setattr(app_module, "is_guest_username", lambda username: True)
     run(turn("give me a shout in a bit"))
     assert graph.states[1]["reminder_session"] is None
+
+
+# ---- the router's sentence is checked against the person's own words ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message, asked", [
+    ("I don't need a reminder at 5 pm", "remind me at 5 pm"),
+    ("don't ping me at 7", "remind me at 7"),
+    ("fix the login bug and let me know when you're done", "remind me when you're done"),
+    ("run the tests and ping me when they finish", "remind me when they finish"),
+    ("thanks!", "remind me at 7 to leave"),
+    ("tell me when it's 5 degrees outside", "remind me when it's 5 degrees outside"),
+    ("wish me a happy new year", "remind me at midnight to wish me a happy new year"),
+])
+def test_what_is_not_a_request_for_later_sets_nothing_and_says_nothing(db, message, asked):
+    assert reading(db, message, asked) == "" and reminders.pending(db, USER) == []
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("cancel that ping at 7", "remind me at 7"),
+    ("can you move my ping to 8", "remind me at 8"),
+    ("push that back to 8", "remind me at 8"),
+    ("drop the 7pm ping", "remind me at 7pm"),
+])
+def test_moving_or_cancelling_in_other_words_changes_nothing_and_says_so(db, message, asked):
+    assert "REMINDERS NOT CHANGED" in reading(db, message, asked) and reminders.pending(db, USER) == []
+
+
+def test_something_on_a_repeat_is_pointed_at_the_tasks_page(db):
+    line = reading(db, "send me the news every morning at 8", "remind me every morning at 8 about the news")
+    assert "REMINDER NOT SET" in line and "Tasks page" in line and reminders.pending(db, USER) == []
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("ping me at 7am", "remind me at 7pm"),
+    ("ping me at 7", "remind me at 7pm"),
+    ("ping me at 7", "remind me tomorrow at 7"),
+    ("ping me later", "remind me in twenty minutes"),
+    ("ping me in 90 seconds", "remind me in 90 minutes"),
+    ("check in with me at 5", "remind me in 5 minutes"),
+    ("ping me later about the oven", "remind me later about the oven"),
+])
+def test_a_time_that_clashes_with_theirs_is_not_set(db, message, asked):
+    assert "REMINDER NOT SET" in reading(db, message, asked) and reminders.pending(db, USER) == []
+
+
+@pytest.mark.parametrize("message, asked, due", [
+    ("ping me in an hour", "remind me in 1 hour", (11, 0)),
+    ("ping me at 730", "remind me at 7:30", (19, 30)),
+    ("ping me at 7", "remind me at 7:00", (19, 0)),
+    ("ping me in half an hour", "remind me in 30 minutes", (10, 30)),
+    ("give me a shout in 90 mintues", "remind me in 90 minutes", (11, 30)),
+    ("ping me tmrw at 9am", "remind me tomorrow at 9am", (33, 0)),
+    ("give me a shout at 7 in the evening", "remind me at 7pm", (19, 0)),
+    ("don't let me forget to leave at 7", "remind me at 7 to leave", (19, 0)),
+    ("don't forget to ping me at 7", "remind me at 7", (19, 0)),
+    ("ping me at 7 to cancel that subscription", "remind me at 7 to cancel that subscription", (19, 0)),
+    ("ping me at 7 to turn off the alarm", "remind me at 7 to turn off the alarm", (19, 0)),
+])
+def test_the_same_time_written_another_way_is_set(db, message, asked, due):
+    assert "REMINDER SET" in reading(db, message, asked)
+    assert local_now(TZ, reminders.moment(reminders.pending(db, USER)[0])) == monday(0) + timedelta(hours=due[0], minutes=due[1])
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("let me know when it's noon", "remind me when it's noon"),
+    ("let me know when it's 5 o'clock", "remind me when it's 5 o'clock"),
+])
+def test_when_its_a_time_keeps_no_filler_words(db, message, asked):
+    assert "REMINDER SET" in reading(db, message, asked) and [doc["text"] for doc in reminders.pending(db, USER)] == [""]
+
+
+def heard_by_router(db, monkeypatch, message, asked, risk="none", **state):
+    from backend.services import agent_workflow as aw
+
+    feeling = {"valence": "low", "intensity": 0.5, "need": "venting", "gist": "", "risk": risk}
+    monkeypatch.setattr(aw, "reasoner_llm_for", lambda model: (Reads(reminder=asked, emotional_state=feeling), "claude"))
+    monkeypatch.setattr("backend.utils.db_utils.get_db", lambda: db)
+    return asyncio.run(aw.reasoner_node({"messages": [HumanMessage(content=message)], "username": USER, "reminder_session": CHAT, **state}))
+
+
+INDIRECT = "message me tomorrow at 9am so i have a reason to still be here"
+
+
+def test_the_routers_own_risk_reading_keeps_no_words(db, monkeypatch):
+    heard_by_router(db, monkeypatch, INDIRECT, "remind me tomorrow at 9am so i have a reason to still be here", risk="elevated")
+    assert [doc["text"] for doc in reminders.pending(db, USER)] == [""]
+
+
+def test_a_level_already_in_force_keeps_no_words(db, monkeypatch):
+    held = {"level": "elevated", "updated_at": datetime.now(timezone.utc).isoformat(), "turns_since": 0}
+    heard_by_router(db, monkeypatch, "ping me in 90 min about the thing", "remind me in 90 min about the thing", safety_state=held)
+    assert [doc["text"] for doc in reminders.pending(db, USER)] == [""]
+
+
+def test_words_the_patterns_kept_are_dropped_when_the_router_reads_risk(db, monkeypatch):
+    message = "remind me tomorrow at 9am so i have a reason to still be here"
+    reminders.add(db, USER, CHAT, monday(9), "something unrelated", monday(0))
+    line = reminders.turn_line(db, USER, CHAT, message)
+    assert "REMINDER SET" in line and any("reason" in doc["text"] for doc in reminders.pending(db, USER))
+    heard_by_router(db, monkeypatch, message, "", risk="elevated", reminder_line=line)
+    assert sorted(doc["text"] for doc in reminders.pending(db, USER)) == ["", "something unrelated"]
+
+
+def test_the_router_is_told_what_is_not_a_reminder():
+    from backend.components.constraints import REASONER_PROMPT
+
+    rule = REASONER_PROMPT.split('12. "reminder":')[1].split("CONVERSATION HISTORY")[0]
+    for words in ("tied to something happening", "look up, write or do", "on a repeat", "NOT a calendar action"):
+        assert words in rule

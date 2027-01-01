@@ -395,16 +395,94 @@ def turn_line(db: Any, username: str, session_id: str, message: str, now: Option
         return ""
 
 
-def from_reading(username: str, session_id: str, message: str, asked: Any, db: Any = None, now: Optional[datetime] = None) -> str:
+# ---- a request the router reworded ----------------------------------------------------------------------------------------------------------------------
+# The router's sentence is a model's, so before it is used the person's own words are checked: that they want something later, and that the sentence gives no time they did not.
+
+# "don't ping me at 7". "don't forget to ping me" asks for one.
+_DECLINES = re.compile(r"\b(?:don'?t|do not|no need to|never|stop|no more)\b(?!\s+(?:let me )?forget)[^.!?,]{0,30}?\b(?:ping|message|remind\w*|tell|nudge|wake|wish|text|shout|let me know|check in)\b", re.IGNORECASE)
+# "cancel that ping", "push that back to 8". Not "ping me at 7 to cancel that subscription".
+_CHANGES = re.compile(r"(?<!\bto )\b(?:cancel|delete|remove|drop|scrap|turn off|stop|move|reschedule|push|change|snooze|postpone)\b"
+                      r"(?:[^.!?,]{0,30}?\b(?:pings?|nudges?|reminders?|alarms?|shouts?)\b| (?:that|it|this)(?: one)?(?: back| up| to \d| until| at \d|\s*$))", re.IGNORECASE)
+_HOURS = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+# Something in their words that says when, or "later". Without it there is nothing to set and nothing to say: "thanks!", "let me know when you're done".
+_TIME_SAID = re.compile(r"\d|\b(?:noon|midnight|today|tonight|tomorrow|morning|afternoon|evening|later|soon|shortly|in a (?:bit|while|few)|seconds?|secs?|minutes?|mins?|hours?|hrs?|"
+                        + "|".join(_WEEKDAYS) + r")\b|\b(?:at|in|by|around) (?:" + _HOURS + r")\b", re.IGNORECASE)
+_MEASURE = re.compile(r"\bwhen (?:it'?s|it is) \d+\s*(?:degrees?\b|percent\b|%|°)", re.IGNORECASE)          # "tell me when it's 5 degrees outside" waits on the weather
+_WHEN_ITS = re.compile(r"\bwhen (?:it'?s|it is) (?=(?:\d{1,2}(?::\d\d)?\s?(?:am|pm)?|noon|midnight)\b)", re.IGNORECASE)          # "let me know when it's 5" comes back as "remind me when it's 5"
+
+
+def _comparable(text: str) -> str:
+    """The same time written one way, so two sentences can be compared."""
+    text = re.sub(r"\b(?:tmr|tmrw|tmw|tomorow|tommorow|tommorrow)\b", "tomorrow", text.lower())
+    text = re.sub(r"\b(?:half an hour|a half hour)\b", "30 minutes", text)
+    text = re.sub(r"\b(?:an?|one) hour and a half\b", "90 minutes", text)
+    text = re.sub(r"\b(?:an?) (?=(?:second|minute|min|hour|hr)\b)", "1 ", text)
+    return re.sub(r":00\b", "", text.replace("forty five", "45"))
+
+
+def _numbers_said(text: str) -> set:
+    out = set()
+    for digits in re.findall(r"\d+", text):
+        out.update((int(digits[:-2]), int(digits[-2:])) if len(digits) in (3, 4) else (int(digits),))          # "730" is 7:30
+    words = {**{word: value for word, value in _NUMBERS.items() if word not in ("a", "an")}, **{word: n for n, word in enumerate(_HOURS.split("|"), 1)}}
+    return out | {words[word] for word in re.findall(r"[a-z]+", text) if word in words}
+
+
+def _clashes(said: str, plain: str) -> bool:
+    """Whether the reworded sentence gives a time the person did not: a number, a half of the day, a day, or a unit that is not in their words. Only a clash refuses,
+    so a misspelled word ("90 mintues") still works."""
+    said, plain = _comparable(said), _comparable(plain)
+    if not _numbers_said(plain) <= _numbers_said(said):
+        return True
+    for pattern in (r"\d\s?am\b|\bmorning\b", r"\d\s?pm\b|\b(?:afternoon|evening|night|tonight)\b"):
+        if re.search(pattern, plain) and not re.search(pattern, said):
+            return True
+    days = r"\b(?:today|tonight|tomorrow|noon|midnight|" + "|".join(_WEEKDAYS) + r")\b"
+    if not set(re.findall(days, plain)) <= set(re.findall(days, said)):
+        return True
+    units = [{word[0] for word in re.findall(r"\b(second|sec|minute|min|hour|hr)s?\b", text)} for text in (said, plain)]
+    if units[0] and not units[1] <= units[0]:
+        return True
+    # "at 5" is not "in 5 minutes", nor the other way round.
+    forms = [(bool(re.search(r"(?:\bat|@) ?\d", text)), bool(re.search(r"\bin \d", text))) for text in (said, plain)]
+    return (forms[1][1] and forms[0][0] and not forms[0][1]) or (forms[1][0] and forms[0][1] and not forms[0][0])
+
+
+def drop_words(username: str, message: str, db: Any = None, now: Optional[datetime] = None) -> None:
+    """For a message the router reads as worrying where the word patterns did not: a reminder already set from it keeps no words. Never raises. Blocking."""
+    try:
+        if not _ASK.search(_plain(message)):
+            return
+        if db is None:
+            from backend.utils.db_utils import get_db
+
+            db = get_db()
+        found = read(message, now or datetime.now(timezone.utc), get_user_timezone(username))
+        if db is not None and found and found.get("text"):
+            db[COLLECTION].update_many({"username": username, "text": found["text"]}, {"$set": {"text": ""}})
+    except Exception as problem:
+        logger.warning("[reminders] words could not be dropped (%s).", type(problem).__name__)
+
+
+def from_reading(username: str, session_id: str, message: str, asked: Any, db: Any = None, now: Optional[datetime] = None, worried: bool = False) -> str:
     """For a request the patterns did not see ("wish me a happy new year in 90 min", a typo): the router writes it again as "remind me ...", keeping their time words, and
-    that sentence is read like any other, so code still works out the time. Their numbers are the only ones it may use. "" when it is not used, and on any failure. Blocking."""
+    that sentence is read like any other, so code still works out the time. `worried` keeps none of the words. "" when it is not used, and on any failure. Blocking."""
     try:
         said, plain = _plain(message), _plain(asked if isinstance(asked, str) else "").strip()[:500]
-        plain = re.sub(r"\bwhen (?:it'?s|it is) (?=\d)", "at ", plain, flags=re.IGNORECASE)          # "let me know when it's 5" comes back as "remind me when it's 5"
         # Words the patterns did read were left alone on purpose ("remind me what I said"), and anything for the calendar is the calendar tools' to do.
         if not _ASK.match(plain) or _ASK.search(said) or _CALENDAR_NAMED.search(said) or any(_EVENT.match(part) for part in _CLAUSE.split(said)):
             return ""
-        if not set(re.findall(r"\d+", plain)) <= set(re.findall(r"\d+", said)):
+        if _DECLINES.search(said):
+            return ""
+        if _CHANGES.search(said):
+            return ("\n\nREMINDERS NOT CHANGED: this message did not set, move or remove one. If they want one removed or moved, ask which, and ask them to say "
+                    "\"cancel my reminder\" and, for a new time, \"remind me at ...\".")
+        if _REPEATS.search(said):
+            return "\n\nREMINDER NOT SET: only one-off reminders can be set this way. For something on a repeat, point them to scheduled tasks on the Tasks page."
+        if not _TIME_SAID.search(_comparable(said)) or _MEASURE.search(said):
+            return ""
+        plain = re.sub(r"\s*\bo'?clock\b", "", _WHEN_ITS.sub("at ", plain), flags=re.IGNORECASE)
+        if _clashes(said, plain):
             plain = "remind me"          # a time they did not give: ask for one
         if db is None:
             from backend.utils.db_utils import get_db
@@ -418,7 +496,7 @@ def from_reading(username: str, session_id: str, message: str, asked: Any, db: A
         if found is None:
             return ""
         _count(["reminder_from_router"])
-        return _set(db, username, session_id, found, tz_name, moment_now, detect_risk_language(message) != RISK_NONE)
+        return _set(db, username, session_id, found, tz_name, moment_now, worried or detect_risk_language(message) != RISK_NONE)
     except Exception as problem:
         logger.warning("[reminders] a reworded request could not be handled (%s).", type(problem).__name__)
         return ""
