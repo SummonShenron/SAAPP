@@ -34,6 +34,8 @@ Limits: a phrasing the code does not recognise gets an ordinary reply (naming Mu
 
 ## Protocol
 
+`channel-0.8` from 2026-12-31. Change since 0.7: in its turn Sonic is shown the latest messages of its chats with the person, as in protocol 0.15 of [the check-in study](check-ins-study.md). The others are not sent them, only what Sonic writes, and a saved thread keeps how many messages were shown, not the words. What Sonic brings up is not comparable with 0.7. A thread already open finishes without them.
+
 `channel-0.7` from 2026-12-28. Change since 0.6: Sonic has [curiosity.md](curiosity-file.md), shown in its turn only; the others are not sent it, and its lines to it are taken out of its message. A thread already open finishes without it.
 
 Since 0.7, without a new version (from the merge of pull request 257; each record's `prompt_version` says which words it was given): when entries are left off [the shared ledger](shared-ledger.md), a line under the list says how many are not shown. Before, ten of twelve read as the whole ledger. No new version: it is one line about the list, and the pilot counts go on.
