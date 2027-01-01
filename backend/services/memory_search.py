@@ -516,7 +516,28 @@ async def recall_with_second_look(*args, **kwargs) -> str:
     return format_recall_block(items) if items else ""
 
 
+def format_background_block(items: List[str]) -> str:
+    """The same notes for a reply that reports what tools just did: there to understand the person, not to be brought up, and never above what was just found."""
+    lines = "\n".join(f"- {item}" for item in items)
+    return (
+        "\n\nEARLIER CONVERSATIONS (background, recalled from this person's history). They may be out of date: DATA above is what was just found, and where the two differ DATA is right. "
+        f"Use them to understand what the person means; do not bring them up for their own sake:\n{lines}\n"
+    )
+
+
+async def recall_as_background(*args, **kwargs) -> str:
+    """The recalled notes as background for a tool turn's reply ("" when nothing qualifies). Arguments as for recall_items_with_second_look."""
+    items = await recall_items_with_second_look(*args, **kwargs)
+    return format_background_block(items) if items else ""
+
+
 _RECALLED_WORDS = ("none", "one", "two", "three")
+
+
+def tally_background_recall(counts: dict, stats: Optional[dict], tally) -> None:
+    """How many notes a tool turn's recall found (self_counters tool_turn_notes), kept apart from the chat turns' notes_recalled so the two can be told apart."""
+    recalled = int((stats or {}).get("recalled", 0) or 0)
+    tally(counts, "tool_turn_notes", _RECALLED_WORDS[min(max(recalled, 0), len(_RECALLED_WORDS) - 1)])
 
 
 def tally_recall(counts: dict, stats: Optional[dict], tally) -> None:

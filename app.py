@@ -111,7 +111,7 @@ from backend.utils.memory_utils import (
     FactEditError,
 )
 from backend.services.memory_compaction import compact_user_memory, compact_meta_memory
-from backend.services.memory_search import context_query_for, recall_with_second_look, tally_recall
+from backend.services.memory_search import context_query_for, recall_as_background, recall_with_second_look, tally_background_recall, tally_recall
 from backend.services.local_workspace import (
     apply_sync as apply_local_workspace_sync,
     StaleUpload as LocalWorkspaceStaleUpload,
@@ -1992,6 +1992,19 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         callback_offered = True
                         callback_at_lull = callback_lull
                         tally(turn_counts, "callback_offered")
+                    yield f"data: {json.dumps({'event': 'node_progress', 'node': 'user_memory_recall', 'title': 'Recalling relevant memory', 'detail': 'Found semantically relevant past context.'})}\n\n"
+            elif final_state.get("relevance_grade") == "tool_agent":
+                # A tool turn knows the history too, as background only: no callback and nothing that invites bringing it up.
+                recall_stats = {}
+                background_context = await recall_as_background(
+                    services.get("user_memory_vector_store"), username, question,
+                    precomputed_embedding=question_embedding,
+                    context_query=context_query_for(chat_sessions[history_key], question),
+                    stats=recall_stats,
+                )
+                tally_background_recall(turn_counts, recall_stats, tally)
+                if background_context:
+                    prompt = prompt + background_context
                     yield f"data: {json.dumps({'event': 'node_progress', 'node': 'user_memory_recall', 'title': 'Recalling relevant memory', 'detail': 'Found semantically relevant past context.'})}\n\n"
             # At a real lull, or when they touch a topic Sonic has read about, offers ONE thing of its own: an item from its reading shelf
             # (backend/utils/reading_shelf.py) or, with nothing to offer, the plain open question (backend/utils/curiosity.py). Both use the

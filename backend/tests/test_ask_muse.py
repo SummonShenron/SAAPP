@@ -262,7 +262,8 @@ async def _drive(monkeypatch, db, calls, *, state_extra=None, question="show my 
             seen["observations"].append(await kwargs["act"](call))
             if helper is not None:
                 await helper
-        return {"final_answer": "done", "attempts": [], "show_work": False}
+        made = [{"purpose": f"Run {call.get('tool_action')}", "action_desc": f"{call.get('tool_action')}()", "observation": result} for call, result in zip(calls, seen["observations"])]          # as the real loop records each call
+        return {"final_answer": "done", "attempts": made, "show_work": False}
 
     monkeypatch.setattr(aw.native_loop, "run", fake_native_run)
     await aw.tool_agent_node({**_state(question, username=username), "change_cards": True, **(state_extra or {})})

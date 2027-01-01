@@ -11,6 +11,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, AIMessage
 
 from backend.services import agent_workflow as aw
+from backend.utils import self_counters
 from backend.services import repo_checkout as rc
 from backend.tests import legacy_loop
 from backend.tests.legacy_loop import react_style
@@ -3584,3 +3585,56 @@ async def test_menu_frames_read_url_as_the_default_for_reading_and_the_browser_f
     # The capability watchlist's menu-line proof for the browser must still match.
     assert "- browser_navigate —" in prompt
 
+
+# ---- a tool turn that used no tool is talk (2027-01-01) ----------------------------------------------------------------------------------------------
+
+async def _ended_as(monkeypatch, question, attempts=(), answer="Muse is a fun one to talk about.", flags=None, **extra):
+    """Runs tool_agent_node with a loop that answers `answer` after the calls in `attempts`; gives back (the label the reply is written under, the counters)."""
+    monkeypatch.setenv("TOOL_AGENT_ENGINE", "native")
+    _setup_github_repo(monkeypatch)
+    monkeypatch.setattr(aw, "safe_emit_event", AsyncMock())
+    counted = {}
+    monkeypatch.setattr("backend.utils.self_counters.record_turn_counts", lambda counts, *a, **k: counted.update(counts))
+
+    async def fake_run(**kwargs):
+        return {"final_answer": answer, "attempts": list(attempts), "show_work": False}
+
+    monkeypatch.setattr(aw.native_loop, "run", fake_run)
+    out = await aw.tool_agent_node({**_state(question), "reasoner_flags": flags or {}, **extra})
+    assert out["content_to_format"].startswith(answer[:20]) or answer != "Muse is a fun one to talk about."
+    return out["relevance_grade"], counted
+
+
+_ONE_CALL = [{"purpose": "Run ask_muse", "action_desc": "ask_muse(kind='my_latest_posts')", "observation": "Muse found 2 posts."}]
+
+
+@run_async
+async def test_a_tool_turn_that_called_nothing_is_replied_to_as_chat_and_counted(monkeypatch):
+    label, counted = await _ended_as(monkeypatch, "muse was being funny today")
+    assert label == "conversational" and counted.get("tool_turn_as_chat") == 1
+    assert "tool_turn_as_chat" in self_counters._PLAIN_KEYS
+
+
+@run_async
+async def test_a_tool_turn_that_called_a_tool_stays_a_tool_turn(monkeypatch):
+    label, counted = await _ended_as(monkeypatch, "what did I post on instagram?", attempts=_ONE_CALL)
+    assert label == "tool_agent" and "tool_turn_as_chat" not in counted
+
+
+@run_async
+@pytest.mark.parametrize("question", ["commit these changes", "merge feat/x into main", "now open a pull request", "post your review findings to PR 4 on github"])
+async def test_asking_for_something_to_be_done_stays_a_tool_turn_when_nothing_ran(monkeypatch, question):
+    label, counted = await _ended_as(monkeypatch, question)
+    assert label == "tool_agent" and "tool_turn_as_chat" not in counted
+
+
+@run_async
+async def test_a_search_that_was_wanted_stays_a_tool_turn_when_nothing_ran(monkeypatch):
+    label, _ = await _ended_as(monkeypatch, "what is the latest python release?", flags={"needs_web_search": True})
+    assert label == "tool_agent"
+
+
+@run_async
+async def test_a_made_up_approval_card_stays_a_tool_turn(monkeypatch):
+    label, _ = await _ended_as(monkeypatch, "muse was being funny today", answer="Approval Required. Reply Approve or Reject.")
+    assert label == "tool_agent"

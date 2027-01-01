@@ -6202,6 +6202,15 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
         steps_text = _format_attempts_steps(attempts) if loop_result.get("show_work", True) else ""
         output_msg = f"{final_answer}\n\n{steps_text}" if steps_text else final_answer
 
+        # No tool ran and nothing was asked to be done or looked up: this was talk, so the reply is written as a chat one (it recalls past conversations and the rest) and not as the report of an action
+        # (2027-01-01: a passing mention of Muse or a place sent the turn here, and most of those called nothing).
+        just_talk = not (attempts or edit_turn or plan_phase or web_first_text or research_log is not None or final_answer == FORGED_CARD_NOTICE or _pr_post_wanted(state)
+                         or commit_flow.wants_commit(latest_message_content) or commit_flow.wants_merge(latest_message_content) or commit_flow.wants_open_pr(latest_message_content))
+        if just_talk:
+            from backend.utils.self_counters import record_turn_counts
+
+            await asyncio.to_thread(record_turn_counts, {"tool_turn_as_chat": 1})
+
         node_output = state.copy()
         logger.info(
             "node executed",
@@ -6215,7 +6224,7 @@ async def tool_agent_node(state: GraphState, memory_vector_store=None) -> Dict[s
             "drafted_code": None,
             "code_approval_status": "completed",
             "content_to_format": output_msg,
-            "relevance_grade": "tool_agent"
+            "relevance_grade": "conversational" if just_talk else "tool_agent"
         }
 
 FORGED_CARD_NOTICE = (
