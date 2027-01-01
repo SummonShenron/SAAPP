@@ -661,9 +661,31 @@ REJECTION_PATTERN = re.compile(
     r"\b(reject(?:ed)?|cancel(?:led|ed)?|no|nah|nope|stop|don'?t|never ?mind|hold off)\b",
     re.IGNORECASE,
 )
+# A card's yes must be a clear one, because what it lets through (an email, a merge) cannot be undone. A "not" of any kind beside an approving word ("I don't think you should do it") is not one.
+_NOT_A_YES = re.compile(r"\b(?:not|never|cannot|dont|cant|wont|wouldnt|shouldnt)\b|n't\b", re.IGNORECASE)
+# Ways of saying yes that hold a refusing word; taken out before the reply is read.
+_YES_IDIOMS = re.compile(r"\b(?:no (?:problem|worries)|not a problem|don'?t worry|why not)\b", re.IGNORECASE)
+
+
+def _straight(message: str) -> str:
+    return str(message or "").replace("\u2019", "'")          # phones type a curly apostrophe
+
+
+def approves(message: str) -> bool:
+    """True when a reply to a waiting card is a clear yes: an approving word, and nothing that refuses or negates. Pure."""
+    said = _YES_IDIOMS.sub(" ", _straight(message))
+    return bool(APPROVAL_PATTERN.search(said)) and not (REJECTION_PATTERN.search(said) or _NOT_A_YES.search(said))
+
+
+def refuses(message: str) -> bool:
+    """True when a reply says no to a waiting card, including a yes that takes itself back ("not sure"). Pure."""
+    said = _YES_IDIOMS.sub(" ", _straight(message))
+    return bool(REJECTION_PATTERN.search(said) or (APPROVAL_PATTERN.search(said) and _NOT_A_YES.search(said)))
+
+
 # A reply that is only a refusal (the card's Reject button, "no thanks"), as opposed to "no, do it this other way".
 _PLAIN_REJECTION = re.compile(
-    r"^\W*(?:(?:no|nah|nope|please)\W+)*(?:(?:reject(?:ed)?|cancel(?:led|ed)?|stop|never ?mind)(?:\s+(?:it|that|this|them|both))?|don'?t(?:\s+do\s+(?:it|that|this))?|hold off(?:\s+on\s+(?:it|that|this|them|both))?|no|nah|nope)(?:\W+(?:thanks|thank you|please|sonic))*\W*$",
+    r"^\W*(?:(?:no|nah|nope|please)\W+)*(?:(?:reject(?:ed)?|cancel(?:led|ed)?|stop|never ?mind)(?:\s+(?:it|that|this|them|both))?|(?:don'?t|do not)(?:\s+(?:do\s+(?:it|that|this)|approve(?:\s+(?:it|that|this))?|go ahead))?|hold off(?:\s+on\s+(?:it|that|this|them|both))?|no|nah|nope)(?:\W+(?:thanks|thank you|please|sonic))*\W*$",
     re.IGNORECASE,
 )
 
@@ -713,11 +735,11 @@ def classify_intent(message: str, state: dict = None) -> str:
         )
         if matched_action:
             logger.debug(f"Detected pending '{matched_action}' approval card in previous message")
-            if APPROVAL_PATTERN.search(msg_clean):
+            if approves(msg_clean):
                 state["write_action"] = matched_action
                 logger.debug("Approval keyword detected — returning execute_write")
                 return "execute_write"
-            if REJECTION_PATTERN.search(msg_clean):
+            if refuses(msg_clean):
                 return "cancel_action"
 
     pending_action = state.get("pending_action") or {}
@@ -725,23 +747,23 @@ def classify_intent(message: str, state: dict = None) -> str:
     logger.debug(f"pending_action.status: {status}")
     if status == "awaiting_approval":
         action_type = pending_action.get("action_type")
-        if APPROVAL_PATTERN.search(msg_clean) and action_type in WRITE_ACTIONS:
+        if approves(msg_clean) and action_type in WRITE_ACTIONS:
             return "execute_write"
-        if REJECTION_PATTERN.search(msg_clean):
+        if refuses(msg_clean):
             return "cancel_action"
 
     # 1. Handle Active HITL Approvals (writes, Web Search, etc.)
     if status in {"awaiting_approval", "hitl_approval_required"}:
         action_type = pending_action.get("action_type") or pending_action.get("type")
 
-        if APPROVAL_PATTERN.search(msg_clean):
+        if approves(msg_clean):
             if action_type in WRITE_ACTIONS:
                 return "execute_write"
             elif action_type in {"web_search", "web_search_fallback"}:
                 return "web_search"
             return action_type or "web_search"
 
-        if REJECTION_PATTERN.search(msg_clean):
+        if refuses(msg_clean):
             return "cancel_action"
     # 2. Strict Tool Matching (Using regex word boundaries for short terms like 'pr'). Mongo,
     # GitHub, and web all resolve to the same unified multi-tool agent now.
@@ -832,7 +854,7 @@ def build_agent_plan(intent: str, state: dict) -> dict:
     # branches that already differ, and for "open a new branch called x and commit our changes" it invented a head branch that did not exist.
     _last = _content_of(state["messages"][-1]) if state.get("messages") else ""
     # A plain "Reject" comes before every flag below: the reasoner still reads the conversation as being about a pull request or an issue, and drew a new card each time it was refused.
-    if intent == "cancel_action" and _PLAIN_REJECTION.match(_last):
+    if intent == "cancel_action" and _PLAIN_REJECTION.match(_straight(_last)):
         return _cancelled_plan(state)
     # A message that itself asks to commit, push, branch or merge goes there whatever the classifier and the reasoner said: "commit and push the working tree please" has no pull-request wording, the
     # reasoner did not always set needs_create_pr for it, and the turn then went to the plain conversational answer, which has no tools and told the person to run git themselves (2026-11-06). A short
@@ -7269,9 +7291,9 @@ def execute_write_node(state: dict) -> dict:
         decision = state.get("user_decision", "").lower()
         if not decision and state.get("messages"):
             last_msg = _content_of(state["messages"][-1]).strip().lower()
-            if APPROVAL_PATTERN.search(last_msg):
+            if approves(last_msg):
                 decision = "approve"
-            elif REJECTION_PATTERN.search(last_msg):
+            elif refuses(last_msg):
                 decision = "reject"
 
         if decision in ["reject", "cancel"]:

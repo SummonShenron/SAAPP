@@ -101,6 +101,7 @@ async def test_pr_summarizer_resolves_pr_number_from_an_earlier_turn(monkeypatch
     (["open https://github.com/SummonShenron/SAAPP/pull/7", "thanks, 3 more things"], 7),
     (["Issue #12 is still failing", "the issues #4 asks about"], None),                          # an issue's number is not a pull request's
     (["I opened #7 for issue #12"], 7),
+    (["### PR Review Summary for SummonShenron/SAAPP #7\n\nThis follows up on PR 5."], 7),          # the heading, not a pull request the notes mention
 ])
 def test_an_earlier_message_picks_a_pull_request_only_when_it_names_one(monkeypatch, earlier, expected):
     monkeypatch.setenv("GITHUB_TOKEN", "fake-token")

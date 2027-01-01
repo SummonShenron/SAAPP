@@ -3,6 +3,7 @@ wants_open_pr) and its card in a turn. The GitHub answers below are the document
 (ahead_by, commits[].commit.message, files[]) and POST /pulls (201 with number and html_url)."""
 import pytest
 import requests
+from langchain_core.messages import AIMessage, HumanMessage
 from types import SimpleNamespace
 
 from backend.services import agent_workflow as aw
@@ -217,12 +218,29 @@ def test_a_pull_request_the_reasoner_reads_goes_to_the_tool_agent_whatever_the_w
 
 
 @pytest.mark.parametrize("flags", [{"needs_create_pr": True}, {"needs_create_issue": True}, {"needs_send_email": True}, {"needs_create_calendar_event": True}])
-@pytest.mark.parametrize("text", ["Reject", "no thanks", "Cancel that.", "never mind", "Reject it", "reject that.", "no, reject it", "please cancel both", "stop it", "don't do it", "never mind that", "hold off on that"])
+@pytest.mark.parametrize("text", ["Reject", "no thanks", "Cancel that.", "never mind", "Reject it", "reject that.", "no, reject it", "please cancel both", "stop it", "don't do it", "never mind that", "hold off on that", "do not do it", "don't approve it", "don\u2019t do it"])
 def test_a_plain_rejection_cancels_instead_of_drawing_another_card(monkeypatch, flags, text):
     monkeypatch.setattr(cards, "enabled", lambda: True)
     for change_cards in (False, True):
         result = plan(text, flags, "cancel_action", change_cards=change_cards)
         assert result["agents"] == ["conversational"], (change_cards, result)
+
+
+def under_a_card(text):
+    action = aw.WRITE_ACTIONS["send_email"]
+    return aw.classify_intent(text, {"messages": [AIMessage(content=action["card_marker"]), HumanMessage(content=text)]})
+
+
+@pytest.mark.parametrize("text", ["don't do it", "no, don't do it", "Do not do it.", "don\u2019t do it", "don't approve", "don't approve it yet", "don't go ahead", "I'm not sure", "Reject",
+                                  "I don't think you should do it", "I don't want you to do it", "no way, don't ever do it", "don't send it, sure?", "no, go ahead", "I would rather you didn't, sure as anything"])
+def test_a_refusal_holding_an_approving_word_never_approves(text):
+    assert under_a_card(text) == "cancel_action"
+    assert not aw.approves(text)
+
+
+@pytest.mark.parametrize("text", ["Approve", "yes", "do it", "go ahead", "no problem, go ahead", "don't worry, go ahead", "sure thing", "why not, go ahead", "no worries, do it"])
+def test_a_yes_still_approves(text):
+    assert under_a_card(text) == "execute_write"
 
 
 def test_a_no_that_says_what_to_do_instead_is_not_just_a_cancel(monkeypatch):
