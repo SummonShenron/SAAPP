@@ -1805,7 +1805,7 @@ CHANGELOG = [
         ],
         "month": "2027-01",
         "title": "Runs in the background",
-        "line": "Ask me to run a check or command in the background and the chat stays free while it runs. When it finishes, I write the result here myself.",
+        "line": "A check or command that takes over a minute, or that you ask me to run in the background, frees the chat while it runs. Ask me how it's going any time, and I write the result here when it ends.",
         "keywords": ["in the background", "background run", "while it runs"],
         "volunteer": [],
     },

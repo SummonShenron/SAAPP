@@ -98,6 +98,15 @@ def test_the_environment_keeps_only_what_a_program_needs(monkeypatch):
     assert "SOME_TOKEN" not in env and env["EXTRA"] == "1" and env["NO_COLOR"] == "1" and "PATH" in env
 
 
+def test_the_environment_says_who_and_what_machine_it_is(monkeypatch):
+    """Without these a check run through the runner failed where the same one passed in a terminal: Task Scheduler needs the user, platform.machine() falls back to the processor variable."""
+    names = ("USERNAME", "USERDOMAIN", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
+    for name in names:
+        monkeypatch.setenv(name, "here")
+    env = ex.clean_env()
+    assert all(env.get(name) == "here" for name in names)
+
+
 # ---- the limits ------------------------------------------------------------------------------------------------------------------------------
 
 def test_a_command_that_runs_too_long_is_stopped_and_reported_as_timed_out():

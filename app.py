@@ -1142,6 +1142,10 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
     initial_state["sonnet_line"], initial_state["sonnet_away"] = "", ""
     if not is_guest_username(username) and get_db() is not None and await asyncio.to_thread(sonnet_gate.allowed, username):
         initial_state["sonnet_line"], initial_state["sonnet_away"] = await asyncio.to_thread(sonnet_consult.turn_lines, get_db(), username)
+    # A run on their computer that this chat is waiting for, or what a failed one printed when they ask, so that "how is it going?" gets a true answer (backend/services/background_runs.py).
+    initial_state["run_line"] = ""
+    if not is_guest_username(username) and get_db() is not None:
+        initial_state["run_line"] = await asyncio.to_thread(background_runs.turn_line, get_db(), username, session_id, question, previous_marks.get(background_runs.MARK))
     # "Remind me at 7 ..." is set by code here, before anything answers, and the line says what was done (backend/utils/reminders.py).
     initial_state["reminder_line"] = ""
     initial_state["reminder_session"] = None
@@ -1835,7 +1839,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                 people_notes_context=people_notes_utils.build_block(people_note_entries),
                 voice_examples_context=voice_examples_utils.build_block(voice_example_entries),
                 encouragement_context=build_encouragement_block(encouragement_entry),
-                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + ((final_state.get("reminder_line") or initial_state["reminder_line"]) if risk_level == RISK_NONE else ""),
+                open_loop_context=open_loops_utils.build_open_loop_block(open_loop_entry, today_local) + events_context + ((final_state.get("reminder_line") or initial_state["reminder_line"]) + initial_state["run_line"] if risk_level == RISK_NONE else ""),
                 headsup_context=headsups_utils.build_headsup_block(headsup_entry, bool(headsup_entry and headsup_entry.get("discreet"))),
                 working_notes_context=working_notes_for_reply,
                 conversation_summary_context=conversation_summary,
@@ -2809,7 +2813,7 @@ async def secure_chat(request: ChatRequest, http_request: Request, current_user 
                         guest=False, risk_active=risk_level != RISK_NONE, energy_tier=own_tier,
                         tools_used=list(llm_turn.tools),
                     ))
-            if shared_page or talks_block or notes_block or write_up_block or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
+            if shared_page or talks_block or notes_block or write_up_block or background_runs.carries_output(initial_state["run_line"]) or set(llm_turn.tools) & experience_capture.UNTRUSTED_TOOLS:
                 ai_message.additional_kwargs[experience_capture.UNTRUSTED_MARK] = True       # text someone else wrote went into this turn: no note is ever written from a signal about it
             if llm_turn.leanings and code_outcomes.LEANINGS_MARK not in ai_message.additional_kwargs:
                 # A plain conversation turn that used working leanings: stamped the same way, so the next message is counted against them.
@@ -6517,6 +6521,7 @@ async def report_local_edit_decision(proposal_id: str, payload: EditDecisionRequ
         await asyncio.to_thread(activation.mark, get_db(), username, "applied")        # their first applied change, counted once (backend/utils/activation.py)
         # Whether or not a turn was waiting: these files are now changed work that a commit may include (backend/utils/applied_changes.py).
         applied_changes.record(username, local_edit_decisions.changes_for(username, proposal_id))
+        await asyncio.to_thread(background_runs.note_edit, get_db(), username)          # a run still going may not reflect it, and its reply says so
         # The coding goal's reward: the lines this edit added are looked for on the default branch later (backend/utils/edit_landing.py). Counts only.
         landed = await asyncio.to_thread(edit_landing.record, get_db(), username, proposal_id, payload.repo, local_edit_decisions.fingerprints_for(username, proposal_id))
         if landed != "nothing":

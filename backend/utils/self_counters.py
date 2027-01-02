@@ -252,7 +252,7 @@ REMINDER_KEYS = ("reminder_set", "reminder_not_set", "reminder_cancelled", "remi
 _PLAIN_KEYS = _PLAIN_KEYS + REMINDER_KEYS
 
 # A check or command run in the background, and how its reply was delivered (backend/services/background_runs.py).
-BACKGROUND_RUN_KEYS = ("background_started", "background_delivered", "background_fallback", "background_dropped")
+BACKGROUND_RUN_KEYS = ("background_started", "background_delivered", "background_fallback", "background_dropped", "background_moved_itself")
 _PLAIN_KEYS = _PLAIN_KEYS + BACKGROUND_RUN_KEYS
 # The shared channel (backend/services/agent_channel_service.py): threads someone started, messages, turns passed, chances nobody took, turns that failed, and days skipped. Counts only.
 CHANNEL_KEYS = ("channel_started", "channel_said", "channel_passed", "channel_nobody", "channel_failed", "channel_no_peer", "channel_budget", "channel_lookup_sonic", "channel_lookup_peer", "channel_code_read", "channel_outside_read")

@@ -19,7 +19,8 @@ from .config import PLACEHOLDER
 from .files import as_argument
 
 _ENV_KEEP = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-             "PROGRAMFILES", "LANG", "LC_ALL", "VIRTUAL_ENV", "NODE_PATH")
+             "PROGRAMFILES", "LANG", "LC_ALL", "VIRTUAL_ENV", "NODE_PATH",
+             "USERNAME", "USERDOMAIN", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")          # who and what machine: Task Scheduler and platform.machine() need them; none is a secret
 
 
 def clean_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:

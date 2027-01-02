@@ -39,7 +39,7 @@ LAUNCH_SINCE = (0, 2, 4)           # the first runner version that reads .sonic/
 STEPS_SINCE = (0, 2, 5)            # the first runner version that clicks and types on a page inside a preview session, and lets a launch file's allowHosts through
 # THE ONE PLACE THE SERVER SAYS WHICH RUNNER IT WANTS. It must equal runner/pyproject.toml and saapp_runner.__version__ (a test fails when they differ). The install address of the starter script is
 # BUILT from it, and a runner older than it is offered an update. Only this version NUMBER ever reaches a runner, never an address: the runner builds the address itself, from where it was installed.
-WANTED_RUNNER_VERSION = "0.6.0"
+WANTED_RUNNER_VERSION = "0.6.1"
 UPDATE_REQUEST_MINUTES = 60        # a click on Update stays good this long (the runner asks every few seconds, so it is picked up at once when the runner is running)
 MAX_KEYS_PER_PERSON = 5
 PAIRING_MINUTES = 10
@@ -818,7 +818,7 @@ def create_job(db: Any, username: str, runner_id: str, check: Any, files: Any = 
         raise RunnerError("wrong_files", f"The check {name} runs pytest, which only runs Python test files, so it cannot run {', '.join(cannot[:3])} (a file that is there would still be reported as not found). "
                                          "For a test or check in another language use run_local_command with the project's own command (for example its test script, run from the folder that has the package.json), and no card is shown for this one.")
     if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}):
-        raise RunnerError("busy", "A check is already waiting or running on that runner. Finish or cancel it first.")
+        raise RunnerError("busy", busy_text(db, runner_id, now))
     job_id = uuid.uuid4().hex
     automatic = after_edit and settings_of(doc)["after_edit_auto"]
     fields: Dict[str, Any] = {"status": APPROVED, "approved_at": now, "auto_approved": True} if automatic else {"status": AWAITING, "expires_at": now + timedelta(minutes=JOB_APPROVAL_MINUTES)}
@@ -854,7 +854,7 @@ def create_command_job(db: Any, username: str, runner_id: str, line: Any, projec
     if panel and plan.klass != runner_commands.commands.READ:
         raise RunnerError("bad_command", "The Changes panel only reads.")
     if not panel and db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}):
-        raise RunnerError("busy", "A check or command is already waiting or running on that runner. Finish or cancel it first.")
+        raise RunnerError("busy", busy_text(db, runner_id, now))
     shown = runner_commands.commands.render(plan)
     # The panel's lines are written here and only read, and opening the panel is the person asking: they start at once, like a read line they type in the Terminal.
     automatic = panel or (plan.klass == runner_commands.commands.READ and settings_of(doc)["read_only_auto"])
@@ -981,9 +981,30 @@ def _live_runner(db: Any, username: str, runner_id: str, now: datetime, need_bro
     return doc, key, public_runner(key, doc, now)
 
 
+def busy_text(db: Any, runner_id: str, now: Optional[datetime] = None) -> str:
+    """The refusal for a second thing while one is open on a runner, naming the one in the way. Blocking."""
+    job = db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}) or {}
+    label = _clean_label(job.get("command_shown") or job.get("check"), 120) or "something"
+    started = _aware(job.get("started_at"))
+    state = ("running" + (f", {int(((now or _now()) - started).total_seconds())} seconds so far" if started else "")) if job.get("status") == RUNNING else "waiting to run"
+    return f"That runner is busy: `{label}` is already {state}. It runs one thing at a time, so wait for that to finish, or stop or cancel it first."
+
+
 def _busy(db: Any, runner_id: str) -> None:
     if db[JOBS].find_one({"runner_id": runner_id, "status": {"$in": list(OPEN_STATES)}, **NOT_PANEL}):
-        raise RunnerError("busy", "A check, command, server or look is already waiting or running on that runner. Finish or cancel it first.")
+        raise RunnerError("busy", busy_text(db, runner_id))
+
+
+def took_last_time(db: Any, username: str, job_id: str) -> Optional[float]:
+    """How many seconds the same check or command took the last time it finished in that project, or None when it never has. Blocking."""
+    job = db[JOBS].find_one({"_id": job_id, "username": username})
+    if not job:
+        return None
+    wanted = (job.get("project_id"), job.get("check"), job.get("command_shown"), job.get("files") or [])
+    for doc in db[JOBS].find({"username": username, "runner_id": job.get("runner_id"), "status": DONE}).sort("finished_at", -1).limit(50):
+        if (doc.get("project_id"), doc.get("check"), doc.get("command_shown"), doc.get("files") or []) == wanted and doc.get("duration") is not None:
+            return float(doc["duration"])
+    return None
 
 
 def start_server_job(db: Any, username: str, runner_id: str, server: Any, project_id: Optional[str] = None, now: Optional[datetime] = None) -> Tuple[Dict[str, Any], bool]:
@@ -1256,11 +1277,11 @@ def _cancel_unseen(db: Any, username: str, job_id: str) -> None:
         logger.warning("[runner] could not cancel a check after its turn was stopped.")
 
 
-async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional[float] = None, on_tick: Any = None, poll: float = 1.5, until_running: bool = False) -> Optional[Dict[str, Any]]:
+async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional[float] = None, on_tick: Any = None, poll: float = 1.5, leave_running_after: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Waits, at no model cost, for the person to run the check and for it to finish, then returns the job (None if it vanished). Gives up after `timeout` (WAIT_SECONDS) and returns the job as it is,
     still open, so the caller can say it is not finished. If the turn is stopped while waiting (the person pressed Stop, or left), a check nobody is waiting for is cancelled, so it cannot run later unseen.
     `on_tick(seconds, status)` is awaited about every TICK_SECONDS so the stream stays alive and the person sees Sonic is waiting.
-    `until_running`: return as soon as it has started, for a run they asked to have in the background (backend/services/background_runs.py)."""
+    `leave_running_after`: return once it has been running this many seconds (0: as soon as it has started), for a run that carries on in the background (backend/services/background_runs.py)."""
     import asyncio
     import time
 
@@ -1269,12 +1290,17 @@ async def wait_for_result(db: Any, username: str, job_id: str, timeout: Optional
     limit = WAIT_SECONDS if timeout is None else timeout
     started = last_tick = time.monotonic()
     mark = steering.typed_mark()
+    running_since = None
     try:
         with steering.person_wait():
             while True:
                 job = await asyncio.to_thread(get_job, db, username, job_id)
-                if job is None or job["status"] not in OPEN_STATES or (until_running and job["status"] == RUNNING):
+                if job is None or job["status"] not in OPEN_STATES:
                     return job
+                if leave_running_after is not None and job["status"] == RUNNING:
+                    running_since = time.monotonic() if running_since is None else running_since
+                    if time.monotonic() - running_since >= leave_running_after:
+                        return job
                 if job["status"] == AWAITING and steering.typed_since(mark) and not steering.wait_stopped():
                     # They typed instead of pressing Run. Only a check still waiting for that press: one they have already started runs on.
                     _cancel_unseen(db, username, job_id)
