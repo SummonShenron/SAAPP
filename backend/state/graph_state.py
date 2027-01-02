@@ -85,6 +85,7 @@ class GraphState(TypedDict):
     change_cards: Optional[bool]                # the page can show a calendar-change card (Apply / Decline) and report the press (POST /api/chat/change/{id}/decision), so propose_calendar_change may be offered (backend/services/change_cards.py)
     open_tab_line: Optional[str]               # while they let Sonic look at one tab of their own browser: one line saying so and where (backend/utils/browser_extension.py tab_line)
     muse_line: Optional[str]                    # while their Muse (Meta's assistant) has checked in lately and may be asked: one line saying so (backend/utils/muse_reading.py LINE); empty otherwise
+    run_line: Optional[str]                     # a run on their computer this chat is waiting for, or its last one if it failed (backend/services/background_runs.py turn_line); empty otherwise
     write_up_line: Optional[str]                # a write-up of Sonic's this message may be about: one line saying it exists and where (backend/utils/write_ups.py); empty otherwise
     reminder_session: Optional[str]             # the chat a reminder would be posted in, set only when they may have reminders (signed in, with a database): the router can then set one
     reminder_line: Optional[str]                # what code just did with "remind me ..." in this message, for the model writing the reply (backend/utils/reminders.py); empty otherwise

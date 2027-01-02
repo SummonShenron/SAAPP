@@ -69,6 +69,7 @@ async def drive(monkeypatch, decisions, *, db=None, runner_cards=True, username=
         seen["prompt"] = kwargs.get("prompt_template") or legacy_loop.menu_of(kwargs.get("tools"))
         seen["tools"] = [t["name"] for t in (kwargs.get("tools") or [])]
         seen["question"] = kwargs.get("question") or ""
+        seen["time_line"] = kwargs.get("time_line") or ""
         return {"final_answer": "done", "attempts": [], "show_work": False}
 
     monkeypatch.setattr(aw.native_loop, "run", fake_run)

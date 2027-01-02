@@ -252,9 +252,9 @@ def test_they_are_erased_with_clear_all_and_counted():
 def test_the_turn_sets_it_and_both_the_reply_and_the_tools_are_told():
     app = open("app.py", encoding="utf-8").read()
     assert 'reminders.turn_line, get_db(), username, session_id, question' in app
-    assert 'events_context + ((final_state.get("reminder_line") or initial_state["reminder_line"]) if risk_level == RISK_NONE else "")' in app          # never under a crisis reply
+    assert 'events_context + ((final_state.get("reminder_line") or initial_state["reminder_line"]) + initial_state["run_line"] if risk_level == RISK_NONE else "")' in app          # never under a crisis reply
     assert '"/api/reminders/due"' in app and "reminder_service.run_schedule(" in app
-    assert 'str(state.get("reminder_line") or "") + str(state.get("write_up_line") or "") if effective_risk(state.get("safety_state"), datetime.now(timezone.utc)) == RISK_NONE else ""' in open("backend/services/agent_workflow.py", encoding="utf-8").read()
+    assert 'str(state.get("reminder_line") or "") + str(state.get("write_up_line") or "") + str(state.get("run_line") or "") if effective_risk(state.get("safety_state"), datetime.now(timezone.utc)) == RISK_NONE else ""' in open("backend/services/agent_workflow.py", encoding="utf-8").read()
     assert "reminder_line: Optional[str]" in open("backend/state/graph_state.py", encoding="utf-8").read()
 
 
